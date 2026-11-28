@@ -21,8 +21,9 @@ function setup(patterns: string | null) {
   mkdirSync(fakeBin)
   const started = join(dir, 'started.log')
   const restarts = join(dir, 'restarts.log')
-  // With FAKE_RESTARTS set, the first two runs end as a watch does when the source changed (exit 75).
-  writeFileSync(join(fakeBin, 'node'), `#!/bin/sh\nprintf '%s\\n' "$*" >>${started}\ncat >/dev/null\nif [ -n "$FAKE_RESTARTS" ]; then n=$(wc -l <${restarts}); if [ "$n" -lt 2 ]; then echo x >>${restarts}; exit 75; fi; fi\n`)
+  // With FAKE_RESTARTS set, the first two runs end as a watch does when the source changed (exit 75). With FAKE_OUT set the fake node prints it, and it exits with
+  // FAKE_EXIT (0 by default): what a hook run in the foreground shows, and what a failing node does to it.
+  writeFileSync(join(fakeBin, 'node'), `#!/bin/sh\nprintf '%s\\n' "$*" >>${started}\ncat >/dev/null\nif [ -n "$FAKE_RESTARTS" ]; then n=$(wc -l <${restarts}); if [ "$n" -lt 2 ]; then echo x >>${restarts}; exit 75; fi; fi\n[ -n "$FAKE_OUT" ] && printf '%s' "$FAKE_OUT"\nexit \${FAKE_EXIT:-0}\n`)
   writeFileSync(restarts, '')
   chmodSync(join(fakeBin, 'node'), 0o755)
   const run = async (event: string, name: string | null, payload: object = {}, more: Record<string, string> = {}): Promise<readonly string[]> => {
@@ -37,6 +38,12 @@ function setup(patterns: string | null) {
     writeFileSync(started, '')
     return lines
   }
+  /** One hook call, and what the session would see of it: the exit code and what it printed. Without waiting for a node that was started in the background. */
+  const call = (event: string, name: string, more: Record<string, string> = {}): { readonly status: number | null; readonly stdout: string } => {
+    const env = { ...process.env, ...more, PATH: `${fakeBin}:${process.env.PATH ?? ''}`, SCRUM_STATE_DIR: state, SCRUM_NAME: name }
+    const result = spawnSync(BIN, ['hook', event], { input: JSON.stringify({ session_id: 'sid-1' }), env, encoding: 'utf8' })
+    return { status: result.status, stdout: result.stdout }
+  }
   const heartbeat = (state: string): void => {
     mkdirSync(join(state0, 'team'), { recursive: true })
     writeFileSync(join(state0, 'team', 'sid-1.json'), JSON.stringify({ sessionId: 'sid-1', name: 'SWE1', state }, null, 1))
@@ -47,7 +54,7 @@ function setup(patterns: string | null) {
     const then = new Date(Date.now() - ageMinutes * 60_000)
     utimesSync(join(state0, 'talk', 'queued'), then, then)
   }
-  return { run, heartbeat, queue }
+  return { run, call, heartbeat, queue }
 }
 
 const PATTERNS = 'gh pr merge|set-status\nset-status\n0\n0\nLead\nSWE1|SWE 2\n'
@@ -76,6 +83,24 @@ describe('what bin/scrum does while a message of the owner is queued (talk/queue
     assert.equal((await run('UserPromptSubmit', 'SWE1')).length, 1)
     assert.equal((await run('SessionStart', 'SWE1')).length, 1)
     assert.equal((await run('PostToolUse', 'Lead', tool('ls'))).length, 1)
+  })
+
+  it('runs a member\'s prompt and start in the foreground while a message waits, so that what node prints is what the session reads, and detached when the marker is stale', () => {
+    const { call, queue } = setup(PATTERNS)
+    queue()
+    for (const event of ['UserPromptSubmit', 'SessionStart']) assert.equal(call(event, 'SWE1', { FAKE_OUT: 'THE FRAME' }).stdout, 'THE FRAME', event)
+    const stale = setup(PATTERNS)
+    stale.queue(90)
+    for (const event of ['UserPromptSubmit', 'SessionStart']) assert.equal(stale.call(event, 'SWE1', { FAKE_OUT: 'THE FRAME' }).stdout, '', `${event} with a stale marker`)
+    const none = setup(PATTERNS)
+    for (const event of ['UserPromptSubmit', 'SessionStart']) assert.equal(none.call(event, 'SWE1', { FAKE_OUT: 'THE FRAME' }).stdout, '', `${event} with no marker`)
+  })
+
+  it('leaves a hook\'s outcome alone when node fails in the foreground: the exit code stays 0, whatever node exits with', () => {
+    const { call, queue } = setup(PATTERNS)
+    queue()
+    for (const event of ['UserPromptSubmit', 'SessionStart', 'PostToolUse'])
+      for (const code of ['1', '2']) assert.equal(call(event, 'SWE1', { FAKE_EXIT: code }).status, 0, `${event}, node exits ${code}`)
   })
 
   it('ignores a marker older than a message lives, which was left behind, so it cannot keep every hook in the foreground', async () => {
