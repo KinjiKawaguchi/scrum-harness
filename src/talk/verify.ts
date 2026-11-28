@@ -49,8 +49,10 @@ const refuse = (reason: Refusal): Verification => ({ ok: false, reason })
 const ID = /^[a-z0-9][a-z0-9-]{0,39}$/
 const MESSAGE_ID = /^[0-9a-f]{32}$/
 const REPLY_ID = /^[a-z0-9-]{1,64}$/
-const TARGET = /^[A-Za-z0-9._#-]{1,120}$/
-const TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/
+/** A `talkWith`: 1 to 120 ASCII letters, digits, `.`, `_` and `-` (the node's `is_talk_with`; unlike a decision's target it has no `#`). */
+const TARGET = /^[A-Za-z0-9._-]{1,120}$/
+/** The protocol's `Timestamp`: RFC 3339 in UTC, ending in Z, fractional seconds allowed. */
+const TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?Z$/
 const BODY_FIELDS = new Set(['id', 'org', 'team', 'to', 'text', 'inReplyTo', 'account', 'at'])
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -64,7 +66,8 @@ function bodyOf(value: unknown): Body | null {
   const isShaped =
     typeof id === 'string' && MESSAGE_ID.test(id) && typeof org === 'string' && ID.test(org) && typeof team === 'string' && ID.test(team) &&
     typeof to === 'string' && TARGET.test(to) && typeof text === 'string' && typeof account === 'string' && ID.test(account) && typeof at === 'string' && TIME.test(at) &&
-    (inReplyTo === undefined || (typeof inReplyTo === 'string' && REPLY_ID.test(inReplyTo)))
+    (inReplyTo === undefined || inReplyTo === null || (typeof inReplyTo === 'string' && REPLY_ID.test(inReplyTo)))
+  // An explicit null is absent, as it is in the canonical text the device signed.
   return isShaped ? { id, org, team, to, text, inReplyTo: inReplyTo ?? null, account, at } : null
 }
 
