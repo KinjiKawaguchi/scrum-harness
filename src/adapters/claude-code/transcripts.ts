@@ -1,10 +1,10 @@
 import { existsSync, readdirSync, statSync } from 'node:fs'
-import { join } from 'node:path'
+import { basename, join, resolve, sep } from 'node:path'
 import type { TranscriptFile, TranscriptSource } from '../../ports/index.ts'
 import { readJson } from '../../store.ts'
 import { claudeConfigDirs, projectsDirs, sessionsDirs } from './config-dirs.ts'
 import { readSessionRecordsIn } from './sessions.ts'
-import { scanFile } from './transcript-lines.ts'
+import { lastAssistantText, scanFile } from './transcript-lines.ts'
 
 const SESSION_FILE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.jsonl$/
 
@@ -61,5 +61,15 @@ export function claudeCodeTranscripts(
     files: () => roots.flatMap((root) => listDir(root).flatMap((dir) => transcriptsIn(join(root, dir)))),
     names: () => new Map(roots.flatMap((root) => [...recordedNames(readSessionRecordsIn(sessionFolders), root)])),
     scan: (file, from, skipRequestIds) => scanFile(file.path, from, skipRequestIds),
+    lastReply: ({ sessionId, path }) => {
+      // The path the hook gave is read only when it is a session's transcript under one of the projects folders; otherwise the session's own is looked up.
+      const own = path !== null && SESSION_FILE.test(basename(path)) && roots.some((root) => resolve(path).startsWith(`${resolve(root)}${sep}`)) ? path : null
+      const found = own ?? roots.flatMap((root) => listDir(root).flatMap((dir) => transcriptsIn(join(root, dir)))).find((file) => file.sessionId === sessionId && !file.isSubagent)?.path ?? null
+      try {
+        return found === null ? null : lastAssistantText(found)
+      } catch {
+        return null
+      }
+    },
   }
 }

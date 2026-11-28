@@ -1,4 +1,4 @@
-import { closeSync, openSync, readSync } from 'node:fs'
+import { closeSync, fstatSync, openSync, readSync } from 'node:fs'
 import type { SentMessage, Tokens, TranscriptScan, UsageRow } from '../../ports/index.ts'
 
 /**
@@ -119,4 +119,49 @@ export function scanFile(path: string, from: number, skipRequestIds: ReadonlySet
     closeSync(fd)
   }
   return { rows: [...sink.rows.values()], messages: [...sink.messages.values()], titles: [...sink.titles], endOffset: position - carry.length }
+}
+
+/** How much of the end of a transcript is read for the last response. A response, with its tool calls, is far smaller. */
+const TAIL_BYTES = 4 * 1024 * 1024
+
+/**
+ * The text of the last assistant response of a transcript. A response is written as several lines, one for each content block (see the note above), all
+ * with the same request id, so the last response is the group of lines at the end that share the last assistant line's id; its reply is the `text`
+ * blocks of that group in order, never a `thinking` or `tool_use` block, and a tool result is a line of another kind and is never read. Null when
+ * there is no assistant line or no text in it.
+ */
+export function lastAssistantText(path: string): string | null {
+  const fd = openSync(path, 'r')
+  let lines: string[]
+  try {
+    const size = fstatSync(fd).size
+    const start = Math.max(0, size - TAIL_BYTES)
+    const buffer = Buffer.alloc(size - start)
+    readSync(fd, buffer, 0, buffer.length, start)
+    const text = buffer.toString('utf8')
+    lines = (start === 0 ? text : text.slice(text.indexOf('\n') + 1)).split('\n')
+  } finally {
+    closeSync(fd)
+  }
+  const assistant = lines.flatMap((line): { readonly id: string; readonly texts: readonly string[] }[] => {
+    if (!line.includes(ASSISTANT)) return []
+    try {
+      const record = JSON.parse(line) as Record<string, unknown>
+      if (record.type !== 'assistant') return []
+      const message = (record.message ?? {}) as Record<string, unknown>
+      const id = typeof record.requestId === 'string' ? record.requestId : typeof message.id === 'string' ? message.id : ''
+      const blocks = Array.isArray(message.content) ? message.content : []
+      const texts = blocks.flatMap((block): string[] => {
+        const one = block as Record<string, unknown>
+        return one.type === 'text' && typeof one.text === 'string' ? [one.text] : []
+      })
+      return [{ id, texts }]
+    } catch {
+      return []
+    }
+  })
+  const last = assistant.at(-1)
+  if (last === undefined) return null
+  const text = assistant.filter((one) => one.id === last.id).flatMap((one) => one.texts).join('\n\n').trim()
+  return text === '' ? null : text
 }

@@ -32,6 +32,8 @@ export type StoredMessage = {
   readonly state: MessageState
   readonly deliveredAt?: string
   readonly sessionId?: string
+  /** When the agent's reply to it was taken, or its turn passed without one. */
+  readonly repliedAt?: string
   /** Why a message was refused at delivery: one reason word, never the text. */
   readonly refusedBecause?: string
 }
@@ -60,7 +62,10 @@ export const isMessageId = (value: unknown): value is string => typeof value ===
 const messagePath = (dir: string, id: string): string => join(dir, 'messages', `${id}.json`)
 const feedPath = (dir: string): string => join(dir, 'feed.jsonl')
 /** The directory of a participant's queued messages: named by a hash, because a participant's name may hold any character. */
-export const inboxOf = (dir: string, participant: string): string => join(dir, 'inbox', createHash('sha256').update(participant).digest('hex').slice(0, 12))
+const hashOf = (participant: string): string => createHash('sha256').update(participant).digest('hex').slice(0, 12)
+export const inboxOf = (dir: string, participant: string): string => join(dir, 'inbox', hashOf(participant))
+/** The markers of the messages delivered to a participant whose turn has not ended yet: the next `Stop` of that session takes the reply to them. */
+export const awaitingOf = (dir: string, participant: string): string => join(dir, 'awaiting', hashOf(participant))
 
 const ensure = (path: string): void => void mkdirSync(path, { recursive: true, mode: 0o700 })
 
@@ -143,8 +148,18 @@ export function settle(dir: string, message: StoredMessage, change: Partial<Stor
   const next = { ...message, ...change }
   writeMessage(dir, next)
   rmSync(join(inboxOf(dir, message.participant), message.id), { force: true })
+  if (change.state === 'delivered' && message.repliedAt === undefined) {
+    ensure(awaitingOf(dir, message.participant))
+    writeFileSync(join(awaitingOf(dir, message.participant), message.id), '', { mode: 0o600 })
+  }
   syncQueuedMarker(dir)
   return next
+}
+
+/** The reply to a delivered message was taken (or its turn passed without one): it no longer waits for a `Stop`. The caller holds the lock. */
+export function markReplied(dir: string, message: StoredMessage, at: Date): void {
+  writeMessage(dir, { ...message, repliedAt: at.toISOString() })
+  rmSync(join(awaitingOf(dir, message.participant), message.id), { force: true })
 }
 
 /** The highest version of the org definition the harness has verified; a lower one is never accepted again. */
@@ -255,6 +270,7 @@ export function prune(dir: string, now: Date): void {
     kept.filter((message) => Date.parse(message.at) < cut || surplus.includes(message)).forEach((message) => {
       rmSync(messagePath(dir, message.id), { force: true })
       rmSync(join(inboxOf(dir, message.participant), message.id), { force: true })
+      rmSync(join(awaitingOf(dir, message.participant), message.id), { force: true })
     })
   }
   withStoreLock(dir, () => {
