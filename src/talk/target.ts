@@ -4,11 +4,11 @@ import { isReservedName } from '../requests/model.ts'
 
 /**
  * The agents of a team that a message can be written to, and the target (`talkWith`) a message to each names. A target is 1 to 120 ASCII letters, digits and
- * `.`, `_`, `#`, `-`: the member's name when it fits, else `m-` and 12 hex characters of the SHA-256 of the name. The harness keeps no table of targets: they
+ * `.`, `_`, `-`: the member's name when it fits, else `m-` and 12 hex characters of the SHA-256 of the name. The harness keeps no table of targets: they
  * are worked out from the configuration each time. A target two names would share is given to neither.
  */
 
-const TARGET = /^[A-Za-z0-9._#-]{1,120}$/
+const TARGET = /^[A-Za-z0-9._-]{1,120}$/
 
 export const talkWithOf = (name: string): string => (TARGET.test(name) ? name : `m-${createHash('sha256').update(name).digest('hex').slice(0, 12)}`)
 

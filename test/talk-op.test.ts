@@ -90,6 +90,7 @@ describe('the message and conversation ops', () => {
   it('gives a target to each agent that fits, and a hashed one to a name that does not, and none to a name two agents would share', () => {
     assert.equal(talkWithOf('SWE1'), 'SWE1')
     assert.match(talkWithOf('SWE1 (2)'), /^m-[0-9a-f]{12}$/)
+    assert.match(talkWithOf('SWE#1'), /^m-[0-9a-f]{12}$/)
     assert.equal(talkWithFor(config, 'SWE2'), 'SWE2')
     assert.equal(talkWithFor(config, 'owner'), null)
     const clash = { ...config, techlead: 'A B', members: ['A B', 'SWE1'] } as Config
