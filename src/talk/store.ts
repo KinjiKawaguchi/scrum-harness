@@ -2,6 +2,7 @@ import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readdirSync
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import { releaseLock, tryLock } from '../store.ts'
+import { talkWithOf } from './target.ts'
 
 /**
  * What the harness keeps of the messages the owner writes to its agents, under `<state dir>/talk/` (a directory only the node's user reads, files 0600):
@@ -42,8 +43,9 @@ export type FeedEntry = {
   readonly seq: number
   readonly id: string
   readonly at: string
-  readonly kind: 'delivered' | 'expired' | 'reply'
+  readonly kind: 'delivered' | 'expired' | 'reply' | 'held'
   readonly member: string
+  /** The agent's `talkWith`: the name the harness keeps is turned into it when an entry is written. */
   readonly participant: string
   readonly message?: string
   readonly inReplyTo?: readonly string[]
@@ -225,7 +227,8 @@ export function readFeed(dir: string): readonly FeedEntry[] {
 export function appendFeedHeld(dir: string, entry: Omit<FeedEntry, 'seq'>): FeedEntry {
   const seqPath = join(dir, 'feed-seq')
   const last = Number(existsSync(seqPath) ? readFileSync(seqPath, 'utf8').trim() : '0')
-  const written: FeedEntry = { seq: (Number.isSafeInteger(last) ? last : 0) + 1, ...entry }
+  // The feed names the agent by its `talkWith`, which is its name when the name fits the rule and `m-` and a hash otherwise.
+  const written: FeedEntry = { seq: (Number.isSafeInteger(last) ? last : 0) + 1, ...entry, participant: talkWithOf(entry.participant) }
   appendFileSync(feedPath(dir), `${JSON.stringify(written)}\n`, { mode: 0o600 })
   writeFileSync(seqPath, `${written.seq}\n`, { mode: 0o600 })
   return written
