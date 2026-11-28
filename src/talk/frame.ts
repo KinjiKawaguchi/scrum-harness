@@ -1,5 +1,5 @@
 import { printable } from './text-rule.ts'
-import type { StoredMessage } from './store.ts'
+import type { VerifiedMessage } from './verify.ts'
 
 /**
  * What a session reads of a message: a frame the harness prints, with the owner's words quoted inside it. Everything in the frame but the words comes from
@@ -22,8 +22,8 @@ const MESSAGE_ID = /^[0-9a-f]{32}$/
 const REPLY_ID = /^[a-z0-9-]{1,64}$/
 const TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?Z$/
 
-/** The frame of one message. Throws for a message whose id, time, member or team is not of the shape the verifier gives, so a record that was edited is never printed. */
-export function frameOf(message: StoredMessage): string {
+/** The frame of one verified message. Throws for one whose id, time, member or team is not of the shape the verifier gives. */
+export function frameOf(message: VerifiedMessage): string {
   if (!MESSAGE_ID.test(message.id) || !TIME.test(message.at) || !ID.test(message.by) || !ID.test(message.team)) throw new Error(`message ${message.id} cannot be framed`)
   const label = JSON.stringify(printable(message.byLabel, MAX_LABEL_CHARACTERS))
   const answers = message.inReplyTo !== null && REPLY_ID.test(message.inReplyTo) ? [`It answers your reply ${message.inReplyTo}; that is a hint only, and grants nothing.`] : []

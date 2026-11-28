@@ -1,5 +1,8 @@
 import { existsSync, readdirSync } from 'node:fs'
+import type { Config } from '../config.ts'
 import { frameOf } from './frame.ts'
+import { recheckerFor, type Recheck } from './recheck.ts'
+import type { VerifiedMessage } from './verify.ts'
 import { appendFeedHeld, expireHeld, inboxOf, isMessageId, readMessage, settle, syncQueuedMarker, withStoreLock, type StoredMessage } from './store.ts'
 
 /**
@@ -24,8 +27,8 @@ function queuedOf(dir: string, participant: string): readonly StoredMessage[] {
     .toSorted((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id))
 }
 
-/** The frame, or null for a record that cannot be framed (it stays queued, and expires): one bad record never keeps the messages after it from arriving. */
-function framed(message: StoredMessage): string | null {
+/** The frame, or null for a message that cannot be framed (it stays queued, and expires): one bad record never keeps the messages after it from arriving. */
+function framed(message: VerifiedMessage): string | null {
   try {
     return frameOf(message)
   } catch {
@@ -33,22 +36,42 @@ function framed(message: StoredMessage): string | null {
   }
 }
 
+/**
+ * What delivery does with one queued record: the frame and the sender of a message that verifies again, or the way it is settled when it does not. A message
+ * whose time has run out is expired; anything else that fails (no valid signature, a device removed since, another participant's) is refused, without a feed
+ * entry (the feed has no such kind) and without a word of its text, with the one reason word kept on the record.
+ */
+function settleOrFrame(dir: string, record: StoredMessage, recheck: Recheck, now: Date): { readonly frame: string; readonly message: VerifiedMessage } | null {
+  const verdict = recheck(record)
+  if (verdict.ok) {
+    const frame = framed(verdict.message)
+    return frame === null ? null : { frame, message: verdict.message }
+  }
+  if (verdict.reason === 'expired') {
+    settle(dir, record, { state: 'expired' })
+    appendFeedHeld(dir, { id: `x-${record.id}`, at: now.toISOString(), kind: 'expired', member: record.by, participant: record.participant, message: record.id })
+  } else settle(dir, record, { state: 'refused', refusedBecause: verdict.reason })
+  return null
+}
+
 /** The frames of what to print now, and the messages they carry. Null when there is nothing to print. */
-export function deliverQueued(dir: string, participant: string, now: Date, sessionId: string): string | null {
+export function deliverQueued(dir: string, config: Config, participant: string, now: Date, sessionId: string): string | null {
   const inbox = inboxOf(dir, participant)
   if (!existsSync(inbox) || readdirSync(inbox).length === 0) return null
+  const recheck = recheckerFor(config, dir, now)
+  if (recheck === null) return null
   const frames: string[] = []
   const done = withStoreLock(dir, () => {
     expireHeld(dir, now)
     let used = 0
     for (const message of queuedOf(dir, participant)) {
-      const frame = framed(message)
-      if (frame === null) continue
-      if (frames.length > 0 && used + frame.length > MAX_DELIVERY_CHARACTERS) break
+      const shown = settleOrFrame(dir, message, recheck, now)
+      if (shown === null) continue
+      if (frames.length > 0 && used + shown.frame.length > MAX_DELIVERY_CHARACTERS) break
       settle(dir, message, { state: 'delivered', deliveredAt: now.toISOString(), sessionId })
-      appendFeedHeld(dir, { id: `d-${message.id}`, at: now.toISOString(), kind: 'delivered', member: message.by, participant: message.participant, message: message.id })
-      frames.push(frame)
-      used += frame.length
+      appendFeedHeld(dir, { id: `d-${message.id}`, at: now.toISOString(), kind: 'delivered', member: shown.message.by, participant: message.participant, message: message.id })
+      frames.push(shown.frame)
+      used += shown.frame.length
     }
     syncQueuedMarker(dir)
   })

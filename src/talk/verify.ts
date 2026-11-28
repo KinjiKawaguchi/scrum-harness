@@ -32,6 +32,8 @@ export type VerifyContext = {
 
 export type VerifiedMessage = {
   readonly id: string
+  readonly org: string
+  readonly team: string
   readonly to: string
   readonly text: string
   readonly at: string
@@ -106,6 +108,6 @@ export function verifyMessage(signed: unknown, definitionInput: unknown, context
   if (key === null || !isSignedBy(key, text, signed.signature)) return refuse('signature')
   if (!isFresh(body.at, context.now)) return refuse('expired')
   if (body.org !== context.org || body.team !== context.team || textProblem(body.text) !== null) return refuse('malformed')
-  const message: VerifiedMessage = { id: body.id, to: body.to, text: body.text, at: body.at, inReplyTo: body.inReplyTo, by: person.id, byLabel: person.label, deviceId: device.id }
+  const message: VerifiedMessage = { id: body.id, org: body.org, team: body.team, to: body.to, text: body.text, at: body.at, inReplyTo: body.inReplyTo, by: person.id, byLabel: person.label, deviceId: device.id }
   return { ok: true, message, definitionVersion: definition.version }
 }

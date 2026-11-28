@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -38,9 +38,11 @@ function setup(patterns: string | null) {
     mkdirSync(join(state0, 'team'), { recursive: true })
     writeFileSync(join(state0, 'team', 'sid-1.json'), JSON.stringify({ sessionId: 'sid-1', name: 'SWE1', state }, null, 1))
   }
-  const queue = (): void => {
+  const queue = (ageMinutes = 0): void => {
     mkdirSync(join(state0, 'talk'), { recursive: true })
     writeFileSync(join(state0, 'talk', 'queued'), '')
+    const then = new Date(Date.now() - ageMinutes * 60_000)
+    utimesSync(join(state0, 'talk', 'queued'), then, then)
   }
   return { run, heartbeat, queue }
 }
@@ -56,6 +58,13 @@ describe('what bin/scrum does while a message of the owner is queued (talk/queue
     assert.equal((await run('UserPromptSubmit', 'SWE1')).length, 1)
     assert.equal((await run('SessionStart', 'SWE1')).length, 1)
     assert.equal((await run('PostToolUse', 'Lead', tool('ls'))).length, 1)
+  })
+
+  it('ignores a marker older than a message lives, which was left behind, so it cannot keep every hook in the foreground', async () => {
+    const { run, queue } = setup(PATTERNS)
+    queue(90)
+    assert.deepEqual(await run('PostToolUse', 'SWE1', tool('ls')), [])
+    assert.deepEqual(await run('PostToolUse', 'Lead', tool('ls')), [])
   })
 
   it('starts no node for a member\'s tool call without it', async () => {
