@@ -123,6 +123,11 @@ describe('a fix hint names the item, not only its number', () => {
     assert.deepEqual(fixes(config), [['app#179', 'set-status 179 Done'], ['other#179', 'Set Status to Done']])
   })
 
+  it('with scriptsTakeRepo set explicitly to false, it is off as by default: a bare number for the default repository and words for another one', () => {
+    assert.deepEqual(fixes({ ...config, scriptsTakeRepo: false }), [['app#179', 'set-status 179 Done'], ['other#179', 'Set Status to Done']])
+    assert.deepEqual(fixes({ ...config, scriptsTakeRepo: undefined }), [['app#179', 'set-status 179 Done'], ['other#179', 'Set Status to Done']])
+  })
+
   it('with scriptsTakeRepo, names each item with its repository, so the two hints differ and none is a bare number', () => {
     assert.deepEqual(fixes({ ...config, scriptsTakeRepo: true }), [['app#179', 'set-status app#179 Done'], ['other#179', 'set-status other#179 Done']])
   })
