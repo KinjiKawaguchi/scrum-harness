@@ -22,8 +22,6 @@ export type StoredMessage = {
   /** The target the node named (`talkWith`), and the participant it resolved to. */
   readonly to: string
   readonly participant: string
-  /** The team the call named. */
-  readonly team: string
   readonly at: string
   readonly expiresAt: string
   /** The member who wrote it, as the verified definition names them. */

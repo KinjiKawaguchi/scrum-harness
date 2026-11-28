@@ -3,7 +3,7 @@ import type { Config } from '../config.ts'
 import { frameOf } from './frame.ts'
 import { recheckerFor, type Recheck } from './recheck.ts'
 import type { VerifiedMessage } from './verify.ts'
-import { appendFeedHeld, expireHeld, inboxOf, isMessageId, readMessage, settle, syncQueuedMarker, withStoreLock, type StoredMessage } from './store.ts'
+import { appendFeedHeld, expireHeld, readFeed, inboxOf, isMessageId, readMessage, settle, syncQueuedMarker, withStoreLock, type StoredMessage } from './store.ts'
 
 /**
  * Takes a participant's queued messages into a session: the frames to print, oldest first. A message moves from `queued` to `delivered` under the store's
@@ -41,8 +41,8 @@ function framed(message: VerifiedMessage): string | null {
  * whose time has run out is expired; anything else that fails (no valid signature, a device removed since, another participant's) is refused, without a feed
  * entry (the feed has no such kind) and without a word of its text, with the one reason word kept on the record.
  */
-function settleOrFrame(dir: string, record: StoredMessage, recheck: Recheck, now: Date): { readonly frame: string; readonly message: VerifiedMessage } | null {
-  const verdict = recheck(record)
+function settleOrFrame(dir: string, record: StoredMessage, participant: string, recheck: Recheck, now: Date): { readonly frame: string; readonly message: VerifiedMessage } | null {
+  const verdict = recheck(record, participant)
   if (verdict.ok) {
     const frame = framed(verdict.message)
     return frame === null ? null : { frame, message: verdict.message }
@@ -63,9 +63,16 @@ export function deliverQueued(dir: string, config: Config, participant: string, 
   const frames: string[] = []
   const done = withStoreLock(dir, () => {
     expireHeld(dir, now)
+    // A record put back to queued by hand would show the same message again within its hour: the feed remembers what was delivered, so it is not shown twice.
+    // The feed is a file the agents' user can write too, so this is a deterrent.
+    const delivered = new Set(readFeed(dir).filter((entry) => entry.kind === 'delivered').map((entry) => entry.message))
     let used = 0
     for (const message of queuedOf(dir, participant)) {
-      const shown = settleOrFrame(dir, message, recheck, now)
+      if (delivered.has(message.id)) {
+        settle(dir, message, { state: 'delivered' })
+        continue
+      }
+      const shown = settleOrFrame(dir, message, participant, recheck, now)
       if (shown === null) continue
       if (frames.length > 0 && used + shown.frame.length > MAX_DELIVERY_CHARACTERS) break
       settle(dir, message, { state: 'delivered', deliveredAt: now.toISOString(), sessionId })

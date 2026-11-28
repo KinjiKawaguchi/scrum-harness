@@ -51,7 +51,7 @@ export function world(options: { readonly custody?: string | null; readonly devi
   return { root, device, definition, signedDefinition, message, context }
 }
 
-export type Seed = { readonly id?: string; readonly to?: string; readonly text?: string; readonly at?: string; readonly participant?: string; readonly inReplyTo?: string }
+export type Seed = { readonly team?: string; readonly id?: string; readonly to?: string; readonly text?: string; readonly at?: string; readonly participant?: string; readonly inReplyTo?: string }
 
 /**
  * A message as the `message` op stores it: signed by the world's device, with the definition kept and its version recorded. `participant` is where it is
@@ -60,9 +60,9 @@ export type Seed = { readonly id?: string; readonly to?: string; readonly text?:
 export function stored(w: World, seed: Seed = {}): StoredMessage {
   const to = seed.to ?? 'SWE1'
   const at = seed.at ?? AT
-  const signed = w.message({ to, ...(seed.id === undefined ? {} : { id: seed.id }), ...(seed.text === undefined ? {} : { text: seed.text }), at, ...(seed.inReplyTo === undefined ? {} : { inReplyTo: seed.inReplyTo }) })
+  const signed = w.message({ to, ...(seed.team === undefined ? {} : { team: seed.team }), ...(seed.id === undefined ? {} : { id: seed.id }), ...(seed.text === undefined ? {} : { text: seed.text }), at, ...(seed.inReplyTo === undefined ? {} : { inReplyTo: seed.inReplyTo }) })
   return {
-    id: (signed.body as { id: string }).id, to, participant: seed.participant ?? to, team: 'app', at, expiresAt: new Date(Date.parse(at) + 3_600_000).toISOString(),
+    id: (signed.body as { id: string }).id, to, participant: seed.participant ?? to, at, expiresAt: new Date(Date.parse(at) + 3_600_000).toISOString(),
     by: 'owner', signed, definitionVersion: 3, state: 'queued',
   }
 }
@@ -79,4 +79,4 @@ export function queue(w: World, dir: string, seeds: readonly Seed[] = [{}]): rea
 }
 
 /** The configuration with messages on, pinned to the world's root. */
-export const talkConfig = (base: Config, w: World): Config => ({ ...base, runtime: parseRuntime({ talk: { enabled: true, rootKey: w.root.publicKey, owner: 'owner' } }) }) as Config
+export const talkConfig = (base: Config, w: World): Config => ({ ...base, runtime: parseRuntime({ talk: { enabled: true, rootKey: w.root.publicKey, owner: 'owner', team: 'app' } }) }) as Config

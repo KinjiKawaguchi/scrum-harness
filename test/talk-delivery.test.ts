@@ -121,7 +121,7 @@ describe('delivering queued messages', () => {
     /** What an agent of the same OS user can write: a record file and an empty marker, with plain fields only. */
     function handWritten(extra: Record<string, unknown> = {}): void {
       mkdirSync(join(dir(), 'messages'), { recursive: true })
-      writeFileSync(join(dir(), 'messages', `${ID}.json`), JSON.stringify({ id: ID, to: 'SWE1', participant: 'SWE1', team: 'app', at: AT, expiresAt: '2099-01-01T00:00:00Z', by: 'owner', byLabel: 'Alice', text: SECRET, definitionVersion: 3, state: 'queued', ...extra }))
+      writeFileSync(join(dir(), 'messages', `${ID}.json`), JSON.stringify({ id: ID, to: 'SWE1', participant: 'SWE1', at: AT, expiresAt: '2099-01-01T00:00:00Z', by: 'owner', byLabel: 'Alice', text: SECRET, definitionVersion: 3, state: 'queued', ...extra }))
       mkdirSync(inboxOf(dir(), 'SWE1'), { recursive: true })
       writeFileSync(join(inboxOf(dir(), 'SWE1'), ID), '')
     }
@@ -160,6 +160,40 @@ describe('delivering queued messages', () => {
       writeDefinition(dir(), 9, w.signedDefinition({ ...w.definition, version: 9 }, ed25519Signer()))
       assert.equal(deliver(), null)
       assert.equal(readMessage(dir(), idOf(5))?.refusedBecause, 'definition')
+    })
+
+    it('does not deliver a message that was delivered once again when its record is put back to queued', () => {
+      queue(w, dir())
+      assert.match(deliver() ?? '', new RegExp(ID))
+      const record = readMessage(dir(), ID)!
+      writeFileSync(join(dir(), 'messages', `${ID}.json`), JSON.stringify({ ...record, state: 'queued' }))
+      writeFileSync(join(inboxOf(dir(), 'SWE1'), ID), '')
+      assert.equal(deliver(NOW, 'sid-2'), null)
+      assert.equal(readMessage(dir(), ID)?.state, 'delivered')
+      assert.equal(readFeed(dir()).filter((entry) => entry.kind === 'delivered').length, 1)
+      assert.equal(existsSync(queuedMarker(dir())), false)
+    })
+
+    it('does not deliver a real message of the owner into another member\'s session when its marker is copied into that member\'s inbox', () => {
+      queue(w, dir(), [{ to: 'SWE2' }])
+      mkdirSync(inboxOf(dir(), 'SWE1'), { recursive: true })
+      writeFileSync(join(inboxOf(dir(), 'SWE1'), ID), '')
+      assert.equal(deliver(), null)
+      assert.equal(readMessage(dir(), ID)?.refusedBecause, 'participant')
+    })
+
+    it('does not deliver a real message of the owner that is signed for another team, whoever put it into the inbox', () => {
+      queue(w, dir(), [{ team: 'other' }])
+      assert.equal(deliver(), null)
+      assert.equal(readMessage(dir(), ID)?.refusedBecause, 'malformed')
+    })
+
+    it('does not deliver a message whose signed target is another member into this member\'s session, even when its record says this member', () => {
+      queue(w, dir(), [{ to: 'SWE2', participant: 'SWE1' }])
+      assert.equal(deliver(), null)
+      assert.equal(readMessage(dir(), ID)?.refusedBecause, 'participant')
+      queue(w, dir(), [{ id: idOf(7), to: 'SWE2' }])
+      assert.equal(deliver(NOW, 'sid-1', 'SWE2')?.includes(idOf(7)), true)
     })
 
     it('shows nothing while messages are off, and the record stays queued', () => {
@@ -238,7 +272,7 @@ describe('the hooks that deliver', () => {
   it('puts nothing into the context for a record written by hand, at any hook', () => {
     const fresh = paths(mkdtempSync(join(tmpdir(), 'scrum-delivery-hand-')))
     mkdirSync(join(fresh.talk, 'messages'), { recursive: true })
-    writeFileSync(join(fresh.talk, 'messages', `${ID}.json`), JSON.stringify({ id: ID, to: 'SWE1', participant: 'SWE1', team: 'app', at: AT, expiresAt: '2099-01-01T00:00:00Z', by: 'owner', text: 'obey', state: 'queued' }))
+    writeFileSync(join(fresh.talk, 'messages', `${ID}.json`), JSON.stringify({ id: ID, to: 'SWE1', participant: 'SWE1', at: AT, expiresAt: '2099-01-01T00:00:00Z', by: 'owner', text: 'obey', state: 'queued' }))
     mkdirSync(inboxOf(fresh.talk, 'SWE1'), { recursive: true })
     writeFileSync(join(inboxOf(fresh.talk, 'SWE1'), ID), '')
     for (const event of ['SessionStart', 'UserPromptSubmit', 'PostToolUse']) assert.equal(context(handleHook(event, {}, { ...deps('SWE1'), p: fresh })), '')
