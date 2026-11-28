@@ -1,4 +1,4 @@
-import { closeSync, openSync, readSync } from 'node:fs'
+import { closeSync, fstatSync, openSync, readSync } from 'node:fs'
 import type { Tokens, TranscriptScan, UsageRow } from '../../ports/index.ts'
 
 /**
@@ -90,4 +90,43 @@ export function scanRollout(path: string, sessionId: string, from: number, skipR
     closeSync(fd)
   }
   return { rows: [...rows.values()].filter((row) => row.model !== ''), messages: [], titles: [], endOffset: position - carry.length }
+}
+
+/** How much of the end of a rollout is read for the last message. */
+const TAIL_BYTES = 4 * 1024 * 1024
+
+/**
+ * The text of the last assistant message of a rollout: a `response_item` of type `message` whose role is `assistant`, and the `output_text` blocks of its
+ * content, in order. Nothing else is read: no reasoning, no function call, no function output, and no message of the user. Null when there is none.
+ */
+export function lastAssistantMessage(path: string): string | null {
+  const fd = openSync(path, 'r')
+  let lines: string[]
+  try {
+    const size = fstatSync(fd).size
+    const start = Math.max(0, size - TAIL_BYTES)
+    const buffer = Buffer.alloc(size - start)
+    readSync(fd, buffer, 0, buffer.length, start)
+    const text = buffer.toString('utf8')
+    lines = (start === 0 ? text : text.slice(text.indexOf('\n') + 1)).split('\n')
+  } finally {
+    closeSync(fd)
+  }
+  const messages = lines.flatMap((line): string[] => {
+    if (!line.includes('"assistant"') || !line.includes('"response_item"')) return []
+    try {
+      const record = JSON.parse(line) as Record<string, unknown>
+      const payload = (record.payload ?? {}) as Record<string, unknown>
+      if (record.type !== 'response_item' || payload.type !== 'message' || payload.role !== 'assistant' || !Array.isArray(payload.content)) return []
+      const text = payload.content.flatMap((block): string[] => {
+        const one = block as Record<string, unknown>
+        return one.type === 'output_text' && typeof one.text === 'string' ? [one.text] : []
+      })
+      return text.length === 0 ? [] : [text.join('\n\n')]
+    } catch {
+      return []
+    }
+  })
+  const last = messages.at(-1)?.trim()
+  return last === undefined || last === '' ? null : last
 }
