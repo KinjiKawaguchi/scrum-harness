@@ -77,7 +77,7 @@ describe('the watch that looks at the inbox', () => {
 })
 
 describe('how long a watch lives while messages are on', () => {
-  const on = { ...baseConfig, runtime: parseRuntime({ talk: { enabled: true, rootKey: ed25519Signer().publicKey, owner: 'owner' } }) } as Config
+  const on = talkConfig(baseConfig, world())
 
   it('is 50 minutes as before, and hours with messages, and the hook timeout outlasts it', () => {
     assert.equal(watchMaxMsOf(baseConfig), WATCH_MAX_MS)
