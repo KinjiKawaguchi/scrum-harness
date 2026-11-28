@@ -115,6 +115,8 @@ describe('the message and conversation ops', () => {
     assert.equal(talkWithOf('SWE1'), 'SWE1')
     assert.match(talkWithOf('SWE1 (2)'), /^m-[0-9a-f]{12}$/)
     assert.match(talkWithOf('SWE#1'), /^m-[0-9a-f]{12}$/)
+    for (const name of ['SWE.1', '..', '.', '-lead', '_lead', 'a b', 'x'.repeat(121)]) assert.match(talkWithOf(name), /^m-[0-9a-f]{12}$/, name)
+    for (const name of ['lead', 'SWE1', '1lead', 'a_b-c', 'x'.repeat(120)]) assert.equal(talkWithOf(name), name)
     assert.equal(talkWithFor(config, 'SWE2'), 'SWE2')
     assert.equal(talkWithFor(config, 'owner'), null)
     const clash = { ...config, techlead: 'A B', members: ['A B', 'SWE1'] } as Config
