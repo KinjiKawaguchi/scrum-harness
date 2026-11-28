@@ -121,6 +121,21 @@ describe('the verifier of a message', () => {
     assert.equal(verifyMessage(w.message(), w.signedDefinition(), { ...w.context, highestVersion: 3 }).ok, true)
   })
 
+  it('reads an explicit null as absent, never as a value: a null custody added to a signed definition still verifies and is no custody', () => {
+    const w = world()
+    const people = (w.definition.people as { devices: Record<string, unknown>[] }[]).map((person) => ({ ...person, devices: person.devices.map((device) => ({ ...device, custody: null })) }))
+    const signed = w.signedDefinition({ ...w.definition, people })
+    assert.deepEqual(verifyMessage(w.message(), signed, w.context), { ok: false, reason: 'custody' })
+    const plain = w.signedDefinition()
+    const withNull = { ...plain, body: { ...(plain.body as object), extra: null } }
+    assert.equal(verifyMessage(w.message(), withNull, w.context).ok, true)
+  })
+
+  it('does not check the target: that is the op, which refuses a target no agent has before it stores anything', () => {
+    const w = world()
+    assert.equal(verifyMessage(w.message({ to: 'nobody' }), w.signedDefinition(), w.context).ok, true)
+  })
+
   it('checks the time against the clock it is given', () => {
     const w = world()
     assert.equal(verifyMessage(w.message(), w.signedDefinition(), { ...w.context, now: new Date(NOW.getTime() + 31 * 60_000) }).ok, false)

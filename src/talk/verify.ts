@@ -78,7 +78,10 @@ function deviceProblem(device: DeviceEntry | undefined, revoked: ReadonlySet<str
   return device.custody !== null && custody.includes(device.custody) ? null : 'custody'
 }
 
-/** Checks a signed message and the definition that comes with it, in the order the design gives (revision 2, B.5). */
+/**
+ * Checks a signed message and the definition that comes with it, in the order the design gives (revision 2, B.5). The org and team are checked here; the target
+ * (`to`) is checked by the op against the team's agents, before anything is stored, because it needs the harness's configuration of the team.
+ */
 export function verifyMessage(signed: unknown, definitionInput: unknown, context: VerifyContext): Verification {
   if (!isRecord(signed) || typeof signed.signer !== 'string' || typeof signed.signature !== 'string') return refuse('malformed')
   const body = bodyOf(signed.body)
