@@ -4,6 +4,8 @@ import type { Config } from '../config.ts'
 import { OWNER } from '../requests/types.ts'
 import type { MemberState } from '../team/types.ts'
 import { isFinished, workStatusOf } from './work.ts'
+import { talkOf } from './config.ts'
+import { talkWithFor } from '../talk/target.ts'
 import type { PersonStatus, Request } from './types.ts'
 
 /** The name the runtime uses for the owner. A request addressed to nobody, and a permission prompt, go to this person. */
@@ -48,10 +50,13 @@ function stateOf(member: MemberState, role: 'lead' | 'member', holding: readonly
 
 /** The lead and the members as agents, then the owner as a human. */
 export function peopleOf(members: readonly MemberState[], items: readonly BoardItem[], requests: readonly Request[], config: Config, now: Date): PersonStatus[] {
+  const isTalking = talkOf(config) !== null
   const agents = members.map((member): PersonStatus => {
     const role = member.name === config.techlead ? 'lead' : 'member'
     const holding = holdingOf(member.name, items, config)
-    return { id: member.name, label: member.name, kind: 'agent', role, ...stateOf(member, role, holding, items, requests, config, now), holding }
+    // `talkWith` is the target a message to this agent names (agency#808); Agency's generated types do not have it yet, and an older reader ignores it.
+    const talkWith = isTalking ? talkWithFor(config, member.name) : null
+    return { id: member.name, label: member.name, kind: 'agent', role, ...stateOf(member, role, holding, items, requests, config, now), holding, ...(talkWith === null ? {} : { talkWith }) }
   })
   const waiting = requests.length === 0 ? 'No requests are waiting for an answer' : `${plural(requests.length, 'request is', 'requests are')} waiting for an answer`
   const owner: PersonStatus = { id: OWNER_ID, label: config.ownerLabel, kind: 'human', role: 'member', state: 'unknown', status: waiting, holding: [] }

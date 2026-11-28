@@ -65,10 +65,15 @@ describe('the verifier of a message', () => {
   const check = (reason: Refusal, run: (w: ReturnType<typeof world>) => ReturnType<typeof verifyMessage>) =>
     it(`refuses with ${reason}`, () => assert.deepEqual(run(world()), { ok: false, reason }))
 
+  it('takes a target that starts with a letter or a digit and goes on with letters, digits, _ and -, up to 120 characters', () => {
+    const w = world()
+    for (const to of ['lead', 'SWE1', '1lead', 'a_b-c', 'x'.repeat(120), 'm-0123456789ab']) assert.equal(verifyMessage(w.message({ to }), w.signedDefinition(), w.context).ok, true, to)
+  })
+
   it('accepts a message from a hardware P-256 device and reads the sender from the definition, not from the message', () => {
     const w = world()
     const result = verifyMessage(w.message(), w.signedDefinition(), w.context)
-    assert.deepEqual(result, { ok: true, definitionVersion: 3, message: { id: '00112233445566778899aabbccddeeff', to: 'lead', text: 'Where are we on the sign-in page?', at: AT, inReplyTo: null, by: 'owner', byLabel: 'Alice', deviceId: 'phone' } })
+    assert.deepEqual(result, { ok: true, definitionVersion: 3, message: { id: '00112233445566778899aabbccddeeff', org: 'acme', team: 'app', to: 'lead', text: 'Where are we on the sign-in page?', at: AT, inReplyTo: null, by: 'owner', byLabel: 'Alice', deviceId: 'phone' } })
   })
 
   it('accepts an Ed25519 device too, and the custody the configuration lists', () => {
@@ -99,6 +104,7 @@ describe('the verifier of a message', () => {
   check('malformed', (w) => verifyMessage(w.message({ id: 'ABC' }), w.signedDefinition(), w.context))
   check('malformed', (w) => verifyMessage(w.message({ to: 'a b' }), w.signedDefinition(), w.context))
   check('malformed', (w) => verifyMessage(w.message({ to: 'lead#1' }), w.signedDefinition(), w.context))
+  for (const to of ['..', '.', 'a.b', '../x', '-lead', '_lead', 'x'.repeat(121)]) check('malformed', (w) => verifyMessage(w.message({ to }), w.signedDefinition(), w.context))
   check('malformed', (w) => verifyMessage(w.message({ at: '2026-11-29T11:30:00+09:00' }), w.signedDefinition(), w.context))
   check('malformed', (w) => verifyMessage(w.message({ at: '2026-11-29T11:30:00.Z' }), w.signedDefinition(), w.context))
   check('malformed', (w) => verifyMessage(w.message({ text: ' \n\t ' }), w.signedDefinition(), w.context))

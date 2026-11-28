@@ -3,9 +3,11 @@ import { checkGuard } from '../board/commands.ts'
 import { loadSnapshot } from '../board/snapshot.ts'
 import type { Config } from '../config.ts'
 import type { Ports, ToolCall } from '../ports/index.ts'
-import type { Paths } from '../store.ts'
+import { logError, type Paths } from '../store.ts'
 import { dueCheckpoint, loadRecords } from '../sprint/record.ts'
 import { writeHeartbeat } from '../team/heartbeat.ts'
+import { deliverQueued } from '../talk/deliver.ts'
+import { talkWithFor } from '../talk/target.ts'
 import { baseName } from '../usage/attribution.ts'
 import { openedPullRequest, recordPrAuthor } from '../team/pr-authors.ts'
 import { roleOf, type Identity } from '../team/identity.ts'
@@ -131,6 +133,32 @@ function notePullRequest(identity: Identity, input: HookInput, deps: HookDeps): 
   if (opened !== null) recordPrAuthor(deps.p.prAuthors, { at: deps.now.toISOString(), name: identity.name, sessionId: identity.sessionId, ...opened })
 }
 
+/** The events whose output a session reads as context: a working session takes a message at its next tool call or prompt, and a new one when it starts. */
+const DELIVERS_ON = new Set(['SessionStart', 'UserPromptSubmit', 'PostToolUse'])
+
+function contextOf(result: HookResult): string {
+  const output = (result.stdout as { hookSpecificOutput?: { additionalContext?: unknown } } | undefined)?.hookSpecificOutput
+  return typeof output?.additionalContext === 'string' ? output.additionalContext : ''
+}
+
+/**
+ * Puts the owner's queued messages for this session's member into the context it reads, after whatever the member's own hook says (the TechLead's findings).
+ * Nothing is typed into a window: a message arrives through the hook, so it can never press a key at a permission prompt. Never fails the hook.
+ */
+function withMessages(result: HookResult, event: string, identity: Identity, deps: HookDeps): HookResult {
+  const member = baseName(identity.name)
+  if (!DELIVERS_ON.has(event) || talkOf(deps.config) === null || talkWithFor(deps.config, member) === null) return result
+  try {
+    const frames = deliverQueued(deps.p.talk, deps.config, member, deps.now, identity.sessionId)
+    if (frames === null) return result
+    const before = contextOf(result)
+    return inject(event, before === '' ? frames : `${before}\n\n${frames}`)
+  } catch (error) {
+    logError(deps.p, 'talk delivery', error)
+    return result
+  }
+}
+
 /**
  * The hook's entry point. Does nothing in a session outside the team. Writes the heartbeat in every role, and if there is a checkpoint not yet recorded,
  * starts recording in the background (so that it is recorded if anyone on the team moves, without waiting for the TechLead's turn boundary).
@@ -146,5 +174,5 @@ export function handleHook(event: string, input: HookInput, deps: HookDeps): Hoo
   if (event === 'PostToolUse') notePullRequest(identity, input, deps)
   if (event === 'StopFailure' && isUsageRefusal(input) && deps.config.launch?.funding?.autoMove === true) deps.spawnMoveRefused(baseName(identity.name))
   if (dueCheckpoint(loadRecords(deps.p), deps.config, deps.now) !== null) deps.spawnCheckpoint()
-  return role === 'techlead' ? techlead(event, input, deps) : NOTHING
+  return withMessages(role === 'techlead' ? techlead(event, input, deps) : NOTHING, event, identity, deps)
 }

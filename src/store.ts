@@ -49,6 +49,8 @@ export function paths(dir: string = stateDir()) {
     memberStates: join(dir, 'log', 'member-states.jsonl'),
     /** The member whose session opened each pull request, one per line (see team/pr-authors.ts) */
     prAuthors: join(dir, 'log', 'pr-authors.jsonl'),
+    /** The messages the owner wrote to the team's agents, and what became of them (see talk/store.ts). Only the node's user reads it */
+    talk: join(dir, 'talk'),
     identity: join(dir, 'identity'),
     acks: join(dir, 'acks.json'),
     notified: join(dir, 'notify', 'notified.json'),

@@ -3,11 +3,12 @@
 # to avoid starting node on every tool call, dispatch here by the session's role (the record that src/team/identity.ts
 # writes to ~/.claude/scrum/identity/<session_id>.json).
 #   Outside the team: do nothing
-#   Member: only write the turn-boundary heartbeat in the background. Do nothing on tool calls, except one that opens a pull request. Start node only when dispatch is enabled,
+#   Member: only write the turn-boundary heartbeat in the background. Do nothing on tool calls, except one that opens a pull request. While a message of the owner is queued
+#         (talk/queued), a tool call, a prompt and a start run node in the foreground, which prints the message into the session's context. Start node only when dispatch is enabled,
 #         for the Stop and SessionStart watch (waiting for the moment the next work is handed over once the member is free)
 #   Liaison: start node only when alerts is enabled, for the Stop and SessionStart watch (waiting for the notification text that stall detection decided).
 #         Do nothing on other hooks
-#   TechLead: start node only after board-related commands and when the watch process has placed a marker (notify/pending)
+#   TechLead: start node only after board-related commands and when the watch process has placed a marker (notify/pending), or a message of the owner is queued (talk/queued)
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 STATE=${SCRUM_STATE_DIR:-$HOME/.claude/scrum}
 CLI="$DIR/src/cli.ts"
@@ -68,6 +69,10 @@ event=${2:-$1}
 
 run() { printf '%s' "$input" | node --no-warnings "$CLI" "$@"; }
 run_detached() { (printf '%s' "$input" | node --no-warnings "$CLI" "$@" >/dev/null 2>&1 &); }
+
+# Whether a message of the owner waits: talk/queued exists and is younger than the longest a message lives (1 hour, with a margin). A marker that is older than that
+# was left behind, and must not keep every hook of every member in the foreground; the next delivery pass removes it.
+talk_queued() { [ -e "$STATE/talk/queued" ] && [ -n "$(find "$STATE/talk/queued" -mmin -70 2>/dev/null)" ]; }
 
 # The write guard applies regardless of role. It is checked only when a script that changes Status is called, or when a tool call touches what the guard keeps
 # an agent from while the owner's messages are on: the runtime command and socket, a command of the agency CLI that signs, the harness's configuration, and its
@@ -159,6 +164,8 @@ case "$role" in
   member)
     case "$event" in
       PostToolUse)
+        # A message of the owner waits for this member (talk/queued): node runs in the foreground, so that its output is what the session reads
+        if talk_queued; then run "$@"; exit 0; fi
         if printf '%s' "$input" | grep -Eq "$AUTHOR_PATTERN"; then run_detached "$@"; else end_waiting "$@"; fi
         exit 0
         ;;
@@ -175,6 +182,11 @@ case "$role" in
         fi
         exit 0
         ;;
+      UserPromptSubmit | SessionStart)
+        if talk_queued; then run "$@"; exit 0; fi
+        run_detached "$@"
+        exit 0
+        ;;
       *) run_detached "$@"; exit 0 ;;
     esac
     ;;
@@ -187,7 +199,7 @@ case "$role" in
     ;;
   techlead)
     if [ "$event" = PostToolUse ]; then
-      if printf '%s' "$input" | grep -Eq "$POST_PATTERN|$AUTHOR_PATTERN" || [ -e "$STATE/notify/pending" ]; then
+      if printf '%s' "$input" | grep -Eq "$POST_PATTERN|$AUTHOR_PATTERN" || [ -e "$STATE/notify/pending" ] || talk_queued; then
         run "$@"
       else
         end_waiting "$@"

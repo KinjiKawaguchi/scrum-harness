@@ -2,6 +2,7 @@ import { readFileSync, statSync } from 'node:fs'
 import type { Config } from '../config.ts'
 import { expandHome } from '../paths.ts'
 import type { LaunchPlan, ProductLauncher } from '../ports/index.ts'
+import { withMessageRules } from '../talk/rules.ts'
 import type { MemberSpec, Product } from './config.ts'
 
 export type Planned = { readonly plan: LaunchPlan; readonly brief: string; readonly spec: MemberSpec } | { readonly problem: string }
@@ -49,8 +50,9 @@ export function planMember(config: Config, name: string, stateDir: string, path:
   if (spec.dir === undefined) return { problem: `${name} has no directory: set launch.members.${name}.dir (or launch.defaults.dir)` }
   const dir = expandHome(spec.dir)
   if (!isDirectory(dir)) return { problem: `the directory of ${name} does not exist: ${dir}` }
-  const brief = resume === undefined ? briefOf(spec) : resume.note
-  if (brief === null) return { problem: `the brief of ${name} cannot be read: ${spec.brief}` }
+  const written = resume === undefined ? briefOf(spec) : resume.note
+  if (written === null) return { problem: `the brief of ${name} cannot be read: ${spec.brief}` }
+  const brief = withMessageRules(config, written)
   const argv = launchers[spec.product ?? 'claude-code']({ name, spec, brief, ...(resume === undefined ? {} : { resume: resume.sessionId }) })
   const env = {
     SCRUM_STATE_DIR: stateDir,

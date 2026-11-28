@@ -1,5 +1,8 @@
 import { generateKeyPairSync, sign, type KeyObject } from 'node:crypto'
+import { parseRuntime } from '../src/agency-runtime/config.ts'
+import type { Config } from '../src/config.ts'
 import { canonicalJson } from '../src/talk/canonical.ts'
+import { createMessage, raiseHighestVersion, writeDefinition, type StoredMessage } from '../src/talk/store.ts'
 import type { VerifyContext } from '../src/talk/verify.ts'
 
 /** Keys and signed documents for the talk tests, made here so that no key is written in a file. */
@@ -47,3 +50,33 @@ export function world(options: { readonly custody?: string | null; readonly devi
   const context: VerifyContext = { rootKey: root.publicKey, owner: 'owner', custody: ['hardware'], org: 'acme', team: 'app', highestVersion: 0, now: NOW }
   return { root, device, definition, signedDefinition, message, context }
 }
+
+export type Seed = { readonly team?: string; readonly id?: string; readonly to?: string; readonly text?: string; readonly at?: string; readonly participant?: string; readonly inReplyTo?: string }
+
+/**
+ * A message as the `message` op stores it: signed by the world's device, with the definition kept and its version recorded. `participant` is where it is
+ * filed, which is the target's agent unless a test files it elsewhere.
+ */
+export function stored(w: World, seed: Seed = {}): StoredMessage {
+  const to = seed.to ?? 'SWE1'
+  const at = seed.at ?? AT
+  const signed = w.message({ to, ...(seed.team === undefined ? {} : { team: seed.team }), ...(seed.id === undefined ? {} : { id: seed.id }), ...(seed.text === undefined ? {} : { text: seed.text }), at, ...(seed.inReplyTo === undefined ? {} : { inReplyTo: seed.inReplyTo }) })
+  return {
+    id: (signed.body as { id: string }).id, to, participant: seed.participant ?? to, at, expiresAt: new Date(Date.parse(at) + 3_600_000).toISOString(),
+    by: 'owner', signed, definitionVersion: 3, state: 'queued',
+  }
+}
+
+/** Keeps the world's definition as the op would, and queues the messages. */
+export function queue(w: World, dir: string, seeds: readonly Seed[] = [{}]): readonly StoredMessage[] {
+  writeDefinition(dir, 3, w.signedDefinition())
+  raiseHighestVersion(dir, 3)
+  return seeds.map((seed) => {
+    const record = stored(w, seed)
+    createMessage(dir, record)
+    return record
+  })
+}
+
+/** The configuration with messages on, pinned to the world's root. */
+export const talkConfig = (base: Config, w: World): Config => ({ ...base, runtime: parseRuntime({ talk: { enabled: true, rootKey: w.root.publicKey, owner: 'owner', org: 'acme', team: 'app' } }) }) as Config
