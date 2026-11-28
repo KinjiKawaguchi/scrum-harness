@@ -153,6 +153,18 @@ describe('what the guard keeps an agent from while the owner\'s messages are on'
       assert.notEqual(selfGuardReason(bash(command), p), null, command)
   })
 
+  it('follows a cd into the state directory or the store, so a relative write after it is the file it names, and reads find -exec as a command start', () => {
+    const state = p.dir
+    for (const command of [
+      `cd ${state} && echo x > config.json`, `cd "${state}"; rm -rf talk`, `cd ${state}/talk && rm messages/x.json`, `cd ${state}/talk && cp /tmp/x queued`, `pushd ${state}/talk >/dev/null && touch inbox/x`,
+      `cd $SCRUM_STATE_DIR && echo x > config.json`, `cd ${state} && cd talk && echo x > feed.jsonl`,
+      'find . -name x -exec scrum runtime \\;', 'find / -execdir agency decide 5 {} +', `find ${state}/talk -delete`, `find ${state}/talk -type f -exec rm {} \\;`,
+    ])
+      assert.notEqual(selfGuardReason(bash(command), p), null, command)
+    for (const command of [`cd ${state} && cat config.json`, `cd ${state} && ls talk`, `cd /tmp && echo x > config.json`, `cd ${state}/log && echo x > events.jsonl`, 'find . -name "*.ts" -exec grep -l runtime {} \\;', `find ${state}/talk -name x`, 'cd src && echo x > config.json'])
+      assert.equal(selfGuardReason(bash(command), p), null, command)
+  })
+
   it('reads the home spelling of the path: ~/ and $HOME/', () => {
     const home = { dir: join(homedir(), '.claude', 'scrum-guard-test') } as Paths
     for (const command of ['echo x > ~/.claude/scrum-guard-test/config.json', 'echo x > $HOME/.claude/scrum-guard-test/talk/queued', 'rm -rf "${HOME}/.claude/scrum-guard-test/talk"'])

@@ -84,12 +84,25 @@ function expanded(word: string, p: Paths): string {
     .replace(/\$\{?SCRUM_STATE_DIR\}?/g, p.dir)
 }
 
-/** Whether a word names the configuration or something in the message store. */
-function isProtectedWord(word: string, p: Paths): boolean {
+/** Whether a word names the configuration or something in the message store. After a `cd` into somewhere, a relative word is that place's. */
+function isProtectedWord(word: string, p: Paths, cwd: string | null = null): boolean {
   const path = expanded(word.replace(/^of=/, ''), p)
   if (path.includes('$')) return false
   if (path.startsWith('/')) return isProtected(path, p)
+  if (cwd !== null && !path.startsWith('-') && isProtected(resolve(cwd, path), p)) return true
   return STORE_NAMES.some((name) => path.includes(name))
+}
+
+/** Where a `cd` (or `pushd`) goes, when it is a place a path can be told from: an absolute path, or one under the directory an earlier `cd` went to. */
+function movedTo(words: readonly string[], p: Paths, cwd: string | null): string | null {
+  const name = basename(words[0] ?? '')
+  if (name !== 'cd' && name !== 'pushd') return cwd
+  const target = nonOptions(words.slice(1))[0]
+  if (target === undefined) return cwd
+  const path = expanded(target, p)
+  if (path.includes('$')) return cwd
+  if (path.startsWith('/')) return resolve(path)
+  return cwd === null ? cwd : resolve(cwd, path)
 }
 
 const nonOptions = (words: readonly string[]): readonly string[] => words.filter((word) => !word.startsWith('-'))
@@ -140,21 +153,39 @@ const signs = (words: readonly string[]): boolean => {
 }
 
 /** Whether a command writes the configuration or the message store: a redirect whose target is one, a command that changes a file it is given, an interpreter with a write call. */
-function writesStore(command: SimpleCommand, words: readonly string[], p: Paths): boolean {
-  if (command.redirects.some((target) => isProtectedWord(target, p))) return true
+function writesStore(command: SimpleCommand, words: readonly string[], p: Paths, cwd: string | null): boolean {
+  const protectedWord = (word: string): boolean => isProtectedWord(word, p, cwd)
+  if (command.redirects.some(protectedWord)) return true
   const name = basename(words[0] ?? '')
   const rest = words.slice(1)
   const files = nonOptions(rest)
-  if (WRITES_ANY.has(name)) return rest.some((word) => isProtectedWord(word, p))
-  if (WRITES_LAST.has(name)) return isProtectedWord(files.at(-1) ?? '', p)
-  if (name === 'dd') return rest.some((word) => word.startsWith('of=') && isProtectedWord(word, p))
-  if (name === 'sed' || name === 'perl') return rest.some((word) => /^-[a-zA-Z]*i/.test(word) || word === '--in-place') && rest.some((word) => isProtectedWord(word, p))
-  if (name === 'curl' || name === 'wget') return rest.some((word) => isProtectedWord(word, p)) && rest.some((word) => /^(-[a-zA-Z]*[oO]|--output)/.test(word))
+  if (WRITES_ANY.has(name)) return rest.some((word) => protectedWord(word))
+  if (WRITES_LAST.has(name)) return protectedWord(files.at(-1) ?? '')
+  if (name === 'find') {
+    // `find <store> -delete`, and `find <store> -exec rm {} \\;`: what it is run on is the store, and `{}` is each file it finds.
+    const stop = rest.findIndex((word) => word.startsWith('-') || word === '(')
+    const roots = stop === -1 ? rest : rest.slice(0, stop)
+    const changes = rest.includes('-delete') || executedByFind(words).some((one) => WRITES_ANY.has(basename(one.words[0] ?? '')) || WRITES_LAST.has(basename(one.words[0] ?? '')))
+    return changes && roots.some(protectedWord)
+  }
+  if (name === 'dd') return rest.some((word) => word.startsWith('of=') && protectedWord(word))
+  if (name === 'sed' || name === 'perl') return rest.some((word) => /^-[a-zA-Z]*i/.test(word) || word === '--in-place') && rest.some((word) => protectedWord(word))
+  if (name === 'curl' || name === 'wget') return rest.some((word) => protectedWord(word)) && rest.some((word) => /^(-[a-zA-Z]*[oO]|--output)/.test(word))
   if (INTERPRETERS.has(name)) {
     const code = rest.filter((word) => !word.startsWith('-') || word.includes(' '))
-    return code.some((word) => (isProtectedWord(word, p) || [...STORE_NAMES, configPath(p.dir), join(p.dir, 'talk'), '$SCRUM_STATE_DIR'].some((spelling) => word.includes(spelling))) && WRITE_CALLS.test(word))
+    return code.some((word) => (protectedWord(word) || [...STORE_NAMES, configPath(p.dir), join(p.dir, 'talk'), '$SCRUM_STATE_DIR'].some((spelling) => word.includes(spelling))) && WRITE_CALLS.test(word))
   }
   return false
+}
+
+/** The commands `find` runs: what follows `-exec`, `-execdir`, `-ok` or `-okdir`, up to its `;` or `+`. */
+function executedByFind(words: readonly string[]): readonly SimpleCommand[] {
+  return words.flatMap((word, index): SimpleCommand[] => {
+    if (!['-exec', '-execdir', '-ok', '-okdir'].includes(word)) return []
+    const rest = words.slice(index + 1)
+    const end = rest.findIndex((one) => one === ';' || one === '+')
+    return [{ words: end === -1 ? rest : rest.slice(0, end), redirects: [] }]
+  })
 }
 
 /** The commands a line runs, with the ones inside `sh -c '...'` and `eval` read too. */
@@ -168,19 +199,22 @@ function allCommands(source: string, depth = 0): readonly SimpleCommand[] {
       const flag = words.findIndex((word) => /^-[a-z]*c$/.test(word))
       return flag === -1 || words[flag + 1] === undefined ? [] : allCommands(words[flag + 1] as string, depth + 1)
     }
+    if (name === 'find') return executedByFind(words)
     return name === 'eval' ? allCommands(words.slice(1).join(' '), depth + 1) : []
   })
   return [...commands, ...inner]
 }
 
 function bashReason(source: string, p: Paths): string | null {
+  let cwd: string | null = null
   for (const command of allCommands(source)) {
     const words = effective(command.words)
+    cwd = movedTo(words, p, cwd)
     const name = basename(words[0] ?? '')
     if (runsRuntime(words)) return "it calls the harness's runtime command, which the node alone uses"
     if (SOCKET_TOOLS.has(name) && words.some((word) => word.includes('.runtime.so'))) return "it talks to the harness's runtime socket, which the node alone uses"
     if (signs(words)) return 'it signs with a key kept in a file, which would make the words of the owner appear'
-    if (writesStore(command, words, p)) return "it writes the harness's configuration or its message store"
+    if (writesStore(command, words, p, cwd)) return "it writes the harness's configuration or its message store"
   }
   return null
 }

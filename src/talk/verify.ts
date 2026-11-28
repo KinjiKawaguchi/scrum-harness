@@ -51,8 +51,8 @@ const refuse = (reason: Refusal): Verification => ({ ok: false, reason })
 const ID = /^[a-z0-9][a-z0-9-]{0,39}$/
 const MESSAGE_ID = /^[0-9a-f]{32}$/
 const REPLY_ID = /^[a-z0-9-]{1,64}$/
-/** A `talkWith`: 1 to 120 ASCII letters, digits, `.`, `_` and `-` (the node's `is_talk_with`; unlike a decision's target it has no `#`). */
-const TARGET = /^[A-Za-z0-9._-]{1,120}$/
+/** A `talkWith`: a letter or digit, then up to 119 letters, digits, `_` and `-` (the node's `is_talk_with`; unlike a decision's target it has no `#`, and no `.`, so `..` is never a path segment of a URL). */
+const TARGET = /^[A-Za-z0-9][A-Za-z0-9_-]{0,119}$/
 /** The protocol's `Timestamp`: RFC 3339 in UTC, ending in Z, fractional seconds allowed. */
 const TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?Z$/
 const BODY_FIELDS = new Set(['id', 'org', 'team', 'to', 'text', 'inReplyTo', 'account', 'at'])
