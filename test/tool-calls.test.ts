@@ -54,6 +54,17 @@ describe('the GitHub reader', () => {
     assert.deepEqual(reader.actionsOf({ tool: 'Bash', input: { command: 7 } }), [])
     assert.deepEqual(reader.actionsOf({ tool: 'Bash', input: {} }), [])
   })
+
+  it('reads the item a script was given with its repository, as the hint now names it: <name>#<number> and <owner>/<name>#<number>, and a bare number is the default repository\'s', () => {
+    const label = (command: string) => (reader.actionsOf({ tool: 'Bash', input: { command } })[0] as { label?: string } | undefined)?.label
+    assert.equal(label('./set-status 179 Done'), 'app#179')
+    assert.equal(label('./set-status other#179 Done'), 'other#179')
+    assert.equal(label('./set-status example-org/other#179 Done'), 'other#179')
+    assert.equal(label('./set-status other#x Done'), undefined)
+    assert.equal(label('./set-status #179 Done'), undefined)
+    assert.deepEqual(reader.actionsOf({ tool: 'Bash', input: { command: './set-assignee other#7 SWE1' } }), [{ kind: 'set-assignee', label: 'other#7', assignee: 'SWE1' }])
+    assert.deepEqual(reader.actionsOf({ tool: 'Bash', input: { command: './set-reason app#8 "Needs decision" 2026-11-29' } }).map((one) => (one as { label: string }).label), ['app#8'])
+  })
 })
 
 describe('an MCP tool call that writes the board', () => {

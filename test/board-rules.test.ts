@@ -113,6 +113,27 @@ describe('lintBoard', () => {
   })
 })
 
+describe('a fix hint names the item, not only its number', () => {
+  // The same number exists in two repositories of a shared board: a bare number is the item of whichever repository the script defaults to.
+  const here = issue(179, { state: 'CLOSED', status: 'Release' })
+  const there = issue(179, { state: 'CLOSED', status: 'Release', repo: 'example-org/other', itemId: 'PVTI_other_179' })
+  const fixes = (on: typeof config) => lintBoard(snapshot([here, there]), on, NOW).filter((f) => f.rule === 'B-CLOSED-NOT-DONE').map((f) => [f.subject, f.fix])
+
+  it('without scriptsTakeRepo, gives a bare number only for an item of the default repository and words for the same number of another one', () => {
+    assert.deepEqual(fixes(config), [['app#179', 'set-status 179 Done'], ['other#179', 'Set Status to Done']])
+  })
+
+  it('with scriptsTakeRepo, names each item with its repository, so the two hints differ and none is a bare number', () => {
+    assert.deepEqual(fixes({ ...config, scriptsTakeRepo: true }), [['app#179', 'set-status app#179 Done'], ['other#179', 'set-status other#179 Done']])
+  })
+
+  it('names an item that carries its own reference as that reference', () => {
+    const named = issue(5, { state: 'CLOSED', status: 'Release', ref: 'tracker#PROJ-5' })
+    const [finding] = lintBoard(snapshot([named]), { ...config, scriptsTakeRepo: true }, NOW).filter((f) => f.rule === 'B-CLOSED-NOT-DONE')
+    assert.equal(finding?.fix, 'set-status tracker#PROJ-5 Done')
+  })
+})
+
 describe('fix and naming configuration', () => {
   it('when no script is configured, returns the fix as a sentence', () => {
     const bare = { ...config, scripts: {} }

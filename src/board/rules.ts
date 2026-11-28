@@ -17,18 +17,21 @@ export function isEpic(item: BoardItem, items: readonly BoardItem[]): boolean {
 }
 
 /**
- * How to fix it. If the script is configured and the issue is in the default repository, the command; otherwise it is returned as text
- * (the script accepts only numbers of the default repository).
+ * How to fix it. If the script is configured, the command: with `scriptsTakeRepo`, the item as `<repository name>#<number>` (the way the finding's text names
+ * it), whatever its repository; without it, the number alone, and only for an issue of the default repository, since that is all such a script can address (a bare
+ * number is only an item of the repository the script defaults to, and the same number exists in other repositories of a shared board). Otherwise it is returned as text.
  */
 function fixWith(
   config: Config,
-  item: { readonly repo: string; readonly number: number | null },
+  item: { readonly repo: string; readonly number: number | null; readonly ref?: string },
   script: 'setStatus' | 'setReason' | 'setAssignee',
   args: string,
   fallback: string,
 ): string {
   const name = config.scripts[script]
-  return name !== undefined && item.repo === config.defaultRepo ? `${name} ${item.number} ${args}` : fallback
+  if (name === undefined || item.number === null) return fallback
+  if (config.scriptsTakeRepo === true) return `${name} ${label(item)} ${args}`
+  return item.repo === config.defaultRepo ? `${name} ${item.number} ${args}` : fallback
 }
 
 type ItemRule = {

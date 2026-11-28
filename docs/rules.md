@@ -35,7 +35,7 @@ Issues by an author in `excludeAuthors` (a separate development body) are not ch
 
 For B-OFF-BOARD, when it fetches the board copy, the harness reads one by one the open issues that did not appear in the board's page list (`projectItems`). If one is on the board it adds it as an item, and only then judges. An item that is on the board can stay out of both the list and the total for hours after it was added; even then the issue on the board is not reported by mistake. When an open PR's item is missing from the list, it is added by the same reading (B-OFF-BOARD still applies to issues only; an open PR that is not on the board is not added and not reported). If reading one of them fails, the board copy is not rewritten (`src/adapters/github/off-board.ts`).
 
-The fix text uses the configured `scripts` that rewrite the board, if there are any (for example `set-status 123 Done`). Otherwise it is given in words. The shape of the script arguments is described at `BoardScripts` in `src/config.ts`.
+The fix text uses the configured `scripts` that rewrite the board, if there are any (for example `set-status 123 Done`). A bare number is only an item when the script's own default repository is `defaultRepo`, and the same number exists in several repositories of a shared board, so such a hint is given only for an item of `defaultRepo`, and in words for an item of another repository. With `"scriptsTakeRepo": true` (for scripts that take `<repository name>#<number>`), the hint names every item with its repository (`set-status app#123 Done`), and the hook reads that form of the script's arguments too. Otherwise it is given in words. The shape of the script arguments is described at `BoardScripts` in `src/config.ts`.
 
 ## Member activity
 

@@ -64,7 +64,7 @@ export type Tuning = {
  * corrects the board copy. The shape of the arguments is fixed (see each item below). If absent, how to fix is given as text, and only gh commands are read.
  */
 export type BoardScripts = {
-  /** <number> <Status> */
+  /** <number> <Status> (the item as `<repository name>#<number>` when `scriptsTakeRepo` is on) */
   readonly setStatus?: string
   /** <number> <blocked reason> [YYYY-MM-DD] */
   readonly setReason?: string
@@ -83,6 +83,13 @@ export type Adapters = {
   /** The name used in text to refer to the person who makes decisions (ownerUser) */
   readonly ownerLabel: string
   readonly scripts: BoardScripts
+  /**
+   * Whether the scripts of `scripts` take an item as `<repository name>#<number>` as well as a bare number of `defaultRepo`. A bare number is only an item when the
+   * script's own default repository is `defaultRepo`; several teams share a board and the same number exists in several repositories, so with this on, a fix hint
+   * names every item with its repository (`set-status app#12 Done`, as the text of the finding does) and never a bare number. Off by default: a script that takes
+   * only a number keeps its hint (a number of `defaultRepo`, and words for an item of another repository).
+   */
+  readonly scriptsTakeRepo?: boolean
 }
 
 /**
