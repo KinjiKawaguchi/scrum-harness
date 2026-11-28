@@ -84,6 +84,10 @@ run_watch() {
 }
 run_detached() { (printf '%s' "$input" | node --no-warnings "$CLI" "$@" >/dev/null 2>&1 &); }
 
+# Whether a message of the owner waits: talk/queued exists and is younger than the longest a message lives (1 hour, with a margin). A marker that is older than that
+# was left behind, and must not keep every hook of every member in the foreground; the next delivery pass removes it.
+talk_queued() { [ -e "$STATE/talk/queued" ] && [ -n "$(find "$STATE/talk/queued" -mmin -70 2>/dev/null)" ]; }
+
 # The write guard applies regardless of role. It is checked only when a script that changes Status is called.
 if [ "$event" = PreToolUse ]; then
   if [ -n "$PRE_PATTERN" ] && printf '%s' "$input" | grep -Eq "$PRE_PATTERN"; then
@@ -169,7 +173,7 @@ case "$role" in
     case "$event" in
       PostToolUse)
         # A message of the owner waits for this member (talk/queued): node runs in the foreground, so that its output is what the session reads
-        if [ -e "$STATE/talk/queued" ]; then run "$@"; exit 0; fi
+        if talk_queued; then run "$@"; exit 0; fi
         if printf '%s' "$input" | grep -Eq "$AUTHOR_PATTERN"; then run_detached "$@"; else end_waiting "$@"; fi
         exit 0
         ;;
@@ -187,7 +191,7 @@ case "$role" in
         exit 0
         ;;
       UserPromptSubmit | SessionStart)
-        if [ -e "$STATE/talk/queued" ]; then run "$@"; exit 0; fi
+        if talk_queued; then run "$@"; exit 0; fi
         run_detached "$@"
         exit 0
         ;;
@@ -203,7 +207,7 @@ case "$role" in
     ;;
   techlead)
     if [ "$event" = PostToolUse ]; then
-      if printf '%s' "$input" | grep -Eq "$POST_PATTERN|$AUTHOR_PATTERN" || [ -e "$STATE/notify/pending" ] || [ -e "$STATE/talk/queued" ]; then
+      if printf '%s' "$input" | grep -Eq "$POST_PATTERN|$AUTHOR_PATTERN" || [ -e "$STATE/notify/pending" ] || talk_queued; then
         run "$@"
       else
         end_waiting "$@"

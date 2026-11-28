@@ -131,7 +131,7 @@ function withMessages(result: HookResult, event: string, identity: Identity, dep
   const member = baseName(identity.name)
   if (!DELIVERS_ON.has(event) || talkOf(deps.config) === null || talkWithFor(deps.config, member) === null) return result
   try {
-    const frames = deliverQueued(deps.p.talk, member, deps.now, identity.sessionId)
+    const frames = deliverQueued(deps.p.talk, deps.config, member, deps.now, identity.sessionId)
     if (frames === null) return result
     const before = contextOf(result)
     return inject(event, before === '' ? frames : `${before}\n\n${frames}`)

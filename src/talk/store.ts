@@ -10,27 +10,32 @@ import { releaseLock, tryLock } from '../store.ts'
  * written to a log; the only place it is kept is this directory, for 30 days and at most 1,000 entries.
  */
 
-export type MessageState = 'queued' | 'delivered' | 'expired'
+export type MessageState = 'queued' | 'delivered' | 'expired' | 'refused'
 
+/**
+ * A message as the harness keeps it. What a session is shown is never read from the plain fields: they only say where it is kept (`participant`), when it
+ * ends (`expiresAt`) and who wrote it for the feed. The words and the sender come from `signed`, the document the owner's device signed, which delivery
+ * verifies again against the org definition kept in `definitions/` and the pinned root key, so a record written by hand shows nothing.
+ */
 export type StoredMessage = {
   readonly id: string
   /** The target the node named (`talkWith`), and the participant it resolved to. */
   readonly to: string
   readonly participant: string
-  /** The team the message was written to, as the call named it. */
+  /** The team the call named. */
   readonly team: string
-  readonly text: string
   readonly at: string
   readonly expiresAt: string
-  /** The member who wrote it, and the label the definition gives. */
+  /** The member who wrote it, as the verified definition names them. */
   readonly by: string
-  readonly byLabel: string
-  readonly deviceId: string
-  readonly inReplyTo: string | null
+  /** The signed document: `{ body, signer, signature }`. */
+  readonly signed: Record<string, unknown>
   readonly definitionVersion: number
   readonly state: MessageState
   readonly deliveredAt?: string
   readonly sessionId?: string
+  /** Why a message was refused at delivery: one reason word, never the text. */
+  readonly refusedBecause?: string
 }
 
 export type FeedEntry = {
@@ -71,8 +76,8 @@ const queuedIds = (dir: string): readonly string[] => {
 
 /** Makes the marker say whether anything is queued. A marker left behind by a crash costs one extra start of node and is put right by the next pass. */
 export function syncQueuedMarker(dir: string): void {
-  if (queuedIds(dir).length > 0) writeFileSync(queuedMarker(dir), '', { mode: 0o600 })
-  else rmSync(queuedMarker(dir), { force: true })
+  if (queuedIds(dir).length === 0) rmSync(queuedMarker(dir), { force: true })
+  else if (!existsSync(queuedMarker(dir))) writeFileSync(queuedMarker(dir), '', { mode: 0o600 })
 }
 
 function pause(milliseconds: number): void {
@@ -136,7 +141,7 @@ export function createMessage(dir: string, message: StoredMessage): 'created' | 
 }
 
 /** Takes a message out of its participant's inbox and sets its new state. */
-export function settle(dir: string, message: StoredMessage, change: Partial<StoredMessage> & { readonly state: 'delivered' | 'expired' }): StoredMessage {
+export function settle(dir: string, message: StoredMessage, change: Partial<StoredMessage> & { readonly state: 'delivered' | 'expired' | 'refused' }): StoredMessage {
   const next = { ...message, ...change }
   writeMessage(dir, next)
   rmSync(join(inboxOf(dir, message.participant), message.id), { force: true })
@@ -161,6 +166,31 @@ export function raiseHighestVersion(dir: string, version: number): void {
     writeFileSync(`${path}.tmp`, `${version}\n`, { mode: 0o600 })
     renameSync(`${path}.tmp`, path)
   })
+}
+
+/** The org definition versions the harness has verified, as the node passed them, kept so that delivery can check a message again. Only the newest is kept. */
+const definitionsDir = (dir: string): string => join(dir, 'definitions')
+
+export function writeDefinition(dir: string, version: number, signed: unknown): void {
+  withStoreLock(dir, () => {
+    const folder = definitionsDir(dir)
+    ensure(folder)
+    const path = join(folder, `${version}.json`)
+    writeFileSync(`${path}.tmp`, `${JSON.stringify(signed)}\n`, { mode: 0o600 })
+    renameSync(`${path}.tmp`, path)
+    readdirSync(folder).filter((name) => /^\d+\.json$/.test(name) && Number.parseInt(name, 10) < version).forEach((name) => rmSync(join(folder, name), { force: true }))
+  })
+}
+
+/** The newest definition kept, as it was written. It is only text until it is verified against the pinned key. */
+export function readLatestDefinition(dir: string): unknown {
+  try {
+    const names = readdirSync(definitionsDir(dir)).filter((name) => /^\d+\.json$/.test(name))
+    const newest = names.toSorted((a, b) => Number.parseInt(b, 10) - Number.parseInt(a, 10))[0]
+    return newest === undefined ? null : JSON.parse(readFileSync(join(definitionsDir(dir), newest), 'utf8'))
+  } catch {
+    return null
+  }
 }
 
 export function readFeed(dir: string): readonly FeedEntry[] {

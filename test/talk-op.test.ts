@@ -45,7 +45,10 @@ describe('the message and conversation ops', () => {
   it('stores a verified message as queued for the agent its target names, and answers {}', () => {
     assert.deepEqual(send(), { result: {} })
     const stored = readMessage(talkDir(), ID)
-    assert.deepEqual([stored?.state, stored?.participant, stored?.by, stored?.byLabel, stored?.text, stored?.expiresAt], ['queued', 'SWE1', 'owner', 'Alice', 'Where are we on the sign-in page?', '2026-11-29T12:30:00.000Z'])
+    assert.deepEqual([stored?.state, stored?.participant, stored?.by, stored?.expiresAt], ['queued', 'SWE1', 'owner', '2026-11-29T12:30:00.000Z'])
+    assert.deepEqual((stored?.signed.body as { text: string }).text, 'Where are we on the sign-in page?')
+    assert.equal(stored?.definitionVersion, 3)
+    assert.ok(existsSync(join(talkDir(), 'definitions', '3.json')))
     assert.equal(readdirSync(join(talkDir(), 'inbox')).flatMap((one) => readdirSync(join(talkDir(), 'inbox', one))).join(), ID)
   })
 

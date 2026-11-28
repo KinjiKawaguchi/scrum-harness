@@ -3,13 +3,18 @@ import type { RuntimeDeps } from './handle.ts'
 import type { ConversationFeed, ConversationRequest, MessageRequest, RuntimeError, RuntimeInput } from './types.ts'
 import { verifiedDefinition } from '../talk/definition.ts'
 import { participantOf } from '../talk/target.ts'
-import { createMessage, expireDue, isMessageId, prune, raiseHighestVersion, readFeed, readHighestVersion, readMessage, type StoredMessage } from '../talk/store.ts'
+import { createMessage, expireDue, isMessageId, prune, raiseHighestVersion, readFeed, readHighestVersion, readMessage, writeDefinition, type StoredMessage } from '../talk/store.ts'
 import { MESSAGE_LIFETIME_MS, verifyMessage } from '../talk/verify.ts'
 
 /** A member id, as it is printed in the frame an agent reads. */
 const MEMBER_ID = /^[a-z0-9][a-z0-9-]{0,39}$/
 const refusal = (status: number, message: string): RuntimeError => ({ status, message })
 type Answer<T> = { readonly result: T } | { readonly error: RuntimeError }
+
+/** Keeps the definition a message was verified against, when it is newer than the one kept, so that delivery can verify the message again. */
+function keepDefinition(dir: string, definition: unknown, version: number): void {
+  if (version >= readHighestVersion(dir)) writeDefinition(dir, version, definition)
+}
 
 /** Settles what has run past its time. It is a help: a store that cannot be written now does not stop the call. */
 function settleExpired(dir: string, now: Date): void {
@@ -46,9 +51,10 @@ export function message(request: MessageRequest, deps: RuntimeDeps): Answer<Reco
   const participant = participantOf(deps.config, verified.to)
   if (participant === null) return { error: refusal(404, 'no agent of this team takes messages at that target') }
   const stored: StoredMessage = {
-    id: verified.id, to: verified.to, participant, team: request.team, text: verified.text, at: verified.at, expiresAt: new Date(Date.parse(verified.at) + MESSAGE_LIFETIME_MS).toISOString(),
-    by: verified.by, byLabel: verified.byLabel, deviceId: verified.deviceId, inReplyTo: verified.inReplyTo, definitionVersion: verdict.definitionVersion, state: 'queued',
+    id: verified.id, to: verified.to, participant, team: request.team, at: verified.at, expiresAt: new Date(Date.parse(verified.at) + MESSAGE_LIFETIME_MS).toISOString(),
+    by: verified.by, signed: request.signed, definitionVersion: verdict.definitionVersion, state: 'queued',
   }
+  keepDefinition(dir, request.definition, verdict.definitionVersion)
   createMessage(dir, stored)
   raiseHighestVersion(dir, verdict.definitionVersion)
   prune(dir, deps.now)
@@ -86,7 +92,9 @@ export function noteDefinition(request: RuntimeInput, deps: RuntimeDeps): void {
   if (talk === null || request.op !== 'view' || !('definition' in request) || request.definition === undefined) return
   try {
     const definition = verifiedDefinition(request.definition, talk.rootKey, readHighestVersion(deps.p.talk))
-    if (definition !== null && definition.org === request.org) raiseHighestVersion(deps.p.talk, definition.version)
+    if (definition === null || definition.org !== request.org) return
+    keepDefinition(deps.p.talk, request.definition, definition.version)
+    raiseHighestVersion(deps.p.talk, definition.version)
   } catch {
     // The next view call brings it again.
   }
