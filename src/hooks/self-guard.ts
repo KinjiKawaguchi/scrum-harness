@@ -1,0 +1,200 @@
+import { existsSync, realpathSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { basename, dirname, join, resolve, sep } from 'node:path'
+import { configPath } from '../config.ts'
+import type { Paths } from '../store.ts'
+import { isSubstituted, simpleCommands, type SimpleCommand } from './shell-words.ts'
+
+/**
+ * What the `PreToolUse` guard refuses an agent of the team while the owner's messages are on: the commands and file writes that would make the owner's
+ * words appear in another session. An agent that can call the runtime command (or its socket), sign with a key kept in a file, or write the harness's
+ * configuration or its message store, can put text in front of another agent as the owner's. The guard is a deterrent and not a boundary: it reads a
+ * command as a person would (what it starts with, and what it writes to), and a session that is set on it can reach the same files another way (a path
+ * built in a variable, a glob). The boundary is that the harness checks the owner's device signature itself (src/talk/verify.ts) against a root key pinned in
+ * the configuration, and checks it again at delivery, and, last, that agents run under another OS user than the node.
+ *
+ * A command is judged where it starts, never by the words in its text: a commit message or a comment that says "the agency can message agents" is ordinary
+ * work. The path test is literal: the path as written, as `~/`, `$HOME/` or `$SCRUM_STATE_DIR/`, the store's own names after a `cd`, and, for a file tool or a
+ * path that exists, the file it really is after symlinks.
+ */
+
+const FILE_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit'])
+const PATH_KEYS = ['file_path', 'notebook_path', 'path'] as const
+
+const RUNTIME_COMMANDS = new Set(['runtime', 'runtime-serve', 'runtime-stop'])
+/** Subcommands of the `agency` CLI that sign with a key kept in a file. */
+const SIGNING_COMMANDS = new Set(['decide', 'device-add', 'device-remove', 'root-rotate', 'root-recover', 'root-recovery', 'message'])
+/** Options of the `agency` CLI that take a value, which a subcommand is looked for after. */
+const AGENCY_VALUE_OPTIONS = new Set(['--dir', '--config', '--node', '--org', '--data-dir'])
+/** What may stand in front of a command and run it, with the options of each that take a value (which are not the command). */
+const WRAPPERS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
+  ['sudo', new Set(['-u', '-g', '-h', '-p', '-C', '-D', '-R', '-T'])],
+  ['env', new Set(['-u', '-C', '-S', '-P'])],
+  ['xargs', new Set(['-I', '-n', '-P', '-L', '-s', '-d', '-E', '-a'])],
+  ['nice', new Set(['-n'])],
+  ['timeout', new Set(['-s', '-k'])],
+  ['exec', new Set(['-a'])],
+  ['nohup', new Set()],
+  ['command', new Set()],
+  ['builtin', new Set()],
+  ['time', new Set()],
+  ['stdbuf', new Set(['-i', '-o', '-e'])],
+])
+const SHELLS = new Set(['bash', 'sh', 'zsh', 'dash', 'ksh'])
+/** A tool that can talk to a socket, or run code that can. */
+const SOCKET_TOOLS = new Set(['nc', 'ncat', 'socat', 'curl', 'python', 'python3', 'node', 'ruby', 'perl', 'php'])
+const INTERPRETERS = new Set(['python', 'python3', 'node', 'ruby', 'perl', 'php', 'osascript'])
+/** Commands that change every file they are given. */
+const WRITES_ANY = new Set(['mv', 'ln', 'tar', 'touch', 'chmod', 'chown', 'truncate', 'tee', 'rm', 'rmdir', 'unlink', 'shred'])
+/** Commands that write their last argument (the destination); their sources are only read. */
+const WRITES_LAST = new Set(['cp', 'install', 'rsync', 'ditto'])
+/** What an interpreter's code does to a file it writes. */
+const WRITE_CALLS = /(?:writeFile|writeSync|appendFile|copyFile|rename|symlink|unlink|rmSync|\.write\(|shutil|\bopen\([^)]*['"][wax+]|>>?\s*['"]?\$?[~/\w])/
+
+/** The names under the state directory that only the message store has, which are written relative to it after a `cd`. */
+const STORE_NAMES = ['talk/messages', 'talk/inbox', 'talk/definitions', 'talk/awaiting', 'talk/feed', 'talk/queued', 'talk/definition-version']
+
+/** The path with every symlink of the parts that exist resolved, so a link into the store or over the configuration is the file it points at. */
+function canonical(path: string): string {
+  let existing = resolve(path)
+  const rest: string[] = []
+  while (!existsSync(existing) && dirname(existing) !== existing) {
+    rest.unshift(basename(existing))
+    existing = dirname(existing)
+  }
+  try {
+    return join(realpathSync(existing), ...rest)
+  } catch {
+    return resolve(path)
+  }
+}
+
+/** Whether a path is the configuration file or inside the message store, as a lexical path and as the file it really is. */
+function isProtected(path: string, p: Paths): boolean {
+  const talk = join(p.dir, 'talk')
+  const inStore = (target: string, store: string): boolean => target === store || target.startsWith(`${store}${sep}`)
+  return [resolve(path), canonical(path)].some((target) => target === resolve(configPath(p.dir)) || target === canonical(configPath(p.dir)) || inStore(target, talk) || inStore(target, canonical(talk)))
+}
+
+/** A word of a command as a path: `~`, `$HOME` and `$SCRUM_STATE_DIR` are what they stand for. A word with another variable in it is not read. */
+function expanded(word: string, p: Paths): string {
+  return word
+    .replace(/^~(?=\/|$)/, homedir())
+    .replace(/\$\{?HOME\}?/g, homedir())
+    .replace(/\$\{?SCRUM_STATE_DIR\}?/g, p.dir)
+}
+
+/** Whether a word names the configuration or something in the message store. */
+function isProtectedWord(word: string, p: Paths): boolean {
+  const path = expanded(word.replace(/^of=/, ''), p)
+  if (path.includes('$')) return false
+  if (path.startsWith('/')) return isProtected(path, p)
+  return STORE_NAMES.some((name) => path.includes(name))
+}
+
+const nonOptions = (words: readonly string[]): readonly string[] => words.filter((word) => !word.startsWith('-'))
+
+/** What a command is, once what runs it is taken off: the assignments in front of it, `sudo`, `env`, `nohup` and the like. */
+function effective(words: readonly string[]): readonly string[] {
+  let rest = words
+  while (rest.length > 0) {
+    const first = rest[0] as string
+    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(first)) rest = rest.slice(1)
+    else if (WRAPPERS.has(basename(first))) {
+      const valued = WRAPPERS.get(basename(first)) as ReadonlySet<string>
+      const arguments_ = rest.slice(1)
+      let start = 0
+      while (start < arguments_.length) {
+        const word = arguments_[start] as string
+        if (word.startsWith('-')) start += valued.has(word) ? 2 : 1
+        else if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(word) || (basename(first) === 'timeout' && /^\d+[smhd]?$/.test(word))) start += 1
+        else break
+      }
+      rest = arguments_.slice(start)
+    } else break
+  }
+  return rest
+}
+
+function runsRuntime(words: readonly string[]): boolean {
+  const name = basename(words[0] ?? '')
+  const rest = words.slice(1)
+  if (name === 'scrum' || name === 'scrum.sh' || isSubstituted(words[0] ?? '')) return RUNTIME_COMMANDS.has(nonOptions(rest)[0] ?? '')
+  const script = name === 'node' ? rest.findIndex((word) => basename(word) === 'cli.ts') : -1
+  return script !== -1 && RUNTIME_COMMANDS.has(nonOptions(rest.slice(script + 1))[0] ?? '')
+}
+
+/** The first non-option argument of the `agency` CLI, skipping the options that take a value. */
+function agencySubcommand(rest: readonly string[]): string {
+  for (let index = 0; index < rest.length; index += 1) {
+    const word = rest[index] as string
+    if (AGENCY_VALUE_OPTIONS.has(word)) index += 1
+    else if (!word.startsWith('-')) return word
+  }
+  return ''
+}
+
+const signs = (words: readonly string[]): boolean => {
+  const name = basename(words[0] ?? '')
+  return (name === 'agency' || isSubstituted(words[0] ?? '')) && SIGNING_COMMANDS.has(agencySubcommand(words.slice(1)))
+}
+
+/** Whether a command writes the configuration or the message store: a redirect whose target is one, a command that changes a file it is given, an interpreter with a write call. */
+function writesStore(command: SimpleCommand, words: readonly string[], p: Paths): boolean {
+  if (command.redirects.some((target) => isProtectedWord(target, p))) return true
+  const name = basename(words[0] ?? '')
+  const rest = words.slice(1)
+  const files = nonOptions(rest)
+  if (WRITES_ANY.has(name)) return rest.some((word) => isProtectedWord(word, p))
+  if (WRITES_LAST.has(name)) return isProtectedWord(files.at(-1) ?? '', p)
+  if (name === 'dd') return rest.some((word) => word.startsWith('of=') && isProtectedWord(word, p))
+  if (name === 'sed' || name === 'perl') return rest.some((word) => /^-[a-zA-Z]*i/.test(word) || word === '--in-place') && rest.some((word) => isProtectedWord(word, p))
+  if (name === 'curl' || name === 'wget') return rest.some((word) => isProtectedWord(word, p)) && rest.some((word) => /^(-[a-zA-Z]*[oO]|--output)/.test(word))
+  if (INTERPRETERS.has(name)) {
+    const code = rest.filter((word) => !word.startsWith('-') || word.includes(' '))
+    return code.some((word) => (isProtectedWord(word, p) || [...STORE_NAMES, configPath(p.dir), join(p.dir, 'talk'), '$SCRUM_STATE_DIR'].some((spelling) => word.includes(spelling))) && WRITE_CALLS.test(word))
+  }
+  return false
+}
+
+/** The commands a line runs, with the ones inside `sh -c '...'` and `eval` read too. */
+function allCommands(source: string, depth = 0): readonly SimpleCommand[] {
+  const commands = simpleCommands(source)
+  if (depth >= 3) return commands
+  const inner = commands.flatMap((command) => {
+    const words = effective(command.words)
+    const name = basename(words[0] ?? '')
+    if (SHELLS.has(name)) {
+      const flag = words.findIndex((word) => /^-[a-z]*c$/.test(word))
+      return flag === -1 || words[flag + 1] === undefined ? [] : allCommands(words[flag + 1] as string, depth + 1)
+    }
+    return name === 'eval' ? allCommands(words.slice(1).join(' '), depth + 1) : []
+  })
+  return [...commands, ...inner]
+}
+
+function bashReason(source: string, p: Paths): string | null {
+  for (const command of allCommands(source)) {
+    const words = effective(command.words)
+    const name = basename(words[0] ?? '')
+    if (runsRuntime(words)) return "it calls the harness's runtime command, which the node alone uses"
+    if (SOCKET_TOOLS.has(name) && words.some((word) => word.includes('.runtime.so'))) return "it talks to the harness's runtime socket, which the node alone uses"
+    if (signs(words)) return 'it signs with a key kept in a file, which would make the words of the owner appear'
+    if (writesStore(command, words, p)) return "it writes the harness's configuration or its message store"
+  }
+  return null
+}
+
+function filesOf(input: Record<string, unknown>): readonly string[] {
+  const toolInput = typeof input.tool_input === 'object' && input.tool_input !== null ? (input.tool_input as Record<string, unknown>) : {}
+  return PATH_KEYS.flatMap((key) => (typeof toolInput[key] === 'string' ? [toolInput[key] as string] : []))
+}
+
+/** The reason a tool call is refused, or null when it is not. */
+export function selfGuardReason(input: Record<string, unknown>, p: Paths): string | null {
+  const tool = typeof input.tool_name === 'string' ? input.tool_name : ''
+  if (FILE_TOOLS.has(tool)) return filesOf(input).some((path) => isProtected(path, p)) ? "it writes the harness's configuration or its message store" : null
+  if (tool !== 'Bash') return null
+  const command = (input.tool_input as { command?: unknown } | undefined)?.command
+  return typeof command === 'string' ? bashReason(command, p) : null
+}
