@@ -1,4 +1,4 @@
-import { dirname } from 'node:path'
+import { dirname, resolve } from 'node:path'
 import { configPath } from '../config.ts'
 import { runtimeSocketPath } from '../runtime-socket.ts'
 import { DEFAULT_TALK_CUSTODY, runtimeOf } from './config.ts'
@@ -13,15 +13,17 @@ import type { TalkSettings } from './types.ts'
  */
 export function talkSettings(deps: Pick<RuntimeDeps, 'p' | 'config'>): TalkSettings {
   const talk = runtimeOf(deps.config).talk
-  const socket = runtimeSocketPath()
+  // Absolute, as the harness itself sees them: the node reads them from its own working directory, which is not the harness's, so a relative path is resolved here.
+  const socket = resolve(runtimeSocketPath())
+  const state = resolve(deps.p.dir)
   return {
     enabled: talk?.enabled === true,
     ...(talk === undefined ? {} : { rootKey: talk.rootKey, owner: talk.owner, org: talk.org, team: talk.team }),
     custody: talk?.custody ?? DEFAULT_TALK_CUSTODY,
     paths: [
-      { what: 'state', path: deps.p.dir, kind: 'dir' },
-      { what: 'talk', path: deps.p.talk, kind: 'dir' },
-      { what: 'config', path: configPath(deps.p.dir), kind: 'file' },
+      { what: 'state', path: state, kind: 'dir' },
+      { what: 'talk', path: resolve(deps.p.talk), kind: 'dir' },
+      { what: 'config', path: resolve(configPath(deps.p.dir)), kind: 'file' },
       { what: 'socket', path: socket, kind: 'socket' },
       { what: 'socketDir', path: dirname(socket), kind: 'dir' },
     ],
