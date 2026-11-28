@@ -169,13 +169,13 @@ function pause(milliseconds: number): void {
 }
 
 /** What the agent said last: the field the hook was given when it has one, else the end of the session's transcript, which may not be written yet at `Stop`. */
-function lastWords(input: HookInput, sessionId: string, deps: HookDeps): string | null {
+function lastWords(input: HookInput, sessionId: string, deps: HookDeps, since: Date): string | null {
   if (typeof input.last_assistant_message === 'string' && input.last_assistant_message.trim() !== '') return input.last_assistant_message
   const reader = deps.ports.transcripts?.lastReply
   if (reader === undefined) return null
   const path = typeof input.transcript_path === 'string' ? input.transcript_path : null
   for (let waited = 0; ; waited += TRANSCRIPT_POLL_MS) {
-    const text = reader({ sessionId, path })
+    const text = reader({ sessionId, path, since })
     if (text !== null || waited >= TRANSCRIPT_WAIT_MS) return text
     pause(TRANSCRIPT_POLL_MS)
   }
@@ -188,9 +188,9 @@ function lastWords(input: HookInput, sessionId: string, deps: HookDeps): string 
 function withReply(result: HookResult, input: HookInput, identity: Identity, deps: HookDeps): void {
   const member = baseName(identity.name)
   if ((result.stdout as { decision?: unknown } | undefined)?.decision === 'block') return
-  if (talkOf(deps.config) === null || talkWithFor(deps.config, member) === null) return
+  if (talkOf(deps.config) === null) return
   try {
-    captureReply(deps.p.talk, deps.config, member, identity.sessionId, deps.now, () => lastWords(input, identity.sessionId, deps))
+    captureReply(deps.p.talk, deps.config, member, identity.sessionId, deps.now, (since) => lastWords(input, identity.sessionId, deps, since))
   } catch (error) {
     logError(deps.p, 'talk reply', error)
   }

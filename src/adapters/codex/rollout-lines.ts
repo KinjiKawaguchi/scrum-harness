@@ -97,9 +97,10 @@ const TAIL_BYTES = 4 * 1024 * 1024
 
 /**
  * The text of the last assistant message of a rollout: a `response_item` of type `message` whose role is `assistant`, and the `output_text` blocks of its
- * content, in order. Nothing else is read: no reasoning, no function call, no function output, and no message of the user. Null when there is none.
+ * content, in order. Nothing else is read: no reasoning, no function call, no function output, and no message of the user, and only the last such message, so
+ * nothing of an earlier turn. Null when there is none, or (with `since`) it was written before that time.
  */
-export function lastAssistantMessage(path: string): string | null {
+export function lastAssistantMessage(path: string, since?: Date): string | null {
   const fd = openSync(path, 'r')
   let lines: string[]
   try {
@@ -112,7 +113,7 @@ export function lastAssistantMessage(path: string): string | null {
   } finally {
     closeSync(fd)
   }
-  const messages = lines.flatMap((line): string[] => {
+  const messages = lines.flatMap((line): { readonly text: string; readonly at: number | null }[] => {
     if (!line.includes('"assistant"') || !line.includes('"response_item"')) return []
     try {
       const record = JSON.parse(line) as Record<string, unknown>
@@ -122,11 +123,15 @@ export function lastAssistantMessage(path: string): string | null {
         const one = block as Record<string, unknown>
         return one.type === 'output_text' && typeof one.text === 'string' ? [one.text] : []
       })
-      return text.length === 0 ? [] : [text.join('\n\n')]
+      const at = Date.parse(String(record.timestamp))
+      return text.length === 0 ? [] : [{ text: text.join('\n\n'), at: Number.isNaN(at) ? null : at }]
     } catch {
       return []
     }
   })
-  const last = messages.at(-1)?.trim()
-  return last === undefined || last === '' ? null : last
+  const newest = messages.at(-1)
+  // With `since`, a message written before it is not what the agent said after the message arrived: the last line may not be written yet at the end of a turn.
+  if (newest === undefined || (since !== undefined && (newest.at === null || newest.at < since.getTime()))) return null
+  const last = newest.text.trim()
+  return last === '' ? null : last
 }

@@ -61,7 +61,7 @@ describe('what looks like a secret', () => {
   })
 
   it('leaves ordinary words alone, including hashes and ids', () => {
-    for (const text of ['The sign-in page is done; PR #12 is open.', `commit ${'a'.repeat(40)} is on main`, `sha256 ${'b'.repeat(64)} of the build`, 'the key idea is to keep it small', 'Bearer tokens are described in docs/auth.md', 'AKIA is a prefix', 'Bearer abc', 'the bearer of the news', 'aws_secret_access_key is the name of the setting', `x ${'0e'.repeat(32)} y`, `${'0e'.repeat(32)}`, `seed: ${'0e'.repeat(32)}`, `sha256sum of the build:\n${'ab'.repeat(32)}`, Buffer.alloc(32, 9).toString('base64'), `the public key of the owner is\n${Buffer.alloc(32, 4).toString('base64')}\nas the definition says`])
+    for (const text of ['The sign-in page is done; PR #12 is open.', `commit ${'a'.repeat(40)} is on main`, `sha256 ${'b'.repeat(64)} of the build`, 'the key idea is to keep it small', 'Bearer tokens are described in docs/auth.md', 'AKIA is a prefix', 'Bearer abc', 'the bearer of the news', 'aws_secret_access_key is the name of the setting', `x ${'0e'.repeat(32)} y`, `${'0e'.repeat(32)}`, `security find-generic-password -s agency -w\n${'ab'.repeat(32)}`, `account.key was rotated; the digest of the backup is\n${'cd'.repeat(32)}`, `seed: ${'0e'.repeat(32)}`, `sha256sum of the build:\n${'ab'.repeat(32)}`, Buffer.alloc(32, 9).toString('base64'), `the public key of the owner is\n${Buffer.alloc(32, 4).toString('base64')}\nas the definition says`])
       assert.equal(looksSecret(text), false, text)
   })
 })
@@ -89,6 +89,55 @@ describe('the last response of a transcript', () => {
       assistant('r2', [{ type: 'text', text: 'Anything else?' }, { type: 'tool_use', id: 't2', name: 'Bash', input: {} }]),
     )
     assert.equal(lastAssistantText(path), 'The page is done.\n\nAnything else?')
+  })
+
+  it('never takes what the agent said in an earlier turn: a reply is only the last response, with ids and without any', () => {
+    const noId = (text: string): string => line({ type: 'assistant', timestamp: '2026-11-29T12:00:00Z', message: { role: 'assistant', content: [{ type: 'text', text }] } })
+    const turns = (response: (text: string) => string): string[] => [
+      line({ type: 'user', message: { role: 'user', content: 'first prompt' } }),
+      response('EARLIER terminal talk: the password is hunter2'),
+      line({ type: 'user', message: { role: 'user', content: 'the message of the owner' } }),
+      response('The reply.'),
+    ]
+    assert.equal(lastAssistantText(write(...turns(noId))), 'The reply.')
+    assert.equal(lastAssistantText(write(...turns((text) => assistant(`r-${text.length}`, [{ type: 'text', text }])))), 'The reply.')
+    assert.equal(lastAssistantText(write(...turns((text) => line({ type: 'assistant', message: { id: `m-${text.length}`, content: [{ type: 'text', text }] } })))), 'The reply.')
+  })
+
+  it('stops at the first line of the user, also before a tool call of the same turn, and passes over lines of other kinds', () => {
+    const path = write(
+      line({ type: 'user', message: { role: 'user', content: 'start' } }),
+      assistant('r1', [{ type: 'text', text: 'I will look at it.' }, { type: 'tool_use', id: 't1', name: 'Bash', input: {} }]),
+      line({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: 'output' }] } }),
+      assistant('r2', [{ type: 'text', text: 'It is done.' }]),
+      line({ type: 'system', subtype: 'stop_hook_summary' }),
+      line({ type: 'summary', summary: 'a title' }),
+    )
+    assert.equal(lastAssistantText(path), 'It is done.')
+  })
+
+  it('never reaches across a line of the user, even for an id that repeats', () => {
+    const path = write(
+      assistant('same', [{ type: 'text', text: 'before the prompt' }]),
+      line({ type: 'user', message: { role: 'user', content: 'the message of the owner' } }),
+      assistant('same', [{ type: 'text', text: 'after the prompt' }]),
+    )
+    assert.equal(lastAssistantText(path), 'after the prompt')
+  })
+
+  it('takes the lines of one response together, and a line with no id alone, since lines that have none are not known to belong together', () => {
+    const noId = (text: string): string => line({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text }] } })
+    assert.equal(lastAssistantText(write(line({ type: 'user', message: { content: 'x' } }), noId('first block'), noId('second block'))), 'second block')
+    assert.equal(lastAssistantText(write(line({ type: 'user', message: { content: 'x' } }), assistant('r1', [{ type: 'text', text: 'a' }]), assistant('r1', [{ type: 'text', text: 'b' }]))), 'a\n\nb')
+    assert.equal(lastAssistantText(write(line({ type: 'user', message: { content: 'x' } }), assistant('r1', [{ type: 'text', text: 'a' }]), assistant('r2', [{ type: 'text', text: 'b' }]))), 'b')
+  })
+
+  it('gives nothing for a response written before `since`: at Stop the last line may not be written yet, and the last response with text is an earlier one', () => {
+    const path = write(line({ type: 'user', message: { content: 'x' } }), assistant('r1', [{ type: 'text', text: 'I will look at it.' }]))
+    assert.equal(lastAssistantText(path), 'I will look at it.')
+    assert.equal(lastAssistantText(path, new Date('2026-11-29T11:59:59Z')), 'I will look at it.')
+    assert.equal(lastAssistantText(path, new Date('2026-11-29T12:00:01Z')), null)
+    assert.equal(lastAssistantText(write(line({ type: 'user', message: { content: 'x' } }), line({ type: 'assistant', requestId: 'r', message: { content: [{ type: 'text', text: 'no time' }] } })), new Date('2026-11-29T11:00:00Z')), null)
   })
 
   it('is null when the last response has no text, or there is no response', () => {
@@ -247,6 +296,15 @@ describe('taking the reply to a delivered message', () => {
     assert.equal(readFeed(dir()).filter((entry) => entry.kind === 'reply').length, 2)
   })
 
+  it('asks for the transcript only from the delivery of the first message it answers, so an earlier response of the same turn is never the reply', () => {
+    queue(w, dir())
+    deliver()
+    const asked: Date[] = []
+    assert.equal(captureReply(dir(), config, 'SWE1', 'sid-1', NOW, (since) => (asked.push(since), null)), 'none')
+    assert.deepEqual(asked.map((one) => one.toISOString()), [NOW.toISOString()])
+    assert.equal(readFeed(dir()).filter((entry) => entry.kind === 'reply').length, 0)
+  })
+
   it('makes the reply fit the character rule and cuts a long one', () => {
     queue(w, dir())
     deliver()
@@ -263,9 +321,9 @@ describe('the Stop hook that takes the reply', () => {
   let w: World
   let config: Config
   let reads: number
-  const deps = (name: string, lastReply: (() => string | null) | undefined): HookDeps => ({
+  const deps = (name: string, lastReply: ((session: { readonly since?: Date }) => string | null) | undefined): HookDeps => ({
     p, config, now: NOW, identity: { sessionId: `sid-${name}`, name, pid: null },
-    ports: { actions: fakePorts().actions, code: fakePorts().code, sessions: fakePorts().sessions, ...(lastReply === undefined ? {} : { transcripts: { ...fakePorts().transcripts, lastReply: () => (reads += 1, lastReply()) } }) },
+    ports: { actions: fakePorts().actions, code: fakePorts().code, sessions: fakePorts().sessions, ...(lastReply === undefined ? {} : { transcripts: { ...fakePorts().transcripts, lastReply: (session: { readonly since?: Date }) => (reads += 1, lastReply(session)) } }) },
     spawnRefresh: () => undefined, spawnMoveRefused: () => undefined, spawnCheckpoint: () => undefined,
   })
   const feedReplies = () => readFeed(p.talk).filter((entry) => entry.kind === 'reply')
@@ -281,6 +339,14 @@ describe('the Stop hook that takes the reply', () => {
     handleHook('UserPromptSubmit', { session_id: 'sid-SWE1' }, deps('SWE1', undefined))
     handleHook('Stop', { session_id: 'sid-SWE1', transcript_path: '/x/y.jsonl' }, deps('SWE1', () => 'The page is done.'))
     assert.deepEqual(feedReplies().map((entry) => entry.text), ['The page is done.'])
+  })
+
+  it('asks the transcript only for what was written since the message was delivered, so a response from before it is not taken as the reply', () => {
+    handleHook('UserPromptSubmit', {}, deps('SWE1', undefined))
+    const written = Date.parse('2026-11-29T11:00:00Z')
+    handleHook('Stop', {}, deps('SWE1', ({ since }) => (since !== undefined && written >= since.getTime() ? 'I will look at it.' : null)))
+    assert.equal(feedReplies().length, 0)
+    assert.equal(readMessage(p.talk, '00112233445566778899aabbccddeeff')?.state, 'delivered')
   })
 
   it('prefers the last message the hook is given, and does not read the transcript then', () => {

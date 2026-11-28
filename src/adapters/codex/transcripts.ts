@@ -63,12 +63,12 @@ export function codexTranscripts(home: string = codexHome()): TranscriptSource {
     // Codex's own titles are not the members' names; a session is named by the harness's identity record.
     names: () => new Map(),
     scan: (file, from, skipRequestIds) => scanRollout(file.path, file.sessionId, from, skipRequestIds),
-    lastReply: ({ sessionId, path }) => {
+    lastReply: ({ sessionId, path, since }) => {
       // The path the hook gave is read only when it is a rollout under `sessions/`; otherwise the session's own rollout is looked up.
       const own = path !== null && ROLLOUT.test(basename(path)) && resolve(path).startsWith(`${resolve(sessions)}${sep}`) ? path : null
       const found = own ?? rolloutFiles(sessions).find((file) => file.sessionId === sessionId)?.path ?? null
       try {
-        return found === null ? null : lastAssistantMessage(found)
+        return found === null ? null : lastAssistantMessage(found, since)
       } catch {
         return null
       }

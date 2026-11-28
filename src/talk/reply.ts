@@ -34,27 +34,33 @@ export type Captured = 'recorded' | 'held' | 'none'
  * Takes the reply to the messages this session was given in its turn. `getText` is called only when a message waits, so a `Stop` with nothing delivered costs
  * one directory read. The messages' turn is spent whatever the text is: an empty reply is not recorded, and is not asked for again at a later turn.
  */
-export function captureReply(dir: string, config: Config, participant: string, sessionId: string, now: Date, getText: () => string | null): Captured {
+export function captureReply(dir: string, config: Config, participant: string, sessionId: string, now: Date, getText: (since: Date) => string | null): Captured {
   const waiting = awaitingOf(dir, participant)
   if (!existsSync(waiting) || readdirSync(waiting).length === 0) return 'none'
-  const text = getText()
-  let result: Captured = 'none'
-  withStoreLock(dir, () => {
-    const mine = readdirSync(waiting)
+  const waitingFor = (): readonly StoredMessage[] =>
+    readdirSync(waiting)
       .filter(isMessageId)
       .flatMap((id) => readMessage(dir, id) ?? [])
       .filter((message) => message.state === 'delivered' && message.sessionId === sessionId && message.participant === participant && message.repliedAt === undefined)
       .toSorted((a, b) => (a.deliveredAt ?? '').localeCompare(b.deliveredAt ?? '') || a.id.localeCompare(b.id))
+  const earliest = waitingFor()[0]?.deliveredAt
+  if (earliest === undefined) return 'none'
+  // Only what the agent said after the first of these messages was delivered is the reply: the last line of the transcript may not be written yet at Stop, and
+  // the last response with text is then an earlier one.
+  const text = getText(new Date(earliest))
+  let result: Captured = 'none'
+  withStoreLock(dir, () => {
+    const mine = waitingFor()
     // A reply answers a message the owner really wrote: a `delivered` record and a marker are files an agent can write, so the signed message is verified again
     // (as of the time it was delivered, so a long turn does not make it too old), and a record that fails is not answered and no longer waits.
     const recheck = recheckerFor(config, dir, now)
     const genuine = (message: StoredMessage): boolean => recheck?.(message, participant, new Date(message.deliveredAt ?? now))?.ok === true
     mine.filter((message) => !genuine(message)).forEach((message) => markReplied(dir, message, now))
-    // A reply answers one member's messages (the owner's), the most recent 20 of them; the rest stay waiting for the next turn's reply.
-    const recent = mine.filter(genuine).slice(-MAX_ANSWERED)
-    const first = recent[0]
+    // A reply answers the most recent 20 of the messages the owner wrote (every one that passes the check above was signed by the owner's device, so they are all one
+    // member's); the rest stay waiting for the next turn's reply.
+    const answered = mine.filter(genuine).slice(-MAX_ANSWERED)
+    const first = answered[0]
     if (first === undefined) return
-    const answered = recent.filter((message) => message.by === first.by)
     const body = text === null ? '' : replyText(text)
     if (body !== '') {
       const held = looksSecret(body)

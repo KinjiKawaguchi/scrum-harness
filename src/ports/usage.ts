@@ -67,7 +67,7 @@ export type TranscriptSource = {
   readonly scan: (file: TranscriptFile, from: number, skipRequestIds: ReadonlySet<string>) => TranscriptScan
   /**
    * What the agent said in its last response of a session: the text blocks of that response, in order, and nothing a tool printed (no tool call, tool result or
-   * thinking). `path` is the transcript the product named for the session, when it did. Null when there is none, or it has no text.
+   * thinking), and only what the agent said in its last turn: not an earlier turn's, and (with `since`) nothing written before that time. `path` is the transcript the product named for the session, when it did. Null when there is none, or it has no text.
    */
-  readonly lastReply?: (session: { readonly sessionId: string; readonly path: string | null }) => string | null
+  readonly lastReply?: (session: { readonly sessionId: string; readonly path: string | null; readonly since?: Date }) => string | null
 }
