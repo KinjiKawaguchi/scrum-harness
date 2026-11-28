@@ -77,9 +77,9 @@ export function parseRuntimeRequest(input: string): RuntimeInput | RuntimeError 
     return { ...base, op: 'prioritize', target, priority: priority as PriorityChoice, by, ...(byParticipant === undefined ? {} : { byParticipant }) }
   }
   if (raw.op === 'message') {
-    // The signed document and the definition come beside each other (revision 2 of the design), or under `message`.
-    const holder = isObj(raw.message) ? raw.message : raw
-    const { signed, definition, by } = holder
+    // The node writes the signed document and the definition at the top level, beside `op`, and nowhere else: a `message` object is refused.
+    if ('message' in raw) return malformed('the signed message and the definition go beside op, not inside a message object')
+    const { signed, definition, by } = raw
     if (!isObj(signed)) return malformed('signed must be an object')
     if (by !== undefined && !(typeof by === 'string' && ID.test(by))) return malformed('by must be an id')
     return { ...base, op: 'message', signed, definition, ...(by === undefined ? {} : { by }) }
@@ -87,6 +87,9 @@ export function parseRuntimeRequest(input: string): RuntimeInput | RuntimeError 
   if (raw.op === 'conversation') {
     const { after, limit } = raw
     if (after !== undefined && !(typeof after === 'string' && CURSOR.test(after))) return malformed('after must be a cursor: letters, digits, "-" and "_", at most 128')
+    const { waitSeconds } = raw
+    // The node may ask the runtime to hold the answer up to 15 seconds while a reply is awaited; the harness answers at once (see docs/agency-runtime.md).
+    if (waitSeconds !== undefined && !(typeof waitSeconds === 'number' && Number.isInteger(waitSeconds) && waitSeconds >= 0 && waitSeconds <= 15)) return malformed('waitSeconds must be a whole number from 0 to 15')
     const isLimit = typeof limit === 'number' && Number.isInteger(limit) && limit >= 1 && limit <= MAX_CONVERSATION_LIMIT
     return isLimit ? { ...base, op: 'conversation', limit, ...(after === undefined ? {} : { after }) } : malformed(`limit must be a whole number from 1 to ${MAX_CONVERSATION_LIMIT}`)
   }

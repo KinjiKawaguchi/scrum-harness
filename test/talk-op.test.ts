@@ -1,6 +1,6 @@
 import { beforeEach, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, readdirSync, statSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { parseRuntime } from '../src/agency-runtime/config.ts'
@@ -154,6 +154,25 @@ describe('the message and conversation ops', () => {
     call({ op: 'view', definition: w.signedDefinition({ ...w.definition, version: 5 }) })
     assert.deepEqual(send(), { error: { status: 400, message: 'definition' } })
     assert.deepEqual(send({ id: 'ffeeddccbbaa99887766554433221100' }, {}, undefined), { error: { status: 400, message: 'definition' } })
+  })
+
+  it('raises the highest version when a message is stored, so a lower version is refused after it', () => {
+    assert.deepEqual(send(), { result: {} })
+    assert.equal(readFileSync(join(talkDir(), 'definition-version'), 'utf8').trim(), '3')
+    const older = w.signedDefinition({ ...w.definition, version: 2 })
+    assert.deepEqual(call({ op: 'message', signed: w.message({ to: 'SWE1', id: 'ffeeddccbbaa99887766554433221100' }), definition: older }), { error: { status: 400, message: 'definition' } })
+  })
+
+  it('takes the signed message and the definition at the top level only, and refuses a message object', () => {
+    const answer = call({ op: 'message', message: { signed: w.message({ to: 'SWE1' }), definition: w.signedDefinition() } })
+    assert.equal(answer.error?.status, 400)
+    assert.equal(existsSync(join(talkDir(), 'messages')), false)
+  })
+
+  it('reads waitSeconds from 0 to 15 and answers at once', () => {
+    assert.deepEqual(call({ op: 'conversation', limit: 5, waitSeconds: 15 }).result.entries, [])
+    assert.equal(call({ op: 'conversation', limit: 5, waitSeconds: 16 }).error?.status, 400)
+    assert.equal(call({ op: 'conversation', limit: 5, waitSeconds: 1.5 }).error?.status, 400)
   })
 
   it('does not raise the highest version from a definition another key signed, or of another org', () => {
