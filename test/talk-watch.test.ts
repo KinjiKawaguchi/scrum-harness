@@ -1,6 +1,6 @@
 import { beforeEach, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { parseRuntime } from '../src/agency-runtime/config.ts'
@@ -8,6 +8,7 @@ import { writeShellPatterns } from '../src/cli-commands.ts'
 import type { Config } from '../src/config.ts'
 import { withHooks } from '../src/install.ts'
 import { createMessage, readMessage } from '../src/talk/store.ts'
+import { runMessageWatch } from '../src/talk/watch.ts'
 import { TALK_WATCH_MAX_MS, waitLooking, watchMaxMsOf, watchTimeoutSecondsOf, WATCH_MAX_MS } from '../src/talk/wait.ts'
 import { paths, type Paths } from '../src/store.ts'
 import { watchFor } from '../src/watch-role.ts'
@@ -65,6 +66,23 @@ describe('the watch that looks at the inbox', () => {
     queue(w, p.talk, [{ to: 'SWE2', at: fresh() }])
     assert.equal(await watchFor(p, on, 'SWE1', { ...options, maxMs: 150 }, fakePorts()), null)
     assert.equal(readMessage(p.talk, ID)?.state, 'queued')
+  })
+
+  it('lets one message watch run for a member: while another process holds the lock a second returns at once and looks at nothing, and a dead owner\'s lock is taken over', async () => {
+    // The lock is the pid lock the dispatch watch uses: a live process other than this one owns it.
+    mkdirSync(join(p.dir, 'cache'), { recursive: true })
+    writeFileSync(p.memberWatchLock('SWE1'), String(process.ppid))
+    let looks = 0
+    const startedAt = Date.now()
+    assert.equal(await runMessageWatch(p, 'SWE1', { maxMs: 600, intervalMs: 50, inbox: () => (looks += 1, null) }), null)
+    assert.ok(Date.now() - startedAt < 200, 'it returned at once')
+    assert.equal(looks, 0)
+    assert.equal(readFileSync(p.memberWatchLock('SWE1'), 'utf8'), String(process.ppid), 'the owner\'s lock was left alone')
+    // A lock whose owner is gone is taken over, and let go when the watch ends.
+    writeFileSync(p.memberWatchLock('SWE1'), '2147483646')
+    await runMessageWatch(p, 'SWE1', { maxMs: 100, intervalMs: 50, inbox: () => (looks += 1, null) })
+    assert.ok(looks > 0)
+    assert.equal(existsSync(p.memberWatchLock('SWE1')), false)
   })
 
   it('looks every poll for as long as it waits, and returns what the inbox gives', async () => {

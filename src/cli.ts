@@ -35,7 +35,8 @@ import { logError, paths, type Paths } from './store.ts'
 import { resolveIdentity } from './team/identity.ts'
 import type { Ports } from './ports/index.ts'
 import { watchFor } from './watch-role.ts'
-import { hasCodeChanged, SOURCE_DIR } from './code-change.ts'
+import { SOURCE_DIR } from './code-change.ts'
+import { endWatch } from './watch-exit.ts'
 import { watchMaxMsOf, watchTimeoutSecondsOf, WATCH_INTERVAL_MS } from './talk/wait.ts'
 import { boardCommand } from './board/board-command.ts'
 import { collectSignals, graphqlUseOf } from './findings/lint.ts'
@@ -101,9 +102,6 @@ async function runHook(p: Paths, event: string): Promise<number> {
   return 0
 }
 
-/** The exit code of a watch that ended because the harness's source changed: `bin/scrum` starts it again, with the new code, in the same process the session's runtime waits on. */
-const WATCH_RESTART_EXIT = 75
-
 /**
  * The TechLead waits for findings, and a member waits for the moment the next work is handed over only when dispatch is enabled.
  * The liaison waits for the notification text that stall detection decided, only when alerts is enabled.
@@ -118,9 +116,7 @@ async function runWatchCommand(p: Paths): Promise<number> {
   if (identity === null) return 0
   const startedAt = Date.now()
   const message = await watchFor(p, config, identity.name, { maxMs: watchMaxMsOf(config), intervalMs: WATCH_INTERVAL_MS, sessionId: identity.sessionId }, ports)
-  if (message === null) return hasCodeChanged(SOURCE_DIR, startedAt) ? WATCH_RESTART_EXIT : 0
-  process.stderr.write(message)
-  return 2
+  return endWatch(message, SOURCE_DIR, startedAt, (text) => process.stderr.write(text))
 }
 
 /** agency-runtime/1: one JSON request on stdin, one JSON response on stdout, exit 0 for a result and 1 for an error. */

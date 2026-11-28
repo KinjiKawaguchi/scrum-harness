@@ -23,7 +23,7 @@ function setup(patterns: string | null) {
   const restarts = join(dir, 'restarts.log')
   // With FAKE_RESTARTS set, the first two runs end as a watch does when the source changed (exit 75). With FAKE_OUT set the fake node prints it, and it exits with
   // FAKE_EXIT (0 by default): what a hook run in the foreground shows, and what a failing node does to it.
-  writeFileSync(join(fakeBin, 'node'), `#!/bin/sh\nprintf '%s\\n' "$*" >>${started}\ncat >/dev/null\nif [ -n "$FAKE_RESTARTS" ]; then n=$(wc -l <${restarts}); if [ "$n" -lt 2 ]; then echo x >>${restarts}; exit 75; fi; fi\n[ -n "$FAKE_OUT" ] && printf '%s' "$FAKE_OUT"\nexit \${FAKE_EXIT:-0}\n`)
+  writeFileSync(join(fakeBin, 'node'), `#!/bin/sh\nprintf '%s\\n' "$*" >>${started}\ncat >/dev/null\nif [ -n "$FAKE_ALWAYS_75" ]; then exit 75; fi\nif [ -n "$FAKE_RESTARTS" ]; then n=$(wc -l <${restarts}); if [ "$n" -lt 2 ]; then echo x >>${restarts}; exit 75; fi; fi\n[ -n "$FAKE_OUT" ] && printf '%s' "$FAKE_OUT"\nexit \${FAKE_EXIT:-0}\n`)
   writeFileSync(restarts, '')
   chmodSync(join(fakeBin, 'node'), 0o755)
   const run = async (event: string, name: string | null, payload: object = {}, more: Record<string, string> = {}): Promise<readonly string[]> => {
@@ -41,9 +41,12 @@ function setup(patterns: string | null) {
   /** One hook call, and what the session would see of it: the exit code and what it printed. Without waiting for a node that was started in the background. */
   const call = (event: string, name: string, more: Record<string, string> = {}): { readonly status: number | null; readonly stdout: string } => {
     const env = { ...process.env, ...more, PATH: `${fakeBin}:${process.env.PATH ?? ''}`, SCRUM_STATE_DIR: state, SCRUM_NAME: name }
-    const result = spawnSync(BIN, ['hook', event], { input: JSON.stringify({ session_id: 'sid-1' }), env, encoding: 'utf8' })
+    // A watch that never stops (a restart loop with no bound) is killed after 20 seconds, and the test fails on its status instead of hanging.
+    const result = spawnSync(BIN, ['hook', event], { input: JSON.stringify({ session_id: 'sid-1' }), env, encoding: 'utf8', timeout: 20_000, killSignal: 'SIGKILL' })
     return { status: result.status, stdout: result.stdout }
   }
+  /** How many times the fake node was started, including by a call that did not wait. */
+  const startedCount = (): number => (existsSync(started) ? readFileSync(started, 'utf8').split('\n').filter((line) => line !== '').length : 0)
   const heartbeat = (state: string): void => {
     mkdirSync(join(state0, 'team'), { recursive: true })
     writeFileSync(join(state0, 'team', 'sid-1.json'), JSON.stringify({ sessionId: 'sid-1', name: 'SWE1', state }, null, 1))
@@ -54,7 +57,7 @@ function setup(patterns: string | null) {
     const then = new Date(Date.now() - ageMinutes * 60_000)
     utimesSync(join(state0, 'talk', 'queued'), then, then)
   }
-  return { run, call, heartbeat, queue }
+  return { run, call, startedCount, heartbeat, queue }
 }
 
 const PATTERNS = 'gh pr merge|set-status\nset-status\n0\n0\nLead\nSWE1|SWE 2\n'
@@ -67,6 +70,21 @@ describe('what bin/scrum does with a watch that ends because the harness changed
     const { run } = setup(WATCHING)
     const lines = await run('watch', 'SWE1', {}, { FAKE_RESTARTS: '1', SCRUM_WATCH_RESTART_PAUSE: '0' })
     assert.equal(lines.length, 3)
+  })
+
+  it('starts it again at most 20 times, so that a source whose time is wrong cannot make a loop, and then ends the watch with 0', () => {
+    const { call, startedCount } = setup(WATCHING)
+    const result = call('watch', 'SWE1', { FAKE_ALWAYS_75: '1', SCRUM_WATCH_RESTART_PAUSE: '0' })
+    assert.equal(startedCount(), 20)
+    assert.equal(result.status, 0)
+  })
+
+  it('ends the loop on any other exit code and returns it: a node that wakes the session (2) or fails (1) is not started again', () => {
+    for (const code of ['2', '1']) {
+      const { call, startedCount } = setup(WATCHING)
+      assert.equal(call('watch', 'SWE1', { FAKE_EXIT: code, SCRUM_WATCH_RESTART_PAUSE: '0' }).status, Number(code))
+      assert.equal(startedCount(), 1, `exit ${code}`)
+    }
   })
 
   it('starts a watch once when the source did not change', async () => {
