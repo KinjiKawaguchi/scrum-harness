@@ -35,6 +35,9 @@ import { logError, paths, type Paths } from './store.ts'
 import { resolveIdentity } from './team/identity.ts'
 import type { Ports } from './ports/index.ts'
 import { watchFor } from './watch-role.ts'
+import { SOURCE_DIR } from './code-change.ts'
+import { endWatch } from './watch-exit.ts'
+import { watchMaxMsOf, watchTimeoutSecondsOf, WATCH_INTERVAL_MS } from './talk/wait.ts'
 import { boardCommand } from './board/board-command.ts'
 import { collectSignals, graphqlUseOf } from './findings/lint.ts'
 import { memberCommand } from './members/command.ts'
@@ -99,9 +102,6 @@ async function runHook(p: Paths, event: string): Promise<number> {
   return 0
 }
 
-const WATCH_MAX_MS = 50 * 60_000
-const WATCH_INTERVAL_MS = 30_000
-
 /**
  * The TechLead waits for findings, and a member waits for the moment the next work is handed over only when dispatch is enabled.
  * The liaison waits for the notification text that stall detection decided, only when alerts is enabled.
@@ -114,10 +114,9 @@ async function runWatchCommand(p: Paths): Promise<number> {
   const ports = buildPorts(config)
   const identity = identityOf(p, input, new Date(), config, ports)
   if (identity === null) return 0
-  const message = await watchFor(p, config, identity.name, { maxMs: WATCH_MAX_MS, intervalMs: WATCH_INTERVAL_MS }, ports)
-  if (message === null) return 0
-  process.stderr.write(message)
-  return 2
+  const startedAt = Date.now()
+  const message = await watchFor(p, config, identity.name, { maxMs: watchMaxMsOf(config), intervalMs: WATCH_INTERVAL_MS, sessionId: identity.sessionId }, ports)
+  return endWatch(message, SOURCE_DIR, startedAt, (text) => process.stderr.write(text))
 }
 
 /** agency-runtime/1: one JSON request on stdin, one JSON response on stdout, exit 0 for a result and 1 for an error. */
@@ -322,7 +321,7 @@ async function main(argv: readonly string[]): Promise<number> {
     case 'install':
     case 'uninstall': {
       const targets = settingsTargets(flags, config)
-      return print(typeof targets === 'string' ? targets : installCommand(p, command === 'install', targets, config?.hookTools ?? []))
+      return print(typeof targets === 'string' ? targets : installCommand(p, command === 'install', targets, config?.hookTools ?? [], watchTimeoutSecondsOf(config)))
     }
     default:
       return print(USAGE)

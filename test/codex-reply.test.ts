@@ -82,6 +82,18 @@ describe('the last message of a Codex session', () => {
     assert.equal(lastAssistantMessage(path, new Date('2026-11-29T03:00:06Z')), null)
   })
 
+  it('does not take an item that is not a message, whatever role and content it claims', () => {
+    const odd = line({ type: 'response_item', payload: { type: 'function_call_output', role: 'assistant', content: [{ type: 'output_text', text: 'TOOL OUTPUT CLAIMING TO BE A MESSAGE' }] } })
+    assert.equal(lastAssistantMessage(rollout(meta, assistant('real'), odd).path), null)
+    assert.equal(lastAssistantMessage(rollout(meta, odd, assistant('real')).path), 'real')
+    assert.equal(lastAssistantMessage(rollout(meta, odd).path), null)
+  })
+
+  it('gives nothing for an assistant message of blank text, so no blank reply reaches the owner', () => {
+    assert.equal(lastAssistantMessage(rollout(meta, assistant('   \n\t ')).path), null)
+    assert.equal(lastAssistantMessage(rollout(meta, assistant('')).path), null)
+  })
+
   describe('through the source', () => {
     it('reads the rollout the hook named when it is under sessions/, else finds the session\'s own, and nothing for another session', () => {
       const { home, path } = rollout(meta, assistant('from the session'))
@@ -89,6 +101,19 @@ describe('the last message of a Codex session', () => {
       assert.equal(source.lastReply?.({ sessionId: SESSION, path }), 'from the session')
       assert.equal(source.lastReply?.({ sessionId: SESSION, path: null }), 'from the session')
       assert.equal(source.lastReply?.({ sessionId: 'bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb', path: null }), null)
+    })
+
+    it('does not read a file under sessions/ that is not a rollout, even when the hook names it', () => {
+      const { home } = rollout(meta, assistant('the session\'s own'))
+      const folder = join(home, 'sessions', '2026', '11', '29')
+      const notes = join(folder, 'notes.jsonl')
+      writeFileSync(notes, assistant('NOT A ROLLOUT'))
+      const source = codexTranscripts(home)
+      assert.equal(source.lastReply?.({ sessionId: SESSION, path: notes }), 'the session\'s own')
+      const other = join(folder, `rollout-2026-11-29T03-00-00-${'bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb'}.jsonl`)
+      writeFileSync(other, assistant('ANOTHER SESSION'))
+      // A rollout of another session is a rollout, and is read when the hook names it: the path is the hook's, from the session itself.
+      assert.equal(source.lastReply?.({ sessionId: SESSION, path: other }), 'ANOTHER SESSION')
     })
 
     it('does not read a path outside sessions/, even one named like a rollout', () => {
