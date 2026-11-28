@@ -98,7 +98,8 @@ const TAIL_BYTES = 4 * 1024 * 1024
 /**
  * The text of the last assistant message of a rollout: a `response_item` of type `message` whose role is `assistant`, and the `output_text` blocks of its
  * content, in order. Nothing else is read: no reasoning, no function call, no function output, and no message of the user, and only the last such message, so
- * nothing of an earlier turn. Null when there is none, or (with `since`) it was written before that time.
+ * nothing of an earlier turn. Null when there is none, when an item of the turn follows it (a function call and its output, reasoning: the turn goes on, and what
+ * the agent said before a tool call is not its answer), or (with `since`) when it was written before that time.
  */
 export function lastAssistantMessage(path: string, since?: Date): string | null {
   const fd = openSync(path, 'r')
@@ -113,23 +114,37 @@ export function lastAssistantMessage(path: string, since?: Date): string | null 
   } finally {
     closeSync(fd)
   }
-  const messages = lines.flatMap((line): { readonly text: string; readonly at: number | null }[] => {
+  const isItem = (line: string): boolean => line.includes('"response_item"') && (JSON.parse(line) as Record<string, unknown>).type === 'response_item'
+  const isReply = (record: Record<string, unknown>): boolean => {
+    const payload = (record.payload ?? {}) as Record<string, unknown>
+    return record.type === 'response_item' && payload.type === 'message' && payload.role === 'assistant' && Array.isArray(payload.content)
+  }
+  const parsed = lines.flatMap((line, index): { readonly index: number; readonly text: string; readonly at: number | null }[] => {
     if (!line.includes('"assistant"') || !line.includes('"response_item"')) return []
     try {
       const record = JSON.parse(line) as Record<string, unknown>
-      const payload = (record.payload ?? {}) as Record<string, unknown>
-      if (record.type !== 'response_item' || payload.type !== 'message' || payload.role !== 'assistant' || !Array.isArray(payload.content)) return []
-      const text = payload.content.flatMap((block): string[] => {
+      if (!isReply(record)) return []
+      const text = ((record.payload as Record<string, unknown>).content as unknown[]).flatMap((block): string[] => {
         const one = block as Record<string, unknown>
         return one.type === 'output_text' && typeof one.text === 'string' ? [one.text] : []
       })
       const at = Date.parse(String(record.timestamp))
-      return text.length === 0 ? [] : [{ text: text.join('\n\n'), at: Number.isNaN(at) ? null : at }]
+      return text.length === 0 ? [] : [{ index, text: text.join('\n\n'), at: Number.isNaN(at) ? null : at }]
     } catch {
       return []
     }
   })
-  const newest = messages.at(-1)
+  const newest = parsed.at(-1)
+  // Anything of the turn's items (a function call, its output, reasoning, a message of the user) after the message means the turn went on: it was said before a tool
+  // call, and the final message is not written yet. What follows a turn's last message is events (token counts, `task_complete`), never an item.
+  const goesOn = newest !== undefined && lines.slice(newest.index + 1).some((line) => {
+    try {
+      return isItem(line)
+    } catch {
+      return false
+    }
+  })
+  if (goesOn) return null
   // With `since`, a message written before it is not what the agent said after the message arrived: the last line may not be written yet at the end of a turn.
   if (newest === undefined || (since !== undefined && (newest.at === null || newest.at < since.getTime()))) return null
   const last = newest.text.trim()
