@@ -161,7 +161,8 @@ export function writeShellPatterns(p: Paths, config: Config, actions: ActionRead
   // so that a member's tool call does not start node (about 0.2 CPU-s and, on a loaded machine, seconds, for every call)
   // A member's watch also starts when messages are on: it looks at the member's inbox
   const memberWatch = dispatchOf(config).enabled || talkOf(config) !== null
-  const content = `${post}\n${pre}\n${memberWatch ? '1' : '0'}\n${liaisonFlag}\n${config.techlead}\n${config.members.join('|')}\n`
+  // Line 7: whether the owner's messages are on, which is when the PreToolUse guard also keeps an agent from the runtime command and the message store (see hooks/self-guard.ts)
+  const content = `${post}\n${pre}\n${memberWatch ? '1' : '0'}\n${liaisonFlag}\n${config.techlead}\n${config.members.join('|')}\n${talkOf(config) === null ? '0' : '1'}\n`
   if (readText(p.shellPatterns) === content) return
   mkdirSync(dirname(p.shellPatterns), { recursive: true })
   writeFileSync(p.shellPatterns, content)

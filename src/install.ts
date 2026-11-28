@@ -18,7 +18,8 @@ function groups(bin: string, tools: readonly string[], watchSeconds: number): Re
   return {
     SessionStart: [{ hooks: [hook('SessionStart', 30), watch] }],
     UserPromptSubmit: [{ hooks: [hook('UserPromptSubmit', 15)] }],
-    PreToolUse: [{ matcher: ['Bash', ...tools].join('|'), hooks: [hook('PreToolUse', 10)] }],
+    // Bash and the tools that write files (the guard also refuses an agent a write of the harness's configuration or message store while messages are on)
+    PreToolUse: [{ matcher: ['Bash', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit', ...tools].join('|'), hooks: [hook('PreToolUse', 10)] }],
     PostToolUse: [{ hooks: [hook('PostToolUse', 30)] }],
     Stop: [{ hooks: [hook('Stop', 15), watch] }],
     // A turn that ended because the subscription refused it: the harness moves the member to a login with room (see members/move.ts)
