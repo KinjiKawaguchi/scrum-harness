@@ -69,9 +69,12 @@ event=${2:-$1}
 run() { printf '%s' "$input" | node --no-warnings "$CLI" "$@"; }
 run_detached() { (printf '%s' "$input" | node --no-warnings "$CLI" "$@" >/dev/null 2>&1 &); }
 
-# The write guard applies regardless of role. It is checked only when a script that changes Status is called.
+# The write guard applies regardless of role. It is checked only when a script that changes Status is called, or when a tool call touches what the guard keeps
+# an agent from while the owner's messages are on: the runtime command and socket, a command of the agency CLI that signs, the harness's configuration, and its
+# message store. Node decides; this only keeps it from starting for the calls that have nothing to do with them.
+SELF_GUARD_PATTERN='scrum +runtime|cli\.ts +runtime|runtime-serve|runtime-stop|\.runtime\.sock|agency +[^|;&]*(decide|device-|root-|message)|config\.json|/talk/'
 if [ "$event" = PreToolUse ]; then
-  if [ -n "$PRE_PATTERN" ] && printf '%s' "$input" | grep -Eq "$PRE_PATTERN"; then
+  if { [ -n "$PRE_PATTERN" ] && printf '%s' "$input" | grep -Eq "$PRE_PATTERN"; } || printf '%s' "$input" | grep -Eq "$SELF_GUARD_PATTERN"; then
     run "$@"
   fi
   exit 0
