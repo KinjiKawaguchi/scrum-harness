@@ -169,11 +169,16 @@ export async function serveRuntime(options: RuntimeServerOptions): Promise<'idle
         }
       })
     })
+    // The socket is made with the umask that leaves it to its owner, so that no moment passes in which another account could connect to it (a chmod after
+    // listen would leave one). The umask of the process is put back as soon as the socket exists, or when it could not be made.
+    const previousMask = process.umask(0o177)
     server.once('error', (error) => {
+      process.umask(previousMask)
       releaseLock(lock)
       reject(error)
     })
     server.listen(socketPath, () => {
+      process.umask(previousMask)
       try {
         chmodSync(socketPath, 0o600)
       } catch {
