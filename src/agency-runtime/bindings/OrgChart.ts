@@ -12,6 +12,12 @@ export type OrgChart = { org: Id, label: string,
  */
 version: number, 
 /**
+ * The shape the definition is written in: 1 for departments and teams, 2 for units (`OrgDefinition::shape`,
+ * which is absent for 1). A node that has the chart route always says it; a client that finds none reads it
+ * as 1, an org that has not moved to units. A screen draws this chart for 2 and the older one for 1.
+ */
+shape?: number, 
+/**
  * The org's head (`ChartMember::id`): the person or agent the org names, else the root's person. Left out
  * when there is none.
  */

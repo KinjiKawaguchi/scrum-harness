@@ -5,7 +5,15 @@ import type { Id } from "./Id.js";
  * A place in the org that no one has taken yet. When someone takes it, the seat is gone and its id is kept
  * in that member's `formerly`, so the requests and the history that named it stay attached.
  */
-export type Seat = { id: Id, label: string, department?: Id, 
+export type Seat = { id: Id, label: string, 
+/**
+ * The department the seat is in, in a definition written with departments and teams.
+ */
+department?: Id, 
+/**
+ * The unit the seat is in, in a definition written in units (`department` is then left out).
+ */
+unit?: Id, 
 /**
  * What to ask this seat about, in the org's own words.
  */

@@ -6,7 +6,8 @@ import type { BudgetState } from "./BudgetState.js";
  */
 export type OrgBudget = { 
 /**
- * The sum of the weekly budgets of the teams that have a plan; left out when none has.
+ * The sum of the weekly budgets of the teams that have a plan; left out when none has. A sum of 32-bit
+ * budgets, so it is 64 bits wide.
  */
 capUsd?: number, 
 /**
