@@ -6,6 +6,7 @@ import type { Id } from "./Id.js";
 import type { ParticipantEvaluation } from "./ParticipantEvaluation.js";
 import type { RepositoryEvaluation } from "./RepositoryEvaluation.js";
 import type { Timestamp } from "./Timestamp.js";
+import type { WithoutTeamRepository } from "./WithoutTeamRepository.js";
 
 export type TeamEvaluation = { team: Id, 
 /**
@@ -39,4 +40,12 @@ byRepository?: Array<RepositoryEvaluation>,
  * old as this says; a screen shows how old. Left out when the node does not say. It is never after the
  * answer's `generatedAt`.
  */
-readAt?: Timestamp, };
+readAt?: Timestamp, 
+/**
+ * For a team that shares its repositories with others (its `delivery` names the board's team field), the
+ * pull requests merged in the period that count for no team, by repository name, in order: they are in
+ * no team's `summary`. With a team's own `merged` and `reverts` they add up, for each type, to every pull
+ * request merged in those repositories. Left out when the team names no team field or none is without a
+ * team.
+ */
+withoutTeam?: Array<WithoutTeamRepository>, };

@@ -2,6 +2,7 @@
 import type { Device } from "./Device.js";
 import type { HostedBy } from "./HostedBy.js";
 import type { Id } from "./Id.js";
+import type { MemberKind } from "./MemberKind.js";
 import type { PublicKey } from "./PublicKey.js";
 import type { Role } from "./Role.js";
 
@@ -11,7 +12,11 @@ export type Person = { id: Id, label: string, account: Id,
  * device, never decisions. Left out only for a member hosted by the root's node (`hostedBy`), which
  * has no node and so no account key.
  */
-publicKey?: PublicKey, department: Id | null, role: Role, 
+publicKey?: PublicKey, 
+/**
+ * The department the member is in, in a definition written with departments and teams.
+ */
+department: Id | null, role: Role, 
 /**
  * Keys held by the person's clients. Only these sign decisions. Left out of JSON when empty, so
  * versions signed before devices existed keep their signatures.
@@ -31,4 +36,12 @@ askAbout?: Array<string>,
  * Set when the member has no node of its own: the root's node hosts it, and its clients use that node's
  * Client API (a hosted member, docs/glossary.md). Left out for every other member.
  */
-hostedBy?: HostedBy, };
+hostedBy?: HostedBy, 
+/**
+ * The unit the member is in, in a definition written in units (`department` is then left out).
+ */
+unit?: Id, 
+/**
+ * Set for an account that is not a person (`node`: it only hosts teams), in a definition written in units.
+ */
+kind?: MemberKind, };

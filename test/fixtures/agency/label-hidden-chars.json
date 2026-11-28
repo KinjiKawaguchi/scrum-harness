@@ -1,0 +1,483 @@
+{
+  "about": "The characters a label from the node may hold that reorder or hide how a line reads, as the node's `is_hidden_char` (crates/agency-proto/src/org.rs) has them: every one is printed as `mark`. Ranges are inclusive code points in hex. The set is the controls (Cc), the line and paragraph separators (U+2028, U+2029), the bidirectional controls, and the format characters (Cf) that are invisible or change how a line is laid out: the soft hyphen, the Mongolian vowel separator, the word joiner and the invisible operators and deprecated format characters up to U+206F, the interlinear annotation marks, the byte-order mark and the language tag. U+200C, U+200D, the emoji tag characters and the format characters that belong to a script's own text (Arabic, Syriac and Kaithi number and end-of-verse signs, the Egyptian hieroglyph, shorthand and musical format controls) are not in it. Swift, the web client and the node read this one file. A text an agent or a person wrote with lines (a context, a document, a thread message, a decision's text) hides exactly `hidden` minus `textKeeps` (a tab, a line feed, a carriage return stay: they cannot reorder a line); `textCases` are such texts and what each prints as. Labels and titles use `cases`.",
+  "mark": "?",
+  "hidden": [
+    [
+      "0000",
+      "001F"
+    ],
+    [
+      "007F",
+      "009F"
+    ],
+    [
+      "00AD",
+      "00AD"
+    ],
+    [
+      "061C",
+      "061C"
+    ],
+    [
+      "180E",
+      "180E"
+    ],
+    [
+      "200B",
+      "200B"
+    ],
+    [
+      "200E",
+      "200F"
+    ],
+    [
+      "2028",
+      "2029"
+    ],
+    [
+      "202A",
+      "202E"
+    ],
+    [
+      "2060",
+      "206F"
+    ],
+    [
+      "FEFF",
+      "FEFF"
+    ],
+    [
+      "FFF9",
+      "FFFB"
+    ],
+    [
+      "E0001",
+      "E0001"
+    ]
+  ],
+  "cases": [
+    {
+      "text": "Bob\u0000cat",
+      "printable": "Bob?cat"
+    },
+    {
+      "text": "Bob\u001fcat",
+      "printable": "Bob?cat"
+    },
+    {
+      "text": "Bob cat",
+      "printable": "Bob cat"
+    },
+    {
+      "text": "Bob\u007fcat",
+      "printable": "Bob?cat"
+    },
+    {
+      "text": "Bob\u009fcat",
+      "printable": "Bob?cat"
+    },
+    {
+      "text": "Bob~cat",
+      "printable": "Bob~cat"
+    },
+    {
+      "text": "Bob\u00a0cat",
+      "printable": "Bob\u00a0cat"
+    },
+    {
+      "text": "Bob\u061ccat",
+      "printable": "Bob?cat"
+    },
+    {
+      "text": "Bob\u061bcat",
+      "printable": "Bob\u061bcat"
+    },
+    {
+      "text": "Bob\u061dcat",
+      "printable": "Bob\u061dcat"
+    },
+    {
+      "text": "Bob\u200bcat",
+      "printable": "Bob?cat"
+    },
+    {
+      "text": "Bob\u200acat",
+      "printable": "Bob\u200acat"
+    },
+    {
+      "text": "Bob\u200ccat",
+      "printable": "Bob\u200ccat"
+    },
+    {
+      "text": "Bob\u200ecat",
+      "printable": "Bob?cat"
+    },
+    {
+      "text": "Bob\u200fcat",
+      "printable": "Bob?cat"
+    },
+    {
+      "text": "Bob\u200dcat",
+      "printable": "Bob\u200dcat"
+    },
+    {
+      "text": "Bob\u2010cat",
+      "printable": "Bob\u2010cat"
+    },
+    {
+      "text": "Bob\u202acat",
+      "printable": "Bob?cat"
+    },
+    {
+      "text": "Bob\u202ecat",
+      "printable": "Bob?cat"
+    },
+    {
+      "text": "Bob\u2029cat",
+      "printable": "Bob?cat"
+    },
+    {
+      "text": "Bob\u202fcat",
+      "printable": "Bob\u202fcat"
+    },
+    {
+      "text": "Bob\u2060cat",
+      "printable": "Bob?cat"
+    },
+    {
+      "text": "Bob\u205fcat",
+      "printable": "Bob\u205fcat"
+    },
+    {
+      "text": "Bob\u2061cat",
+      "printable": "Bob?cat"
+    },
+    {
+      "text": "Bob\u2066cat",
+      "printable": "Bob?cat"
+    },
+    {
+      "text": "Bob\u2069cat",
+      "printable": "Bob?cat"
+    },
+    {
+      "text": "Bob\u2065cat",
+      "printable": "Bob?cat"
+    },
+    {
+      "text": "Bob\u206acat",
+      "printable": "Bob?cat"
+    },
+    {
+      "text": "Bob\ufeffcat",
+      "printable": "Bob?cat"
+    },
+    {
+      "text": "Bob\ufefecat",
+      "printable": "Bob\ufefecat"
+    },
+    {
+      "text": "Bob\uff00cat",
+      "printable": "Bob\uff00cat"
+    },
+    {
+      "text": "Bob\ncat",
+      "printable": "Bob?cat"
+    },
+    {
+      "text": "Bob\u001bcat",
+      "printable": "Bob?cat"
+    },
+    {
+      "text": "Bob\tcat",
+      "printable": "Bob?cat"
+    },
+    {
+      "text": "a\u202eb\u202ac\u2066d",
+      "printable": "a?b?c?d"
+    },
+    {
+      "text": "Alice\u202eecil\u0430",
+      "printable": "Alice?ecil\u0430"
+    },
+    {
+      "text": "\u200b",
+      "printable": "?"
+    },
+    {
+      "text": "",
+      "printable": ""
+    },
+    {
+      "text": "Bob's iPhone 15 (\u4ed5\u4e8b)",
+      "printable": "Bob's iPhone 15 (\u4ed5\u4e8b)"
+    },
+    {
+      "text": "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645",
+      "printable": "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645"
+    },
+    {
+      "text": "\u0915\u094d\u200d\u0937",
+      "printable": "\u0915\u094d\u200d\u0937"
+    },
+    {
+      "text": "\ud83d\udc69\u200d\ud83d\udcbb Dev",
+      "printable": "\ud83d\udc69\u200d\ud83d\udcbb Dev"
+    },
+    {
+      "text": "\ud83c\udff4\udb40\udc67\udb40\udc62\udb40\udc73\udb40\udc63\udb40\udc74\udb40\udc7f Ops",
+      "printable": "\ud83c\udff4\udb40\udc67\udb40\udc62\udb40\udc73\udb40\udc63\udb40\udc74\udb40\udc7f Ops"
+    },
+    {
+      "text": "a\u200cb",
+      "printable": "a\u200cb"
+    },
+    {
+      "text": "a\u200db",
+      "printable": "a\u200db"
+    },
+    {
+      "text": "a\u00a0b",
+      "printable": "a\u00a0b"
+    },
+    {
+      "text": "a\u2028b",
+      "printable": "a?b"
+    },
+    {
+      "text": "a\u2029b",
+      "printable": "a?b"
+    },
+    {
+      "text": "Bob\u2028cat",
+      "printable": "Bob?cat"
+    },
+    {
+      "text": "Bob\u00adcat",
+      "printable": "Bob?cat"
+    },
+    {
+      "text": "Bob\u00accat",
+      "printable": "Bob\u00accat"
+    },
+    {
+      "text": "Bob\u00aecat",
+      "printable": "Bob\u00aecat"
+    },
+    {
+      "text": "Bob\u180ecat",
+      "printable": "Bob?cat"
+    },
+    {
+      "text": "Bob\u180dcat",
+      "printable": "Bob\u180dcat"
+    },
+    {
+      "text": "Bob\u180fcat",
+      "printable": "Bob\u180fcat"
+    },
+    {
+      "text": "Bob\u2062cat",
+      "printable": "Bob?cat"
+    },
+    {
+      "text": "Bob\u206fcat",
+      "printable": "Bob?cat"
+    },
+    {
+      "text": "Bob\u2070cat",
+      "printable": "Bob\u2070cat"
+    },
+    {
+      "text": "Bob\u2027cat",
+      "printable": "Bob\u2027cat"
+    },
+    {
+      "text": "Bob\ufff9cat",
+      "printable": "Bob?cat"
+    },
+    {
+      "text": "Bob\ufffbcat",
+      "printable": "Bob?cat"
+    },
+    {
+      "text": "Bob\ufff8cat",
+      "printable": "Bob\ufff8cat"
+    },
+    {
+      "text": "Bob\ufffccat",
+      "printable": "Bob\ufffccat"
+    },
+    {
+      "text": "Bob\udb40\udc01cat",
+      "printable": "Bob?cat"
+    },
+    {
+      "text": "Bob\udb40\udc00cat",
+      "printable": "Bob\udb40\udc00cat"
+    },
+    {
+      "text": "Bob\udb40\udc02cat",
+      "printable": "Bob\udb40\udc02cat"
+    },
+    {
+      "text": "Bob\u0600cat",
+      "printable": "Bob\u0600cat"
+    },
+    {
+      "text": "Bob\u070fcat",
+      "printable": "Bob\u070fcat"
+    },
+    {
+      "text": "a\u2028b\u2029c",
+      "printable": "a?b?c"
+    }
+  ],
+  "textKeeps": [
+    "0009",
+    "000A",
+    "000D"
+  ],
+  "textCases": [
+    {
+      "text": "Ship the release",
+      "printable": "Ship the release"
+    },
+    {
+      "text": "Ship\u202e the release",
+      "printable": "Ship? the release"
+    },
+    {
+      "text": "line one\nline two",
+      "printable": "line one\nline two"
+    },
+    {
+      "text": "line one\r\nline two\tindented",
+      "printable": "line one\r\nline two\tindented"
+    },
+    {
+      "text": "a\u200bb\ufeffc",
+      "printable": "a?b?c"
+    },
+    {
+      "text": "Bob\u202acat\nBob\u2066cat",
+      "printable": "Bob?cat\nBob?cat"
+    },
+    {
+      "text": "",
+      "printable": ""
+    },
+    {
+      "text": "\u202e",
+      "printable": "?"
+    },
+    {
+      "text": "\n\n",
+      "printable": "\n\n"
+    },
+    {
+      "text": "\u0001x\u001f\n\u007fy\u009f",
+      "printable": "?x?\n?y?"
+    },
+    {
+      "text": "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645\n\u0915\u094d\u200d\u0937",
+      "printable": "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645\n\u0915\u094d\u200d\u0937"
+    },
+    {
+      "text": "\ud83d\udc69\u200d\ud83d\udcbb\n\ud83c\udff4\udb40\udc67\udb40\udc7f",
+      "printable": "\ud83d\udc69\u200d\ud83d\udcbb\n\ud83c\udff4\udb40\udc67\udb40\udc7f"
+    },
+    {
+      "text": "# Title\n\n- a\n- b\u202e\n\n```\ncode\n```",
+      "printable": "# Title\n\n- a\n- b?\n\n```\ncode\n```"
+    },
+    {
+      "text": "\u0627\u0644\u0639\u0631\u0628\u064a\u0629 text \u05e2\u05d1\u05e8\u05d9\u05ea",
+      "printable": "\u0627\u0644\u0639\u0631\u0628\u064a\u0629 text \u05e2\u05d1\u05e8\u05d9\u05ea"
+    },
+    {
+      "text": "first line\nsecond line",
+      "printable": "first line\nsecond line"
+    },
+    {
+      "text": "a\tb",
+      "printable": "a\tb"
+    },
+    {
+      "text": "a\r\nb",
+      "printable": "a\r\nb"
+    },
+    {
+      "text": "one\ntwo\u202e\nthree",
+      "printable": "one\ntwo?\nthree"
+    },
+    {
+      "text": "x\u200by\u2066z\ufeffw",
+      "printable": "x?y?z?w"
+    },
+    {
+      "text": "nul\u0000and\u0085nel\nstays",
+      "printable": "nul?and?nel\nstays"
+    },
+    {
+      "text": "\u65e5\u672c\u8a9e\u306e\u884c\n\u3053\u308c\u306f\u4e8c\u884c\u76ee\u3067\u3059\u3002\u202e\n\u4e09\u884c\u76ee",
+      "printable": "\u65e5\u672c\u8a9e\u306e\u884c\n\u3053\u308c\u306f\u4e8c\u884c\u76ee\u3067\u3059\u3002?\n\u4e09\u884c\u76ee"
+    },
+    {
+      "text": "Line one\nLine two",
+      "printable": "Line one\nLine two"
+    },
+    {
+      "text": "col1\tcol2",
+      "printable": "col1\tcol2"
+    },
+    {
+      "text": "Ship\u202e it?\nsecond line",
+      "printable": "Ship? it?\nsecond line"
+    },
+    {
+      "text": "zero\u200bwidth\n\u2066isolate\u2069",
+      "printable": "zero?width\n?isolate?"
+    },
+    {
+      "text": "\ufeffbom\nline",
+      "printable": "?bom\nline"
+    },
+    {
+      "text": "nul\u0000 and next-line\u0085 are hidden",
+      "printable": "nul? and next-line? are hidden"
+    },
+    {
+      "text": "del\u007f and c1\u009f too\n",
+      "printable": "del? and c1? too\n"
+    },
+    {
+      "text": "\u55b6\u696d\u90e8\u306e\u4f9d\u983c\n\u4e8c\u884c\u76ee\u202e",
+      "printable": "\u55b6\u696d\u90e8\u306e\u4f9d\u983c\n\u4e8c\u884c\u76ee?"
+    },
+    {
+      "text": "\ud83d\udc68\u200d\ud83d\udc69\u200d\ud83d\udc67\nok",
+      "printable": "\ud83d\udc68\u200d\ud83d\udc69\u200d\ud83d\udc67\nok"
+    },
+    {
+      "text": "line one\u2028line two",
+      "printable": "line one?line two"
+    },
+    {
+      "text": "para one\u2029para two",
+      "printable": "para one?para two"
+    },
+    {
+      "text": "pay\u00adroll\nsecond line",
+      "printable": "pay?roll\nsecond line"
+    },
+    {
+      "text": "mark\ufff9ed\nnext\udb40\udc01",
+      "printable": "mark?ed\nnext?"
+    },
+    {
+      "text": "\u0627\u0644\u0639\u0631\u0628\u064a\u0629\u0600 12\nok",
+      "printable": "\u0627\u0644\u0639\u0631\u0628\u064a\u0629\u0600 12\nok"
+    }
+  ]
+}

@@ -35,6 +35,14 @@ describe("Agency's shared TeamView sample", () => {
   })
 })
 
+describe("Agency's shared test data, copied to test/fixtures/agency", () => {
+  it('is the copy recorded in contract/agency.lock (the same hash as scripts/agency-contract.sh)', () => {
+    const hash = createHash('sha256')
+    for (const name of ['label-hidden-chars.json', 'vectors.json']) hash.update(`${name}\n`).update(readFileSync(new URL(`./fixtures/agency/${name}`, import.meta.url)))
+    assert.equal(hash.digest('hex'), lockedValue('testdata'))
+  })
+})
+
 describe('the TeamView check', () => {
   it('ignores keys it does not know, as the specification says', () => {
     const view = clone()
