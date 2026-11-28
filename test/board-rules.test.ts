@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { lintBoard } from '../src/board/rules.ts'
+import { fixWith, lintBoard } from '../src/board/rules.ts'
 import { config, issue, NOW, pr, snapshot } from './helpers.ts'
 
 function rulesOf(items: Parameters<typeof snapshot>[0], openIssues?: Parameters<typeof snapshot>[1]) {
@@ -110,6 +110,41 @@ describe('lintBoard', () => {
     const unreadable = issue(0, { number: null, repo: '' })
     const openIssues = [{ repo: 'example-org/app', number: 42, author: 'owner' }]
     assert.deepEqual(rulesOf([unreadable], openIssues), ['B-UNREADABLE board'])
+  })
+})
+
+describe('a fix hint names the item, not only its number', () => {
+  // The same number exists in two repositories of a shared board: a bare number is the item of whichever repository the script defaults to.
+  const here = issue(179, { state: 'CLOSED', status: 'Release' })
+  const there = issue(179, { state: 'CLOSED', status: 'Release', repo: 'example-org/other', itemId: 'PVTI_other_179' })
+  const fixes = (on: typeof config) => lintBoard(snapshot([here, there]), on, NOW).filter((f) => f.rule === 'B-CLOSED-NOT-DONE').map((f) => [f.subject, f.fix])
+
+  it('without scriptsTakeRepo, gives a bare number only for an item of the default repository and words for the same number of another one', () => {
+    assert.deepEqual(fixes(config), [['app#179', 'set-status 179 Done'], ['other#179', 'Set Status to Done']])
+  })
+
+  it('with scriptsTakeRepo set explicitly to false, it is off as by default: a bare number for the default repository and words for another one', () => {
+    assert.deepEqual(fixes({ ...config, scriptsTakeRepo: false }), [['app#179', 'set-status 179 Done'], ['other#179', 'Set Status to Done']])
+    assert.deepEqual(fixes({ ...config, scriptsTakeRepo: undefined }), [['app#179', 'set-status 179 Done'], ['other#179', 'Set Status to Done']])
+  })
+
+  it('with scriptsTakeRepo, names each item with its repository, so the two hints differ and none is a bare number', () => {
+    assert.deepEqual(fixes({ ...config, scriptsTakeRepo: true }), [['app#179', 'set-status app#179 Done'], ['other#179', 'set-status other#179 Done']])
+  })
+
+  it('gives words for an item that has no number, and for a script that is not configured, whatever the setting', () => {
+    const noNumber = { repo: 'example-org/app', number: null }
+    for (const on of [config, { ...config, scriptsTakeRepo: true }]) {
+      assert.equal(fixWith(on, noNumber, 'setStatus', 'Done', 'Set Status to Done'), 'Set Status to Done')
+      assert.equal(fixWith({ ...on, scripts: {} }, { repo: 'example-org/app', number: 7 }, 'setStatus', 'Done', 'Set Status to Done'), 'Set Status to Done')
+    }
+    assert.equal(fixWith({ ...config, scriptsTakeRepo: true }, { repo: 'example-org/app', number: 7 }, 'setStatus', 'Done', 'words'), 'set-status app#7 Done')
+  })
+
+  it('names an item that carries its own reference as that reference', () => {
+    const named = issue(5, { state: 'CLOSED', status: 'Release', ref: 'tracker#PROJ-5' })
+    const [finding] = lintBoard(snapshot([named]), { ...config, scriptsTakeRepo: true }, NOW).filter((f) => f.rule === 'B-CLOSED-NOT-DONE')
+    assert.equal(finding?.fix, 'set-status tracker#PROJ-5 Done')
   })
 })
 

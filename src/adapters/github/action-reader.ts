@@ -32,6 +32,13 @@ function numbered(repo: string, value: string | undefined): string | null {
   return value !== undefined && /^\d+$/.test(value) ? `${shortRepo(repo)}#${value}` : null
 }
 
+/** An item a script was given: a bare number (of the default repository), or `<repository name>#<number>` or `<owner>/<repository name>#<number>` (a script that takes the repository). */
+const ITEM_WITH_REPO = /^((?:[A-Za-z0-9._-]+\/)?[A-Za-z0-9._-]+)#(\d+)$/
+function itemOf(repo: string, value: string | undefined): string | null {
+  const explicit = value === undefined ? null : ITEM_WITH_REPO.exec(value)
+  return explicit === null ? numbered(repo, value) : `${shortRepo(explicit[1] as string)}#${explicit[2]}`
+}
+
 type ScriptKey = Exclude<keyof BoardScripts, 'clearValue'>
 
 const SCRIPT_KEYS: readonly ScriptKey[] = ['setStatus', 'setReason', 'setAssignee', 'bulkStatus', 'mergePr']
@@ -44,7 +51,7 @@ function scriptOf(program: string, scripts: BoardScripts): ScriptKey | null {
 }
 
 function parseScript(key: ScriptKey, args: readonly string[], config: Config): BoardCommand | null {
-  const issueLabel = numbered(config.defaultRepo, args[0])
+  const issueLabel = itemOf(config.defaultRepo, args[0])
   switch (key) {
     case 'setStatus': {
       const status = normalizeStatus(args[1], config)
