@@ -68,7 +68,7 @@ describe('the verifier of a message', () => {
   it('accepts a message from a hardware P-256 device and reads the sender from the definition, not from the message', () => {
     const w = world()
     const result = verifyMessage(w.message(), w.signedDefinition(), w.context)
-    assert.deepEqual(result, { ok: true, definitionVersion: 3, message: { id: '00112233445566778899aabbccddeeff', to: 'lead', text: 'Where are we on the sign-in page?', at: AT, inReplyTo: null, by: 'owner', byLabel: 'Alice', deviceId: 'phone' } })
+    assert.deepEqual(result, { ok: true, definitionVersion: 3, message: { id: '00112233445566778899aabbccddeeff', org: 'acme', team: 'app', to: 'lead', text: 'Where are we on the sign-in page?', at: AT, inReplyTo: null, by: 'owner', byLabel: 'Alice', deviceId: 'phone' } })
   })
 
   it('accepts an Ed25519 device too, and the custody the configuration lists', () => {
