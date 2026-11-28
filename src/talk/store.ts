@@ -17,6 +17,8 @@ export type StoredMessage = {
   /** The target the node named (`talkWith`), and the participant it resolved to. */
   readonly to: string
   readonly participant: string
+  /** The team the message was written to, as the call named it. */
+  readonly team: string
   readonly text: string
   readonly at: string
   readonly expiresAt: string
@@ -58,6 +60,20 @@ const feedPath = (dir: string): string => join(dir, 'feed.jsonl')
 export const inboxOf = (dir: string, participant: string): string => join(dir, 'inbox', createHash('sha256').update(participant).digest('hex').slice(0, 12))
 
 const ensure = (path: string): void => void mkdirSync(path, { recursive: true, mode: 0o700 })
+
+/** A file that exists while any message is queued, so that `bin/scrum` can tell with one test that a hook has something to deliver before it starts node. */
+export const queuedMarker = (dir: string): string => join(dir, 'queued')
+
+const queuedIds = (dir: string): readonly string[] => {
+  const inbox = join(dir, 'inbox')
+  return existsSync(inbox) ? readdirSync(inbox).flatMap((participant) => readdirSync(join(inbox, participant)).filter(isMessageId)) : []
+}
+
+/** Makes the marker say whether anything is queued. A marker left behind by a crash costs one extra start of node and is put right by the next pass. */
+export function syncQueuedMarker(dir: string): void {
+  if (queuedIds(dir).length > 0) writeFileSync(queuedMarker(dir), '', { mode: 0o600 })
+  else rmSync(queuedMarker(dir), { force: true })
+}
 
 function pause(milliseconds: number): void {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, milliseconds)
@@ -115,6 +131,7 @@ export function createMessage(dir: string, message: StoredMessage): 'created' | 
   }
   ensure(inboxOf(dir, message.participant))
   writeFileSync(join(inboxOf(dir, message.participant), message.id), '', { mode: 0o600 })
+  writeFileSync(queuedMarker(dir), '', { mode: 0o600 })
   return 'created'
 }
 
@@ -123,6 +140,7 @@ export function settle(dir: string, message: StoredMessage, change: Partial<Stor
   const next = { ...message, ...change }
   writeMessage(dir, next)
   rmSync(join(inboxOf(dir, message.participant), message.id), { force: true })
+  syncQueuedMarker(dir)
   return next
 }
 
@@ -160,31 +178,43 @@ export function readFeed(dir: string): readonly FeedEntry[] {
   }
 }
 
-/** Adds an entry to the feed with the next sequence number, which only grows, so a cursor stays good when old entries are dropped. */
+/** Adds an entry to the feed with the next sequence number. The caller holds the store's lock. */
+export function appendFeedHeld(dir: string, entry: Omit<FeedEntry, 'seq'>): FeedEntry {
+  const seqPath = join(dir, 'feed-seq')
+  const last = Number(existsSync(seqPath) ? readFileSync(seqPath, 'utf8').trim() : '0')
+  const written: FeedEntry = { seq: (Number.isSafeInteger(last) ? last : 0) + 1, ...entry }
+  appendFileSync(feedPath(dir), `${JSON.stringify(written)}\n`, { mode: 0o600 })
+  writeFileSync(seqPath, `${written.seq}\n`, { mode: 0o600 })
+  return written
+}
+
+/** The sequence number only grows, so a cursor stays good when old entries are dropped. */
 export function appendFeed(dir: string, entry: Omit<FeedEntry, 'seq'>): FeedEntry | null {
   let written: FeedEntry | null = null
   withStoreLock(dir, () => {
-    const seqPath = join(dir, 'feed-seq')
-    const last = Number(existsSync(seqPath) ? readFileSync(seqPath, 'utf8').trim() : '0')
-    const seq = (Number.isSafeInteger(last) ? last : 0) + 1
-    written = { seq, ...entry }
-    appendFileSync(feedPath(dir), `${JSON.stringify(written)}\n`, { mode: 0o600 })
-    writeFileSync(seqPath, `${seq}\n`, { mode: 0o600 })
+    written = appendFeedHeld(dir, entry)
   })
   return written
 }
 
-/** The queued messages of every participant that are past their `expiresAt` are settled as expired, and each leaves an `expired` entry. Returns how many. */
-export function expireDue(dir: string, now: Date): number {
-  const inbox = join(dir, 'inbox')
-  if (!existsSync(inbox)) return 0
-  const due = readdirSync(inbox).flatMap((participant) => readdirSync(join(inbox, participant)).filter(isMessageId).flatMap((id) => readMessage(dir, id) ?? []))
+/** The queued messages that are past their `expiresAt` are settled as expired, and each leaves an `expired` entry. The caller holds the lock. Returns how many. */
+export function expireHeld(dir: string, now: Date): number {
+  const due = queuedIds(dir).flatMap((id) => readMessage(dir, id) ?? [])
   const expired = due.filter((message) => message.state === 'queued' && Date.parse(message.expiresAt) <= now.getTime())
   expired.forEach((message) => {
     settle(dir, message, { state: 'expired' })
-    appendFeed(dir, { id: `x-${message.id}`, at: now.toISOString(), kind: 'expired', member: message.by, participant: message.participant, message: message.id })
+    appendFeedHeld(dir, { id: `x-${message.id}`, at: now.toISOString(), kind: 'expired', member: message.by, participant: message.participant, message: message.id })
   })
   return expired.length
+}
+
+export function expireDue(dir: string, now: Date): number {
+  if (queuedIds(dir).length === 0) return 0
+  let count = 0
+  withStoreLock(dir, () => {
+    count = expireHeld(dir, now)
+  })
+  return count
 }
 
 /** Drops what is older than 30 days, and the oldest beyond 1,000 messages and 1,000 entries. Called when the harness writes. */
@@ -207,4 +237,5 @@ export function prune(dir: string, now: Date): void {
     writeFileSync(tmp, keep.map((entry) => `${JSON.stringify(entry)}\n`).join(''), { mode: 0o600 })
     renameSync(tmp, feedPath(dir))
   })
+  syncQueuedMarker(dir)
 }

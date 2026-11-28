@@ -6,6 +6,8 @@ import { participantOf } from '../talk/target.ts'
 import { createMessage, expireDue, isMessageId, prune, raiseHighestVersion, readFeed, readHighestVersion, readMessage, type StoredMessage } from '../talk/store.ts'
 import { MESSAGE_LIFETIME_MS, verifyMessage } from '../talk/verify.ts'
 
+/** A member id, as it is printed in the frame an agent reads. */
+const MEMBER_ID = /^[a-z0-9][a-z0-9-]{0,39}$/
 const refusal = (status: number, message: string): RuntimeError => ({ status, message })
 type Answer<T> = { readonly result: T } | { readonly error: RuntimeError }
 
@@ -40,11 +42,11 @@ export function message(request: MessageRequest, deps: RuntimeDeps): Answer<Reco
   })
   if (!verdict.ok) return { error: refusal(400, verdict.reason) }
   const { message: verified } = verdict
-  if (request.by !== undefined && request.by !== verified.by) return { error: refusal(400, 'malformed') }
+  if ((request.by !== undefined && request.by !== verified.by) || !MEMBER_ID.test(verified.by)) return { error: refusal(400, 'malformed') }
   const participant = participantOf(deps.config, verified.to)
   if (participant === null) return { error: refusal(404, 'no agent of this team takes messages at that target') }
   const stored: StoredMessage = {
-    id: verified.id, to: verified.to, participant, text: verified.text, at: verified.at, expiresAt: new Date(Date.parse(verified.at) + MESSAGE_LIFETIME_MS).toISOString(),
+    id: verified.id, to: verified.to, participant, team: request.team, text: verified.text, at: verified.at, expiresAt: new Date(Date.parse(verified.at) + MESSAGE_LIFETIME_MS).toISOString(),
     by: verified.by, byLabel: verified.byLabel, deviceId: verified.deviceId, inReplyTo: verified.inReplyTo, definitionVersion: verdict.definitionVersion, state: 'queued',
   }
   createMessage(dir, stored)

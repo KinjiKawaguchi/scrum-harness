@@ -38,11 +38,32 @@ function setup(patterns: string | null) {
     mkdirSync(join(state0, 'team'), { recursive: true })
     writeFileSync(join(state0, 'team', 'sid-1.json'), JSON.stringify({ sessionId: 'sid-1', name: 'SWE1', state }, null, 1))
   }
-  return { run, heartbeat }
+  const queue = (): void => {
+    mkdirSync(join(state0, 'talk'), { recursive: true })
+    writeFileSync(join(state0, 'talk', 'queued'), '')
+  }
+  return { run, heartbeat, queue }
 }
 
 const PATTERNS = 'gh pr merge|set-status\nset-status\n0\n0\nLead\nSWE1|SWE 2\n'
 const tool = (command: string) => ({ tool_name: 'Bash', tool_input: { command }, tool_response: { stdout: '' } })
+
+describe('what bin/scrum does while a message of the owner is queued (talk/queued)', () => {
+  it('starts node in the foreground for a member\'s tool call, prompt and start, so that what it prints is read, and for the TechLead\'s tool call', async () => {
+    const { run, queue } = setup(PATTERNS)
+    queue()
+    assert.equal((await run('PostToolUse', 'SWE1', tool('ls'))).length, 1)
+    assert.equal((await run('UserPromptSubmit', 'SWE1')).length, 1)
+    assert.equal((await run('SessionStart', 'SWE1')).length, 1)
+    assert.equal((await run('PostToolUse', 'Lead', tool('ls'))).length, 1)
+  })
+
+  it('starts no node for a member\'s tool call without it', async () => {
+    const { run } = setup(PATTERNS)
+    assert.deepEqual(await run('PostToolUse', 'SWE1', tool('ls')), [])
+    assert.deepEqual(await run('PostToolUse', 'Lead', tool('ls')), [])
+  })
+})
 
 describe('what bin/scrum does for a session that has SCRUM_NAME, without starting node', () => {
   it('starts no node for a member\'s tool call', async () => {
