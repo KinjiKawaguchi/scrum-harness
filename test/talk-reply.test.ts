@@ -48,20 +48,20 @@ describe('what looks like a secret', () => {
       'key AKIAABCDEFGHIJKLMNOP here',
       `xoxb-${'1234567890-'.repeat(2)}abc`,
       'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dBjftJeZ4CVPmB92K27uhbUJU1p1r',
-      `seed: ${'0e'.repeat(32)}`,
       `private key = ${Buffer.alloc(32, 7).toString('base64')}`,
       'curl -H "Authorization: Bearer abcdefghijklmnopqrstuvwxyz012345" https://x',
       'bearer eyabcdefghijklmnopqrstuvwxyz',
       `aws_secret_access_key = ${'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY'}`,
       `AWS_SECRET_ACCESS_KEY=${'A'.repeat(40)}`,
-      `here is the file:\n${'0e'.repeat(32)}\nthat is all`,
-      Buffer.alloc(32, 9).toString('base64'),
+      `account.key holds:\n${Buffer.alloc(32, 9).toString('base64')}\nthat is all`,
+      `cat ~/node/root-keys/acme.key\n${Buffer.alloc(32, 3).toString('base64')}`,
+      `security find-generic-password -s agency -w\n${Buffer.alloc(32, 5).toString('base64')}`,
     ])
       assert.equal(looksSecret(text), true, text)
   })
 
   it('leaves ordinary words alone, including hashes and ids', () => {
-    for (const text of ['The sign-in page is done; PR #12 is open.', `commit ${'a'.repeat(40)} is on main`, `sha256 ${'b'.repeat(64)} of the build`, 'the key idea is to keep it small', 'Bearer tokens are described in docs/auth.md', 'AKIA is a prefix', 'Bearer abc', 'the bearer of the news', 'aws_secret_access_key is the name of the setting', `x ${'0e'.repeat(32)} y`])
+    for (const text of ['The sign-in page is done; PR #12 is open.', `commit ${'a'.repeat(40)} is on main`, `sha256 ${'b'.repeat(64)} of the build`, 'the key idea is to keep it small', 'Bearer tokens are described in docs/auth.md', 'AKIA is a prefix', 'Bearer abc', 'the bearer of the news', 'aws_secret_access_key is the name of the setting', `x ${'0e'.repeat(32)} y`, `${'0e'.repeat(32)}`, `seed: ${'0e'.repeat(32)}`, `sha256sum of the build:\n${'ab'.repeat(32)}`, Buffer.alloc(32, 9).toString('base64'), `the public key of the owner is\n${Buffer.alloc(32, 4).toString('base64')}\nas the definition says`])
       assert.equal(looksSecret(text), false, text)
   })
 })
