@@ -21,7 +21,7 @@ export function isEpic(item: BoardItem, items: readonly BoardItem[]): boolean {
  * it), whatever its repository; without it, the number alone, and only for an issue of the default repository, since that is all such a script can address (a bare
  * number is only an item of the repository the script defaults to, and the same number exists in other repositories of a shared board). Otherwise it is returned as text.
  */
-function fixWith(
+export function fixWith(
   config: Config,
   item: { readonly repo: string; readonly number: number | null; readonly ref?: string },
   script: 'setStatus' | 'setReason' | 'setAssignee',

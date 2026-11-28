@@ -51,7 +51,7 @@ function scriptOf(program: string, scripts: BoardScripts): ScriptKey | null {
 }
 
 function parseScript(key: ScriptKey, args: readonly string[], config: Config): BoardCommand | null {
-  const issueLabel = key === 'bulkStatus' || key === 'mergePr' ? numbered(config.defaultRepo, args[0]) : itemOf(config.defaultRepo, args[0])
+  const issueLabel = itemOf(config.defaultRepo, args[0])
   switch (key) {
     case 'setStatus': {
       const status = normalizeStatus(args[1], config)

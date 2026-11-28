@@ -86,7 +86,7 @@ export type Adapters = {
   /**
    * Whether the scripts of `scripts` take an item as `<repository name>#<number>` as well as a bare number of `defaultRepo`. A bare number is only an item when the
    * script's own default repository is `defaultRepo`; several teams share a board and the same number exists in several repositories, so with this on, a fix hint
-   * names every item with its repository (`set-status app#12 Done`, as the text of the finding does) and never a bare number. Off by default: a script that takes
+   * names every item with its repository (`set-status app#12 Done`, as the text of the finding does, by its short name: two repositories of different owners with one name on a board cannot be told apart by it) and never a bare number. Off by default: a script that takes
    * only a number keeps its hint (a number of `defaultRepo`, and words for an item of another repository).
    */
   readonly scriptsTakeRepo?: boolean

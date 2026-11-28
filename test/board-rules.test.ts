@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { lintBoard } from '../src/board/rules.ts'
+import { fixWith, lintBoard } from '../src/board/rules.ts'
 import { config, issue, NOW, pr, snapshot } from './helpers.ts'
 
 function rulesOf(items: Parameters<typeof snapshot>[0], openIssues?: Parameters<typeof snapshot>[1]) {
@@ -125,6 +125,15 @@ describe('a fix hint names the item, not only its number', () => {
 
   it('with scriptsTakeRepo, names each item with its repository, so the two hints differ and none is a bare number', () => {
     assert.deepEqual(fixes({ ...config, scriptsTakeRepo: true }), [['app#179', 'set-status app#179 Done'], ['other#179', 'set-status other#179 Done']])
+  })
+
+  it('gives words for an item that has no number, and for a script that is not configured, whatever the setting', () => {
+    const noNumber = { repo: 'example-org/app', number: null }
+    for (const on of [config, { ...config, scriptsTakeRepo: true }]) {
+      assert.equal(fixWith(on, noNumber, 'setStatus', 'Done', 'Set Status to Done'), 'Set Status to Done')
+      assert.equal(fixWith({ ...on, scripts: {} }, { repo: 'example-org/app', number: 7 }, 'setStatus', 'Done', 'Set Status to Done'), 'Set Status to Done')
+    }
+    assert.equal(fixWith({ ...config, scriptsTakeRepo: true }, { repo: 'example-org/app', number: 7 }, 'setStatus', 'Done', 'words'), 'set-status app#7 Done')
   })
 
   it('names an item that carries its own reference as that reference', () => {
