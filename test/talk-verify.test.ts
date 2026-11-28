@@ -54,6 +54,7 @@ describe('the character rule', () => {
     assert.equal(textProblem('one\ntwo\tthree'), null)
     for (const bad of ['a\rb', 'a\u0000b', 'a\u007fb', 'a\u0085b', 'a‮b', 'a​b', 'a b', 'a﻿b', 'a\ud800b']) assert.equal(textProblem(bad), 'character', JSON.stringify(bad))
     assert.equal(textProblem(''), 'empty')
+    for (const blank of [' ', ' \n\t ', '\u00a0', '\u3000\u2003']) assert.equal(textProblem(blank), 'empty', JSON.stringify(blank))
     assert.equal(textProblem('x'.repeat(4000)), null)
     assert.equal(textProblem('x'.repeat(4001)), 'long')
     assert.equal(textProblem('\u{1F680}'.repeat(4000)), null)
@@ -97,6 +98,10 @@ describe('the verifier of a message', () => {
   check('malformed', (w) => verifyMessage(w.message({ extra: 1 }), w.signedDefinition(), w.context))
   check('malformed', (w) => verifyMessage(w.message({ id: 'ABC' }), w.signedDefinition(), w.context))
   check('malformed', (w) => verifyMessage(w.message({ to: 'a b' }), w.signedDefinition(), w.context))
+  check('malformed', (w) => verifyMessage(w.message({ to: 'lead#1' }), w.signedDefinition(), w.context))
+  check('malformed', (w) => verifyMessage(w.message({ at: '2026-11-29T11:30:00+09:00' }), w.signedDefinition(), w.context))
+  check('malformed', (w) => verifyMessage(w.message({ at: '2026-11-29T11:30:00.Z' }), w.signedDefinition(), w.context))
+  check('malformed', (w) => verifyMessage(w.message({ text: ' \n\t ' }), w.signedDefinition(), w.context))
   check('malformed', (w) => verifyMessage(w.message({ team: 'other' }), w.signedDefinition(), w.context))
   check('malformed', (w) => verifyMessage(w.message({ text: 'a‮b' }), w.signedDefinition(), w.context))
   check('malformed', (w) => verifyMessage(w.message({ text: '' }), w.signedDefinition(), w.context))
@@ -119,6 +124,19 @@ describe('the verifier of a message', () => {
     const result = verifyMessage(w.message({ byLabel: 'The owner' }), w.signedDefinition(), { ...w.context, highestVersion: 3 })
     assert.deepEqual(result, { ok: false, reason: 'malformed' })
     assert.equal(verifyMessage(w.message(), w.signedDefinition(), { ...w.context, highestVersion: 3 }).ok, true)
+  })
+
+  it('takes a time with fractional seconds, and an explicit null inReplyTo as the signed text without the field', () => {
+    const w = world()
+    assert.equal(verifyMessage(w.message({ at: '2026-11-29T11:30:00.123456789Z' }), w.signedDefinition(), w.context).ok, true)
+    const withNull = verifyMessage(w.message({ inReplyTo: null }), w.signedDefinition(), w.context)
+    assert.equal(withNull.ok && withNull.message.inReplyTo, null)
+  })
+
+  it('refuses a version the pinned key signed that names another root, which is a rotation, until the owner updates the pin', () => {
+    const w = world()
+    const rotated = w.signedDefinition({ ...w.definition, version: 4, root: { account: 'alice', publicKey: ed25519Signer().publicKey } })
+    assert.deepEqual(verifyMessage(w.message(), rotated, w.context), { ok: false, reason: 'definition' })
   })
 
   it('reads an explicit null as absent, never as a value: a null custody added to a signed definition still verifies and is no custody', () => {
