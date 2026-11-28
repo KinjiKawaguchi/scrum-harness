@@ -20,5 +20,6 @@ export function composeTranscripts(sources: readonly TranscriptSource[]): Transc
       if (source === undefined) throw new Error(`no transcript source lists ${file.path}`)
       return source.scan(file, from, skip)
     },
+    lastReply: (session) => sources.map((source) => source.lastReply?.(session) ?? null).find((text) => text !== null) ?? null,
   }
 }

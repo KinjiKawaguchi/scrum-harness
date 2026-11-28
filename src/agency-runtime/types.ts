@@ -159,7 +159,7 @@ export type ConversationRequest = { readonly runtime: string; readonly org: stri
 export type ConversationEntry = {
   readonly id: string
   readonly at: string
-  readonly kind: 'delivered' | 'expired' | 'reply'
+  readonly kind: 'delivered' | 'expired' | 'reply' | 'held'
   readonly member: string
   readonly participant: string
   readonly message?: string

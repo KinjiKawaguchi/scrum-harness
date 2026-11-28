@@ -7,6 +7,7 @@ import { logError, type Paths } from '../store.ts'
 import { dueCheckpoint, loadRecords } from '../sprint/record.ts'
 import { writeHeartbeat } from '../team/heartbeat.ts'
 import { deliverQueued } from '../talk/deliver.ts'
+import { captureReply } from '../talk/reply.ts'
 import { talkWithFor } from '../talk/target.ts'
 import { baseName } from '../usage/attribution.ts'
 import { openedPullRequest, recordPrAuthor } from '../team/pr-authors.ts'
@@ -21,7 +22,7 @@ export type HookDeps = {
   readonly now: Date
   readonly identity: Identity | null
   /** Uses the reading of operations (actions), the issues that a PR touches (code), and activity (sessions) */
-  readonly ports: Pick<Ports, 'actions' | 'code' | 'sessions'>
+  readonly ports: Pick<Ports, 'actions' | 'code' | 'sessions'> & Partial<Pick<Ports, 'transcripts'>>
   /** Starts the board re-fetch in the background */
   readonly spawnRefresh: () => void
   /** Starts the checkpoint recording in the background */
@@ -159,6 +160,42 @@ function withMessages(result: HookResult, event: string, identity: Identity, dep
   }
 }
 
+/** How long a `Stop` waits for the last line of the transcript to be written, before it gives the reply up. */
+const TRANSCRIPT_WAIT_MS = 2000
+const TRANSCRIPT_POLL_MS = 400
+
+function pause(milliseconds: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, milliseconds)
+}
+
+/** What the agent said last: the field the hook was given when it has one, else the end of the session's transcript, which may not be written yet at `Stop`. */
+function lastWords(input: HookInput, sessionId: string, deps: HookDeps, since: Date): string | null {
+  if (typeof input.last_assistant_message === 'string' && input.last_assistant_message.trim() !== '') return input.last_assistant_message
+  const reader = deps.ports.transcripts?.lastReply
+  if (reader === undefined) return null
+  const path = typeof input.transcript_path === 'string' ? input.transcript_path : null
+  for (let waited = 0; ; waited += TRANSCRIPT_POLL_MS) {
+    const text = reader({ sessionId, path, since })
+    if (text !== null || waited >= TRANSCRIPT_WAIT_MS) return text
+    pause(TRANSCRIPT_POLL_MS)
+  }
+}
+
+/**
+ * At `Stop`, takes the agent's reply to the owner's messages that were delivered in the turn that ended. Not when the Stop is blocked (the turn goes on, and
+ * the reply is of the turn's last Stop). Never fails the hook.
+ */
+function withReply(result: HookResult, input: HookInput, identity: Identity, deps: HookDeps): void {
+  const member = baseName(identity.name)
+  if ((result.stdout as { decision?: unknown } | undefined)?.decision === 'block') return
+  if (talkOf(deps.config) === null) return
+  try {
+    captureReply(deps.p.talk, deps.config, member, identity.sessionId, deps.now, (since) => lastWords(input, identity.sessionId, deps, since))
+  } catch (error) {
+    logError(deps.p, 'talk reply', error)
+  }
+}
+
 /**
  * The hook's entry point. Does nothing in a session outside the team. Writes the heartbeat in every role, and if there is a checkpoint not yet recorded,
  * starts recording in the background (so that it is recorded if anyone on the team moves, without waiting for the TechLead's turn boundary).
@@ -174,5 +211,7 @@ export function handleHook(event: string, input: HookInput, deps: HookDeps): Hoo
   if (event === 'PostToolUse') notePullRequest(identity, input, deps)
   if (event === 'StopFailure' && isUsageRefusal(input) && deps.config.launch?.funding?.autoMove === true) deps.spawnMoveRefused(baseName(identity.name))
   if (dueCheckpoint(loadRecords(deps.p), deps.config, deps.now) !== null) deps.spawnCheckpoint()
-  return withMessages(role === 'techlead' ? techlead(event, input, deps) : NOTHING, event, identity, deps)
+  const result = withMessages(role === 'techlead' ? techlead(event, input, deps) : NOTHING, event, identity, deps)
+  if (event === 'Stop') withReply(result, input, identity, deps)
+  return result
 }
