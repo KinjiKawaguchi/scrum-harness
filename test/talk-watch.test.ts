@@ -7,37 +7,33 @@ import { parseRuntime } from '../src/agency-runtime/config.ts'
 import { writeShellPatterns } from '../src/cli-commands.ts'
 import type { Config } from '../src/config.ts'
 import { withHooks } from '../src/install.ts'
-import { createMessage, readMessage, type StoredMessage } from '../src/talk/store.ts'
+import { createMessage, readMessage } from '../src/talk/store.ts'
 import { TALK_WATCH_MAX_MS, waitLooking, watchMaxMsOf, watchTimeoutSecondsOf, WATCH_MAX_MS } from '../src/talk/wait.ts'
 import { paths, type Paths } from '../src/store.ts'
 import { watchFor } from '../src/watch-role.ts'
 import { bashActionReader } from '../src/adapters/github/action-reader.ts'
 import { fakePorts } from './fake-ports.ts'
 import { config as baseConfig } from './helpers.ts'
-import { ed25519Signer } from './talk-fixture.ts'
+import { ed25519Signer, queue, stored, talkConfig, world, type World } from './talk-fixture.ts'
 
 const ID = '00112233445566778899aabbccddeeff'
 const options = { maxMs: 3000, intervalMs: 20, sessionId: 'sid-1' }
 
-const message = (changes: Partial<StoredMessage> = {}): StoredMessage => {
-  const now = Date.now()
-  return {
-    id: ID, to: 'SWE1', participant: 'SWE1', team: 'app', text: 'Where are we?', at: new Date(now - 60_000).toISOString().replace(/\.\d+Z$/, 'Z'), expiresAt: new Date(now + 3_000_000).toISOString(),
-    by: 'owner', byLabel: 'Alice', deviceId: 'phone', inReplyTo: null, definitionVersion: 3, state: 'queued', ...changes,
-  }
-}
+/** Seeds are signed now, relative to the real clock the watch reads. */
+const fresh = (): string => new Date(Date.now() - 60_000).toISOString().replace(/\.\d+Z$/, 'Z')
 
 describe('the watch that looks at the inbox', () => {
   let p: Paths
+  let w: World
   let on: Config
-  const key = ed25519Signer().publicKey
   beforeEach(() => {
     p = paths(mkdtempSync(join(tmpdir(), 'scrum-talk-watch-')))
-    on = { ...baseConfig, dispatch: undefined, runtime: parseRuntime({ talk: { enabled: true, rootKey: key, owner: 'owner' } }) } as Config
+    w = world()
+    on = { ...talkConfig(baseConfig, w), dispatch: undefined } as Config
   })
 
   it('wakes a member that takes messages, with no dispatch, as soon as it starts when a message waits', async () => {
-    createMessage(p.talk, message())
+    queue(w, p.talk, [{ at: fresh() }])
     const text = await watchFor(p, on, 'SWE1', options, fakePorts())
     assert.match(text ?? '', new RegExp(`^\\[Agency message ${ID}\\]`))
     assert.deepEqual([readMessage(p.talk, ID)?.state, readMessage(p.talk, ID)?.sessionId], ['delivered', 'sid-1'])
@@ -45,19 +41,20 @@ describe('the watch that looks at the inbox', () => {
 
   it('wakes it with a message that arrives while it waits, within the 2 seconds of its look', async () => {
     const waiting = watchFor(p, on, 'SWE1', options, fakePorts())
-    setTimeout(() => createMessage(p.talk, message()), 200)
+    queue(w, p.talk, [])
+    setTimeout(() => createMessage(p.talk, stored(w, { at: fresh() })), 200)
     const startedAt = Date.now()
     assert.match((await waiting) ?? '', new RegExp(ID))
     assert.ok(Date.now() - startedAt < 3000)
   })
 
   it('wakes the TechLead with a message before it does any board work', async () => {
-    createMessage(p.talk, message({ participant: 'TechLead', to: 'TechLead' }))
+    queue(w, p.talk, [{ to: 'TechLead', at: fresh() }])
     assert.match((await watchFor(p, on, 'TechLead', options, fakePorts())) ?? '', new RegExp(ID))
   })
 
   it('waits for nothing for a member of no messages, a session it does not know, a name outside the team, and while messages are off', async () => {
-    createMessage(p.talk, message())
+    queue(w, p.talk, [{ at: fresh() }])
     assert.equal(await watchFor(p, on, 'SWE1', { maxMs: 100, intervalMs: 20 }, fakePorts()), null)
     assert.equal(await watchFor(p, on, 'someone', options, fakePorts()), null)
     assert.equal(await watchFor(p, { ...on, runtime: parseRuntime({}) } as Config, 'SWE1', { ...options, maxMs: 100 }, fakePorts()), null)
@@ -65,7 +62,7 @@ describe('the watch that looks at the inbox', () => {
   })
 
   it('does not wake for a message of another member, and does not take it', async () => {
-    createMessage(p.talk, message({ participant: 'SWE2', to: 'SWE2' }))
+    queue(w, p.talk, [{ to: 'SWE2', at: fresh() }])
     assert.equal(await watchFor(p, on, 'SWE1', { ...options, maxMs: 150 }, fakePorts()), null)
     assert.equal(readMessage(p.talk, ID)?.state, 'queued')
   })

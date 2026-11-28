@@ -29,7 +29,7 @@ export type Inbox = () => string | null
 /** The inbox of a session whose member takes messages, or undefined when messages are off or the member takes none. */
 export function inboxFor(p: { readonly talk: string }, config: Config, name: string, sessionId: string | undefined): Inbox | undefined {
   if (sessionId === undefined || talkOf(config) === null || talkWithFor(config, name) === null) return undefined
-  return () => deliverQueued(p.talk, name, new Date(), sessionId)
+  return () => deliverQueued(p.talk, config, name, new Date(), sessionId)
 }
 
 /** Waits `ms`, looking at the inbox every `pollMs`. Returns what the inbox gave, or null when the time passed without it. */
