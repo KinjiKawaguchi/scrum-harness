@@ -1,6 +1,8 @@
 import { existsSync, readdirSync } from 'node:fs'
+import type { Config } from '../config.ts'
+import { recheckerFor } from './recheck.ts'
 import { looksSecret } from './secrets.ts'
-import { appendFeedHeld, awaitingOf, isMessageId, markReplied, readMessage, withStoreLock } from './store.ts'
+import { appendFeedHeld, awaitingOf, isMessageId, markReplied, readMessage, withStoreLock, type StoredMessage } from './store.ts'
 import { isHiddenChar, MAX_TEXT_CHARACTERS } from './text-rule.ts'
 
 /**
@@ -14,7 +16,6 @@ import { isHiddenChar, MAX_TEXT_CHARACTERS } from './text-rule.ts'
 export const MAX_ANSWERED = 20
 
 const CUT_NOTE = '\n[Cut: the reply was longer than 4,000 characters.]'
-export const HELD_NOTICE = 'Held: the reply looked as if it held a secret, so it was not sent. The agent can answer again without it.'
 
 /** The reply as the character rule wants it: a character the rule refuses becomes `?` (the line feed and the tab stay), and it is cut with a note when too long. */
 export function replyText(text: string): string {
@@ -33,7 +34,7 @@ export type Captured = 'recorded' | 'held' | 'none'
  * Takes the reply to the messages this session was given in its turn. `getText` is called only when a message waits, so a `Stop` with nothing delivered costs
  * one directory read. The messages' turn is spent whatever the text is: an empty reply is not recorded, and is not asked for again at a later turn.
  */
-export function captureReply(dir: string, participant: string, sessionId: string, now: Date, getText: () => string | null): Captured {
+export function captureReply(dir: string, config: Config, participant: string, sessionId: string, now: Date, getText: () => string | null): Captured {
   const waiting = awaitingOf(dir, participant)
   if (!existsSync(waiting) || readdirSync(waiting).length === 0) return 'none'
   const text = getText()
@@ -44,15 +45,21 @@ export function captureReply(dir: string, participant: string, sessionId: string
       .flatMap((id) => readMessage(dir, id) ?? [])
       .filter((message) => message.state === 'delivered' && message.sessionId === sessionId && message.participant === participant && message.repliedAt === undefined)
       .toSorted((a, b) => (a.deliveredAt ?? '').localeCompare(b.deliveredAt ?? '') || a.id.localeCompare(b.id))
+    // A reply answers a message the owner really wrote: a `delivered` record and a marker are files an agent can write, so the signed message is verified again
+    // (as of the time it was delivered, so a long turn does not make it too old), and a record that fails is not answered and no longer waits.
+    const recheck = recheckerFor(config, dir, now)
+    const genuine = (message: StoredMessage): boolean => recheck?.(message, participant, new Date(message.deliveredAt ?? now))?.ok === true
+    mine.filter((message) => !genuine(message)).forEach((message) => markReplied(dir, message, now))
     // A reply answers one member's messages (the owner's), the most recent 20 of them; the rest stay waiting for the next turn's reply.
-    const recent = mine.slice(-MAX_ANSWERED)
+    const recent = mine.filter(genuine).slice(-MAX_ANSWERED)
     const first = recent[0]
     if (first === undefined) return
     const answered = recent.filter((message) => message.by === first.by)
     const body = text === null ? '' : replyText(text)
     if (body !== '') {
       const held = looksSecret(body)
-      appendFeedHeld(dir, { id: `r-${first.id}`, at: now.toISOString(), kind: 'reply', member: first.by, participant, inReplyTo: answered.map((message) => message.id), text: held ? HELD_NOTICE : body })
+      // A held reply is an entry of its own kind with no text at all, so the owner learns that it was held and nothing of what it said.
+      appendFeedHeld(dir, { id: `r-${first.id}`, at: now.toISOString(), kind: held ? 'held' : 'reply', member: first.by, participant, inReplyTo: answered.map((message) => message.id), ...(held ? {} : { text: body }) })
       result = held ? 'held' : 'recorded'
     }
     answered.forEach((message) => markReplied(dir, message, now))

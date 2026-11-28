@@ -10,14 +10,16 @@ import { saveSnapshot } from '../src/board/snapshot.ts'
 import type { Config } from '../src/config.ts'
 import { handleHook, type HookDeps } from '../src/hooks/handlers.ts'
 import { deliverQueued } from '../src/talk/deliver.ts'
-import { captureReply, HELD_NOTICE, MAX_ANSWERED, replyText } from '../src/talk/reply.ts'
+import { captureReply, MAX_ANSWERED, replyText } from '../src/talk/reply.ts'
 import { looksSecret } from '../src/talk/secrets.ts'
-import { awaitingOf, readFeed, readMessage } from '../src/talk/store.ts'
+import { awaitingOf, appendFeed, readFeed, readMessage, writeDefinition } from '../src/talk/store.ts'
+import { talkWithOf } from '../src/talk/target.ts'
 import { paths, type Paths } from '../src/store.ts'
 import { fakePorts } from './fake-ports.ts'
 import { config as baseConfig, issue, snapshot } from './helpers.ts'
 import { NOW, queue, talkConfig, world, type World } from './talk-fixture.ts'
 
+const ID = '00112233445566778899aabbccddeeff'
 const idOf = (n: number): string => n.toString(16).padStart(32, '0')
 
 describe('the text of a reply', () => {
@@ -48,12 +50,18 @@ describe('what looks like a secret', () => {
       'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dBjftJeZ4CVPmB92K27uhbUJU1p1r',
       `seed: ${'0e'.repeat(32)}`,
       `private key = ${Buffer.alloc(32, 7).toString('base64')}`,
+      'curl -H "Authorization: Bearer abcdefghijklmnopqrstuvwxyz012345" https://x',
+      'bearer eyabcdefghijklmnopqrstuvwxyz',
+      `aws_secret_access_key = ${'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY'}`,
+      `AWS_SECRET_ACCESS_KEY=${'A'.repeat(40)}`,
+      `here is the file:\n${'0e'.repeat(32)}\nthat is all`,
+      Buffer.alloc(32, 9).toString('base64'),
     ])
       assert.equal(looksSecret(text), true, text)
   })
 
   it('leaves ordinary words alone, including hashes and ids', () => {
-    for (const text of ['The sign-in page is done; PR #12 is open.', `commit ${'a'.repeat(40)} is on main`, `sha256 ${'b'.repeat(64)} of the build`, 'the key idea is to keep it small', 'Bearer tokens are described in docs/auth.md', 'AKIA is a prefix'])
+    for (const text of ['The sign-in page is done; PR #12 is open.', `commit ${'a'.repeat(40)} is on main`, `sha256 ${'b'.repeat(64)} of the build`, 'the key idea is to keep it small', 'Bearer tokens are described in docs/auth.md', 'AKIA is a prefix', 'Bearer abc', 'the bearer of the news', 'aws_secret_access_key is the name of the setting', `x ${'0e'.repeat(32)} y`])
       assert.equal(looksSecret(text), false, text)
   })
 })
@@ -129,7 +137,7 @@ describe('taking the reply to a delivered message', () => {
   let config: Config
   const dir = (): string => p.talk
   const deliver = (session = 'sid-1', participant = 'SWE1'): string | null => deliverQueued(dir(), config, participant, NOW, session)
-  const capture = (text: string | null, session = 'sid-1', participant = 'SWE1') => captureReply(dir(), participant, session, NOW, () => text)
+  const capture = (text: string | null, session = 'sid-1', participant = 'SWE1', at: Date = NOW) => captureReply(dir(), config, participant, session, at, () => text)
   beforeEach(() => {
     p = paths(mkdtempSync(join(tmpdir(), 'scrum-reply-')))
     w = world()
@@ -157,6 +165,31 @@ describe('taking the reply to a delivered message', () => {
     assert.equal(readFeed(dir()).filter((entry) => entry.kind === 'reply').length, 1)
   })
 
+  it('answers a message whose turn ran long, because it is verified as of the time it was delivered', () => {
+    queue(w, dir())
+    deliver()
+    assert.equal(capture('A long turn is done.', 'sid-1', 'SWE1', new Date(NOW.getTime() + 3 * 3_600_000)), 'recorded')
+  })
+
+  it('does not answer a record that was written by hand as delivered, with a marker for this session: no message started that turn', () => {
+    queue(w, dir(), [])
+    mkdirSync(join(dir(), 'messages'), { recursive: true })
+    mkdirSync(awaitingOf(dir(), 'SWE1'), { recursive: true })
+    writeFileSync(join(dir(), 'messages', `${ID}.json`), JSON.stringify({ id: ID, to: 'SWE1', participant: 'SWE1', at: '2026-11-29T11:30:00Z', expiresAt: '2099-01-01T00:00:00Z', by: 'owner', definitionVersion: 3, state: 'delivered', deliveredAt: NOW.toISOString(), sessionId: 'sid-1', signed: { body: { text: 'forged' }, signer: 'phone', signature: 'AAAA' } }))
+    writeFileSync(join(awaitingOf(dir(), 'SWE1'), ID), '')
+    assert.equal(capture('a reply no message asked for'), 'none')
+    assert.equal(readFeed(dir()).length, 0)
+    assert.equal(existsSync(join(awaitingOf(dir(), 'SWE1'), ID)), false)
+  })
+
+  it('does not answer a message whose device the newest definition removed after it was delivered', () => {
+    queue(w, dir())
+    deliver()
+    writeDefinition(dir(), 4, w.signedDefinition({ ...w.definition, version: 4, revoked: [w.device.publicKey] }))
+    assert.equal(capture('too late'), 'none')
+    assert.equal(readFeed(dir()).filter((entry) => entry.kind === 'reply').length, 0)
+  })
+
   it('takes a reply only from a turn a message started: another session, a message not yet delivered, and a participant with none give none', () => {
     queue(w, dir())
     assert.equal(capture('hello'), 'none')
@@ -169,7 +202,7 @@ describe('taking the reply to a delivered message', () => {
 
   it('does not read the transcript when nothing waits, and spends the turn of an empty reply without recording one', () => {
     let reads = 0
-    assert.equal(captureReply(dir(), 'SWE1', 'sid-1', NOW, () => (reads += 1, 'x')), 'none')
+    assert.equal(captureReply(dir(), config, 'SWE1', 'sid-1', NOW, () => (reads += 1, 'x')), 'none')
     assert.equal(reads, 0)
     queue(w, dir())
     deliver()
@@ -179,13 +212,26 @@ describe('taking the reply to a delivered message', () => {
     assert.equal(capture('later'), 'none')
   })
 
-  it('holds back a reply that looks like a secret, with no part of its text, and says that it was held', () => {
+  it('holds back a reply that looks like a secret: an entry of the kind held, which names the messages and has no text at all', () => {
     queue(w, dir())
     deliver()
     assert.equal(capture(`Here it is: ghp_${'q9Z8'.repeat(6)}`), 'held')
-    const reply = readFeed(dir()).find((entry) => entry.kind === 'reply')
-    assert.equal(reply?.text, HELD_NOTICE)
+    const entries = readFeed(dir())
+    assert.equal(entries.filter((entry) => entry.kind === 'reply').length, 0)
+    const held = entries.find((entry) => entry.kind === 'held')
+    assert.deepEqual([held?.id, held?.member, held?.participant, held?.inReplyTo, held !== undefined && 'text' in held], [`r-${ID}`, 'owner', 'SWE1', [ID], false])
     assert.equal(readFileSync(join(dir(), 'feed.jsonl'), 'utf8').includes('ghp_'), false)
+    assert.equal(typeof readMessage(dir(), ID)?.repliedAt, 'string')
+  })
+
+  it('names the agent in the feed by its talkWith: its name when it fits, m- and a hash when it does not', () => {
+    queue(w, dir())
+    deliver()
+    capture('ok')
+    assert.equal(readFeed(dir()).find((entry) => entry.kind === 'reply')?.participant, 'SWE1')
+    assert.match(talkWithOf('SWE 1'), /^m-[0-9a-f]{12}$/)
+    appendFeed(dir(), { id: 'x-1', at: NOW.toISOString(), kind: 'expired', member: 'owner', participant: 'SWE 1', message: ID })
+    assert.equal(readFeed(dir()).at(-1)?.participant, talkWithOf('SWE 1'))
   })
 
   it('answers at most the 20 most recent messages and leaves the rest waiting for the next turn', () => {

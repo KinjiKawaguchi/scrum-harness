@@ -172,7 +172,7 @@ function withReply(result: HookResult, input: HookInput, identity: Identity, dep
   if ((result.stdout as { decision?: unknown } | undefined)?.decision === 'block') return
   if (talkOf(deps.config) === null || talkWithFor(deps.config, member) === null) return
   try {
-    captureReply(deps.p.talk, member, identity.sessionId, deps.now, () => lastWords(input, identity.sessionId, deps))
+    captureReply(deps.p.talk, deps.config, member, identity.sessionId, deps.now, () => lastWords(input, identity.sessionId, deps))
   } catch (error) {
     logError(deps.p, 'talk reply', error)
   }

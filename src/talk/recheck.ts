@@ -11,7 +11,7 @@ import { verifyMessage, type Refusal, type VerifiedMessage } from './verify.ts'
  * checked against; and one whose target is not this participant is refused, so a real message cannot be moved into another member's inbox.
  */
 export type Rechecked = { readonly ok: true; readonly message: VerifiedMessage } | { readonly ok: false; readonly reason: Refusal | 'participant' }
-export type Recheck = (record: StoredMessage, participant: string) => Rechecked
+export type Recheck = (record: StoredMessage, participant: string, at?: Date) => Rechecked
 
 /** The check, or null while messages are off. The definition is read once, for the whole delivery. */
 export function recheckerFor(config: Config, dir: string, now: Date): Recheck | null {
@@ -19,9 +19,9 @@ export function recheckerFor(config: Config, dir: string, now: Date): Recheck | 
   if (talk === null) return null
   const definition = readLatestDefinition(dir)
   const highestVersion = readHighestVersion(dir)
-  return (record, participant) => {
+  return (record, participant, at) => {
     const verdict = verifyMessage(record.signed, definition, {
-      rootKey: talk.rootKey, owner: talk.owner, custody: talk.custody ?? DEFAULT_TALK_CUSTODY, org: talk.org, team: talk.team, highestVersion, now,
+      rootKey: talk.rootKey, owner: talk.owner, custody: talk.custody ?? DEFAULT_TALK_CUSTODY, org: talk.org, team: talk.team, highestVersion, now: at ?? now,
     })
     if (!verdict.ok) return verdict
     if (verdict.message.id !== record.id) return { ok: false, reason: 'malformed' }
