@@ -31,7 +31,7 @@ describe('the message and conversation ops', () => {
   beforeEach(() => {
     p = paths(mkdtempSync(join(tmpdir(), 'scrum-talk-')))
     w = world()
-    config = { ...baseConfig, runtime: parseRuntime({ talk: { enabled: true, rootKey: w.root.publicKey, owner: 'owner' } }) } as Config
+    config = { ...baseConfig, runtime: parseRuntime({ talk: { enabled: true, rootKey: w.root.publicKey, owner: 'owner', team: 'app' } }) } as Config
   })
 
   it('lists message and conversation in describe only when messages are on and pinned', () => {
@@ -76,6 +76,12 @@ describe('the message and conversation ops', () => {
     assert.equal(existsSync(join(talkDir(), 'messages')), false)
     assert.equal(JSON.stringify(answer).includes('sign-in'), false)
     assert.equal(readText(p.errors), '')
+  })
+
+  it('is pinned to its team: a call about another team is a 404, and a message signed for another team is refused before anything is stored', () => {
+    assert.equal(call({ op: 'message', team: 'other', signed: w.message({ to: 'SWE1', team: 'other' }), definition: w.signedDefinition() }).error?.status, 404)
+    assert.deepEqual(send({ team: 'other' }), { error: { status: 400, message: 'malformed' } })
+    assert.equal(existsSync(join(talkDir(), 'messages')), false)
   })
 
   it('refuses a message whose by the node labelled differently from the definition', () => {

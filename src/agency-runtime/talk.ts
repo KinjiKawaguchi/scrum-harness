@@ -38,12 +38,14 @@ const idOf = (signed: Record<string, unknown>): string | null => {
 export function message(request: MessageRequest, deps: RuntimeDeps): Answer<Record<string, never>> {
   const talk = talkOf(deps.config)
   if (talk === null) return { error: refusal(404, 'this runtime takes no messages') }
+  // The team is pinned: a call about another team, or a message signed for another team, is not this harness's.
+  if (request.team !== talk.team) return { error: refusal(404, 'this runtime is not that team') }
   const dir = deps.p.talk
   settleExpired(dir, deps.now)
   const id = idOf(request.signed)
   if (id !== null && readMessage(dir, id) !== null) return { result: {} }
   const verdict = verifyMessage(request.signed, request.definition, {
-    rootKey: talk.rootKey, owner: talk.owner, custody: talk.custody ?? DEFAULT_TALK_CUSTODY, org: request.org, team: request.team, highestVersion: readHighestVersion(dir), now: deps.now,
+    rootKey: talk.rootKey, owner: talk.owner, custody: talk.custody ?? DEFAULT_TALK_CUSTODY, org: request.org, team: talk.team, highestVersion: readHighestVersion(dir), now: deps.now,
   })
   if (!verdict.ok) return { error: refusal(400, verdict.reason) }
   const { message: verified } = verdict
@@ -51,7 +53,7 @@ export function message(request: MessageRequest, deps: RuntimeDeps): Answer<Reco
   const participant = participantOf(deps.config, verified.to)
   if (participant === null) return { error: refusal(404, 'no agent of this team takes messages at that target') }
   const stored: StoredMessage = {
-    id: verified.id, to: verified.to, participant, team: request.team, at: verified.at, expiresAt: new Date(Date.parse(verified.at) + MESSAGE_LIFETIME_MS).toISOString(),
+    id: verified.id, to: verified.to, participant, at: verified.at, expiresAt: new Date(Date.parse(verified.at) + MESSAGE_LIFETIME_MS).toISOString(),
     by: verified.by, signed: request.signed, definitionVersion: verdict.definitionVersion, state: 'queued',
   }
   keepDefinition(dir, request.definition, verdict.definitionVersion)

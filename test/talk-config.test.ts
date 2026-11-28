@@ -11,29 +11,31 @@ describe('the messages configuration of the runtime', () => {
 
   it('is off when there is no talk section, and when it is not enabled', () => {
     assert.equal(talkOf(withRuntime({})), null)
-    assert.equal(talkOf(withRuntime({ talk: { enabled: false, rootKey, owner: 'owner' } })), null)
+    assert.equal(talkOf(withRuntime({ talk: { enabled: false, rootKey, owner: 'owner', team: 'app' } })), null)
   })
 
   it('is on with the pin, and lists hardware custody only unless the configuration says more', () => {
-    assert.deepEqual(talkOf(withRuntime({ talk: { enabled: true, rootKey, owner: 'owner' } })), { enabled: true, rootKey, owner: 'owner' })
+    assert.deepEqual(talkOf(withRuntime({ talk: { enabled: true, rootKey, owner: 'owner', team: 'app' } })), { enabled: true, rootKey, owner: 'owner', team: 'app' })
     assert.deepEqual(DEFAULT_TALK_CUSTODY, ['hardware'])
-    assert.deepEqual(talkOf(withRuntime({ talk: { enabled: true, rootKey, owner: 'owner', custody: ['hardware', 'browser'] } }))?.custody, ['hardware', 'browser'])
+    assert.deepEqual(talkOf(withRuntime({ talk: { enabled: true, rootKey, owner: 'owner', team: 'app', custody: ['hardware', 'browser'] } }))?.custody, ['hardware', 'browser'])
   })
 
-  it('stays off for a pin that is not a root key, an owner that is not a member id, or a custody it does not know, so a mistake never turns messages on', () => {
+  it('stays off without the team, for a pin that is not a root key, an owner or a team that is not an id, or a custody it does not know, so a mistake never turns messages on', () => {
     for (const talk of [
       { enabled: true, owner: 'owner' },
       { enabled: true, rootKey: 'not a key', owner: 'owner' },
       { enabled: true, rootKey: p256Signer().publicKey, owner: 'owner' },
-      { enabled: true, rootKey, owner: 'Owner' },
-      { enabled: true, rootKey, owner: 'owner', custody: ['file'] },
-      { enabled: true, rootKey, owner: 'owner', custody: [] },
-      { enabled: 'yes', rootKey, owner: 'owner' },
+      { enabled: true, rootKey, owner: 'Owner', team: 'app' },
+      { enabled: true, rootKey, owner: 'owner' },
+      { enabled: true, rootKey, owner: 'owner', team: 'App Team' },
+      { enabled: true, rootKey, owner: 'owner', team: 'app', custody: ['file'] },
+      { enabled: true, rootKey, owner: 'owner', team: 'app', custody: [] },
+      { enabled: 'yes', rootKey, owner: 'owner', team: 'app' },
     ])
       assert.equal(talkOf(withRuntime({ talk })), null, JSON.stringify(talk))
   })
 
   it('does not change what the rest of the runtime section reads', () => {
-    assert.deepEqual(parseRuntime({ label: 'App', talk: { enabled: true, rootKey, owner: 'owner' } }), { label: 'App', talk: { enabled: true, rootKey, owner: 'owner' } })
+    assert.deepEqual(parseRuntime({ label: 'App', talk: { enabled: true, rootKey, owner: 'owner', team: 'app' } }), { label: 'App', talk: { enabled: true, rootKey, owner: 'owner', team: 'app' } })
   })
 })

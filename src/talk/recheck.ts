@@ -11,7 +11,7 @@ import { verifyMessage, type Refusal, type VerifiedMessage } from './verify.ts'
  * checked against; and one whose target is not this participant is refused, so a real message cannot be moved into another member's inbox.
  */
 export type Rechecked = { readonly ok: true; readonly message: VerifiedMessage } | { readonly ok: false; readonly reason: Refusal | 'participant' }
-export type Recheck = (record: StoredMessage) => Rechecked
+export type Recheck = (record: StoredMessage, participant: string) => Rechecked
 
 /** The check, or null while messages are off. The definition is read once, for the whole delivery. */
 export function recheckerFor(config: Config, dir: string, now: Date): Recheck | null {
@@ -20,12 +20,13 @@ export function recheckerFor(config: Config, dir: string, now: Date): Recheck | 
   const definition = readLatestDefinition(dir)
   const highestVersion = readHighestVersion(dir)
   const orgOf = (definition as { body?: { org?: unknown } } | null)?.body?.org
-  return (record) => {
+  return (record, participant) => {
     const verdict = verifyMessage(record.signed, definition, {
-      rootKey: talk.rootKey, owner: talk.owner, custody: talk.custody ?? DEFAULT_TALK_CUSTODY, org: typeof orgOf === 'string' ? orgOf : '', team: record.team, highestVersion, now,
+      rootKey: talk.rootKey, owner: talk.owner, custody: talk.custody ?? DEFAULT_TALK_CUSTODY, org: typeof orgOf === 'string' ? orgOf : '', team: talk.team, highestVersion, now,
     })
     if (!verdict.ok) return verdict
     if (verdict.message.id !== record.id) return { ok: false, reason: 'malformed' }
-    return participantOf(config, verdict.message.to) === record.participant ? { ok: true, message: verdict.message } : { ok: false, reason: 'participant' }
+    // The target the owner signed names the member it is delivered to, not what the record or the inbox it was found in says.
+    return participantOf(config, verdict.message.to) === participant && record.participant === participant ? { ok: true, message: verdict.message } : { ok: false, reason: 'participant' }
   }
 }
