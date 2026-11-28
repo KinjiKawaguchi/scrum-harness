@@ -134,4 +134,39 @@ export type PrioritizeRequest = {
   readonly byParticipant?: string
 }
 
-export type RuntimeInput = RuntimeRequest | TokenUsageRequest | ActivityRequest | ParticipantMetricsRequest | TicketsRequest | PrioritizeRequest
+/**
+ * The optional op `message` (agency#808): the owner's message to an agent, as the device signed it, with the org definition version the node holds. The
+ * harness checks both itself; `by` is only a label the node adds, compared with what the harness derived. The op `conversation` reads what became of the
+ * messages, and the agent's replies, after a cursor.
+ */
+export type MessageRequest = {
+  readonly runtime: string
+  readonly org: string
+  readonly team: string
+  readonly op: 'message'
+  readonly signed: Record<string, unknown>
+  readonly definition: unknown
+  readonly by?: string
+}
+
+/** The call `view` with the node's current root-signed org definition, which a harness that takes messages reads to learn the highest version there is. */
+export type ViewRequest = { readonly runtime: string; readonly org: string; readonly team: string; readonly op: 'view'; readonly definition?: unknown }
+
+export const MAX_CONVERSATION_LIMIT = 500
+
+export type ConversationRequest = { readonly runtime: string; readonly org: string; readonly team: string; readonly op: 'conversation'; readonly after?: string; readonly limit: number }
+
+export type ConversationEntry = {
+  readonly id: string
+  readonly at: string
+  readonly kind: 'delivered' | 'expired' | 'reply'
+  readonly member: string
+  readonly participant: string
+  readonly message?: string
+  readonly inReplyTo?: readonly string[]
+  readonly text?: string
+}
+
+export type ConversationFeed = { readonly org: string; readonly team: string; readonly entries: readonly ConversationEntry[]; readonly cursor: string; readonly truncated: boolean }
+
+export type RuntimeInput = RuntimeRequest | TokenUsageRequest | ActivityRequest | ParticipantMetricsRequest | TicketsRequest | PrioritizeRequest | MessageRequest | ConversationRequest | ViewRequest

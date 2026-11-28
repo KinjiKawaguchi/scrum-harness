@@ -1,0 +1,210 @@
+import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync, writeSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { join } from 'node:path'
+import { releaseLock, tryLock } from '../store.ts'
+
+/**
+ * What the harness keeps of the messages the owner writes to its agents, under `<state dir>/talk/` (a directory only the node's user reads, files 0600):
+ * `messages/<id>.json` is a message as the harness verified it and what became of it, `inbox/<participant>/<id>` is an empty marker while the message is
+ * queued (so a hook looks at one directory, empty in the usual case), and `feed.jsonl` is what `conversation` reports. No text of a message or a reply is
+ * written to a log; the only place it is kept is this directory, for 30 days and at most 1,000 entries.
+ */
+
+export type MessageState = 'queued' | 'delivered' | 'expired'
+
+export type StoredMessage = {
+  readonly id: string
+  /** The target the node named (`talkWith`), and the participant it resolved to. */
+  readonly to: string
+  readonly participant: string
+  readonly text: string
+  readonly at: string
+  readonly expiresAt: string
+  /** The member who wrote it, and the label the definition gives. */
+  readonly by: string
+  readonly byLabel: string
+  readonly deviceId: string
+  readonly inReplyTo: string | null
+  readonly definitionVersion: number
+  readonly state: MessageState
+  readonly deliveredAt?: string
+  readonly sessionId?: string
+}
+
+export type FeedEntry = {
+  readonly seq: number
+  readonly id: string
+  readonly at: string
+  readonly kind: 'delivered' | 'expired' | 'reply'
+  readonly member: string
+  readonly participant: string
+  readonly message?: string
+  readonly inReplyTo?: readonly string[]
+  readonly text?: string
+}
+
+const DAY_MS = 24 * 60 * 60_000
+export const KEEP_MS = 30 * DAY_MS
+export const KEEP_ENTRIES = 1000
+const MESSAGE_ID = /^[0-9a-f]{32}$/
+const LOCK_WAIT_MS = 1000
+
+/** The id of a message is checked before it is joined into a path. */
+export const isMessageId = (value: unknown): value is string => typeof value === 'string' && MESSAGE_ID.test(value)
+
+const messagePath = (dir: string, id: string): string => join(dir, 'messages', `${id}.json`)
+const feedPath = (dir: string): string => join(dir, 'feed.jsonl')
+/** The directory of a participant's queued messages: named by a hash, because a participant's name may hold any character. */
+export const inboxOf = (dir: string, participant: string): string => join(dir, 'inbox', createHash('sha256').update(participant).digest('hex').slice(0, 12))
+
+const ensure = (path: string): void => void mkdirSync(path, { recursive: true, mode: 0o700 })
+
+function pause(milliseconds: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, milliseconds)
+}
+
+/** Runs `work` while holding the store's lock, waiting up to a second for it. False when it could not be had, and `work` did not run. */
+export function withStoreLock(dir: string, work: () => void): boolean {
+  const lock = join(dir, 'store.lock')
+  ensure(dir)
+  const deadline = Date.now() + LOCK_WAIT_MS
+  while (!tryLock(lock)) {
+    if (Date.now() >= deadline) return false
+    pause(10)
+  }
+  try {
+    work()
+    return true
+  } finally {
+    releaseLock(lock)
+  }
+}
+
+export function readMessage(dir: string, id: string): StoredMessage | null {
+  if (!isMessageId(id)) return null
+  try {
+    const value = JSON.parse(readFileSync(messagePath(dir, id), 'utf8')) as StoredMessage
+    return value.id === id ? value : null
+  } catch {
+    return null
+  }
+}
+
+function writeMessage(dir: string, message: StoredMessage): void {
+  const path = messagePath(dir, message.id)
+  const tmp = `${path}.${process.pid}.tmp`
+  writeFileSync(tmp, `${JSON.stringify(message)}\n`, { mode: 0o600 })
+  renameSync(tmp, path)
+}
+
+/** Stores a queued message once. The same id again changes nothing, whatever its state: the file is made with an exclusive flag, so two processes cannot both write it. */
+export function createMessage(dir: string, message: StoredMessage): 'created' | 'exists' {
+  if (!isMessageId(message.id)) throw new Error('a message id is 32 hex characters')
+  ensure(join(dir, 'messages'))
+  let descriptor: number
+  try {
+    descriptor = openSync(messagePath(dir, message.id), 'wx', 0o600)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST') return 'exists'
+    throw error
+  }
+  try {
+    writeSync(descriptor, `${JSON.stringify(message)}\n`)
+  } finally {
+    closeSync(descriptor)
+  }
+  ensure(inboxOf(dir, message.participant))
+  writeFileSync(join(inboxOf(dir, message.participant), message.id), '', { mode: 0o600 })
+  return 'created'
+}
+
+/** Takes a message out of its participant's inbox and sets its new state. */
+export function settle(dir: string, message: StoredMessage, change: Partial<StoredMessage> & { readonly state: 'delivered' | 'expired' }): StoredMessage {
+  const next = { ...message, ...change }
+  writeMessage(dir, next)
+  rmSync(join(inboxOf(dir, message.participant), message.id), { force: true })
+  return next
+}
+
+/** The highest version of the org definition the harness has verified; a lower one is never accepted again. */
+export const readHighestVersion = (dir: string): number => {
+  try {
+    const value = Number(readFileSync(join(dir, 'definition-version'), 'utf8').trim())
+    return Number.isSafeInteger(value) && value >= 0 ? value : 0
+  } catch {
+    return 0
+  }
+}
+
+export function raiseHighestVersion(dir: string, version: number): void {
+  withStoreLock(dir, () => {
+    if (version <= readHighestVersion(dir)) return
+    const path = join(dir, 'definition-version')
+    writeFileSync(`${path}.tmp`, `${version}\n`, { mode: 0o600 })
+    renameSync(`${path}.tmp`, path)
+  })
+}
+
+export function readFeed(dir: string): readonly FeedEntry[] {
+  try {
+    return readFileSync(feedPath(dir), 'utf8').split('\n').flatMap((line): FeedEntry[] => {
+      try {
+        const entry = JSON.parse(line) as FeedEntry
+        return Number.isSafeInteger(entry.seq) && typeof entry.id === 'string' ? [entry] : []
+      } catch {
+        return []
+      }
+    })
+  } catch {
+    return []
+  }
+}
+
+/** Adds an entry to the feed with the next sequence number, which only grows, so a cursor stays good when old entries are dropped. */
+export function appendFeed(dir: string, entry: Omit<FeedEntry, 'seq'>): FeedEntry | null {
+  let written: FeedEntry | null = null
+  withStoreLock(dir, () => {
+    const seqPath = join(dir, 'feed-seq')
+    const last = Number(existsSync(seqPath) ? readFileSync(seqPath, 'utf8').trim() : '0')
+    const seq = (Number.isSafeInteger(last) ? last : 0) + 1
+    written = { seq, ...entry }
+    appendFileSync(feedPath(dir), `${JSON.stringify(written)}\n`, { mode: 0o600 })
+    writeFileSync(seqPath, `${seq}\n`, { mode: 0o600 })
+  })
+  return written
+}
+
+/** The queued messages of every participant that are past their `expiresAt` are settled as expired, and each leaves an `expired` entry. Returns how many. */
+export function expireDue(dir: string, now: Date): number {
+  const inbox = join(dir, 'inbox')
+  if (!existsSync(inbox)) return 0
+  const due = readdirSync(inbox).flatMap((participant) => readdirSync(join(inbox, participant)).filter(isMessageId).flatMap((id) => readMessage(dir, id) ?? []))
+  const expired = due.filter((message) => message.state === 'queued' && Date.parse(message.expiresAt) <= now.getTime())
+  expired.forEach((message) => {
+    settle(dir, message, { state: 'expired' })
+    appendFeed(dir, { id: `x-${message.id}`, at: now.toISOString(), kind: 'expired', member: message.by, participant: message.participant, message: message.id })
+  })
+  return expired.length
+}
+
+/** Drops what is older than 30 days, and the oldest beyond 1,000 messages and 1,000 entries. Called when the harness writes. */
+export function prune(dir: string, now: Date): void {
+  const cut = now.getTime() - KEEP_MS
+  const folder = join(dir, 'messages')
+  if (existsSync(folder)) {
+    const kept = readdirSync(folder).filter((name) => name.endsWith('.json')).flatMap((name) => readMessage(dir, name.slice(0, -'.json'.length)) ?? [])
+    const surplus = kept.toSorted((a, b) => b.at.localeCompare(a.at)).slice(KEEP_ENTRIES)
+    kept.filter((message) => Date.parse(message.at) < cut || surplus.includes(message)).forEach((message) => {
+      rmSync(messagePath(dir, message.id), { force: true })
+      rmSync(join(inboxOf(dir, message.participant), message.id), { force: true })
+    })
+  }
+  withStoreLock(dir, () => {
+    const entries = readFeed(dir)
+    const keep = entries.filter((entry) => Date.parse(entry.at) >= cut).slice(-KEEP_ENTRIES)
+    if (keep.length === entries.length) return
+    const tmp = `${feedPath(dir)}.${process.pid}.tmp`
+    writeFileSync(tmp, keep.map((entry) => `${JSON.stringify(entry)}\n`).join(''), { mode: 0o600 })
+    renameSync(tmp, feedPath(dir))
+  })
+}

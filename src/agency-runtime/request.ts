@@ -1,11 +1,13 @@
 import type { PriorityChoice } from './bindings/PriorityChoice.js'
-import { MAX_ACTIVITY_LIMIT, MAX_USAGE_DAYS, MAX_UTC_OFFSET_MINUTES, MIN_UTC_OFFSET_MINUTES, RUNTIME_VERSION, type RuntimeDecision, type RuntimeError, type RuntimeInput } from './types.ts'
+import { MAX_ACTIVITY_LIMIT, MAX_CONVERSATION_LIMIT, MAX_USAGE_DAYS, MAX_UTC_OFFSET_MINUTES, MIN_UTC_OFFSET_MINUTES, RUNTIME_VERSION, type RuntimeDecision, type RuntimeError, type RuntimeInput } from './types.ts'
 
 /** A decision's target: 1 to 120 ASCII letters, digits, and `.`, `_`, `#`, `-` (Agency's rule for an envelope's target). */
 const TARGET = /^[A-Za-z0-9._#-]{1,120}$/
 export const isTarget = (value: unknown): value is string => typeof value === 'string' && TARGET.test(value)
 const PRIORITY_CHOICES = ['highest', 'high', 'medium', 'low', 'deferred', 'none'] as const
 const ID = /^[a-z0-9][a-z0-9-]{0,39}$/
+/** An opaque cursor of the feed: letters, digits, `-` and `_`, at most 128 characters */
+const CURSOR = /^[A-Za-z0-9_-]{1,128}$/
 /** RFC 3339 in UTC, ending in Z, as the protocol's `Timestamp` */
 const TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/
 /** GitHub rejects comment bodies above 65536 characters; stay well below so the added header fits. */
@@ -46,7 +48,8 @@ export function parseRuntimeRequest(input: string): RuntimeInput | RuntimeError 
   if (typeof raw.org !== 'string' || !ID.test(raw.org)) return malformed('org must be an id')
   if (typeof raw.team !== 'string' || !ID.test(raw.team)) return malformed('team must be an id')
   const base = { runtime: RUNTIME_VERSION, org: raw.org, team: raw.team }
-  if (raw.op === 'describe' || raw.op === 'view' || raw.op === 'tickets') return { ...base, op: raw.op }
+  if (raw.op === 'view') return raw.definition === undefined ? { ...base, op: 'view' } : { ...base, op: 'view', definition: raw.definition }
+  if (raw.op === 'describe' || raw.op === 'tickets') return { ...base, op: raw.op }
   if (raw.op === 'tokenUsage') {
     const days = raw.days
     const isDays = typeof days === 'number' && Number.isInteger(days) && days >= 1 && days <= MAX_USAGE_DAYS
@@ -73,7 +76,21 @@ export function parseRuntimeRequest(input: string): RuntimeInput | RuntimeError 
     if (byParticipant !== undefined && !(typeof byParticipant === 'string' && byParticipant.trim() !== '' && byParticipant.length <= MAX_NAME_LENGTH)) return malformed('byParticipant must be a name')
     return { ...base, op: 'prioritize', target, priority: priority as PriorityChoice, by, ...(byParticipant === undefined ? {} : { byParticipant }) }
   }
-  if (raw.op !== 'decide') return malformed('op must be "describe", "view", "decide", "tokenUsage", "activity", "participantMetrics", "tickets", or "prioritize"')
+  if (raw.op === 'message') {
+    // The signed document and the definition come beside each other (revision 2 of the design), or under `message`.
+    const holder = isObj(raw.message) ? raw.message : raw
+    const { signed, definition, by } = holder
+    if (!isObj(signed)) return malformed('signed must be an object')
+    if (by !== undefined && !(typeof by === 'string' && ID.test(by))) return malformed('by must be an id')
+    return { ...base, op: 'message', signed, definition, ...(by === undefined ? {} : { by }) }
+  }
+  if (raw.op === 'conversation') {
+    const { after, limit } = raw
+    if (after !== undefined && !(typeof after === 'string' && CURSOR.test(after))) return malformed('after must be a cursor: letters, digits, "-" and "_", at most 128')
+    const isLimit = typeof limit === 'number' && Number.isInteger(limit) && limit >= 1 && limit <= MAX_CONVERSATION_LIMIT
+    return isLimit ? { ...base, op: 'conversation', limit, ...(after === undefined ? {} : { after }) } : malformed(`limit must be a whole number from 1 to ${MAX_CONVERSATION_LIMIT}`)
+  }
+  if (raw.op !== 'decide') return malformed('op must be "describe", "view", "decide", "tokenUsage", "activity", "participantMetrics", "tickets", "prioritize", "message", or "conversation"')
   const decision = parseDecision(raw.decision)
   return 'status' in decision ? decision : { ...base, op: 'decide', decision }
 }

@@ -1,0 +1,91 @@
+import { talkOf, DEFAULT_TALK_CUSTODY } from './config.ts'
+import type { RuntimeDeps } from './handle.ts'
+import type { ConversationFeed, ConversationRequest, MessageRequest, RuntimeError, RuntimeInput } from './types.ts'
+import { verifiedDefinition } from '../talk/definition.ts'
+import { participantOf } from '../talk/target.ts'
+import { createMessage, expireDue, isMessageId, prune, raiseHighestVersion, readFeed, readHighestVersion, readMessage, type StoredMessage } from '../talk/store.ts'
+import { MESSAGE_LIFETIME_MS, verifyMessage } from '../talk/verify.ts'
+
+const refusal = (status: number, message: string): RuntimeError => ({ status, message })
+type Answer<T> = { readonly result: T } | { readonly error: RuntimeError }
+
+/** Settles what has run past its time. It is a help: a store that cannot be written now does not stop the call. */
+function settleExpired(dir: string, now: Date): void {
+  try {
+    expireDue(dir, now)
+  } catch {
+    // The next call tries again, and delivery never delivers an expired message whether or not this entry was written.
+  }
+}
+
+const idOf = (signed: Record<string, unknown>): string | null => {
+  const body = signed.body as { id?: unknown } | null
+  return typeof body === 'object' && body !== null && isMessageId(body.id) ? body.id : null
+}
+
+/**
+ * The `message` op: the owner's message for an agent. The harness checks the device signature itself (talk/verify.ts); only a message it has verified is
+ * stored, as `queued`, until a hook or the watch puts it into the agent's session. `{}` means the harness has it, never that the agent has read it. The same
+ * id again answers `{}` and changes nothing, whatever the state of the first. A refusal is a 400 whose message is one reason word, and never holds the text.
+ */
+export function message(request: MessageRequest, deps: RuntimeDeps): Answer<Record<string, never>> {
+  const talk = talkOf(deps.config)
+  if (talk === null) return { error: refusal(404, 'this runtime takes no messages') }
+  const dir = deps.p.talk
+  settleExpired(dir, deps.now)
+  const id = idOf(request.signed)
+  if (id !== null && readMessage(dir, id) !== null) return { result: {} }
+  const verdict = verifyMessage(request.signed, request.definition, {
+    rootKey: talk.rootKey, owner: talk.owner, custody: talk.custody ?? DEFAULT_TALK_CUSTODY, org: request.org, team: request.team, highestVersion: readHighestVersion(dir), now: deps.now,
+  })
+  if (!verdict.ok) return { error: refusal(400, verdict.reason) }
+  const { message: verified } = verdict
+  if (request.by !== undefined && request.by !== verified.by) return { error: refusal(400, 'malformed') }
+  const participant = participantOf(deps.config, verified.to)
+  if (participant === null) return { error: refusal(404, 'no agent of this team takes messages at that target') }
+  const stored: StoredMessage = {
+    id: verified.id, to: verified.to, participant, text: verified.text, at: verified.at, expiresAt: new Date(Date.parse(verified.at) + MESSAGE_LIFETIME_MS).toISOString(),
+    by: verified.by, byLabel: verified.byLabel, deviceId: verified.deviceId, inReplyTo: verified.inReplyTo, definitionVersion: verdict.definitionVersion, state: 'queued',
+  }
+  createMessage(dir, stored)
+  raiseHighestVersion(dir, verdict.definitionVersion)
+  prune(dir, deps.now)
+  return { result: {} }
+}
+
+const CURSOR_PREFIX = 'c'
+
+/** The sequence number a cursor names: 0 (from the oldest entry) for one that is not ours, so a cursor the harness no longer knows is answered from the start. */
+function seqOf(cursor: string | undefined): number {
+  if (cursor === undefined || !/^c\d{1,15}$/.test(cursor)) return 0
+  return Number(cursor.slice(CURSOR_PREFIX.length))
+}
+
+/** The `conversation` op: what became of the messages, and the agent's replies, for the whole team, after a cursor. */
+export function conversation(request: ConversationRequest, deps: RuntimeDeps): Answer<ConversationFeed> {
+  if (talkOf(deps.config) === null) return { error: refusal(404, 'this runtime takes no messages') }
+  settleExpired(deps.p.talk, deps.now)
+  const after = seqOf(request.after)
+  const newer = readFeed(deps.p.talk).filter((entry) => entry.seq > after)
+  const page = newer.slice(0, request.limit)
+  const last = page.at(-1)?.seq ?? after
+  const entries = page.map(({ seq: _seq, ...entry }) => entry)
+  return { result: { org: request.org, team: request.team, entries, cursor: `${CURSOR_PREFIX}${last}`, truncated: newer.length > page.length } }
+}
+
+/**
+ * Raises the highest org definition version the harness has verified, from the definition the node passes on every `view` call (the node reads its copy
+ * anyway, so this costs it nothing). Between messages that value would otherwise lag, and a version from before a device was removed could still be
+ * passed with a message. The stored value is a file the agents' user can write too, so this is a deterrent against a replayed version, not a boundary.
+ * It never fails the call it rides on.
+ */
+export function noteDefinition(request: RuntimeInput, deps: RuntimeDeps): void {
+  const talk = talkOf(deps.config)
+  if (talk === null || request.op !== 'view' || !('definition' in request) || request.definition === undefined) return
+  try {
+    const definition = verifiedDefinition(request.definition, talk.rootKey, readHighestVersion(deps.p.talk))
+    if (definition !== null && definition.org === request.org) raiseHighestVersion(deps.p.talk, definition.version)
+  } catch {
+    // The next view call brings it again.
+  }
+}
