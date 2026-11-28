@@ -1,0 +1,267 @@
+import { beforeEach, describe, it } from 'node:test'
+import assert from 'node:assert/strict'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { claudeCodeTranscripts } from '../src/adapters/claude-code/transcripts.ts'
+import { lastAssistantText } from '../src/adapters/claude-code/transcript-lines.ts'
+import { composeTranscripts } from '../src/adapters/compose-transcripts.ts'
+import { saveSnapshot } from '../src/board/snapshot.ts'
+import type { Config } from '../src/config.ts'
+import { handleHook, type HookDeps } from '../src/hooks/handlers.ts'
+import { deliverQueued } from '../src/talk/deliver.ts'
+import { captureReply, HELD_NOTICE, MAX_ANSWERED, replyText } from '../src/talk/reply.ts'
+import { looksSecret } from '../src/talk/secrets.ts'
+import { awaitingOf, readFeed, readMessage } from '../src/talk/store.ts'
+import { paths, type Paths } from '../src/store.ts'
+import { fakePorts } from './fake-ports.ts'
+import { config as baseConfig, issue, snapshot } from './helpers.ts'
+import { NOW, queue, talkConfig, world, type World } from './talk-fixture.ts'
+
+const idOf = (n: number): string => n.toString(16).padStart(32, '0')
+
+describe('the text of a reply', () => {
+  it('keeps the line feed and the tab, turns every character the rule refuses into ?, and trims', () => {
+    assert.equal(replyText('  line one\n\tline two‮\u0000\r\n  '), 'line one\n\tline two???')
+  })
+
+  it('is cut at 4,000 characters with a note, and no longer than that in all', () => {
+    const cut = replyText('x'.repeat(5000))
+    assert.equal([...cut].length <= 4000, true)
+    assert.match(cut, /\n\[Cut: the reply was longer than 4,000 characters\.\]$/)
+    assert.equal(replyText('x'.repeat(4000)), 'x'.repeat(4000))
+    assert.equal([...replyText('\u{1F680}'.repeat(4500))].length <= 4000, true)
+  })
+})
+
+describe('what looks like a secret', () => {
+  it('holds a private key block, tokens of GitHub, Anthropic, AWS and Slack, a JSON web token, and a key written next to the word that names it', () => {
+    for (const text of [
+      '-----BEGIN OPENSSH PRIVATE KEY-----\nabc',
+      '-----BEGIN PRIVATE KEY-----',
+      `the token is ghp_${'a1B2'.repeat(6)}`,
+      `gho_${'x'.repeat(30)}`,
+      `github_pat_${'A1_'.repeat(10)}`,
+      'use sk-ant-api03-abcdefghijklmn',
+      'key AKIAABCDEFGHIJKLMNOP here',
+      `xoxb-${'1234567890-'.repeat(2)}abc`,
+      'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dBjftJeZ4CVPmB92K27uhbUJU1p1r',
+      `seed: ${'0e'.repeat(32)}`,
+      `private key = ${Buffer.alloc(32, 7).toString('base64')}`,
+    ])
+      assert.equal(looksSecret(text), true, text)
+  })
+
+  it('leaves ordinary words alone, including hashes and ids', () => {
+    for (const text of ['The sign-in page is done; PR #12 is open.', `commit ${'a'.repeat(40)} is on main`, `sha256 ${'b'.repeat(64)} of the build`, 'the key idea is to keep it small', 'Bearer tokens are described in docs/auth.md', 'AKIA is a prefix'])
+      assert.equal(looksSecret(text), false, text)
+  })
+})
+
+describe('the last response of a transcript', () => {
+  let dir: string
+  const line = (record: object): string => `${JSON.stringify(record)}\n`
+  const assistant = (requestId: string, content: object[]): string => line({ type: 'assistant', requestId, timestamp: '2026-11-29T12:00:00Z', message: { id: `m-${requestId}`, model: 'claude-opus-5-5', content } })
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'scrum-transcript-'))
+  })
+  const write = (...lines: string[]): string => {
+    const path = join(dir, 'session.jsonl')
+    writeFileSync(path, lines.join(''))
+    return path
+  }
+
+  it('is the text blocks of the last response, in order, and nothing a tool printed or the agent thought', () => {
+    const path = write(
+      line({ type: 'user', message: { role: 'user', content: 'start' } }),
+      assistant('r1', [{ type: 'text', text: 'I will look at the page.' }, { type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'ls' } }]),
+      line({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: 'SECRET TOOL OUTPUT' }] } }),
+      assistant('r2', [{ type: 'thinking', thinking: 'private thoughts', text: 'LEAK OF THOUGHTS' }, { type: 'tool_result', text: 'LEAK OF A TOOL' }]),
+      assistant('r2', [{ type: 'text', text: 'The page is done.' }]),
+      assistant('r2', [{ type: 'text', text: 'Anything else?' }, { type: 'tool_use', id: 't2', name: 'Bash', input: {} }]),
+    )
+    assert.equal(lastAssistantText(path), 'The page is done.\n\nAnything else?')
+  })
+
+  it('is null when the last response has no text, or there is no response', () => {
+    assert.equal(lastAssistantText(write(assistant('r1', [{ type: 'tool_use', id: 't', name: 'Bash', input: {} }]))), null)
+    assert.equal(lastAssistantText(write(line({ type: 'user', message: { role: 'user', content: 'hi' } }))), null)
+    assert.equal(lastAssistantText(write('')), null)
+    assert.equal(lastAssistantText(write('not json\n', assistant('r1', [{ type: 'text', text: 'ok' }]), '{"type":"assistant"')), 'ok')
+  })
+
+  it('reads the end of a long transcript', () => {
+    const filler = Array.from({ length: 3000 }, (_, n) => assistant(`f${n}`, [{ type: 'text', text: 'x'.repeat(2000) }]))
+    assert.equal(lastAssistantText(write(...filler, assistant('last', [{ type: 'text', text: 'the end' }]))), 'the end')
+  })
+
+  describe('through the adapter', () => {
+    const SESSION = '11111111-2222-3333-4444-555555555555'
+    let projects: string
+    beforeEach(() => {
+      projects = join(dir, 'projects')
+      mkdirSync(join(projects, 'app'), { recursive: true })
+      writeFileSync(join(projects, 'app', `${SESSION}.jsonl`), assistant('r1', [{ type: 'text', text: 'from the session' }]))
+    })
+
+    it('reads the transcript the hook named when it is a session\'s under the projects folder, else finds the session\'s own', () => {
+      const source = claudeCodeTranscripts([projects], [])
+      assert.equal(source.lastReply?.({ sessionId: SESSION, path: join(projects, 'app', `${SESSION}.jsonl`) }), 'from the session')
+      assert.equal(source.lastReply?.({ sessionId: SESSION, path: null }), 'from the session')
+      assert.equal(source.lastReply?.({ sessionId: SESSION, path: join(dir, 'elsewhere.jsonl') }), 'from the session')
+      assert.equal(source.lastReply?.({ sessionId: '99999999-2222-3333-4444-555555555555', path: null }), null)
+    })
+
+    it('does not read a path outside the projects folder, even one that is a transcript, and the composed source asks each product', () => {
+      const outside = join(dir, `${SESSION}.jsonl`)
+      writeFileSync(outside, assistant('r1', [{ type: 'text', text: 'outside' }]))
+      const source = claudeCodeTranscripts([projects], [])
+      assert.notEqual(source.lastReply?.({ sessionId: 'x', path: outside }), 'outside')
+      const composed = composeTranscripts([{ ...source, lastReply: undefined }, source])
+      assert.equal(composed.lastReply?.({ sessionId: SESSION, path: null }), 'from the session')
+    })
+  })
+})
+
+describe('taking the reply to a delivered message', () => {
+  let p: Paths
+  let w: World
+  let config: Config
+  const dir = (): string => p.talk
+  const deliver = (session = 'sid-1', participant = 'SWE1'): string | null => deliverQueued(dir(), config, participant, NOW, session)
+  const capture = (text: string | null, session = 'sid-1', participant = 'SWE1') => captureReply(dir(), participant, session, NOW, () => text)
+  beforeEach(() => {
+    p = paths(mkdtempSync(join(tmpdir(), 'scrum-reply-')))
+    w = world()
+    config = talkConfig(baseConfig, w)
+  })
+
+  it('records the reply of the turn a message was delivered in, naming the messages it answers, and marks them answered', () => {
+    queue(w, dir(), [{ id: idOf(1), at: '2026-11-29T11:30:00Z' }, { id: idOf(2), at: '2026-11-29T11:31:00Z' }])
+    deliver()
+    assert.equal(capture('The page is done.'), 'recorded')
+    const reply = readFeed(dir()).find((entry) => entry.kind === 'reply')
+    assert.deepEqual([reply?.id, reply?.member, reply?.participant, reply?.inReplyTo, reply?.text], [`r-${idOf(1)}`, 'owner', 'SWE1', [idOf(1), idOf(2)], 'The page is done.'])
+    assert.equal(typeof readMessage(dir(), idOf(1))?.repliedAt, 'string')
+    assert.equal(existsSync(awaitingOf(dir(), 'SWE1')) && readFileSync(join(dir(), 'definition-version'), 'utf8') !== '', true)
+    assert.equal(capture('A second Stop with nothing new'), 'none')
+    assert.equal(readFeed(dir()).filter((entry) => entry.kind === 'reply').length, 1)
+  })
+
+  it('does not answer a message again when its marker is put back after its reply was taken', () => {
+    queue(w, dir())
+    deliver()
+    assert.equal(capture('first'), 'recorded')
+    writeFileSync(join(awaitingOf(dir(), 'SWE1'), '00112233445566778899aabbccddeeff'), '')
+    assert.equal(capture('second'), 'none')
+    assert.equal(readFeed(dir()).filter((entry) => entry.kind === 'reply').length, 1)
+  })
+
+  it('takes a reply only from a turn a message started: another session, a message not yet delivered, and a participant with none give none', () => {
+    queue(w, dir())
+    assert.equal(capture('hello'), 'none')
+    deliver('sid-1')
+    assert.equal(capture('hello', 'sid-2'), 'none')
+    assert.equal(capture('hello', 'sid-1', 'SWE2'), 'none')
+    assert.equal(readFeed(dir()).filter((entry) => entry.kind === 'reply').length, 0)
+    assert.equal(capture('now'), 'recorded')
+  })
+
+  it('does not read the transcript when nothing waits, and spends the turn of an empty reply without recording one', () => {
+    let reads = 0
+    assert.equal(captureReply(dir(), 'SWE1', 'sid-1', NOW, () => (reads += 1, 'x')), 'none')
+    assert.equal(reads, 0)
+    queue(w, dir())
+    deliver()
+    assert.equal(capture(null), 'none')
+    assert.equal(capture('   \n\t '), 'none')
+    assert.equal(readFeed(dir()).filter((entry) => entry.kind === 'reply').length, 0)
+    assert.equal(capture('later'), 'none')
+  })
+
+  it('holds back a reply that looks like a secret, with no part of its text, and says that it was held', () => {
+    queue(w, dir())
+    deliver()
+    assert.equal(capture(`Here it is: ghp_${'q9Z8'.repeat(6)}`), 'held')
+    const reply = readFeed(dir()).find((entry) => entry.kind === 'reply')
+    assert.equal(reply?.text, HELD_NOTICE)
+    assert.equal(readFileSync(join(dir(), 'feed.jsonl'), 'utf8').includes('ghp_'), false)
+  })
+
+  it('answers at most the 20 most recent messages and leaves the rest waiting for the next turn', () => {
+    queue(w, dir(), Array.from({ length: MAX_ANSWERED + 3 }, (_, n) => ({ id: idOf(n + 1), at: `2026-11-29T11:${String(10 + n).padStart(2, '0')}:00Z`, text: `m${n}` })))
+    // One delivery prints about 8,000 characters, so the 23 messages arrive in several hooks of the same turn.
+    while (deliver() !== null) continue
+    assert.equal(capture('ok'), 'recorded')
+    const reply = readFeed(dir()).find((entry) => entry.kind === 'reply')
+    assert.equal(reply?.inReplyTo?.length, MAX_ANSWERED)
+    assert.equal(reply?.inReplyTo?.[0], idOf(4))
+    assert.equal(readMessage(dir(), idOf(1))?.repliedAt, undefined)
+    assert.equal(capture('and the rest'), 'recorded')
+    assert.equal(readFeed(dir()).filter((entry) => entry.kind === 'reply').length, 2)
+  })
+
+  it('makes the reply fit the character rule and cuts a long one', () => {
+    queue(w, dir())
+    deliver()
+    capture(`ok‮ ${'y'.repeat(5000)}`)
+    const text = readFeed(dir()).find((entry) => entry.kind === 'reply')?.text ?? ''
+    assert.match(text, /^ok\? y+/)
+    assert.equal([...text].length <= 4000, true)
+    assert.match(text, /\[Cut:/)
+  })
+})
+
+describe('the Stop hook that takes the reply', () => {
+  let p: Paths
+  let w: World
+  let config: Config
+  let reads: number
+  const deps = (name: string, lastReply: (() => string | null) | undefined): HookDeps => ({
+    p, config, now: NOW, identity: { sessionId: `sid-${name}`, name, pid: null },
+    ports: { actions: fakePorts().actions, code: fakePorts().code, sessions: fakePorts().sessions, ...(lastReply === undefined ? {} : { transcripts: { ...fakePorts().transcripts, lastReply: () => (reads += 1, lastReply()) } }) },
+    spawnRefresh: () => undefined, spawnMoveRefused: () => undefined, spawnCheckpoint: () => undefined,
+  })
+  const feedReplies = () => readFeed(p.talk).filter((entry) => entry.kind === 'reply')
+  beforeEach(() => {
+    p = paths(mkdtempSync(join(tmpdir(), 'scrum-reply-hook-')))
+    w = world()
+    config = talkConfig(baseConfig, w)
+    reads = 0
+    queue(w, p.talk)
+  })
+
+  it('takes the reply from the transcript at the Stop of the session the message was delivered to', () => {
+    handleHook('UserPromptSubmit', { session_id: 'sid-SWE1' }, deps('SWE1', undefined))
+    handleHook('Stop', { session_id: 'sid-SWE1', transcript_path: '/x/y.jsonl' }, deps('SWE1', () => 'The page is done.'))
+    assert.deepEqual(feedReplies().map((entry) => entry.text), ['The page is done.'])
+  })
+
+  it('prefers the last message the hook is given, and does not read the transcript then', () => {
+    handleHook('UserPromptSubmit', {}, deps('SWE1', undefined))
+    handleHook('Stop', { last_assistant_message: 'From the payload.' }, deps('SWE1', () => 'from the transcript'))
+    assert.deepEqual(feedReplies().map((entry) => entry.text), ['From the payload.'])
+    assert.equal(reads, 0)
+  })
+
+  it('takes nothing at a Stop that no message started, while messages are off, and for a member that takes none', () => {
+    handleHook('Stop', {}, deps('SWE1', () => 'unprompted'))
+    assert.equal(feedReplies().length, 0)
+    handleHook('UserPromptSubmit', {}, deps('SWE1', undefined))
+    handleHook('Stop', {}, { ...deps('SWE1', () => 'off'), config: baseConfig })
+    assert.equal(feedReplies().length, 0)
+    handleHook('Stop', {}, deps('SWE1', () => 'on'))
+    assert.equal(feedReplies().length, 1)
+  })
+
+  it('does not take the reply at a Stop that the TechLead\'s own hook blocks: the turn goes on', () => {
+    saveSnapshot(p, snapshot([issue(1, { status: 'In Progress' })]))
+    queue(w, p.talk, [{ id: idOf(5), to: 'TechLead' }])
+    handleHook('UserPromptSubmit', {}, deps('TechLead', undefined))
+    const blocked = handleHook('Stop', { stop_hook_active: false }, deps('TechLead', () => 'half a turn'))
+    assert.equal((blocked.stdout as { decision?: string } | undefined)?.decision, 'block')
+    assert.equal(feedReplies().length, 0)
+    handleHook('Stop', { stop_hook_active: true }, deps('TechLead', () => 'the whole turn'))
+    assert.deepEqual(feedReplies().map((entry) => entry.text), ['the whole turn'])
+  })
+})

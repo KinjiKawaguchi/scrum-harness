@@ -44,14 +44,15 @@ export function captureReply(dir: string, participant: string, sessionId: string
       .flatMap((id) => readMessage(dir, id) ?? [])
       .filter((message) => message.state === 'delivered' && message.sessionId === sessionId && message.participant === participant && message.repliedAt === undefined)
       .toSorted((a, b) => (a.deliveredAt ?? '').localeCompare(b.deliveredAt ?? '') || a.id.localeCompare(b.id))
-    const first = mine.at(-MAX_ANSWERED)
-    if (first === undefined) return
     // A reply answers one member's messages (the owner's), the most recent 20 of them; the rest stay waiting for the next turn's reply.
-    const answered = mine.slice(-MAX_ANSWERED).filter((message) => message.by === first.by)
+    const recent = mine.slice(-MAX_ANSWERED)
+    const first = recent[0]
+    if (first === undefined) return
+    const answered = recent.filter((message) => message.by === first.by)
     const body = text === null ? '' : replyText(text)
     if (body !== '') {
       const held = looksSecret(body)
-      appendFeedHeld(dir, { id: `r-${answered[0]?.id ?? first.id}`, at: now.toISOString(), kind: 'reply', member: first.by, participant, inReplyTo: answered.map((message) => message.id), text: held ? HELD_NOTICE : body })
+      appendFeedHeld(dir, { id: `r-${first.id}`, at: now.toISOString(), kind: 'reply', member: first.by, participant, inReplyTo: answered.map((message) => message.id), text: held ? HELD_NOTICE : body })
       result = held ? 'held' : 'recorded'
     }
     answered.forEach((message) => markReplied(dir, message, now))
