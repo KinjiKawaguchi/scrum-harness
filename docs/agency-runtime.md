@@ -12,11 +12,11 @@ The node runs `scrum runtime` with no further arguments and `SCRUM_STATE_DIR` se
 → {"error":{"status":503,"message":"..."}}                exit code 1
 ```
 
-The op (`describe`, `view`, `decide`, or the optional `tokenUsage`, `activity`, `participantMetrics`, `tickets`, and `prioritize`) is in the request. Fields the harness does not know are ignored.
+The op (`describe`, `view`, `decide`, or the optional `tokenUsage`, `activity`, `participantMetrics`, `tickets`, `talkSettings`, and `prioritize`) is in the request. Fields the harness does not know are ignored.
 
 | op | result |
 |---|---|
-| `describe` | `{"runtimes":["agency-runtime/1"],"ops":["describe","view","decide","tokenUsage","activity","participantMetrics","tickets","prioritize"],"label":"<team label>","version":"<harness release>"}` |
+| `describe` | `{"runtimes":["agency-runtime/1"],"ops":["describe","view","decide","tokenUsage","activity","participantMetrics","tickets","talkSettings","prioritize"],"label":"<team label>","version":"<harness release>"}` |
 | `view` | a TeamView |
 | `decide` | `{}` |
 | `tokenUsage` | a TokenUsage (below) |
@@ -192,6 +192,19 @@ The owner can write to an agent from the Agency app (agency#808). Nothing of it 
 `rootKey` is the org's root public key as the protocol writes it (an Ed25519 key in base64), `owner` is the member id of the team's owner, the same id as the node's configuration of the hosted team, `org` is the org it serves (an org that shares its root key with another, as an older one may with the account key, is not mixed up with it), and `team` is the team (the `org` and `team` of every call; both required, and without it messages stay off, so that a real message of the owner for another team cannot be put into this team's inbox). `custody` lists the kinds of key a device may keep its key in to write to an agent (`hardware`, `browser`; default `["hardware"]`). A section that is not of this shape leaves messages off.
 
 The harness does not take the node's word that a message is the owner's. The node passes the message as the device signed it, with the org definition version it holds, and the harness checks them itself, in this order: the definition's root signature, against `rootKey` (a version not signed by it, or older than the highest it has verified, is refused); that the message's account is the owner's; that the signing device is the owner's, not revoked, with an accepted custody; the device's signature; that the message is at most one hour old and at most five minutes ahead; the org and team; the character rule (no control character but the line feed and the tab, nothing Agency's hidden-character list names, 1 to 4,000 characters). Who wrote, and under what name, is read from the definition and never from the message. A message that fails is refused with one reason (`signature`, `device`, `custody`, `owner`, `definition`, `expired` or `malformed`), and the refusal never holds a word of its text. Forging one needs a device key, not a command; the configuration file is still editable by the agents' OS user, so this is a boundary only once agents run under another one.
+
+### `talkSettings`: what the harness is set to do with the owner's messages
+
+Optional, read-only, and always listed in `describe.ops` (the node's `agency talk-check` has to be able to ask while messages are off, to say why). Input `{ "op": "talkSettings" }`. Answer:
+
+```
+{ "enabled": true, "rootKey": "<the pinned Ed25519 public key, base64>", "owner": "owner", "org": "acme", "team": "app", "custody": ["hardware"],
+  "paths": [ { "what": "state", "path": "/abs/state-dir", "kind": "dir" }, { "what": "talk", "path": "/abs/state-dir/talk", "kind": "dir" },
+             { "what": "config", "path": "/abs/state-dir/config.json", "kind": "file" }, { "what": "socket", "path": "/abs/.runtime.sock", "kind": "socket" },
+             { "what": "socketDir", "path": "/abs", "kind": "dir" } ] }
+```
+
+`enabled` is what turns `message` and `conversation` on (`runtime.talk` is enabled with its pin). `rootKey`, `owner`, `org` and `team` are what `runtime.talk` says, also while it is not enabled, and are left out when it says nothing (a section that is not of the right shape is no section: the configuration ignores it, so it shows as unset); `custody` is the effective list (the configured one, else `["hardware"]`). **There is no secret in it:** the root key is a public key, and nothing else of the configuration is given. `paths` are absolute: the state directory, the message store (`talk/`), the configuration file (where the pin is), the runtime socket (`SCRUM_RUNTIME_SOCKET`, else `.runtime.sock` next to the source) and its directory, for the node's check of their owner and mode. The op changes nothing.
 
 ### `message` and `conversation`: the owner writes to an agent
 

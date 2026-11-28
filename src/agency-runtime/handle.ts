@@ -15,6 +15,7 @@ import { harnessRelease } from './release.ts'
 import { prioritize } from './prioritize.ts'
 import { conversation, message, noteDefinition } from './talk.ts'
 import { talkOf } from './config.ts'
+import { talkSettings } from './talk-settings.ts'
 import { tickets } from './tickets.ts'
 import { tokenUsage } from './token-usage.ts'
 import { RUNTIME_VERSION, type Describe, type RuntimeError, type RuntimeInput, type RuntimeResponse } from './types.ts'
@@ -32,7 +33,7 @@ export type RuntimeDeps = {
   readonly spawnUsageIndex: () => void
 }
 
-const OPS = ['describe', 'view', 'decide', 'tokenUsage', 'activity', 'participantMetrics', 'tickets']
+const OPS = ['describe', 'view', 'decide', 'tokenUsage', 'activity', 'participantMetrics', 'tickets', 'talkSettings']
 /** The ops this harness offers: `prioritize` only when the board can take a priority, and `message` with `conversation` only when messages are on and pinned. */
 const opsOf = (deps: RuntimeDeps): string[] => [...OPS, ...(deps.ports.writer.setPriority === undefined ? [] : ['prioritize']), ...(talkOf(deps.config) === null ? [] : ['message', 'conversation'])]
 const fail = (status: number, message: string): { readonly error: RuntimeError } => ({ error: { status, message } })
@@ -67,6 +68,7 @@ function handle(request: RuntimeInput, deps: RuntimeDeps): RuntimeResponse<unkno
   if (request.op === 'activity') return activity(request, deps)
   if (request.op === 'participantMetrics') return participantMetrics(request, deps)
   if (request.op === 'tickets') return tickets(request, deps)
+  if (request.op === 'talkSettings') return { result: talkSettings(deps) }
   if (request.op === 'prioritize') return prioritize(request, deps)
   if (request.op === 'message') return message(request, deps)
   if (request.op === 'conversation') return conversation(request, deps)
