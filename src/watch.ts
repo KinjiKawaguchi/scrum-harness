@@ -1,5 +1,4 @@
 import { rmSync } from 'node:fs'
-import { setTimeout as sleep } from 'node:timers/promises'
 import { isRefreshDue, refreshSnapshot } from './board/snapshot.ts'
 import { alertStep } from './alerts/run.ts'
 import { hasCodeChanged, SOURCE_DIR } from './code-change.ts'
@@ -12,6 +11,7 @@ import { remember, unseen } from './findings/notify.ts'
 import { atLeast, type Finding } from './findings/types.ts'
 import { transitions, type MetricsState } from './metrics/events.ts'
 import type { Ports } from './ports/index.ts'
+import { waitLooking, type Inbox } from './talk/wait.ts'
 import { appendLine, logError, readJson, releaseLock, tryLock, writeJson, type Paths } from './store.ts'
 
 /** Findings that wake a TechLead who is waiting. If the TechLead is working, they enter through the hook, so no wake. */
@@ -42,7 +42,7 @@ function recordMetrics(p: Paths, ctx: LintContext): void {
   writeJson(p.metricsState, next)
 }
 
-export type WatchOptions = { readonly maxMs: number; readonly intervalMs: number }
+export type WatchOptions = { readonly maxMs: number; readonly intervalMs: number; /** Takes a message of the owner for this session; looked at every 2 seconds while the loop waits */ readonly inbox?: Inbox }
 
 function step(p: Paths, config: Config, ports: Ports): string | null {
   const now = new Date()
@@ -71,9 +71,12 @@ export async function runWatch(p: Paths, config: Config, options: WatchOptions, 
   const deadline = startedAt + options.maxMs
   try {
     while (Date.now() < deadline && !hasCodeChanged(SOURCE_DIR, startedAt)) {
+      const taken = options.inbox?.() ?? null
+      if (taken !== null) return taken
       const message = step(p, config, ports)
       if (message !== null) return message
-      await sleep(options.intervalMs)
+      const arrived = await waitLooking(options.intervalMs, options.inbox)
+      if (arrived !== null) return arrived
     }
     return null
   } catch (error) {

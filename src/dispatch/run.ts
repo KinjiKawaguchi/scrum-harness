@@ -1,4 +1,3 @@
-import { setTimeout as sleep } from 'node:timers/promises'
 import { isHandOverHeld } from '../budget/hold.ts'
 import { alertStep } from '../alerts/run.ts'
 import { applyCommands, checkGuard } from '../board/commands.ts'
@@ -9,6 +8,7 @@ import { hasCodeChanged, SOURCE_DIR } from '../code-change.ts'
 import { dispatchOf, type Config } from '../config.ts'
 import { loadContext } from '../findings/lint.ts'
 import type { LinkOutcome, Ports } from '../ports/index.ts'
+import { waitLooking, type Inbox } from '../talk/wait.ts'
 import { appendLine, logError, readJson, releaseLock, tryLock, writeJson, type Paths } from '../store.ts'
 import { decideAction } from './decide.ts'
 import { idleGate } from './due.ts'
@@ -103,7 +103,7 @@ export function dispatchStep(
   }
 }
 
-export type MemberWatchOptions = { readonly maxMs: number; readonly intervalMs: number }
+export type MemberWatchOptions = { readonly maxMs: number; readonly intervalMs: number; /** Takes a message of the owner for this session; looked at every 2 seconds while the loop waits */ readonly inbox?: Inbox }
 
 /**
  * Started with asyncRewake from a member's Stop and SessionStart. Re-fetches the board periodically, and when the time comes to hand over to this person,
@@ -122,12 +122,15 @@ export async function runMemberWatch(
   const deadline = startedAt + options.maxMs
   try {
     while (Date.now() < deadline && !hasCodeChanged(SOURCE_DIR, startedAt)) {
+      const taken = options.inbox?.() ?? null
+      if (taken !== null) return taken
       const now = new Date()
       if (isRefreshDue(p, config, now)) refreshSnapshot(p, config, now, ports.board)
       const outcome = dispatchStep(p, config, memberName, now, ports)
       alertStep(p, config, now, { notify: ports.notify, sessions: ports.sessions, isLiaison: false })
       if (outcome !== null) return outcome.message
-      await sleep(options.intervalMs)
+      const arrived = await waitLooking(options.intervalMs, options.inbox)
+      if (arrived !== null) return arrived
     }
     return null
   } catch (error) {

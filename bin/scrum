@@ -68,6 +68,20 @@ input=$(cat)
 event=${2:-$1}
 
 run() { printf '%s' "$input" | node --no-warnings "$CLI" "$@"; }
+# A watch that ended because the harness's source changed exits 75: it is started again here, with the new code, so that the session's runtime keeps waiting on
+# this one process (an idle session that a message can reach) and no update leaves it without a watch until its next Stop. A pause between starts, and at most
+# 20 of them, keep a source whose time is wrong from making a loop.
+run_watch() {
+  restarts=0
+  while :; do
+    run "$@"
+    code=$?
+    [ "$code" = 75 ] || return "$code"
+    restarts=$((restarts + 1))
+    [ "$restarts" -lt 20 ] || return 0
+    sleep "${SCRUM_WATCH_RESTART_PAUSE:-2}"
+  done
+}
 run_detached() { (printf '%s' "$input" | node --no-warnings "$CLI" "$@" >/dev/null 2>&1 &); }
 
 # Whether a message of the owner waits: talk/queued exists and is younger than the longest a message lives (1 hour, with a margin). A marker that is older than that
@@ -177,7 +191,7 @@ case "$role" in
       watch)
         # Start the watch only when line 3 of shell-patterns (written by node from the config) is 1
         if [ "$(sed -n 3p "$STATE/cache/shell-patterns" 2>/dev/null)" = 1 ]; then
-          run "$@"
+          run_watch "$@"
           exit $?
         fi
         exit 0
@@ -192,7 +206,7 @@ case "$role" in
     ;;
   liaison)
     if [ "$event" = watch ] && [ "$(sed -n 4p "$STATE/cache/shell-patterns" 2>/dev/null)" = 1 ]; then
-      run "$@"
+      run_watch "$@"
       exit $?
     fi
     exit 0
@@ -206,11 +220,13 @@ case "$role" in
       fi
       exit 0
     fi
+    [ "$event" = watch ] && { run_watch "$@"; exit $?; }
     run "$@"
     exit $?
     ;;
   *)
     # The role is unknown (no record, or specified by SCRUM_NAME): node looks it up and writes the record
+    [ "$event" = watch ] && { run_watch "$@"; exit $?; }
     run "$@"
     exit $?
     ;;
