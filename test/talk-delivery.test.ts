@@ -8,7 +8,7 @@ import { handleHook, type HookDeps } from '../src/hooks/handlers.ts'
 import { deliverQueued, MAX_DELIVERY_CHARACTERS } from '../src/talk/deliver.ts'
 import { frameOf, LIMITS_SENTENCE } from '../src/talk/frame.ts'
 import { MESSAGE_RULES, withMessageRules } from '../src/talk/rules.ts'
-import { createMessage, inboxOf, queuedMarker, readFeed, readMessage, writeDefinition } from '../src/talk/store.ts'
+import { createMessage, inboxOf, queuedMarker, raiseHighestVersion, readFeed, readMessage, writeDefinition } from '../src/talk/store.ts'
 import type { VerifiedMessage } from '../src/talk/verify.ts'
 import { paths, type Paths } from '../src/store.ts'
 import { fakePorts } from './fake-ports.ts'
@@ -180,6 +180,16 @@ describe('delivering queued messages', () => {
       writeFileSync(join(inboxOf(dir(), 'SWE1'), ID), '')
       assert.equal(deliver(), null)
       assert.equal(readMessage(dir(), ID)?.refusedBecause, 'participant')
+    })
+
+    it('does not deliver a message of another org that the same root key signed for, even with a team id of this one', () => {
+      queue(w, dir(), [])
+      const beta = w.signedDefinition({ ...w.definition, org: 'beta', version: 5 })
+      writeDefinition(dir(), 5, beta)
+      raiseHighestVersion(dir(), 5)
+      createMessage(dir(), { ...stored(w, {}), signed: w.message({ to: 'SWE1', org: 'beta' }) })
+      assert.equal(deliver(), null)
+      assert.equal(readMessage(dir(), ID)?.refusedBecause, 'definition')
     })
 
     it('does not deliver a real message of the owner that is signed for another team, whoever put it into the inbox', () => {

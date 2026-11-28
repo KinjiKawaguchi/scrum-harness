@@ -17,6 +17,8 @@ export type TalkConfig = {
   readonly rootKey: string
   /** The member id of the team's owner, as the node's configuration of the hosted team names it. */
   readonly owner: string
+  /** The org this harness serves. A definition or a message of another org is refused, even one the same root key signed (an older org may share the account key as its root). */
+  readonly org: string
   /** The team this harness serves, as the org names it (the `team` of every runtime call). A message written to another team is refused, whoever put it here. */
   readonly team: string
   /** The kinds of key custody a device may have to write to an agent (default `["hardware"]`). */
@@ -51,13 +53,14 @@ const isNonEmptyString = (value: unknown): value is string => typeof value === '
 /** Reads the `talk` section: a section that is not of this shape is ignored, so a mistake in the pin never turns messages on. */
 function parseTalk(raw: unknown): TalkConfig | null {
   if (typeof raw !== 'object' || raw === null) return null
-  const { enabled, rootKey, owner, team, custody } = raw as Record<string, unknown>
+  const { enabled, rootKey, owner, org, team, custody } = raw as Record<string, unknown>
   if (typeof enabled !== 'boolean' || typeof rootKey !== 'string' || parsePublicKey(rootKey)?.kind !== 'ed25519') return null
   if (typeof owner !== 'string' || !MEMBER_ID.test(owner)) return null
+  if (typeof org !== 'string' || !MEMBER_ID.test(org)) return null
   // Without the team, a real message of the owner for another team could be put into this one's inbox: messages stay off.
   if (typeof team !== 'string' || !MEMBER_ID.test(team)) return null
   if (custody !== undefined && !(Array.isArray(custody) && custody.length > 0 && custody.every((one) => (CUSTODIES as readonly unknown[]).includes(one)))) return null
-  return { enabled, rootKey, owner, team, ...(custody === undefined ? {} : { custody: custody as readonly string[] }) }
+  return { enabled, rootKey, owner, org, team, ...(custody === undefined ? {} : { custody: custody as readonly string[] }) }
 }
 
 /** The custody a device may have to write, when the configuration does not say. */

@@ -39,13 +39,13 @@ export function message(request: MessageRequest, deps: RuntimeDeps): Answer<Reco
   const talk = talkOf(deps.config)
   if (talk === null) return { error: refusal(404, 'this runtime takes no messages') }
   // The team is pinned: a call about another team, or a message signed for another team, is not this harness's.
-  if (request.team !== talk.team) return { error: refusal(404, 'this runtime is not that team') }
+  if (request.org !== talk.org || request.team !== talk.team) return { error: refusal(404, 'this runtime is not that org and team') }
   const dir = deps.p.talk
   settleExpired(dir, deps.now)
   const id = idOf(request.signed)
   if (id !== null && readMessage(dir, id) !== null) return { result: {} }
   const verdict = verifyMessage(request.signed, request.definition, {
-    rootKey: talk.rootKey, owner: talk.owner, custody: talk.custody ?? DEFAULT_TALK_CUSTODY, org: request.org, team: talk.team, highestVersion: readHighestVersion(dir), now: deps.now,
+    rootKey: talk.rootKey, owner: talk.owner, custody: talk.custody ?? DEFAULT_TALK_CUSTODY, org: talk.org, team: talk.team, highestVersion: readHighestVersion(dir), now: deps.now,
   })
   if (!verdict.ok) return { error: refusal(400, verdict.reason) }
   const { message: verified } = verdict
@@ -94,7 +94,7 @@ export function noteDefinition(request: RuntimeInput, deps: RuntimeDeps): void {
   if (talk === null || request.op !== 'view' || !('definition' in request) || request.definition === undefined) return
   try {
     const definition = verifiedDefinition(request.definition, talk.rootKey, readHighestVersion(deps.p.talk))
-    if (definition === null || definition.org !== request.org) return
+    if (definition === null || definition.org !== talk.org) return
     keepDefinition(deps.p.talk, request.definition, definition.version)
     raiseHighestVersion(deps.p.talk, definition.version)
   } catch {

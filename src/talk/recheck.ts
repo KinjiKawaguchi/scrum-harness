@@ -19,10 +19,9 @@ export function recheckerFor(config: Config, dir: string, now: Date): Recheck | 
   if (talk === null) return null
   const definition = readLatestDefinition(dir)
   const highestVersion = readHighestVersion(dir)
-  const orgOf = (definition as { body?: { org?: unknown } } | null)?.body?.org
   return (record, participant) => {
     const verdict = verifyMessage(record.signed, definition, {
-      rootKey: talk.rootKey, owner: talk.owner, custody: talk.custody ?? DEFAULT_TALK_CUSTODY, org: typeof orgOf === 'string' ? orgOf : '', team: talk.team, highestVersion, now,
+      rootKey: talk.rootKey, owner: talk.owner, custody: talk.custody ?? DEFAULT_TALK_CUSTODY, org: talk.org, team: talk.team, highestVersion, now,
     })
     if (!verdict.ok) return verdict
     if (verdict.message.id !== record.id) return { ok: false, reason: 'malformed' }
