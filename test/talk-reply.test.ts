@@ -86,9 +86,50 @@ describe('the last response of a transcript', () => {
       line({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: 'SECRET TOOL OUTPUT' }] } }),
       assistant('r2', [{ type: 'thinking', thinking: 'private thoughts', text: 'LEAK OF THOUGHTS' }, { type: 'tool_result', text: 'LEAK OF A TOOL' }]),
       assistant('r2', [{ type: 'text', text: 'The page is done.' }]),
-      assistant('r2', [{ type: 'text', text: 'Anything else?' }, { type: 'tool_use', id: 't2', name: 'Bash', input: {} }]),
+      assistant('r2', [{ type: 'text', text: 'Anything else?' }]),
     )
     assert.equal(lastAssistantText(path), 'The page is done.\n\nAnything else?')
+  })
+
+  describe('a turn that is not over', () => {
+    const prompt = line({ type: 'user', message: { role: 'user', content: 'the message of the owner' } })
+    const toolResult = line({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: 'SECRET TOOL OUTPUT' }] } })
+    const say = (blocks: object[], ids: { requestId?: string } = {}): string => line({ type: 'assistant', timestamp: '2026-11-29T12:00:00Z', ...ids, message: { role: 'assistant', content: blocks } })
+    const letMeLook = { type: 'text', text: 'Let me look.' }
+    const bash = { type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'ls' } }
+
+    it('is not ready while the turn goes on after a tool: what the agent said before the call is not the reply, and the final line may not be written yet', () => {
+      // The prompt, "Let me look." and the tool call, and the result of the tool: the final response is not written when Stop runs.
+      assert.equal(lastAssistantText(write(prompt, say([letMeLook], { requestId: 'r1' }), say([bash], { requestId: 'r1' }), toolResult)), null)
+      assert.equal(lastAssistantText(write(prompt, say([letMeLook, bash], { requestId: 'r1' }), toolResult)), null)
+      assert.equal(lastAssistantText(write(prompt, say([letMeLook]), say([bash]), toolResult)), null)
+      assert.equal(lastAssistantText(write(prompt, say([letMeLook, bash]), toolResult)), null)
+    })
+
+    it('is not ready while the last response calls a tool that has not answered yet', () => {
+      assert.equal(lastAssistantText(write(prompt, say([letMeLook], { requestId: 'r1' }), say([bash], { requestId: 'r1' }))), null)
+      assert.equal(lastAssistantText(write(prompt, say([letMeLook, bash]))), null)
+      assert.equal(lastAssistantText(write(prompt, say([letMeLook]), say([bash]))), null)
+      assert.equal(lastAssistantText(write(prompt, line({ type: 'assistant', message: { stop_reason: 'tool_use', content: [letMeLook] } }))), null)
+    })
+
+    it('is not ready when a line of the user follows an earlier response that has no tool call: a new prompt arrived, and its response is not written yet', () => {
+      // Without the rule the reader would step over the last line and give the earlier turn's final response as if it were this one's.
+      assert.equal(lastAssistantText(write(prompt, say([{ type: 'text', text: 'EARLIER: the password is hunter2' }], { requestId: 'r1' }), prompt)), null)
+      assert.equal(lastAssistantText(write(prompt, say([{ type: 'text', text: 'EARLIER' }]), toolResult)), null)
+    })
+
+    it('is not ready while the turn has no response yet, and is the final response once it is written', () => {
+      assert.equal(lastAssistantText(write(prompt)), null)
+      const done = [prompt, say([letMeLook], { requestId: 'r1' }), say([bash], { requestId: 'r1' }), toolResult]
+      assert.equal(lastAssistantText(write(...done, say([{ type: 'text', text: 'It is done.' }], { requestId: 'r2' }))), 'It is done.')
+      assert.equal(lastAssistantText(write(...done, line({ type: 'assistant', message: { stop_reason: 'end_turn', content: [{ type: 'text', text: 'It is done.' }] } }))), 'It is done.')
+    })
+
+    it('takes the final response when the lines that follow it are not lines of the user: a system line, a summary, the last prompt', () => {
+      const done = line({ type: 'assistant', message: { stop_reason: 'end_turn', content: [{ type: 'text', text: 'It is done.' }] } })
+      assert.equal(lastAssistantText(write(prompt, done, line({ type: 'system', subtype: 'stop_hook_summary' }), line({ type: 'last-prompt' }), line({ type: 'data-flow-records' }))), 'It is done.')
+    })
   })
 
   it('never takes what the agent said in an earlier turn: a reply is only the last response, with ids and without any', () => {

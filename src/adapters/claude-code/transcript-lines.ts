@@ -125,14 +125,14 @@ export function scanFile(path: string, from: number, skipRequestIds: ReadonlySet
 const TAIL_BYTES = 4 * 1024 * 1024
 
 /** What one transcript line is, for finding the last response: who wrote it, the id of its response (a request id, else a message id, else none), the text of its `text` blocks, and when. */
-type Turn = { readonly role: 'assistant' | 'user'; readonly id: string; readonly texts: readonly string[]; readonly at: number | null }
+type Turn = { readonly role: 'assistant' | 'user'; readonly id: string; readonly texts: readonly string[]; readonly at: number | null; readonly isToolCall: boolean }
 
 function turnOf(line: string): Turn | null {
   const isAssistant = line.includes(ASSISTANT)
   if (!isAssistant && !line.includes('"type":"user"')) return null
   try {
     const record = JSON.parse(line) as Record<string, unknown>
-    if (record.type === 'user') return { role: 'user', id: '', texts: [], at: null }
+    if (record.type === 'user') return { role: 'user', id: '', texts: [], at: null, isToolCall: false }
     if (record.type !== 'assistant') return null
     const message = (record.message ?? {}) as Record<string, unknown>
     const id = typeof record.requestId === 'string' ? record.requestId : typeof message.id === 'string' ? message.id : ''
@@ -142,7 +142,9 @@ function turnOf(line: string): Turn | null {
       return one.type === 'text' && typeof one.text === 'string' ? [one.text] : []
     })
     const at = Date.parse(String(record.timestamp))
-    return { role: 'assistant', id, texts, at: Number.isNaN(at) ? null : at }
+    // A response that calls a tool says so in its blocks and, when the product writes it, in its stop reason (`tool_use`).
+    const isToolCall = message.stop_reason === 'tool_use' || blocks.some((block) => (block as Record<string, unknown>).type === 'tool_use')
+    return { role: 'assistant', id, texts, at: Number.isNaN(at) ? null : at, isToolCall }
   } catch {
     return null
   }
@@ -155,7 +157,8 @@ function turnOf(line: string): Turn | null {
  * last line's id (a line with no id stands alone, so lines that have none are never taken for one response). Its reply is the `text` blocks of that
  * response in order, never a `thinking` or `tool_use` block. Lines of other kinds (a summary, a system line) are passed over, a tool result is a line of the
  * user and is never read, and what the agent said in an earlier turn, or before a tool call of this one, is not part of the reply. Null when there is no
- * assistant line, no text in it, or (when `since` is given) the response is older than `since`: at the end of a turn the last line may not be written yet, and
+ * assistant line, no text in it, the last line is a line of the user (the turn goes on: the final response is not written yet), the response calls a tool
+ * (it is not the turn's last), or (when `since` is given) the response is older than `since`: at the end of a turn the last line may not be written yet, and
  * then the last response with text is an earlier one, which is not what the agent said after the message arrived.
  */
 export function lastAssistantText(path: string, since?: Date): string | null {
@@ -176,14 +179,17 @@ export function lastAssistantText(path: string, since?: Date): string | null {
     const turn = turnOf(lines[index] as string)
     if (turn === null) continue
     if (turn.role === 'user') {
-      if (response.length > 0) break
-      continue
+      // A line of the user (a prompt, or the result of a tool) after the last response means the turn is not over: the final response is not written yet.
+      if (response.length === 0) return null
+      break
     }
     const last = response[0]
     if (last !== undefined && (turn.id === '' || turn.id !== last.id)) break
     response.unshift(turn)
   }
   const newest = response.at(-1)
+  // A response that calls a tool is not the turn's last: the turn goes on after the tool, and what it said before the call is not its answer.
+  if (response.some((one) => one.isToolCall)) return null
   if (newest === undefined || (since !== undefined && (newest.at === null || newest.at < since.getTime()))) return null
   const text = response.flatMap((one) => one.texts).join('\n\n').trim()
   return text === '' ? null : text
