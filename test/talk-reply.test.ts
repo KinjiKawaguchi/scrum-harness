@@ -50,12 +50,36 @@ describe('what looks like a secret', () => {
       'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dBjftJeZ4CVPmB92K27uhbUJU1p1r',
       `private key = ${Buffer.alloc(32, 7).toString('base64')}`,
       'curl -H "Authorization: Bearer abcdefghijklmnopqrstuvwxyz012345" https://x',
-      'bearer eyabcdefghijklmnopqrstuvwxyz',
+      'bearer c2VjcmV0LXRva2VuLTEyMzQ1Njc4OTA',
       `aws_secret_access_key = ${'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY'}`,
       `AWS_SECRET_ACCESS_KEY=${'A'.repeat(40)}`,
       `account.key holds:\n${Buffer.alloc(32, 9).toString('base64')}\nthat is all`,
       `cat ~/node/root-keys/acme.key\n${Buffer.alloc(32, 3).toString('base64')}`,
       `security find-generic-password -s agency -w\n${Buffer.alloc(32, 5).toString('base64')}`,
+    ])
+      assert.equal(looksSecret(text), true, text)
+  })
+
+  it('does not hold a long hyphenated word after bearer, nor a base64 digest near the word secret, and still holds the tokens and keys that look like them', () => {
+    const digest = Buffer.alloc(32, 8).toString('base64')
+    for (const text of [
+      'the bearer authentication-token-validation-flow is described in the docs',
+      'bearer token-based-authentication-explained',
+      'Bearer authorization-header-format-reference',
+      `the secret integrity: sha256-${digest}`,
+      `secret sauce hash ${digest}`,
+      `secret: the digest is ${digest}`,
+      `the secret checksum ${digest}`,
+    ])
+      assert.equal(looksSecret(text), false, text)
+    for (const text of [
+      'bearer abcdEFGH1234ijklMNOP5678',
+      'Authorization: Bearer 3f2c9a1b-7d4e-4c8a-9b5f-0e1d2c3b4a59',
+      'bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dBjftJeZ4CVPmB92K27uhbUJU1p1r',
+      'bearer a.b-c_d~e+f/g=hijklmnopq',
+      `secret: ${digest}`,
+      `the seed = ${digest}`,
+      `signing key ${digest}`,
     ])
       assert.equal(looksSecret(text), true, text)
   })
