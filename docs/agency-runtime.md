@@ -181,6 +181,18 @@ An optional `runtime` section:
 
 `label` is the team's display name (default: the team id the node sends). `finishedEpicDays` (a whole number from 0 to 365, default 30) is how long a finished epic stays in `epics` with its `doneAt`. `activity` (true or false, default false) makes the board read ask for each issue's parent, so the events of `activity` carry their `epic`. `utcOffset` is the time zone `tokenUsage` cuts days in. `blockedReasons` names the board's blocked reasons for the three kinds that are not decisions. A section of the wrong shape is ignored.
 
+### Messages to the team's agents (`runtime.talk`)
+
+The owner can write to an agent from the Agency app (agency#808). Nothing of it works until the harness is told whom to trust, and it is off by default:
+
+```json
+"runtime": { "talk": { "enabled": true, "rootKey": "<the org's root public key>", "owner": "<the owner's member id>", "custody": ["hardware"] } }
+```
+
+`rootKey` is the org's root public key as the protocol writes it (an Ed25519 key in base64), and `owner` is the member id of the team's owner, the same id as the node's configuration of the hosted team. `custody` lists the kinds of key a device may keep its key in to write to an agent (`hardware`, `browser`; default `["hardware"]`). A section that is not of this shape leaves messages off.
+
+The harness does not take the node's word that a message is the owner's. The node passes the message as the device signed it, with the org definition version it holds, and the harness checks them itself, in this order: the definition's root signature, against `rootKey` (a version not signed by it, or older than the highest it has verified, is refused); that the message's account is the owner's; that the signing device is the owner's, not revoked, with an accepted custody; the device's signature; that the message is at most one hour old and at most five minutes ahead; the org and team; the character rule (no control character but the line feed and the tab, nothing Agency's hidden-character list names, 1 to 4,000 characters). Who wrote, and under what name, is read from the definition and never from the message. A message that fails is refused with one reason (`signature`, `device`, `custody`, `owner`, `definition`, `expired` or `malformed`), and the refusal never holds a word of its text. Forging one needs a device key, not a command; the configuration file is still editable by the agents' OS user, so this is a boundary only once agents run under another one.
+
 ## Keeping in step with Agency
 
 Agency's generated TypeScript types are copied unchanged to `src/agency-runtime/bindings/`, and `src/agency-runtime/types.ts` re-exports them. `test/fixtures/agency/teamview.sample.json` is Agency's shared sample, and `vectors.json` (signatures and canonical JSON) and `label-hidden-chars.json` (the characters a text may not hold) beside it are the test data the harness checks its own readers against. `contract/agency.lock` records the Agency commit and the hash of the types, of the sample and of that test data.

@@ -1,0 +1,49 @@
+import { generateKeyPairSync, sign, type KeyObject } from 'node:crypto'
+import { canonicalJson } from '../src/talk/canonical.ts'
+import type { VerifyContext } from '../src/talk/verify.ts'
+
+/** Keys and signed documents for the talk tests, made here so that no key is written in a file. */
+
+export type Signer = { readonly publicKey: string; readonly sign: (text: string) => string }
+
+export function ed25519Signer(): Signer {
+  const { publicKey, privateKey } = generateKeyPairSync('ed25519')
+  return { publicKey: publicKey.export({ type: 'spki', format: 'der' }).subarray(-32).toString('base64'), sign: (text) => sign(null, Buffer.from(text), privateKey).toString('base64') }
+}
+
+export function p256Signer(): Signer {
+  const { publicKey, privateKey }: { publicKey: KeyObject; privateKey: KeyObject } = generateKeyPairSync('ec', { namedCurve: 'P-256' })
+  const point = publicKey.export({ type: 'spki', format: 'der' }).subarray(-65).toString('base64')
+  return { publicKey: `p256:${point}`, sign: (text) => sign('sha256', Buffer.from(text), { key: privateKey, dsaEncoding: 'ieee-p1363' }).toString('base64') }
+}
+
+export const NOW = new Date('2026-11-29T12:00:00Z')
+export const AT = '2026-11-29T11:30:00Z'
+
+export type World = {
+  readonly root: Signer
+  readonly device: Signer
+  readonly definition: Record<string, unknown>
+  readonly signedDefinition: (body?: Record<string, unknown>, by?: Signer) => Record<string, unknown>
+  readonly message: (changes?: Record<string, unknown>, by?: Signer, signer?: string) => Record<string, unknown>
+  readonly context: VerifyContext
+}
+
+/** An org `acme` whose root is alice, with one member `owner` (account `alice`) who has the device `phone` of the given custody. */
+export function world(options: { readonly custody?: string | null; readonly device?: Signer } = {}): World {
+  const root = ed25519Signer()
+  const device = options.device ?? p256Signer()
+  const custody = options.custody === undefined ? 'hardware' : options.custody
+  const definition = {
+    org: 'acme', label: 'Acme', version: 3, prev: 'a'.repeat(64), root: { account: 'alice', publicKey: root.publicKey },
+    departments: [], teams: [{ id: 'app', label: 'app', department: 'dev', node: 'https://alice.example' }], revoked: [], at: '2026-11-24T12:00:00Z',
+    people: [{ id: 'owner', label: 'Alice', account: 'alice', department: 'dev', role: 'member', devices: [{ id: 'phone', label: 'Phone', publicKey: device.publicKey, addedAt: '2026-11-24T12:00:00Z', ...(custody === null ? {} : { custody }) }] }],
+  }
+  const signedDefinition = (body: Record<string, unknown> = definition, by: Signer = root) => ({ body, signer: 'alice', signature: by.sign(`agency/v1/org\n${canonicalJson(body)}`) })
+  const message = (changes: Record<string, unknown> = {}, by: Signer = device, signer = 'phone') => {
+    const body = { id: '00112233445566778899aabbccddeeff', org: 'acme', team: 'app', to: 'lead', text: 'Where are we on the sign-in page?', account: 'alice', at: AT, ...changes }
+    return { body, signer, signature: by.sign(`agency/v1/message\n${canonicalJson(body)}`) }
+  }
+  const context: VerifyContext = { rootKey: root.publicKey, owner: 'owner', custody: ['hardware'], org: 'acme', team: 'app', highestVersion: 0, now: NOW }
+  return { root, device, definition, signedDefinition, message, context }
+}
