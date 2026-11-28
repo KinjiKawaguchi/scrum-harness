@@ -79,4 +79,4 @@ export function queue(w: World, dir: string, seeds: readonly Seed[] = [{}]): rea
 }
 
 /** The configuration with messages on, pinned to the world's root. */
-export const talkConfig = (base: Config, w: World): Config => ({ ...base, runtime: parseRuntime({ talk: { enabled: true, rootKey: w.root.publicKey, owner: 'owner', team: 'app' } }) }) as Config
+export const talkConfig = (base: Config, w: World): Config => ({ ...base, runtime: parseRuntime({ talk: { enabled: true, rootKey: w.root.publicKey, owner: 'owner', org: 'acme', team: 'app' } }) }) as Config

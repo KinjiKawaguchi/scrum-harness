@@ -31,7 +31,7 @@ describe('the message and conversation ops', () => {
   beforeEach(() => {
     p = paths(mkdtempSync(join(tmpdir(), 'scrum-talk-')))
     w = world()
-    config = { ...baseConfig, runtime: parseRuntime({ talk: { enabled: true, rootKey: w.root.publicKey, owner: 'owner', team: 'app' } }) } as Config
+    config = { ...baseConfig, runtime: parseRuntime({ talk: { enabled: true, rootKey: w.root.publicKey, owner: 'owner', org: 'acme', team: 'app' } }) } as Config
   })
 
   it('lists message and conversation in describe only when messages are on and pinned', () => {
@@ -76,6 +76,21 @@ describe('the message and conversation ops', () => {
     assert.equal(existsSync(join(talkDir(), 'messages')), false)
     assert.equal(JSON.stringify(answer).includes('sign-in'), false)
     assert.equal(readText(p.errors), '')
+  })
+
+  it('is pinned to its org: two orgs with the same root key and the same team id do not swap messages', () => {
+    const beta = { ...w.definition, org: 'beta' }
+    const betaMessage = w.message({ to: 'SWE1', org: 'beta' })
+    // The call names this org, but the message and the definition are beta's (the same root key signed both).
+    assert.deepEqual(call({ op: 'message', signed: betaMessage, definition: w.signedDefinition(beta) }), { error: { status: 400, message: 'definition' } })
+    // The call is about beta: this harness serves acme.
+    assert.equal(call({ op: 'message', org: 'beta', signed: betaMessage, definition: w.signedDefinition(beta) }).error?.status, 404)
+    // A message signed for beta with acme's definition is not acme's message.
+    assert.deepEqual(call({ op: 'message', signed: betaMessage, definition: w.signedDefinition() }), { error: { status: 400, message: 'malformed' } })
+    assert.equal(existsSync(join(talkDir(), 'messages')), false)
+    // A beta definition on a view call does not raise the highest version of acme's.
+    call({ op: 'view', definition: w.signedDefinition({ ...beta, version: 9 }) })
+    assert.deepEqual(send(), { result: {} })
   })
 
   it('is pinned to its team: a call about another team is a 404, and a message signed for another team is refused before anything is stored', () => {

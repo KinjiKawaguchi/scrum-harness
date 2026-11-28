@@ -3,7 +3,7 @@ import type { Config } from '../config.ts'
 import { frameOf } from './frame.ts'
 import { recheckerFor, type Recheck } from './recheck.ts'
 import type { VerifiedMessage } from './verify.ts'
-import { appendFeedHeld, expireHeld, readFeed, inboxOf, isMessageId, readMessage, settle, syncQueuedMarker, withStoreLock, type StoredMessage } from './store.ts'
+import { appendFeedHeld, expireHeld, queuedMarker, readFeed, inboxOf, isMessageId, readMessage, settle, syncQueuedMarker, withStoreLock, type StoredMessage } from './store.ts'
 
 /**
  * Takes a participant's queued messages into a session: the frames to print, oldest first. A message moves from `queued` to `delivered` under the store's
@@ -57,7 +57,11 @@ function settleOrFrame(dir: string, record: StoredMessage, participant: string, 
 /** The frames of what to print now, and the messages they carry. Null when there is nothing to print. */
 export function deliverQueued(dir: string, config: Config, participant: string, now: Date, sessionId: string): string | null {
   const inbox = inboxOf(dir, participant)
-  if (!existsSync(inbox) || readdirSync(inbox).length === 0) return null
+  if (!existsSync(inbox) || readdirSync(inbox).length === 0) {
+    // A marker that says a message waits when none does (left behind, or written by hand) is put right here, so it ends the foreground runs at the next hook.
+    if (existsSync(queuedMarker(dir))) syncQueuedMarker(dir)
+    return null
+  }
   const recheck = recheckerFor(config, dir, now)
   if (recheck === null) return null
   const frames: string[] = []

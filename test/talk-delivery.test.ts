@@ -8,7 +8,7 @@ import { handleHook, type HookDeps } from '../src/hooks/handlers.ts'
 import { deliverQueued, MAX_DELIVERY_CHARACTERS } from '../src/talk/deliver.ts'
 import { frameOf, LIMITS_SENTENCE } from '../src/talk/frame.ts'
 import { MESSAGE_RULES, withMessageRules } from '../src/talk/rules.ts'
-import { createMessage, inboxOf, queuedMarker, readFeed, readMessage, writeDefinition } from '../src/talk/store.ts'
+import { createMessage, inboxOf, queuedMarker, raiseHighestVersion, readFeed, readMessage, writeDefinition } from '../src/talk/store.ts'
 import type { VerifiedMessage } from '../src/talk/verify.ts'
 import { paths, type Paths } from '../src/store.ts'
 import { fakePorts } from './fake-ports.ts'
@@ -162,6 +162,43 @@ describe('delivering queued messages', () => {
       assert.equal(readMessage(dir(), idOf(5))?.refusedBecause, 'definition')
     })
 
+    it('does not show a delivered message again when its signed document is copied into a new record under another id', () => {
+      queue(w, dir())
+      assert.match(deliver() ?? '', new RegExp(ID))
+      const original = readMessage(dir(), ID)!
+      const copyId = idOf(8)
+      writeFileSync(join(dir(), 'messages', `${copyId}.json`), JSON.stringify({ ...original, id: copyId, state: 'queued', deliveredAt: undefined, sessionId: undefined, repliedAt: undefined }))
+      writeFileSync(join(inboxOf(dir(), 'SWE1'), copyId), '')
+      assert.equal(deliver(NOW, 'sid-2'), null)
+      assert.deepEqual([readMessage(dir(), copyId)?.state, readMessage(dir(), copyId)?.refusedBecause], ['refused', 'malformed'])
+      assert.equal(readFeed(dir()).filter((entry) => entry.kind === 'delivered').length, 1)
+    })
+
+    it('settles a message that is past its time when it is delivered as expired, with an entry, and prints nothing, even when its record says it has time left', () => {
+      queue(w, dir(), [])
+      // The record's own `expiresAt` is a plain field that a hand-written record can set far ahead; the signed time is what the check reads.
+      createMessage(dir(), { ...stored(w, { at: '2026-11-29T09:00:00Z' }), expiresAt: '2099-01-01T00:00:00.000Z' })
+      assert.equal(deliver(), null)
+      assert.equal(readMessage(dir(), ID)?.state, 'expired')
+      assert.deepEqual(readFeed(dir()).map((entry) => [entry.kind, entry.id, entry.message]), [['expired', `x-${ID}`, ID]])
+      assert.equal(existsSync(queuedMarker(dir())), false)
+    })
+
+    it('does not deliver a record filed under another participant when its signed target names this one', () => {
+      queue(w, dir(), [{ to: 'SWE1', participant: 'SWE2' }])
+      mkdirSync(inboxOf(dir(), 'SWE1'), { recursive: true })
+      writeFileSync(join(inboxOf(dir(), 'SWE1'), ID), '')
+      assert.equal(deliver(), null)
+      assert.equal(readMessage(dir(), ID)?.refusedBecause, 'participant')
+    })
+
+    it('puts a stale marker right at the next hook even when the inbox is empty', () => {
+      mkdirSync(dir(), { recursive: true })
+      writeFileSync(queuedMarker(dir()), '')
+      assert.equal(deliver(), null)
+      assert.equal(existsSync(queuedMarker(dir())), false)
+    })
+
     it('does not deliver a message that was delivered once again when its record is put back to queued', () => {
       queue(w, dir())
       assert.match(deliver() ?? '', new RegExp(ID))
@@ -180,6 +217,16 @@ describe('delivering queued messages', () => {
       writeFileSync(join(inboxOf(dir(), 'SWE1'), ID), '')
       assert.equal(deliver(), null)
       assert.equal(readMessage(dir(), ID)?.refusedBecause, 'participant')
+    })
+
+    it('does not deliver a message of another org that the same root key signed for, even with a team id of this one', () => {
+      queue(w, dir(), [])
+      const beta = w.signedDefinition({ ...w.definition, org: 'beta', version: 5 })
+      writeDefinition(dir(), 5, beta)
+      raiseHighestVersion(dir(), 5)
+      createMessage(dir(), { ...stored(w, {}), signed: w.message({ to: 'SWE1', org: 'beta' }) })
+      assert.equal(deliver(), null)
+      assert.equal(readMessage(dir(), ID)?.refusedBecause, 'definition')
     })
 
     it('does not deliver a real message of the owner that is signed for another team, whoever put it into the inbox', () => {
