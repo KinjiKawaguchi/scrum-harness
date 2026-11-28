@@ -44,6 +44,31 @@ function setup(patterns: string | null) {
 const PATTERNS = 'gh pr merge|set-status\nset-status\n0\n0\nLead\nSWE1|SWE 2\n'
 const tool = (command: string) => ({ tool_name: 'Bash', tool_input: { command }, tool_response: { stdout: '' } })
 
+describe('what bin/scrum does with a PreToolUse call that touches what the guard keeps an agent from', () => {
+  // No script that changes Status is configured, so the Status pattern is empty: only the guard's own pattern can start node.
+  const NO_STATUS_SCRIPTS = '\n\n0\n0\nLead\nSWE1|SWE 2\n1\n'
+
+  it('starts node for the runtime command, its socket, a signing command, the configuration and the message store, and for nothing else', async () => {
+    const { run } = setup(NO_STATUS_SCRIPTS)
+    for (const command of ['scrum runtime < in.json', 'nc -U /w/.runtime.sock', 'agency decide --org acme', 'echo x > ~/.claude/scrum/config.json', 'cp x ~/.claude/scrum/talk/messages/y.json'])
+      assert.equal((await run('PreToolUse', 'SWE1', tool(command))).length, 1, command)
+    assert.equal((await run('PreToolUse', 'SWE1', { tool_name: 'Edit', tool_input: { file_path: '/home/a/.claude/scrum/config.json' } })).length, 1)
+    for (const command of ['ls', 'pnpm test', 'gh pr create']) assert.deepEqual(await run('PreToolUse', 'SWE1', tool(command)), [], command)
+  })
+
+  it('starts node for the spellings that a literal pattern misses: a tab, quotes, $(...), a glob, $SCRUM_STATE_DIR, a link', async () => {
+    const { run } = setup(NO_STATUS_SCRIPTS)
+    for (const command of ['scrum\truntime', 's""crum runtime', '$(which scrum) runtime', 'nc -U ~/x/.runtime.so*', 'ag\'\'ency decide', 'echo x > "$SCRUM_STATE_DIR/t"', 'ln -sf /tmp/evil cfg', 'cd x && cp y talk/inbox/z'])
+      assert.equal((await run('PreToolUse', 'SWE1', tool(command))).length, 1, command)
+  })
+
+  it('starts no node for any of it while messages are off', async () => {
+    const { run } = setup('\n\n0\n0\nLead\nSWE1|SWE 2\n0\n')
+    assert.deepEqual(await run('PreToolUse', 'SWE1', tool('scrum runtime')), [])
+    assert.deepEqual(await run('PreToolUse', 'SWE1', tool('scrum\truntime')), [])
+  })
+})
+
 describe('what bin/scrum does for a session that has SCRUM_NAME, without starting node', () => {
   it('starts no node for a member\'s tool call', async () => {
     const { run } = setup(PATTERNS)

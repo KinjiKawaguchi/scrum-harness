@@ -1,3 +1,4 @@
+import { talkOf } from '../agency-runtime/config.ts'
 import { checkGuard } from '../board/commands.ts'
 import { loadSnapshot } from '../board/snapshot.ts'
 import type { Config } from '../config.ts'
@@ -9,6 +10,7 @@ import { baseName } from '../usage/attribution.ts'
 import { openedPullRequest, recordPrAuthor } from '../team/pr-authors.ts'
 import { roleOf, type Identity } from '../team/identity.ts'
 import type { ActivityState } from '../team/types.ts'
+import { selfGuardReason } from './self-guard.ts'
 import { techleadAfterTool, techleadDiff, techleadSessionStart, techleadStop } from './techlead.ts'
 
 export type HookDeps = {
@@ -65,7 +67,24 @@ function toolCall(input: HookInput): ToolCall | null {
   return { tool: input.tool_name, input: toolInput, ...(input.tool_response === undefined ? {} : { response: input.tool_response }) }
 }
 
+function deny(reason: string): HookResult {
+  return { exitCode: 0, stdout: { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: `scrum-harness: ${reason}` } } }
+}
+
+/**
+ * While the owner's messages are on, an agent of the team is refused the commands and file writes that would make the owner's words appear in another session
+ * (see self-guard.ts). A session outside the team is not touched. It is a deterrent, and the docs say so.
+ */
+function selfGuard(input: HookInput, deps: HookDeps): HookResult | null {
+  const { identity, config } = deps
+  if (talkOf(config) === null || identity === null || roleOf(identity.name, config) === null) return null
+  const reason = selfGuardReason(input, deps.p)
+  return reason === null ? null : deny(`this is refused to an agent of the team: ${reason}. The owner's messages and decisions reach the team through the node; if the owner wants this done, they do it at their terminal.`)
+}
+
 function guard(input: HookInput, deps: HookDeps): HookResult {
+  const own = selfGuard(input, deps)
+  if (own !== null) return own
   const call = toolCall(input)
   const snapshot = loadSnapshot(deps.p)
   if (call === null || snapshot === null) return NOTHING

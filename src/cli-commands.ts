@@ -16,6 +16,7 @@ import { appendLine, readJson, readText, writeJson, type Paths } from './store.t
 import { resolveIdentity, roleOf } from './team/identity.ts'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
+import { talkOf } from './agency-runtime/config.ts'
 import { alertsOf } from './alerts/config.ts'
 import { dispatchOf } from './config.ts'
 import { checkIdleAck, type IdleAckCheck } from './dispatch/idle-ack.ts'
@@ -158,7 +159,8 @@ export function writeShellPatterns(p: Paths, config: Config, actions: ActionRead
   const liaisonFlag = alerts.enabled && alerts.liaison !== undefined ? '1' : '0'
   // Line 5: the TechLead's name. Line 6: the members' names, joined with `|`. bin/scrum tells the role of a session that has `SCRUM_NAME` from these, in the shell,
   // so that a member's tool call does not start node (about 0.2 CPU-s and, on a loaded machine, seconds, for every call)
-  const content = `${post}\n${pre}\n${dispatchOf(config).enabled ? '1' : '0'}\n${liaisonFlag}\n${config.techlead}\n${config.members.join('|')}\n`
+  // Line 7: whether the owner's messages are on, which is when the PreToolUse guard also keeps an agent from the runtime command and the message store (see hooks/self-guard.ts)
+  const content = `${post}\n${pre}\n${dispatchOf(config).enabled ? '1' : '0'}\n${liaisonFlag}\n${config.techlead}\n${config.members.join('|')}\n${talkOf(config) === null ? '0' : '1'}\n`
   if (readText(p.shellPatterns) === content) return
   mkdirSync(dirname(p.shellPatterns), { recursive: true })
   writeFileSync(p.shellPatterns, content)
