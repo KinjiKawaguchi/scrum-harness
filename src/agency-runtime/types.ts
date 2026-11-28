@@ -154,6 +154,25 @@ export type ViewRequest = { readonly runtime: string; readonly org: string; read
 
 export const MAX_CONVERSATION_LIMIT = 500
 
+/**
+ * The optional op `talkSettings` (agency#949): what the harness runs with for the owner's messages, and where it keeps its files, for the node's `agency talk-check`.
+ * Read-only, and no secret in it: the root key is a public key. `rootKey`, `owner`, `org` and `team` are what the configuration says (also when `enabled` is
+ * false) and are left out when it says nothing; `custody` is the kinds of key custody a device may have to write.
+ */
+export type TalkSettingsRequest = { readonly runtime: string; readonly org: string; readonly team: string; readonly op: 'talkSettings' }
+
+export type TalkSettingsPath = { readonly what: 'state' | 'talk' | 'config' | 'socket' | 'socketDir'; readonly path: string; readonly kind: 'dir' | 'file' | 'socket' }
+
+export type TalkSettings = {
+  readonly enabled: boolean
+  readonly rootKey?: string
+  readonly owner?: string
+  readonly org?: string
+  readonly team?: string
+  readonly custody: readonly string[]
+  readonly paths: readonly TalkSettingsPath[]
+}
+
 export type ConversationRequest = { readonly runtime: string; readonly org: string; readonly team: string; readonly op: 'conversation'; readonly after?: string; readonly limit: number }
 
 export type ConversationEntry = {
@@ -169,4 +188,4 @@ export type ConversationEntry = {
 
 export type ConversationFeed = { readonly org: string; readonly team: string; readonly entries: readonly ConversationEntry[]; readonly cursor: string; readonly truncated: boolean }
 
-export type RuntimeInput = RuntimeRequest | TokenUsageRequest | ActivityRequest | ParticipantMetricsRequest | TicketsRequest | PrioritizeRequest | MessageRequest | ConversationRequest | ViewRequest
+export type RuntimeInput = RuntimeRequest | TokenUsageRequest | ActivityRequest | ParticipantMetricsRequest | TicketsRequest | PrioritizeRequest | MessageRequest | ConversationRequest | ViewRequest | TalkSettingsRequest

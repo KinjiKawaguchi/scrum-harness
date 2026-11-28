@@ -49,7 +49,7 @@ export function parseRuntimeRequest(input: string): RuntimeInput | RuntimeError 
   if (typeof raw.team !== 'string' || !ID.test(raw.team)) return malformed('team must be an id')
   const base = { runtime: RUNTIME_VERSION, org: raw.org, team: raw.team }
   if (raw.op === 'view') return raw.definition === undefined ? { ...base, op: 'view' } : { ...base, op: 'view', definition: raw.definition }
-  if (raw.op === 'describe' || raw.op === 'tickets') return { ...base, op: raw.op }
+  if (raw.op === 'describe' || raw.op === 'tickets' || raw.op === 'talkSettings') return { ...base, op: raw.op }
   if (raw.op === 'tokenUsage') {
     const days = raw.days
     const isDays = typeof days === 'number' && Number.isInteger(days) && days >= 1 && days <= MAX_USAGE_DAYS
@@ -93,7 +93,7 @@ export function parseRuntimeRequest(input: string): RuntimeInput | RuntimeError 
     const isLimit = typeof limit === 'number' && Number.isInteger(limit) && limit >= 1 && limit <= MAX_CONVERSATION_LIMIT
     return isLimit ? { ...base, op: 'conversation', limit, ...(after === undefined ? {} : { after }) } : malformed(`limit must be a whole number from 1 to ${MAX_CONVERSATION_LIMIT}`)
   }
-  if (raw.op !== 'decide') return malformed('op must be "describe", "view", "decide", "tokenUsage", "activity", "participantMetrics", "tickets", "prioritize", "message", or "conversation"')
+  if (raw.op !== 'decide') return malformed('op must be "describe", "view", "decide", "tokenUsage", "activity", "participantMetrics", "tickets", "prioritize", "message", "conversation", or "talkSettings"')
   const decision = parseDecision(raw.decision)
   return 'status' in decision ? decision : { ...base, op: 'decide', decision }
 }
