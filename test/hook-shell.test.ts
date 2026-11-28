@@ -20,10 +20,13 @@ function setup(patterns: string | null) {
   const fakeBin = join(dir, 'bin')
   mkdirSync(fakeBin)
   const started = join(dir, 'started.log')
-  writeFileSync(join(fakeBin, 'node'), `#!/bin/sh\nprintf '%s\\n' "$*" >>${started}\ncat >/dev/null\n`)
+  const restarts = join(dir, 'restarts.log')
+  // With FAKE_RESTARTS set, the first two runs end as a watch does when the source changed (exit 75).
+  writeFileSync(join(fakeBin, 'node'), `#!/bin/sh\nprintf '%s\\n' "$*" >>${started}\ncat >/dev/null\nif [ -n "$FAKE_RESTARTS" ]; then n=$(wc -l <${restarts}); if [ "$n" -lt 2 ]; then echo x >>${restarts}; exit 75; fi; fi\n`)
+  writeFileSync(restarts, '')
   chmodSync(join(fakeBin, 'node'), 0o755)
-  const run = async (event: string, name: string | null, payload: object = {}): Promise<readonly string[]> => {
-    const env = { ...process.env, PATH: `${fakeBin}:${process.env.PATH ?? ''}`, SCRUM_STATE_DIR: state, SCRUM_NAME: name ?? '' }
+  const run = async (event: string, name: string | null, payload: object = {}, more: Record<string, string> = {}): Promise<readonly string[]> => {
+    const env = { ...process.env, ...more, PATH: `${fakeBin}:${process.env.PATH ?? ''}`, SCRUM_STATE_DIR: state, SCRUM_NAME: name ?? '' }
     spawnSync(BIN, ['hook', event], { input: JSON.stringify({ session_id: 'sid-1', ...payload }), env, encoding: 'utf8' })
     // a node started in the background logs when the machine lets it; nothing started is told by waiting this long
     let lines: string[] = []
@@ -47,6 +50,21 @@ function setup(patterns: string | null) {
 
 const PATTERNS = 'gh pr merge|set-status\nset-status\n0\n0\nLead\nSWE1|SWE 2\n'
 const tool = (command: string) => ({ tool_name: 'Bash', tool_input: { command }, tool_response: { stdout: '' } })
+
+describe('what bin/scrum does with a watch that ends because the harness changed', () => {
+  const WATCHING = 'gh pr merge|set-status\nset-status\n1\n0\nLead\nSWE1|SWE 2\n'
+
+  it('starts it again, with the new code, in the same process, and ends with the last one\'s exit code', async () => {
+    const { run } = setup(WATCHING)
+    const lines = await run('watch', 'SWE1', {}, { FAKE_RESTARTS: '1', SCRUM_WATCH_RESTART_PAUSE: '0' })
+    assert.equal(lines.length, 3)
+  })
+
+  it('starts a watch once when the source did not change', async () => {
+    const { run } = setup(WATCHING)
+    assert.equal((await run('watch', 'SWE1', {}, { SCRUM_WATCH_RESTART_PAUSE: '0' })).length, 1)
+  })
+})
 
 describe('what bin/scrum does while a message of the owner is queued (talk/queued)', () => {
   it('starts node in the foreground for a member\'s tool call, prompt and start, so that what it prints is read, and for the TechLead\'s tool call', async () => {
