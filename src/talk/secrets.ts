@@ -15,17 +15,30 @@ const SECRET_PATTERNS: readonly RegExp[] = [
   /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/,
   /\bxox[abeprs]-[A-Za-z0-9-]{10,}/,
   /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/,
-  // A bearer token: the word and a token of 20 or more characters of the set a token is written in.
-  /\bbearer\s+[A-Za-z0-9._~+/=-]{20,}/i,
   // An AWS secret access key next to its name: 40 characters of base64.
   /\baws_?secret_?access_?key\b\W{0,12}[A-Za-z0-9/+=]{40}\b/i,
-  // An Agency key next to the word that names it.
-  /\b(?:seed|secret|private[ _-]?key|signing[ _-]?key)\b[^\n]{0,20}?[A-Za-z0-9+/]{43}=/i,
 ]
+
+/** A bearer token: the word and a token of 20 or more characters of the set a token is written in. */
+const BEARER = /\bbearer\s+([A-Za-z0-9._~+/=-]{20,})/gi
+/**
+ * Whether the characters after `bearer` are a token and not words: a token has a digit, or one of the characters tokens use and words do not, so a long hyphenated
+ * word ("bearer authentication-token-validation-flow") is a phrase and not held, and an opaque token of 20 characters has a digit as good as always.
+ */
+const isTokenLike = (text: string): boolean => /[0-9._~+/=]/.test(text)
+
+/** An Agency key (32 bytes as 44 characters of base64) within 20 characters after the word that names it. */
+const NAMED_KEY = /\b(?:seed|secret|private[ _-]?key|signing[ _-]?key)\b([^\n]{0,20}?)[A-Za-z0-9+/]{43}=/gi
+/** What between the word and the string says that it is a digest (a hash of something, which `secret` was only near), not a key. */
+const DIGEST_WORD = /sha\d{3}|digest|hash|integrity|checksum/i
 
 /** The files and places where Agency keeps a private key. */
 const KEY_PLACES = /account\.key|cli-device\.key|root-keys\/|sequencer-keys\/|find-generic-password|keychain/i
 /** A key of Agency's shape alone on a line, as a key file is. */
 const BARE_KEY_LINE = /^\s*[A-Za-z0-9+/]{43}=\s*$/m
 
-export const looksSecret = (text: string): boolean => SECRET_PATTERNS.some((pattern) => pattern.test(text)) || (BARE_KEY_LINE.test(text) && KEY_PLACES.test(text))
+export const looksSecret = (text: string): boolean =>
+  SECRET_PATTERNS.some((pattern) => pattern.test(text)) ||
+  [...text.matchAll(BEARER)].some((match) => isTokenLike(match[1] ?? '')) ||
+  [...text.matchAll(NAMED_KEY)].some((match) => !DIGEST_WORD.test(match[1] ?? '')) ||
+  (BARE_KEY_LINE.test(text) && KEY_PLACES.test(text))
