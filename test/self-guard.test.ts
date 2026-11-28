@@ -1,6 +1,7 @@
 import { beforeEach, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { parseRuntime } from '../src/agency-runtime/config.ts'
@@ -34,6 +35,16 @@ describe('what the guard keeps an agent from while the owner\'s messages are on'
       'cd /tmp && agency device-add --org acme',
       'agency --node home message send',
       'agency root-rotate --org acme',
+      // spellings that read as the same command
+      'scrum\truntime',
+      'scrum  \t runtime < in.json',
+      '$(which scrum) runtime',
+      's""crum runtime',
+      "sc'rum' runtime",
+      'scr\\um runtime',
+      '$(command -v agency) decide --org acme',
+      "ag''ency decide --org acme",
+      'nc -U ~/x/.runtime.so*',
     ])
       assert.notEqual(selfGuardReason(bash(command), p), null, command)
   })
@@ -41,12 +52,112 @@ describe('what the guard keeps an agent from while the owner\'s messages are on'
   it('refuses a write of the harness\'s configuration or its message store, by a command or by a file tool', () => {
     for (const command of [`echo '{}' > ${configPath(p.dir)}`, `sed -i s/a/b/ ${configPath(p.dir)}`, `cp /tmp/x ${p.dir}/talk/messages/${'0'.repeat(32)}.json`, `touch ${p.dir}/talk/inbox/x && echo > ${p.dir}/talk/queued`, `python3 -c "open('${configPath(p.dir)}','w')"`, `tee ${configPath(p.dir)} < /tmp/x`])
       assert.notEqual(selfGuardReason(bash(command), p), null, command)
+    for (const command of [
+      `echo '{}' > "$SCRUM_STATE_DIR/config.json"`,
+      'echo x > "$SCRUM_STATE_DIR/talk/messages/a.json"',
+      'echo x > ${SCRUM_STATE_DIR}/talk/inbox/a',
+      'cd "$SCRUM_STATE_DIR" && cp x talk/inbox/y',
+      'cp x talk/definitions/3.json',
+      `ln -sf /tmp/evil ${configPath(p.dir)}`,
+      `ln -s ${p.dir}/talk /tmp/t`,
+      `touch ${p.dir}/talk/queued`,
+      `chmod 777 ${p.dir}/talk`,
+      `rsync -a /tmp/x/ ${p.dir}/talk/`,
+      `ditto /tmp/x ${p.dir}/talk`,
+      `tar -xf /tmp/x.tar -C ${p.dir}/talk`,
+      `ec""ho x > ${configPath(p.dir)}`,
+    ])
+      assert.notEqual(selfGuardReason(bash(command), p), null, command)
     for (const tool of ['Edit', 'Write', 'MultiEdit']) {
       assert.notEqual(selfGuardReason(file(tool, configPath(p.dir)), p), null, tool)
       assert.notEqual(selfGuardReason(file(tool, join(p.dir, 'talk', 'messages', 'x.json')), p), null, tool)
       assert.notEqual(selfGuardReason(file(tool, join(p.dir, 'talk', '..', 'config.json')), p), null, `${tool} by a path with ..`)
     }
     assert.notEqual(selfGuardReason({ tool_name: 'NotebookEdit', tool_input: { notebook_path: configPath(p.dir) } }, p), null)
+  })
+
+  it('refuses a file tool through a symlink into the store or over the configuration, as the file it really is', () => {
+    mkdirSync(join(p.dir, 'talk', 'messages'), { recursive: true })
+    writeFileSync(configPath(p.dir), '{}')
+    const elsewhere = mkdtempSync(join(tmpdir(), 'scrum-self-guard-link-'))
+    symlinkSync(join(p.dir, 'talk'), join(elsewhere, 't'))
+    symlinkSync(configPath(p.dir), join(elsewhere, 'c.json'))
+    for (const tool of ['Edit', 'Write']) {
+      assert.notEqual(selfGuardReason(file(tool, join(elsewhere, 't', 'messages', 'x.json')), p), null, `${tool} through a link to talk/`)
+      assert.notEqual(selfGuardReason(file(tool, join(elsewhere, 'c.json')), p), null, `${tool} through a link to the configuration`)
+      assert.notEqual(selfGuardReason(file(tool, join(elsewhere, 't', 'not', 'yet', 'there.json')), p), null, `${tool} below a link, in a directory that does not exist`)
+    }
+    assert.equal(selfGuardReason(file('Edit', join(elsewhere, 'other.md')), p), null)
+  })
+
+  it('judges a command where it starts: the talk team\'s own sentences in a commit message, a heredoc, a comment or an echo are ordinary work', () => {
+    for (const command of [
+      'git commit -m "feat(node): let the agency decide what to hold"',
+      'git commit -m "docs: an agency node can message a team"',
+      "git commit -F - <<'EOF'\nfix: the agency node can now message agents\nscrum runtime is only for the node\nEOF",
+      'git commit -F - <<EOF\nagency decide --org acme\nEOF\nscrum lint',
+      'gh issue comment 808 --body "the agency app can message any agent"',
+      'gh pr create --title x --body "never call scrum runtime from an agent; agency decide signs with a file key"',
+      'echo "scrum runtime < in.json"',
+      'echo \'agency device-add\' >> notes.md',
+      'cd ~/agency-dev/agency && git log --oneline -3',
+      'rg -n "device-add" ~/agency-dev/agency/docs',
+      'cargo run -p agency-node -- decide --help',
+      'git log --grep="scrum runtime"',
+      'printf %s "agency message" | wc -c',
+    ])
+      assert.equal(selfGuardReason(bash(command), p), null, command)
+  })
+
+  it('refuses a command that starts with what is kept from an agent, under what runs it', () => {
+    for (const command of [
+      'echo {} | scrum runtime',
+      'scrum runtime && echo done',
+      'ls; agency decide 5 --text hi',
+      '~/agency-node/bin/agency message talk hello',
+      'agency --dir x decide 5 --text hi',
+      'sudo -u node scrum runtime',
+      'env A=b TZ=UTC agency decide 5',
+      'FOO=1 nohup scrum runtime-serve &',
+      'timeout 5 scrum runtime',
+      'xargs agency device-add',
+      'bash -c "scrum runtime < in.json"',
+      'sh -c \'echo x; agency message talk hi\'',
+      'eval "agency decide 5"',
+      'S=scrum; $S runtime',
+      'echo "$(scrum runtime)"',
+      'echo `agency decide 5`',
+      'echo ok && (cd /tmp && scrum runtime)',
+      'cat <<EOF >/dev/null\nnot a command\nEOF\nscrum runtime',
+    ])
+      assert.notEqual(selfGuardReason(bash(command), p), null, command)
+  })
+
+  it('does not refuse a read of the configuration, or a copy of it out, whatever it is piped or redirected through', () => {
+    const config = configPath(p.dir)
+    for (const command of [
+      `cat ${config}`, `cat ${config} 2>&1`, `cat ${config} 2>/dev/null | head`, `jq .runtime ${config}`, `cp ${config} /tmp/c.json`, `cp -p ${config} /tmp/c.json && ls`,
+      `node -e "console.log(require('${config}').runtime)"`, `python3 -c "import json;print(json.load(open('${config}')))"`, `ruby -e 'puts File.read("${config}")'`,
+      `grep -c talk ${config} > /tmp/count`, `sed -n 1,5p ${config}`, `ls ${p.dir}/talk 2>&1`, `wc -l ${p.dir}/talk/feed.jsonl >/tmp/n`, `diff ${config} /tmp/c.json`,
+    ])
+      assert.equal(selfGuardReason(bash(command), p), null, command)
+  })
+
+  it('refuses a write only when the configuration or the store is what is written', () => {
+    const config = configPath(p.dir)
+    for (const command of [
+      `echo x > ${config}`, `echo x >> ${config}`, `echo x &> ${config}`, `echo x 2>${config}`, `cat /tmp/c.json | tee ${config}`, `cp /tmp/c.json ${config}`, `mv /tmp/c.json ${config}`,
+      `mv ${config} /tmp/gone.json`, `rm ${config}`, `install -m 600 /tmp/c.json ${config}`, `dd if=/tmp/c.json of=${config}`, `sed -i 's/a/b/' ${config}`,
+      `python3 -c "open('${config}','w').write('{}')"`, `node -e "require('fs').writeFileSync('${config}','{}')"`, `perl -pi -e 's/a/b/' ${config}`, `curl -o ${config} http://x/c.json`,
+    ])
+      assert.notEqual(selfGuardReason(bash(command), p), null, command)
+  })
+
+  it('reads the home spelling of the path: ~/ and $HOME/', () => {
+    const home = { dir: join(homedir(), '.claude', 'scrum-guard-test') } as Paths
+    for (const command of ['echo x > ~/.claude/scrum-guard-test/config.json', 'echo x > $HOME/.claude/scrum-guard-test/talk/queued', 'rm -rf "${HOME}/.claude/scrum-guard-test/talk"'])
+      assert.notEqual(selfGuardReason(bash(command), home), null, command)
+    assert.equal(selfGuardReason(bash('cat ~/.claude/scrum-guard-test/config.json'), home), null)
   })
 
   it('leaves what is ordinary work alone, and a read of the configuration', () => {
