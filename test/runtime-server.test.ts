@@ -1,7 +1,7 @@
 import { after, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, utimesSync, writeFileSync, mkdirSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, statSync, utimesSync, writeFileSync, mkdirSync } from 'node:fs'
 import { connect } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -58,6 +58,26 @@ describe('the runtime server', () => {
     assert.equal(await ask(path, '!shutdown\n'), 'ok\n')
     assert.equal(await ended, 'stopped')
     assert.equal(existsSync(path), false)
+  })
+
+  it('makes the socket private to its user, even when the process umask would leave it open, and puts the umask back', async () => {
+    const path = socket()
+    const before = process.umask(0)
+    process.umask(before)
+    process.umask(0)
+    let listening = (): void => undefined
+    const isListening = new Promise<void>((resolve) => (listening = resolve))
+    const { ended } = start(path, { onListening: () => listening() })
+    await isListening
+    try {
+      assert.equal(statSync(path).mode & 0o777, 0o600)
+      // The server put the process's umask back when the socket existed, so the caller's own files are made as they always were.
+      assert.equal(process.umask(0), 0)
+    } finally {
+      process.umask(before)
+    }
+    assert.equal(await ask(path, '!shutdown\n'), 'ok\n')
+    await ended
   })
 
   it('takes a request that arrives in pieces, and one the client ends before it is whole', async () => {

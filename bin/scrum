@@ -74,9 +74,15 @@ run_detached() { (printf '%s' "$input" | node --no-warnings "$CLI" "$@" >/dev/nu
 # was left behind, and must not keep every hook of every member in the foreground; the next delivery pass removes it.
 talk_queued() { [ -e "$STATE/talk/queued" ] && [ -n "$(find "$STATE/talk/queued" -mmin -70 2>/dev/null)" ]; }
 
-# The write guard applies regardless of role. It is checked only when a script that changes Status is called.
+# The write guard applies regardless of role. It is checked only when a script that changes Status is called, or when a tool call touches what the guard keeps
+# an agent from while the owner's messages are on: the runtime command and socket, a command of the agency CLI that signs, the harness's configuration, and its
+# message store. Node decides; this only keeps it from starting for the calls that have nothing to do with them.
+# The pattern is loose on purpose (a tab, a quote or a `$(...)` in a command all reach node, which reads the command as it is meant) and is only used while the
+# owner's messages are on (line 7 of shell-patterns).
+SELF_GUARD_PATTERN='runtime|\.so|decide|device-(add|remove)|root-(rotate|recover)|config\.json|/talk|talk/(messages|inbox|definitions|awaiting|feed|queued)|SCRUM_STATE_DIR|(^|[^a-zA-Z])ln([^a-zA-Z]|$)'
+self_guard() { [ "$(sed -n 7p "$STATE/cache/shell-patterns" 2>/dev/null)" = 1 ] && printf '%s' "$input" | grep -Eq "$SELF_GUARD_PATTERN"; }
 if [ "$event" = PreToolUse ]; then
-  if [ -n "$PRE_PATTERN" ] && printf '%s' "$input" | grep -Eq "$PRE_PATTERN"; then
+  if { [ -n "$PRE_PATTERN" ] && printf '%s' "$input" | grep -Eq "$PRE_PATTERN"; } || self_guard; then
     run "$@"
   fi
   exit 0
