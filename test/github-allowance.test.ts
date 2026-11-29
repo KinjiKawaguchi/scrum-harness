@@ -282,6 +282,24 @@ describe('which words of a failed call are taken as GitHub\'s', () => {
     assert.equal(limitWords(killed), '')
   })
 
+  it('does not take a call that did not end by itself as a limit, even when its words are GitHub\'s', () => {
+    const answer = JSON.stringify({ data: null, errors: [{ type: 'RATE_LIMITED', message: 'API rate limit exceeded for user ID 1.' }] })
+    const ended = { status: 1, signal: null, killed: false, stderr: PRIMARY, stdout: answer }
+    assert.equal(limitKindOf(limitWords(Object.assign(new Error('Command failed'), ended))), 'primary')
+    const stopped = [
+      { ...ended, signal: 'SIGTERM' },
+      { ...ended, killed: true },
+      { ...ended, status: null },
+      { ...ended, status: undefined },
+    ]
+    for (const how of stopped) {
+      const error = Object.assign(new Error('spawnSync gh ETIMEDOUT'), how)
+      assert.equal(limitWords(error), '', JSON.stringify({ ...how, stderr: undefined, stdout: undefined }))
+      assert.throws(() => guardedCall(error)(graphql), /ETIMEDOUT/)
+      assert.equal(readBackoff(directory), null)
+    }
+  })
+
   it('does not take the words of a repository\'s text, or of the command line, as a limit', () => {
     const printed = Object.assign(new Error('Command failed'), { status: 1, stderr: 'gh: Could not resolve to a node', stdout: board })
     assert.throws(() => guardedCall(printed)(graphql), /Command failed/)
