@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { guarded, type GhRun } from '../src/adapters/github/gh.ts'
+import { guarded, limitWords, type GhRun } from '../src/adapters/github/gh.ts'
 import { GithubLimited, isGraphqlCall, limitGuard, limitKindOf, pointsOf, retryAfterSeconds, whatOf } from '../src/adapters/github/limit-guard.ts'
 import { readAllowance } from '../src/adapters/github/project-board.ts'
 import { describeCost, describeUse, isReadHeld, lintGraphqlUse } from '../src/board/allowance.ts'
@@ -22,7 +22,7 @@ const allowance = (remaining: number): GraphqlAllowance => ({ remaining, limit: 
 
 const SECONDARY = 'gh: You have exceeded a secondary rate limit. Please wait a few minutes before you try again. (HTTP 403)'
 const PRIMARY = 'GraphQL: API rate limit already exceeded for user ID 1.'
-const failing = (text: string): Error => Object.assign(new Error('Command failed'), { stderr: text, stdout: '' })
+const failing = (text: string): Error => Object.assign(new Error('Command failed'), { status: 1, stderr: text, stdout: '' })
 
 describe('which calls of gh spend GraphQL points, and what they say', () => {
   it('knows `gh api graphql` and the commands gh builds on GraphQL, and not a REST call', () => {
@@ -261,5 +261,59 @@ describe('a refresh while the points are low', () => {
     const p = paths(mkdtempSync(join(tmpdir(), 'scrum-held-team-')))
     const reads = { count: 0 }
     assert.throws(() => obtainBoard(p, base, NOW, sourceOf(100, reads), null), BoardReadHeld)
+  })
+})
+
+describe('which words of a failed call are taken as GitHub\'s', () => {
+  const TITLE = 'docs(design): add 429 rate_limited and "API rate limit exceeded" to the table'
+  const board = JSON.stringify([{ data: { node: { items: { nodes: [{ title: TITLE }] } } } }])
+  let directory: string
+  beforeEach(() => {
+    directory = mkdtempSync(join(tmpdir(), 'scrum-guard-'))
+  })
+  const guardedCall = (error: Error) =>
+    guarded(() => { throw error }, limitGuard({ directory, team: 'app', now: () => NOW, raw: () => `${at(1800).getTime() / 1000}\n` }))
+  const graphql = ['api', 'graphql', '-f', 'query=query{ node(id:"x"){ id } }']
+
+  it('does not take a call killed on its time limit as a limit, whatever it had printed by then', () => {
+    const killed = Object.assign(new Error('spawnSync gh ETIMEDOUT'), { code: 'ETIMEDOUT', status: null, signal: 'SIGTERM', stderr: '', stdout: board })
+    assert.throws(() => guardedCall(killed)(graphql), /ETIMEDOUT/)
+    assert.equal(readBackoff(directory), null)
+    assert.equal(limitWords(killed), '')
+  })
+
+  it('does not take a call that did not end by itself as a limit, even when its words are GitHub\'s', () => {
+    const answer = JSON.stringify({ data: null, errors: [{ type: 'RATE_LIMITED', message: 'API rate limit exceeded for user ID 1.' }] })
+    const ended = { status: 1, signal: null, killed: false, stderr: PRIMARY, stdout: answer }
+    assert.equal(limitKindOf(limitWords(Object.assign(new Error('Command failed'), ended))), 'primary')
+    const stopped = [
+      { ...ended, signal: 'SIGTERM' },
+      { ...ended, killed: true },
+      { ...ended, status: null },
+      { ...ended, status: undefined },
+    ]
+    for (const how of stopped) {
+      const error = Object.assign(new Error('spawnSync gh ETIMEDOUT'), how)
+      assert.equal(limitWords(error), '', JSON.stringify({ ...how, stderr: undefined, stdout: undefined }))
+      assert.throws(() => guardedCall(error)(graphql), /ETIMEDOUT/)
+      assert.equal(readBackoff(directory), null)
+    }
+  })
+
+  it('does not take the words of a repository\'s text, or of the command line, as a limit', () => {
+    const printed = Object.assign(new Error('Command failed'), { status: 1, stderr: 'gh: Could not resolve to a node', stdout: board })
+    assert.throws(() => guardedCall(printed)(graphql), /Command failed/)
+    const line = Object.assign(new Error(`Command failed: gh issue comment 1 --body ${TITLE}`), { status: 1, stderr: 'gh: HTTP 502', stdout: '' })
+    assert.throws(() => guardedCall(line)(['issue', 'comment', '1', '--body', TITLE]), /Command failed/)
+    assert.equal(readBackoff(directory), null)
+  })
+
+  it('takes the limit from gh\'s standard error, and from the errors of a GraphQL answer', () => {
+    assert.equal(limitKindOf(limitWords(failing(PRIMARY))), 'primary')
+    const answer = JSON.stringify({ data: null, errors: [{ type: 'RATE_LIMITED', message: 'API rate limit exceeded for user ID 1.' }] })
+    const refused = Object.assign(new Error('Command failed'), { status: 1, stderr: '', stdout: answer })
+    assert.equal(limitKindOf(limitWords(refused)), 'primary')
+    assert.throws(() => guardedCall(refused)(graphql), /Command failed/)
+    assert.equal(readBackoff(directory)?.until, at(1805).toISOString())
   })
 })
