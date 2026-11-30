@@ -30,14 +30,11 @@ function holdsHidden(value: unknown): boolean {
 
 const isOwner = (name: string): boolean => name.normalize('NFKC').trim().toLowerCase() === OWNER
 
-/** The addressee as the request stores it: none for the owner, else a participant of the team. A name the team does not have is a 404, a value that is not a name is left to the request's own check. */
+/** The addressee: the owner (in any form the command takes, which it stores as it is given), else a participant of the team. A name the team does not have is a 404, a value that is not a name is left to the request's own check. */
 function addresseeProblem(config: Config, to: unknown): RuntimeError | null {
   if (typeof to !== 'string' || isOwner(to)) return null
   return teamNamesOf(config).includes(to.trim()) ? null : { status: 404, message: 'no such addressee in this team' }
 }
-
-/** A request addressed to the owner stores no addressee. */
-const withoutOwner = (draft: AskRequest['draft']): Record<string, unknown> => Object.fromEntries(Object.entries(draft).filter(([field, value]) => !(field === 'to' && typeof value === 'string' && isOwner(value))))
 
 /** `ask`: files a request for the owner, or for another participant, and answers its id. */
 export function ask(request: AskRequest, deps: RuntimeDeps): Answer<{ readonly id: string }> {
@@ -46,7 +43,7 @@ export function ask(request: AskRequest, deps: RuntimeDeps): Answer<{ readonly i
   const addressee = addresseeProblem(deps.config, request.draft.to)
   if (addressee !== null) return { error: addressee }
   if (holdsHidden(request.draft)) return refusal(400, 'a text holds a character that is not allowed (a control or invisible character)')
-  const parsed = parseNewRequest(withoutOwner(request.draft), request.from, deps.now, freshRequestId(deps.p, deps.now))
+  const parsed = parseNewRequest(request.draft, request.from, deps.now, freshRequestId(deps.p, deps.now))
   if (!parsed.ok) return refusal(400, parsed.message)
   writeRequest(deps.p, parsed.value)
   return { result: { id: parsed.value.id } }

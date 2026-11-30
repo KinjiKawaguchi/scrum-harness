@@ -69,10 +69,21 @@ describe('the ask and reply ops', () => {
       assert.deepEqual(readRequest(p, id)?.options, [{ key: 'a', text: 'Yes', isRecommended: true, detail: 'one more service' }, { key: 'b', text: 'No' }])
     })
 
-    it('stores no addressee for the owner, and the addressee for another participant of the team', () => {
-      assert.equal(readRequest(p, filed({ to: 'owner' }))?.to, undefined)
-      assert.equal(readRequest(p, filed({ to: ' Owner ' }))?.to, undefined)
-      assert.equal(readRequest(p, filed({ to: 'SWE2' }))?.to, 'SWE2')
+    it('stores the addressee as the command does: the owner in any form it is given, and another participant of the team', () => {
+      for (const to of ['owner', ' Owner ', 'OWNER', 'SWE2']) {
+        const viaCommand = ((): string => {
+          requestCommand(p, ['add'], { from: 'SWE1' }, JSON.stringify({ title: 'Which port?', context: 'The tests need a free port.', kind: 'question', to }), NOW)
+          return readRequests(p).find((one) => one.to === to.trim())?.id ?? ''
+        })()
+        const { id: _a, ...mine } = readRequest(p, filed({ to }))!
+        const { id: _b, ...theirs } = readRequest(p, viaCommand)!
+        assert.deepEqual(mine, theirs, to)
+        assert.equal(mine.to, to.trim())
+      }
+    })
+
+    it('stores no addressee when it names none', () => {
+      assert.equal('to' in readRequest(p, filed())!, false)
     })
 
     it('lets the lead file too', () => {
