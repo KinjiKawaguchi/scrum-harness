@@ -223,6 +223,14 @@ describe('the tickets op', () => {
     assert.deepEqual([body.result?.generatedAt, body.result?.epics.map((epic) => epic.children.map((child) => child.ref))], ['2026-10-08T05:57:30.000Z', [['app#2']]])
   })
 
+  it('counts the age of a done ticket from the time of the request, not from when the copy of the board was read', () => {
+    const closedAt = new Date(NOW.getTime() - 13 * 86_400_000).toISOString()
+    writeCopy([own(1, { status: 'Done', state: 'CLOSED', closedAt })], new Date(NOW.getTime() - 5 * 86_400_000).toISOString())
+    assert.deepEqual(run(config).body.result?.withoutEpic.map((ticket) => ticket.ref), ['app#1'])
+    writeCopy([own(1, { status: 'Done', state: 'CLOSED', closedAt: new Date(NOW.getTime() - 15 * 86_400_000).toISOString() })], new Date(NOW.getTime() - 20 * 86_400_000).toISOString())
+    assert.deepEqual(run(config).body.result?.withoutEpic, [])
+  })
+
   it('says that the board is not there yet, with a refresh started, when a team of a shared board has no copy of the whole', () => {
     saveSnapshot(p, snapshot([own(1)]))
     const { exitCode, body } = run(config)
