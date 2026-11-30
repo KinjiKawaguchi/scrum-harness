@@ -2,6 +2,7 @@ import { label } from '../board/rules.ts'
 import type { BoardItem } from '../board/types.ts'
 import type { Config } from '../config.ts'
 import { authorOf, isOpen } from '../requests/model.ts'
+import { isExplanation } from '../requests/explanation.ts'
 import type { OwnerRequest } from '../requests/types.ts'
 import { blockedReasonOf, blockedSince } from './work.ts'
 import type { Request } from './types.ts'
@@ -26,6 +27,8 @@ export function storedRequestOf(request: OwnerRequest): Request {
     title: request.title,
     context: request.context,
     ...(request.document === undefined ? {} : { document: request.document }),
+    // A kept explanation that no longer fits (a file edited by hand) is left out and the request stays, as the node reads a view.
+    ...(request.explanation === undefined || !isExplanation(request.explanation) ? {} : { explanation: request.explanation }),
     from: request.from,
     ...(request.to === undefined ? {} : { to: request.to }),
     createdAt: new Date(request.createdAt).toISOString(),

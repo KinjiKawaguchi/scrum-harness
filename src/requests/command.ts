@@ -7,7 +7,7 @@ import { freshRequestId, readRequest, readRequests, writeRequest } from './store
 import type { OwnerRequest } from './types.ts'
 
 export const REQUEST_USAGE = `scrum request: requests from the team to the owner
-  scrum request add --from <name> [--document <Markdown file>]   Add one. The JSON on stdin: {"title","context","kind":"question|proposal","issue":"app#12","to":"<addressee's name; the owner if absent>","options":[{"key":"a","text":"...","isRecommended":true,"detail":"..."}],"blocks":["<people or issues that wait>"]}. A proposal needs two or more options; its body is the --document file. A name with 20 requests waiting for an answer cannot file another.
+  scrum request add --from <name> [--document <Markdown file>]   Add one. The JSON on stdin: {"title","context","kind":"question|proposal","issue":"app#12","to":"<addressee's name; the owner if absent>","options":[{"key":"a","text":"...","isRecommended":true,"detail":"..."}],"blocks":["<people or issues that wait>"],"explanation":{"summary","background":{"about","whyNow","ifNobodyDecides","terms":[{"term","meaning"}]},"parts":[...]}}. A proposal needs two or more options; its body is the --document file. A name with 20 requests waiting for an answer cannot file another. With an explanation, a context begins with its summary, or is left out and filled from it.
   scrum request list [--all]          Open requests (--all adds closed ones)
   scrum request show <id>             One request with its thread
   scrum request reply <id> --from <name> --text "<text>"   Reply for the team (the turn returns to the owner)

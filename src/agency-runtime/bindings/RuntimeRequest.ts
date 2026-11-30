@@ -2,6 +2,7 @@
 import type { AskKind } from "./AskKind.js";
 import type { AskOption } from "./AskOption.js";
 import type { EnvelopeId } from "./EnvelopeId.js";
+import type { Explanation } from "./Explanation.js";
 import type { Id } from "./Id.js";
 import type { PriorityChoice } from "./PriorityChoice.js";
 import type { RuntimeDecision } from "./RuntimeDecision.js";
@@ -20,4 +21,10 @@ issue?: string,
 /**
  * The participants and work items that wait for the answer.
  */
-blocks: Array<string>, } | { "op": "reply", request: string, from: string, text: string, } | { "op": "talkReply", inReplyTo: EnvelopeId, from: string, text: string, });
+blocks: Array<string>, 
+/**
+ * What a reader with no context needs to decide, as `Request.explanation` has it (capability `richRequests`).
+ * It is kept as written here and read strictly by `Ask::explanation`: a lenient read would drop a part of a type
+ * this release does not know, and an agent that wrote one must be told.
+ */
+explanation?: Explanation, } | { "op": "reply", request: string, from: string, text: string, } | { "op": "close", request: string, from: string, note?: string, } | { "op": "talkReply", inReplyTo: EnvelopeId, from: string, text: string, });
