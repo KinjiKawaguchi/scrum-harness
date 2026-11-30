@@ -12,11 +12,11 @@ The node runs `scrum runtime` with no further arguments and `SCRUM_STATE_DIR` se
 → {"error":{"status":503,"message":"..."}}                exit code 1
 ```
 
-The op (`describe`, `view`, `decide`, or the optional `tokenUsage`, `activity`, `participantMetrics`, `tickets`, `talkSettings`, `prioritize`, `ask`, `reply`, and `talkReply`) is in the request. Fields the harness does not know are ignored.
+The op (`describe`, `view`, `decide`, or the optional `tokenUsage`, `activity`, `participantMetrics`, `tickets`, `talkSettings`, `prioritize`, `ask`, `reply`, `close`, and `talkReply`) is in the request. Fields the harness does not know are ignored.
 
 | op | result |
 |---|---|
-| `describe` | `{"runtimes":["agency-runtime/1"],"ops":["describe","view","decide","tokenUsage","activity","participantMetrics","tickets","talkSettings","ask","reply","prioritize"],"label":"<team label>","version":"<harness release>"}` |
+| `describe` | `{"runtimes":["agency-runtime/1"],"ops":["describe","view","decide","tokenUsage","activity","participantMetrics","tickets","talkSettings","ask","reply","close","prioritize"],"label":"<team label>","version":"<harness release>"}` |
 | `view` | a TeamView |
 | `decide` | `{}` |
 | `tokenUsage` | a TokenUsage (below) |
@@ -26,6 +26,7 @@ The op (`describe`, `view`, `decide`, or the optional `tokenUsage`, `activity`, 
 | `prioritize` | `{}` (see `prioritize` below) |
 | `ask` | `{ "id": "<request id>" }` (see `ask` and `reply` below) |
 | `reply` | `{}` |
+| `close` | `{}` |
 | `talkReply` | `{}`, or `{ "held": true }` (see `talkReply` below) |
 
 `version` in the `describe` answer is the harness's own release (the `version` of its `package.json`, for example `0.7.2`), so a node can tell which release hosts a team. It is at most 64 characters with no control character, and it is left out when the harness cannot read its release.
@@ -82,13 +83,15 @@ What the harness does not report yet: `eta` on work items, and `forecast` on epi
 
 Agents file requests to the owner with `scrum request add --from <name>` (JSON on stdin: `title`, `context`, `kind` of `question` or `proposal`, `issue`, `to`, `options`, `blocks`; a proposal takes its Markdown body from `--document <file>` and needs two or more options). Requests are stored one file each under `<state dir>/requests/`. `scrum request list|show|reply|close` work on them. The rule R-ANSWERED, in [rules.md](rules.md), wakes the lead when the owner has answered and the team has not closed the request.
 
-## `ask` and `reply`: what an agent writes
+## `ask`, `reply` and `close`: what an agent writes
 
-The node's MCP server (`agency mcp`) only reads requests and conversations, so an agent's writes come to the harness as two optional ops, listed in `describe.ops` (a harness that does not list them takes none). They do what `scrum request add` and `scrum request reply` do, by the same rules and limits, and a request filed this way is the same as one filed by the command: the same file, the same `view`, the same R-ANSWERED when the owner answers.
+The node's MCP server (`agency mcp`) only reads requests and conversations, so an agent's writes come to the harness as three optional ops, listed in `describe.ops` (a harness that does not list them takes none). They do what `scrum request add`, `scrum request reply` and `scrum request close` do, by the same rules and limits, and a request filed this way is the same as one filed by the command: the same file, the same `view`, the same R-ANSWERED when the owner answers.
 
 `ask` input: `{ "op": "ask", "from": "<participant>", "kind": "question|proposal", "title", "context", "to"?, "document"?, "options": [{ "key", "text", "isRecommended"?, "detail"? }], "issue"?: "<repo>#<number>", "blocks"?: ["<name or issue>"] }`. It answers `{ "id": "r-..." }`, the id the view shows. `to` is a participant of this team, or `owner`; absent means the owner too. It is stored as the command stores it (trimmed, otherwise as given). A proposal needs two or more options. Limits: title 200 characters, context 4,000, document 40,000, at most 8 options (key 20, text 300, detail 2,000), at most 20 `blocks` of at most 80 characters.
 
 `reply` input: `{ "op": "reply", "request": "r-...", "from": "<participant>", "text": "..." }`. It answers `{}`. The text is 1 to 4,000 characters. The turn returns to the owner, as with `scrum request reply`.
+
+`close` input: `{ "op": "close", "request": "r-...", "from": "<participant>", "note"?: "..." }`. It answers `{}`. The agent closes a request once it has acted on the owner's answer, with a note of what was done (at most 4,000 characters, as the command's `--note`); R-ANSWERED, which keeps waking the lead until the request is closed, goes away, and the request leaves the agent's list. Only an answered request can be closed: one that still waits for an answer is a 409 (closing it would drop a question nobody answered), and so is one that is closed already. Another participant's request is a 403 and an unknown one a 404, as for `reply`.
 
 Rules the command does not have, because the caller is the node and not a person at a terminal:
 

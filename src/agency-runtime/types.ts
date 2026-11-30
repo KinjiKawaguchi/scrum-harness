@@ -203,5 +203,11 @@ export type ReplyRequest = Extract<RuntimeRequest, { readonly op: 'reply' }>
  */
 export type TalkReplyRequest = Extract<RuntimeRequest, { readonly op: 'talkReply' }>
 
+/**
+ * The optional op `close` (agency#1186): an agent closes its own request once it has acted on the owner's answer, as `scrum request close` does. Only a request
+ * that has been answered (the turn is the team's) can be closed. `note` is what was done, as the command's `--note`.
+ */
+export type CloseRequest = { readonly runtime: string; readonly org: string; readonly team: string; readonly op: 'close'; readonly request: string; readonly from: string; readonly note?: string }
+
 /** The generated `ask` has the request's fields flat and typed; the harness reads them as they came and checks them with the command's rules, so its own `AskRequest` stands in for it. */
-export type RuntimeInput = Exclude<RuntimeRequest, { readonly op: 'ask' }> | AskRequest | TokenUsageRequest | ActivityRequest | ParticipantMetricsRequest | TicketsRequest | PrioritizeRequest | MessageRequest | ConversationRequest | ViewRequest | TalkSettingsRequest
+export type RuntimeInput = Exclude<RuntimeRequest, { readonly op: 'ask' }> | AskRequest | CloseRequest | TokenUsageRequest | ActivityRequest | ParticipantMetricsRequest | TicketsRequest | PrioritizeRequest | MessageRequest | ConversationRequest | ViewRequest | TalkSettingsRequest

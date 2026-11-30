@@ -7,7 +7,7 @@ import type { Paths } from '../store.ts'
 import { aggregateMembers } from '../team/state.ts'
 import { runtimeOf } from './config.ts'
 import { readDoneTimes } from './done-at.ts'
-import { ask, reply } from './agent-requests.ts'
+import { ask, close, reply } from './agent-requests.ts'
 import { decide } from './decide.ts'
 import { isRuntimeError, parseRuntimeRequest } from './request.ts'
 import { activity } from './activity.ts'
@@ -35,7 +35,7 @@ export type RuntimeDeps = {
   readonly spawnUsageIndex: () => void
 }
 
-const OPS = ['describe', 'view', 'decide', 'tokenUsage', 'activity', 'participantMetrics', 'tickets', 'talkSettings', 'ask', 'reply']
+const OPS = ['describe', 'view', 'decide', 'tokenUsage', 'activity', 'participantMetrics', 'tickets', 'talkSettings', 'ask', 'reply', 'close']
 /** The ops this harness offers: `prioritize` only when the board can take a priority, and `message`, `conversation` and `talkReply` only when messages are on and pinned. */
 const opsOf = (deps: RuntimeDeps): string[] => [...OPS, ...(deps.ports.writer.setPriority === undefined ? [] : ['prioritize']), ...(talkOf(deps.config) === null ? [] : ['message', 'conversation', 'talkReply'])]
 const fail = (status: number, message: string): { readonly error: RuntimeError } => ({ error: { status, message } })
@@ -76,6 +76,7 @@ function handle(request: RuntimeInput, deps: RuntimeDeps): RuntimeResponse<unkno
   if (request.op === 'conversation') return conversation(request, deps)
   if (request.op === 'ask') return ask(request, deps)
   if (request.op === 'reply') return reply(request, deps)
+  if (request.op === 'close') return close(request, deps)
   if (request.op === 'talkReply') return talkReply(request, deps)
   const error = decide(deps, request.decision)
   return error === null ? { result: {} } : { error }

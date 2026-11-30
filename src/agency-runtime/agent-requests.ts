@@ -1,11 +1,11 @@
 import { teamNamesOf, type Config } from '../config.ts'
-import { isOpen, isReservedName, LIMITS, parseNewRequest, reply as addReply, waitingLimitProblem } from '../requests/model.ts'
+import { close as closeRequest, isOpen, isReservedName, LIMITS, parseNewRequest, reply as addReply, waitingLimitProblem } from '../requests/model.ts'
 import { freshRequestId, readRequest, readRequests, writeRequest } from '../requests/store.ts'
 import { OWNER } from '../requests/types.ts'
 import { hasHiddenCharacter } from '../talk/text-rule.ts'
 import { actorProblem } from './actor.ts'
 import type { RuntimeDeps } from './handle.ts'
-import type { AskRequest, ReplyRequest, RuntimeError } from './types.ts'
+import type { AskRequest, CloseRequest, ReplyRequest, RuntimeError } from './types.ts'
 
 /**
  * The ops `ask` and `reply`: what an agent writes through the node's MCP server. They do what `scrum request add` and `scrum request reply` do, by the same
@@ -58,5 +58,25 @@ export function reply(request: ReplyRequest, deps: RuntimeDeps): Answer<Record<s
   if (text === '' || text.length > LIMITS.text) return refusal(400, `text must be 1 to ${LIMITS.text} characters`)
   if (hasHiddenCharacter(text)) return refusal(400, 'the text holds a character that is not allowed (a control or invisible character)')
   writeRequest(deps.p, addReply(stored, request.from, text, deps.now))
+  return { result: {} }
+}
+
+/**
+ * `close`: closes a request this participant filed, once the owner has answered it and the team has acted. As `scrum request close`, it takes an optional note
+ * of what was done. A request that still waits for an answer is not closed (409): the agent that asked has not been answered, so closing it would drop the
+ * question; and one that is closed already is a 409 too.
+ */
+export function close(request: CloseRequest, deps: RuntimeDeps): Answer<Record<string, never>> {
+  const actor = actorProblem(deps.config, request.from)
+  if (actor !== null) return { error: actor }
+  const stored = readRequest(deps.p, request.request)
+  if (stored === null) return refusal(404, `no such request: ${request.request}`)
+  if (stored.from !== request.from) return refusal(403, 'a participant can close only a request it filed')
+  if (!isOpen(stored)) return refusal(409, 'the request is closed already')
+  if (stored.waiting === 'owner') return refusal(409, 'the request still waits for an answer, so it cannot be closed yet')
+  const note = (request.note ?? '').trim()
+  if (note.length > LIMITS.text) return refusal(400, `note must be at most ${LIMITS.text} characters`)
+  if (hasHiddenCharacter(note)) return refusal(400, 'the note holds a character that is not allowed (a control or invisible character)')
+  writeRequest(deps.p, closeRequest(stored, note, deps.now))
   return { result: {} }
 }
