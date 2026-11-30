@@ -1,6 +1,6 @@
 import { beforeEach, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { parseRuntime } from '../src/agency-runtime/config.ts'
@@ -135,6 +135,30 @@ describe('the talkReply op', () => {
       createMessage(talk(), { ...record, id: SECOND, signed: { ...record.signed, body: { ...body, id: SECOND } }, state: 'delivered', deliveredAt: NOW.toISOString() })
       assert.equal(reply({ inReplyTo: SECOND }).error?.status, 404)
       assert.deepEqual(entries(), [])
+    })
+
+    /** Writes `by` into the stored record of a delivered message, leaving the signed document as it is, as an agent that can write the file could. */
+    const forgeMember = (id: string, by: string): void => {
+      const file = join(talk(), 'messages', `${id}.json`)
+      writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), by }))
+    }
+
+    it('names the member the verified message names, not the `by` of the stored record, which an agent can change', () => {
+      forgeMember(ID, 'mallory')
+      assert.deepEqual(reply(), { result: {} })
+      assert.equal(entries()[0]?.member, 'owner')
+    })
+
+    it('names the same member in a held entry', () => {
+      forgeMember(ID, 'mallory')
+      reply({ text: `ghp_${'a1B2'.repeat(6)}` })
+      assert.deepEqual([entries()[0]?.kind, entries()[0]?.member], ['held', 'owner'])
+    })
+
+    it('does the same at `Stop`: the reply it takes names the member the verified message names', () => {
+      forgeMember(ID, 'mallory')
+      assert.equal(captureReply(talk(), config, 'SWE1', 's1', NOW, () => 'the final message'), 'recorded')
+      assert.equal(entries()[0]?.member, 'owner')
     })
 
     it('does not answer a message that was signed for another participant, though it is filed under this one (404)', () => {

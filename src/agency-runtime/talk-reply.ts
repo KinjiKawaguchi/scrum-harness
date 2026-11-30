@@ -19,11 +19,11 @@ function record(request: TalkReplyRequest, text: string, deps: RuntimeDeps): Ans
   if (message.participant !== request.from) return refusal(403, 'the message was not given to this participant')
   if (message.state !== 'delivered') return refusal(409, 'the message has not been delivered to the agent')
   if (message.repliedAt !== undefined) return refusal(409, 'the message has been answered already')
-  // A record and a marker are files an agent can write, so the owner's signature is verified again, as it was at delivery (not as of now: a long turn must not make it too old).
-  const recheck = recheckerFor(config, p.talk, now)
-  if (recheck?.(message, request.from, new Date(message.deliveredAt ?? now))?.ok !== true) return refusal(404, 'no such message')
+  // A record and a marker are files an agent can write, so the owner's signature is verified again, as it was at delivery (not as of now: a long turn must not make it too old), and the member the entry names is the one the verified message names, never a field of the record.
+  const verdict = recheckerFor(config, p.talk, now)?.(message, request.from, new Date(message.deliveredAt ?? now))
+  if (verdict?.ok !== true) return refusal(404, 'no such message')
   const held = looksSecret(text)
-  appendFeedHeld(p.talk, { id: `r-${message.id}`, at: now.toISOString(), kind: held ? 'held' : 'reply', member: message.by, participant: request.from, inReplyTo: [message.id], ...(held ? {} : { text }) })
+  appendFeedHeld(p.talk, { id: `r-${message.id}`, at: now.toISOString(), kind: held ? 'held' : 'reply', member: verdict.message.by, participant: request.from, inReplyTo: [message.id], ...(held ? {} : { text }) })
   markReplied(p.talk, message, now)
   return { result: held ? { held: true } : {} }
 }
