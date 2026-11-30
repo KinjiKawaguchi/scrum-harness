@@ -110,6 +110,35 @@ describe('the tickets of a team', () => {
     assert.deepEqual([answerOf.org, answerOf.team, answerOf.generatedAt], ['acme', 'app', NOW.toISOString()])
   })
 
+  it('leaves out a done ticket in no epic that closed over 14 days ago, and keeps what is open, what closed since, an epic\'s done child, and a done ticket whose close time is not known', () => {
+    const daysAgo = (days: number, extra = 0): string => new Date(NOW.getTime() - days * 86_400_000 - extra).toISOString()
+    const closed = (number: number, closedAt: string | undefined, overrides: Partial<BoardItem> = {}): BoardItem => own(number, { status: 'Done', state: 'CLOSED', ...(closedAt === undefined ? {} : { closedAt }), ...overrides })
+    const answerOf = answer([
+      closed(1, daysAgo(15)),
+      closed(2, daysAgo(13)),
+      closed(3, daysAgo(14)),
+      closed(4, daysAgo(14, 1)),
+      own(5, { status: 'In Progress' }),
+      own(6, { title: 'An epic that is done', status: 'Done', state: 'CLOSED', closedAt: daysAgo(200) }),
+      closed(7, daysAgo(300), { epic: 'app#6' }),
+      closed(8, undefined),
+      closed(9, 'not a time'),
+      own(10, { status: 'Done' }),
+    ])
+    assert.deepEqual(answerOf.withoutEpic.map((ticket) => ticket.ref).toSorted(), ['app#10', 'app#2', 'app#3', 'app#5', 'app#8', 'app#9'])
+    assert.deepEqual(answerOf.epics.map((epic) => [epic.ref, epic.children.map((child) => child.ref)]), [['app#6', ['app#7']]])
+  })
+
+  it('counts the age from the time of the request, not from when the board was read', () => {
+    const items = [own(1, { status: 'Done', state: 'CLOSED', closedAt: '2026-10-01T00:00:00.000Z' })]
+    const at = (day: string): string[] => {
+      const result = ticketsOf(items, config, 'acme', 'app', NOW.toISOString(), false, new Date(day))
+      if ('status' in result) throw new Error(result.message)
+      return result.withoutEpic.map((ticket) => ticket.ref)
+    }
+    assert.deepEqual([at('2026-10-15T00:00:00.000Z'), at('2026-10-15T00:00:01.000Z')], [['app#1'], []])
+  })
+
   it('says per ticket what the board says: status (closed is done, an unknown one is backlog), team, assignee, points, and both priorities', () => {
     const [epic] = answer([own(1, { priority: 'high' }), own(2, { epic: 'app#1', status: 'In Progress', assignee: 'SWE1', points: 3 }), other(3, { epic: 'app#1', status: 'Done', state: 'CLOSED', priority: 'low' }), own(4, { epic: 'app#1', status: 'Triage', points: 2.5 })]).epics
     assert.deepEqual(epic?.children.map((child) => ({ ...child })), [
