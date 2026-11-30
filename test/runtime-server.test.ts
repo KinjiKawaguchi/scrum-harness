@@ -298,6 +298,16 @@ describe('scrum runtime through bin/scrum', () => {
     assert.ok(Date.now() - started < 12_000, `waited ${Date.now() - started} ms`)
   })
 
+  it('does not wait for a server whose start was a long time ago: it answers by itself at once', { skip: !hasNc }, async () => {
+    const stale = shimmed('stale', {})
+    writeFileSync(`${stale.own}.started`, `${Math.floor(Date.now() / 1000) - 30}\n`)
+    const started = Date.now()
+    const answer = await asyncCall(stale.env)
+    assert.equal(answer.status, 0)
+    assert.equal(readFileSync(stale.log, 'utf8'), 'direct\n')
+    assert.ok(Date.now() - started < 3_000, `waited ${Date.now() - started} ms`)
+  })
+
   it('is stopped by runtime-stop, which removes the socket', { skip: !hasNc }, async () => {
     const stop = spawnSync('node', ['--no-warnings', CLI, 'runtime-stop'], { env, encoding: 'utf8' })
     assert.equal(stop.status, 0)
