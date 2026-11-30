@@ -1,4 +1,4 @@
-import { SMALL_QUERY_POINTS, activeBackoff, clearBackoff, readBackoff, recordUse, writeBackoff } from '../../board/graphql-use.ts'
+import { SMALL_QUERY_POINTS, activeBackoff, clearBackoff, readBackoff, recordUse, writeBackoff, type Backoff } from '../../board/graphql-use.ts'
 import type { GhRun } from './gh.ts'
 
 /** What a call of gh did: what it printed, or the words it failed with. */
@@ -49,6 +49,14 @@ export function pointsOf(stdout: string): number {
   }
 }
 
+/** What the wait says when the hour's points were used up: the one limit that a probe may find lifted before its reset. */
+const PRIMARY_REASON = 'the hour\'s GraphQL points are used up'
+const SECONDARY_REASON = 'GitHub\'s secondary limit'
+/** While the hour's points are used up, GitHub is asked again with a probe this often (the remaining count that `rate_limit` shows does not tell whether a call passes). */
+export const PROBE_EVERY_MS = 10 * 60_000
+/** The smallest query there is (one point). */
+const PROBE_ARGS = ['api', 'graphql', '-f', 'query={ viewer { login } }'] as const
+
 export type LimitKind = 'secondary' | 'primary'
 
 /** Whether the words of a failed call say that GitHub's limit stopped it, and which limit. */
@@ -90,18 +98,45 @@ function resetOf(raw: GhRun): Date | null {
 
 /**
  * Counts what the harness spends of the account's GraphQL points, and backs off when GitHub says to: a secondary limit waits as long as GitHub asks (else a
- * minute, doubling while it goes on, up to a quarter of an hour), the hour's points used up wait for their reset. A call made during the wait is refused
- * here, without asking GitHub, since asking again is what the limit punishes.
+ * minute, doubling while it goes on, up to a quarter of an hour), the hour's points used up wait for their reset, and a call made once in ten minutes meanwhile asks
+ * GitHub with a one-point query first (what `rate_limit` says of the points left does not tell whether a call passes): if that passes the wait is over. A call made
+ * during the wait is otherwise refused here, without asking GitHub, since asking again is what the limit punishes.
  */
 export function limitGuard(options: GuardOptions): Guard {
   const { directory, team } = options
   const now = options.now ?? (() => new Date())
   if (directory === null) return { before: () => undefined, after: () => undefined }
+  /** Whether the wait is one for the hour's points and the last ask (or the first sight of the limit) was long enough ago. */
+  const isProbeDue = (waiting: Backoff, at: Date): boolean => {
+    const last = Date.parse(waiting.probedAt ?? waiting.since ?? '')
+    return waiting.reason === PRIMARY_REASON && !Number.isNaN(last) && at.getTime() - last >= PROBE_EVERY_MS
+  }
+  /**
+   * Asks GitHub with the smallest query. Passed: the wait is cleared and null is returned; refused (or no answer): the wait stays, with the time of the ask.
+   * It runs inside the call that was waiting, with the time limit of `raw`, whatever limit that call has (a call that holds a lock too): it is at most one in ten
+   * minutes, and only while the hour's points are used up.
+   */
+  const probe = (waiting: Backoff, at: Date): Backoff | null => {
+    try {
+      const stdout = options.raw(PROBE_ARGS)
+      recordUse(directory, { at: at.toISOString(), team, what: 'graphql viewer (probe)', points: pointsOf(stdout) }, at)
+      clearBackoff(directory)
+      return null
+    } catch {
+      const refused = { ...waiting, probedAt: at.toISOString() }
+      writeBackoff(directory, refused)
+      return refused
+    }
+  }
   return {
     before: (args) => {
       if (!isGraphqlCall(args)) return
-      const waiting = activeBackoff(readBackoff(directory), now())
-      if (waiting !== null) throw new GithubLimited(new Date(waiting.until), waiting.reason)
+      const at = now()
+      const waiting = activeBackoff(readBackoff(directory), at)
+      if (waiting === null) return
+      const probed = isProbeDue(waiting, at) ? probe(waiting, at) : waiting
+      if (probed === null) return
+      throw new GithubLimited(new Date(probed.until), probed.probedAt === undefined ? probed.reason : `${probed.reason}; asked again at ${probed.probedAt.slice(11, 16)} UTC and refused`)
     },
     after: (args, outcome) => {
       if (!isGraphqlCall(args)) return
@@ -117,7 +152,7 @@ export function limitGuard(options: GuardOptions): Guard {
       const asked = retryAfterSeconds(outcome.text)
       const reset = kind === 'primary' ? resetOf(options.raw) : null
       const seconds = kind === 'primary' ? Math.max(MIN_WAIT_SECONDS, reset === null ? UNKNOWN_RESET_SECONDS : Math.ceil((reset.getTime() - at.getTime()) / 1000) + 5) : Math.min(MOST_WAIT_SECONDS, asked ?? MIN_WAIT_SECONDS * 2 ** (streak - 1))
-      writeBackoff(directory, { until: new Date(at.getTime() + seconds * 1000).toISOString(), reason: kind === 'primary' ? 'the hour\'s GraphQL points are used up' : 'GitHub\'s secondary limit', streak })
+      writeBackoff(directory, { until: new Date(at.getTime() + seconds * 1000).toISOString(), reason: kind === 'primary' ? PRIMARY_REASON : SECONDARY_REASON, streak, since: at.toISOString() })
     },
   }
 }
