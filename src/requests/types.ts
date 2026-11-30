@@ -1,3 +1,5 @@
+import type { Explanation } from '../agency-runtime/bindings/Explanation.js'
+
 /**
  * A request from the team to the owner. One file per request, at <state dir>/requests/<id>.json.
  * `waiting` says whose turn it is: `owner` waits for the owner's answer, `team` means the owner answered and the team acts.
@@ -34,6 +36,8 @@ export type OwnerRequest = {
   readonly context: string
   /** The body of a proposal, in Markdown. Clients render a safe subset and never raw HTML. */
   readonly document?: string
+  /** What a reader with no context needs to decide, as typed data the apps draw themselves. `context` holds the same as plain text (see `explanation.ts`) */
+  readonly explanation?: Explanation
   readonly kind: RequestKind
   /** The name of the session that filed it */
   readonly from: string

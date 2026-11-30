@@ -1,3 +1,5 @@
+import { contextProblem, parseExplanation, plainTextOf } from './explanation.ts'
+import type { Explanation } from '../agency-runtime/bindings/Explanation.js'
 import { OWNER, UNVERIFIED, type OwnerRequest, type RequestMessage, type RequestKind, type RequestOption } from './types.ts'
 
 const KINDS: readonly RequestKind[] = ['question', 'proposal']
@@ -78,6 +80,21 @@ function parseBlocks(raw: unknown): Parsed<readonly string[]> {
   return isValid ? { ok: true, value: (raw as readonly string[]).map((one) => one.trim()) } : fail(`blocks must be an array of at most ${LIMITS.blocks} names`)
 }
 
+/**
+ * The request's `context` and its explanation, as they are kept. With an explanation, a `context` that is not empty must begin with its summary (what the
+ * author writes after it is the author's), and an empty one is filled with the plain text of the explanation, so that a reader that shows only `context`
+ * never reads less than one that draws the explanation.
+ */
+function explanationOf(record: Record<string, unknown>): Parsed<{ readonly context: string; readonly explanation?: Explanation }> {
+  const written = typeof record.context === 'string' ? record.context.trim() : ''
+  if (record.explanation === undefined || record.explanation === null) return { ok: true, value: { context: written } }
+  const parsed = parseExplanation(record.explanation)
+  if (!parsed.ok) return fail(`explanation: ${parsed.message}`)
+  const problem = written === '' ? null : contextProblem(parsed.value, written)
+  if (problem !== null) return fail(problem)
+  return { ok: true, value: { context: written === '' ? plainTextOf(parsed.value, LIMITS.context) : written, explanation: parsed.value } }
+}
+
 /** Checks a new request from the team at the system boundary (the JSON on the command's stdin). */
 export function parseNewRequest(raw: unknown, from: string, now: Date, id: string): Parsed<OwnerRequest> {
   if (typeof raw !== 'object' || raw === null) return fail('pass a JSON object')
@@ -94,18 +111,21 @@ export function parseNewRequest(raw: unknown, from: string, now: Date, id: strin
   if (!options.ok) return options
   const blocks = parseBlocks(record.blocks)
   if (!blocks.ok) return blocks
+  const explained = explanationOf(record)
+  if (!explained.ok) return explained
   return {
     ok: true,
     value: {
       id,
       title: (record.title as string).trim(),
-      context: typeof record.context === 'string' ? record.context.trim() : '',
+      context: explained.value.context,
       kind: kind as RequestKind,
       from,
       createdAt: now.toISOString(),
       ...(typeof record.issue === 'string' ? { issue: record.issue } : {}),
       ...(typeof record.to === 'string' ? { to: record.to.trim() } : {}),
       ...(typeof record.document === 'string' && record.document.trim() !== '' ? { document: record.document } : {}),
+      ...(explained.value.explanation === undefined ? {} : { explanation: explained.value.explanation }),
       blocks: blocks.value,
       options: options.value,
       waiting: OWNER,

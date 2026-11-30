@@ -24,7 +24,7 @@ const isObj = (value: unknown): value is Obj => typeof value === 'object' && val
 const malformed = (message: string): RuntimeError => ({ status: 400, message })
 const isName = (value: unknown): value is string => typeof value === 'string' && value.trim() !== '' && value.length <= MAX_NAME_LENGTH
 /** The fields of an `ask` that the harness reads, as they came; an absent or null one is left out. The command's rules check them (requests/model.ts). */
-const ASK_FIELDS = ['to', 'kind', 'title', 'context', 'document', 'options', 'issue', 'blocks'] as const
+const ASK_FIELDS = ['to', 'kind', 'title', 'context', 'document', 'options', 'issue', 'blocks', 'explanation'] as const
 const draftOf = (raw: Obj): Readonly<Record<string, unknown>> => Object.fromEntries(ASK_FIELDS.flatMap((field) => (raw[field] === undefined || raw[field] === null ? [] : [[field, raw[field]]])))
 
 function parseDecision(raw: unknown): RuntimeDecision | RuntimeError {
