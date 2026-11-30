@@ -150,7 +150,7 @@ export type MessageRequest = {
 }
 
 /** The call `view` with the node's current root-signed org definition, which a harness that takes messages reads to learn the highest version there is. */
-export type ViewRequest = { readonly runtime: string; readonly org: string; readonly team: string; readonly op: 'view'; readonly definition?: unknown }
+export type ViewRequest = { readonly runtime: string; readonly org: string; readonly team: string; readonly op: 'view'; readonly definition?: unknown; readonly teamTurn?: boolean }
 
 export const MAX_CONVERSATION_LIMIT = 500
 
@@ -195,12 +195,13 @@ export type ConversationFeed = { readonly org: string; readonly team: string; re
  */
 export type AskRequest = { readonly runtime: string; readonly org: string; readonly team: string; readonly op: 'ask'; readonly from: string; readonly draft: Readonly<Record<string, unknown>> }
 
-export type ReplyRequest = { readonly runtime: string; readonly org: string; readonly team: string; readonly op: 'reply'; readonly request: string; readonly from: string; readonly text: string }
+export type ReplyRequest = Extract<RuntimeRequest, { readonly op: 'reply' }>
 
 /**
  * The optional op `talkReply` (agency#1167), listed while messages are on: the agent's own answer to a message of the owner it was given, written through the
  * node's MCP server instead of being taken from the transcript at `Stop`. `inReplyTo` is the id of the message (the `message` of a `delivered` entry of the feed).
  */
-export type TalkReplyRequest = { readonly runtime: string; readonly org: string; readonly team: string; readonly op: 'talkReply'; readonly inReplyTo: string; readonly from: string; readonly text: string }
+export type TalkReplyRequest = Extract<RuntimeRequest, { readonly op: 'talkReply' }>
 
-export type RuntimeInput = RuntimeRequest | AskRequest | ReplyRequest | TalkReplyRequest | TokenUsageRequest | ActivityRequest | ParticipantMetricsRequest | TicketsRequest | PrioritizeRequest | MessageRequest | ConversationRequest | ViewRequest | TalkSettingsRequest
+/** The generated `ask` has the request's fields flat and typed; the harness reads them as they came and checks them with the command's rules, so its own `AskRequest` stands in for it. */
+export type RuntimeInput = Exclude<RuntimeRequest, { readonly op: 'ask' }> | AskRequest | TokenUsageRequest | ActivityRequest | ParticipantMetricsRequest | TicketsRequest | PrioritizeRequest | MessageRequest | ConversationRequest | ViewRequest | TalkSettingsRequest

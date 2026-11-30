@@ -36,19 +36,25 @@ export function storedRequestOf(request: OwnerRequest): Request {
       ? {}
       : { thread: request.messages.map((message) => ({ from: authorOf(request, message), text: message.text, ...(message.choice === undefined ? {} : { choice: message.choice }), at: new Date(message.at).toISOString() })) }),
     answerWith: { kind: 'answer', target: request.id },
+    // Absent is the addressee's turn, as a view of a runtime that does not say so is read; only the team's turn is said.
+    ...(request.waiting === 'team' ? { waiting: 'team' as const } : {}),
   }
 }
 
-/** Requests waiting for the owner: the questions and proposals the team filed, newest first. An answered or closed one is not waiting. */
-export function waitingRequestsOf(stored: readonly OwnerRequest[]): Request[] {
-  return stored.filter((request) => isOpen(request) && request.waiting === 'owner').map(storedRequestOf)
+/**
+ * The open requests the team filed, newest first. Those that wait for the owner (or the addressee) are always listed; those the owner has answered, whose turn is
+ * the team's, only with `teamTurn`, which the node asks for. A node that does not ask, or an older one, is never sent them: they would reach the owner's inbox
+ * as if they waited. A closed request is never listed.
+ */
+export function waitingRequestsOf(stored: readonly OwnerRequest[], teamTurn = false): Request[] {
+  return stored.filter((request) => isOpen(request) && (teamTurn || request.waiting === 'owner')).map(storedRequestOf)
 }
 
 /**
  * The requests of the owner: what the team filed, then the board items blocked on a decision (`pendingDecision`).
  * A request addressed to nobody goes to the owner.
  */
-export function requestsOf(items: readonly BoardItem[], config: Config, fetchedAt: string, stored: readonly OwnerRequest[]): Request[] {
+export function requestsOf(items: readonly BoardItem[], config: Config, fetchedAt: string, stored: readonly OwnerRequest[], teamTurn = false): Request[] {
   const decisions = pendingDecisionItems(items, config).map((item): Request => {
     const ref = label(item)
     const since = blockedSince(item, fetchedAt)
@@ -65,5 +71,5 @@ export function requestsOf(items: readonly BoardItem[], config: Config, fetchedA
       answerWith: { kind: 'judge', target: ref },
     }
   })
-  return [...waitingRequestsOf(stored), ...decisions]
+  return [...waitingRequestsOf(stored, teamTurn), ...decisions]
 }

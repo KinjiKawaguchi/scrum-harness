@@ -51,7 +51,7 @@ The node calls `scrum runtime` for every read of a team (a view for each desk sc
 | TeamView | From |
 |---|---|
 | `people` | The lead (`techlead`), the `members`, and the owner. |
-| `requests` | The questions and proposals the team filed that wait for the owner (`scrum request`, below), then one `pendingDecision` for each open issue whose blocked reason is `reasonJudge`. |
+| `requests` | The questions and proposals the team filed that wait for the owner (`scrum request`, below), then one `pendingDecision` for each open issue whose blocked reason is `reasonJudge`. With `teamTurn` (below), also the open requests the owner has answered. |
 | `work` | Open issues whose status is one of the configured `statuses`, without parents of other items, issues by `excludeAuthors`, and closed items. |
 | `epics` | Items that other items name as their parent, while a child is unfinished (finished means `release` or `done`). Parents are read only when `dispatch` or `alerts` is enabled. |
 
@@ -75,6 +75,8 @@ Work items: `blocked.reason` is `needsDecision` for `reasonJudge`. Other reasons
 **When work was done** (`doneAt`): `WorkItem.doneAt` is when an item first reached `done`, and `EpicForecast.doneAt` is when the last child of an epic became finished (`release` or `done`), which is when the epic's work shipped. Both are left out when unknown, never `null` or a guess, and `WorkItem.doneAt` is left out while the item is not done. The time is the earlier of what the refresh saw (the time of the read that first showed the change, so up to one refresh late; the first time is kept when an item goes back and is done again) and, for a closed issue, GitHub's own close time. An item that was already finished the first time the harness saw it has only the close time, if it has one. The record is `cache/done-at.json` in the state directory. `work` still lists open items only, so `WorkItem.doneAt` is rare; a finished epic stays in `epics` for `runtime.finishedEpicDays` days (default 30; 0 drops it at once) after its last child was finished, with `doneAt`, and an epic whose time is not known is not reported.
 
 What the harness does not report yet: `eta` on work items, and `forecast` on epics (an epic says so in its `basis`).
+
+`view` takes an optional `teamTurn`: `{ "op": "view", "teamTurn": true }`. Without it (or `false`) the view lists only the requests that wait for an answer, as before, so a node that has not been updated, or a node of another version, never sees an answered request as if it waited. With it, the view also lists every open request whose turn is the team's (the owner has answered, and the team has not closed it), each with `"waiting": "team"`; a request that waits for the addressee has no `waiting`, as every earlier view is read. A closed request is never listed. The people's states and the owner's count of what waits are the same either way: an answered request blocks nobody and is not waiting for the owner. The node's MCP tools use this to show an agent the answer to its request and to let it reply; the node's inbox and push take only the requests with no `waiting`.
 
 ## `scrum request`: questions and proposals
 

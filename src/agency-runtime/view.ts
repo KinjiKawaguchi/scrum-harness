@@ -21,6 +21,8 @@ export type ViewInput = {
   readonly now: Date
   /** When items reached done, as the refresh saw it. Without it only the tracker's own times are used */
   readonly doneTimes?: DoneTimes
+  /** The node asked for the requests of the team's turn too (`teamTurn` of the view call). Without it the view lists only what waits for an answer */
+  readonly teamTurn?: boolean
 }
 
 /**
@@ -31,13 +33,15 @@ export function buildTeamView(input: ViewInput): TeamView {
   const { config, snapshot, members, stored, now } = input
   const doneTimes = input.doneTimes ?? EMPTY_DONE_TIMES
   const items: readonly BoardItem[] = snapshot.items
-  const requests = requestsOf(items, config, snapshot.fetchedAt, stored)
+  // What waits for an answer is all that the people's states and the owner's line are about, whichever requests the view lists.
+  const waiting = requestsOf(items, config, snapshot.fetchedAt, stored)
+  const requests = input.teamTurn === true ? requestsOf(items, config, snapshot.fetchedAt, stored, true) : waiting
   return {
     org: input.org,
     team: input.team,
     label: input.label,
     generatedAt: new Date(snapshot.fetchedAt).toISOString(),
-    people: peopleOf(members, items, requests, config, now),
+    people: peopleOf(members, items, waiting, config, now),
     requests,
     work: workItems(items, config, snapshot.fetchedAt, epicRefsOf(items), doneTimes),
     epics: epicForecasts(items, config, doneTimes, now),

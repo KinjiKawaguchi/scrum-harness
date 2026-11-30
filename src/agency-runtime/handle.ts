@@ -51,7 +51,7 @@ function view(request: RuntimeInput, deps: RuntimeDeps): RuntimeResponse<unknown
   if (snapshot === null) return fail(503, 'the board has not been read yet; a refresh was started')
   const names = teamNamesOf(config)
   const members = aggregateMembers(collectSignals(p, now, ports.sessions), names)
-  const teamView = buildTeamView({ org: request.org, team: request.team, label: labelOf(request, config), config, snapshot, members, stored: readRequests(p), now, doneTimes: readDoneTimes(p.doneTimes) })
+  const teamView = buildTeamView({ org: request.org, team: request.team, label: labelOf(request, config), config, snapshot, members, stored: readRequests(p), now, doneTimes: readDoneTimes(p.doneTimes), teamTurn: request.op === 'view' && request.teamTurn === true })
   const problem = teamViewProblem(teamView)
   return problem === null ? { result: teamView } : fail(503, `the team view is not valid: ${problem}`)
 }

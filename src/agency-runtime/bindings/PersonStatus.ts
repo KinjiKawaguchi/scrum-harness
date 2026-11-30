@@ -24,4 +24,9 @@ status: string,
 /**
  * The item references of the work items assigned to them.
  */
-holding: Array<string>, };
+holding: Array<string>, 
+/**
+ * The target a message to this participant names, given by a runtime that can put a message into its session:
+ * for an agent only. Read it through `talk_target`.
+ */
+talkWith?: string, };

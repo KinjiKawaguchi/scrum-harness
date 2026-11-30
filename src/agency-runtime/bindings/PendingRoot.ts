@@ -5,4 +5,8 @@ import type { PublicKey } from "./PublicKey.js";
  * What a started recovery changes in `root` once its wait is over: a new root key, a new recovery
  * key, or both.
  */
-export type PendingRoot = { publicKey?: PublicKey, recovery?: PublicKey, };
+export type PendingRoot = { publicKey?: PublicKey, recovery?: PublicKey, 
+/**
+ * A new sequencer key, which the finished recovery sets.
+ */
+sequencer?: PublicKey, };

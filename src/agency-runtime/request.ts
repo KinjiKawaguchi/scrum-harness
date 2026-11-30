@@ -54,7 +54,10 @@ export function parseRuntimeRequest(input: string): RuntimeInput | RuntimeError 
   if (typeof raw.org !== 'string' || !ID.test(raw.org)) return malformed('org must be an id')
   if (typeof raw.team !== 'string' || !ID.test(raw.team)) return malformed('team must be an id')
   const base = { runtime: RUNTIME_VERSION, org: raw.org, team: raw.team }
-  if (raw.op === 'view') return raw.definition === undefined ? { ...base, op: 'view' } : { ...base, op: 'view', definition: raw.definition }
+  if (raw.op === 'view') {
+    if (raw.teamTurn !== undefined && typeof raw.teamTurn !== 'boolean') return malformed('teamTurn must be true or false')
+    return { ...base, op: 'view', ...(raw.definition === undefined ? {} : { definition: raw.definition }), ...(raw.teamTurn === true ? { teamTurn: true } : {}) }
+  }
   if (raw.op === 'describe' || raw.op === 'tickets' || raw.op === 'talkSettings') return { ...base, op: raw.op }
   if (raw.op === 'tokenUsage') {
     const days = raw.days

@@ -13,4 +13,10 @@ export type OrgTickets = { org: Id, generatedAt: Timestamp,
 /**
  * Each team's answer, which names its team.
  */
-teams: Array<Tickets>, unavailable: Array<TeamUnavailable>, };
+teams: Array<Tickets>, unavailable: Array<TeamUnavailable>, 
+/**
+ * The teams of `teams` whose tickets carry no target for a priority (`prioritizeWith`), because the team's node was read lately
+ * and does not list the capability `prioritize`, each with the reason (its release, and that it needs an
+ * update). Left out when there is none, and by a node that does not know of it.
+ */
+prioritizeUnavailable?: Array<TeamUnavailable>, };
