@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process'
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, chmodSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, chmodSync } from 'node:fs'
 import { connect, createServer, type Socket } from 'node:net'
 import { dirname, isAbsolute, join } from 'node:path'
 import { releaseLock, replaceFile, tryLock } from './store.ts'
@@ -44,11 +44,14 @@ const DEFAULT_SOURCE_POLL_MS = 5000
 /** The file a stop leaves next to the socket: the time, in milliseconds, at which it was asked for. */
 export const stopMarkOf = (socketPath: string): string => `${socketPath}.stop`
 
-/** Whether a stop was asked for at or after `sinceMs`. A mark of an earlier stop says nothing about a server that began after it. */
+/** How far ahead of now a mark may be dated: a clock that is a little ahead is no reason to disbelieve it, one that is far ahead would end every server that starts. */
+const STOP_MARK_AHEAD_MS = 60_000
+
+/** Whether a stop was asked for at or after `sinceMs`. A mark of an earlier stop says nothing about a server that began after it, and one dated more than a minute ahead says nothing true. */
 function isStopAsked(socketPath: string, sinceMs: number): boolean {
   try {
     const at = Number(readFileSync(stopMarkOf(socketPath), 'utf8'))
-    return Number.isFinite(at) && at >= sinceMs
+    return Number.isFinite(at) && at >= sinceMs && at <= Date.now() + STOP_MARK_AHEAD_MS
   } catch {
     return false
   }
@@ -59,10 +62,15 @@ function isStopAsked(socketPath: string, sinceMs: number): boolean {
  * that is still loading (it has no socket yet: the successor of an update, or a server a call started) finds the mark when it listens, and ends. The mark is
  * written before the socket is tried so that no moment is left in which a server listens without having seen it and the socket was refused. Resolves with
  * whether a server was reached.
+ *
+ * Where the server would not have started (a path too long for a socket, a directory that others can write or that is not the user's: `socketPathProblem` and
+ * `socketDirectoryProblem`) there is no server of ours to reach, and nothing is written there or connected to: the mark would be the one thing such a directory
+ * could make this command write. The mark is put in place with `replaceFile`, which replaces a link at its path and does not write through it.
  */
 export function requestStop(socketPath: string, nowMs: () => number = Date.now): Promise<boolean> {
+  if (socketPathProblem(socketPath) !== null || socketDirectoryProblem(dirname(socketPath)) !== null) return Promise.resolve(false)
   try {
-    writeFileSync(stopMarkOf(socketPath), `${nowMs()}\n`)
+    replaceFile(stopMarkOf(socketPath), `${nowMs()}\n`)
   } catch {
     // A directory that cannot be written has no server that could have been started in it either; a server that listens still gets the request over the socket.
   }

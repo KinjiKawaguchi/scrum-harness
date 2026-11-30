@@ -573,6 +573,42 @@ describe('a stop and a server that is still starting', () => {
     assert.equal(readFileSync(stopMarkOf(path), 'utf8'), '1234\n')
   })
 
+  it('puts the mark in place with a new file, so that a link at its path is replaced and what it pointed to is left alone', async () => {
+    const path = socket()
+    const target = join(dir, `target${n}.txt`)
+    writeFileSync(target, 'not a mark')
+    symlinkSync(target, stopMarkOf(path))
+    assert.equal(await requestStop(path, () => 7), false)
+    assert.equal(readFileSync(target, 'utf8'), 'not a mark', 'the file the link pointed to is as it was')
+    assert.equal(lstatSync(stopMarkOf(path)).isSymbolicLink(), false, 'the link is gone')
+    assert.equal(readFileSync(stopMarkOf(path), 'utf8'), '7\n')
+  })
+
+  it('writes no mark where a server would not have started, and does not connect: a directory others can write, one that is not the user\'s, a path too long for a socket', async () => {
+    const open = mkdtempSync(join(tmpdir(), 'scrum-rt-stop-open-'))
+    chmodSync(open, 0o777)
+    const inOpen = join(open, 's.sock')
+    assert.equal(await requestStop(inOpen, () => 1), false)
+    assert.equal(existsSync(stopMarkOf(inOpen)), false, 'a directory others can write gets no mark')
+    const missing = join(dir, 'no-such-directory', 's.sock')
+    assert.equal(await requestStop(missing, () => 1), false)
+    assert.equal(existsSync(join(dir, 'no-such-directory')), false, 'no directory is made for a stop')
+    const tooLong = join(dir, `${'x'.repeat(140)}.sock`)
+    assert.equal(await requestStop(tooLong, () => 1), false)
+    assert.equal(existsSync(stopMarkOf(tooLong)), false, 'a path too long for a socket gets no mark')
+  })
+
+  it('does not believe a mark dated more than a minute ahead, so that one stop cannot end every server that starts after it; a little ahead is believed', async () => {
+    const path = socket()
+    writeFileSync(stopMarkOf(path), `${Date.now() + 120_000}\n`)
+    const far = listening(path, { startedAtMs: 0 })
+    await Promise.race([far.up, far.ended.then((reason) => assert.fail(`the server ended (${reason}) for a mark two minutes ahead`))])
+    assert.equal(await ask(path, '!shutdown\n'), 'ok\n')
+    assert.equal(await far.ended, 'stopped')
+    writeFileSync(stopMarkOf(path), `${Date.now() + 30_000}\n`)
+    assert.equal(await serveRuntime(options(path, { startedAtMs: 0, onListening: () => assert.fail('it listened') })), 'stopped')
+  })
+
   it('ends a server that was still loading when the stop came: it ends as soon as it listens, answers nothing, and leaves no socket or lock', async () => {
     const path = socket()
     await requestStop(path, () => 1_000)
