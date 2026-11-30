@@ -1,7 +1,11 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import type { LintContext } from '../src/findings/lint.ts'
-import { MARKER, withHooks, withoutHooks } from '../src/install.ts'
+import { claudeHooksInstalled } from '../src/adapters/claude-code/hooks-check.ts'
+import { HOOK_EVENTS, isOurCommand, withHooks, withoutHooks } from '../src/install.ts'
+import { mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { formatReport, transitions, type MetricsEvent } from '../src/metrics/events.ts'
 import { decideWake, hasPending } from '../src/watch.ts'
 import type { MemberState } from '../src/team/types.ts'
@@ -108,7 +112,50 @@ describe('install', () => {
     assert.deepEqual(withoutHooks(withHooks(existing, bin)), existing)
   })
 
-  it('the marker is scrum-harness', () => {
-    assert.equal(MARKER, 'scrum-harness')
+  describe('from a checkout whose path does not hold the marker', () => {
+    const other = '/work/checkout-2/bin/scrum'
+
+    it('adding twice does not duplicate them, and removing restores the original', () => {
+      const once = withHooks(existing, other)
+      assert.deepEqual(withHooks(once, other), once)
+      assert.deepEqual(withoutHooks(once), existing)
+    })
+
+    it('installing from another checkout replaces what an earlier one wrote, and takes a new tool matcher', () => {
+      const earlier = withHooks(existing, bin, ['mcp__tracker__.*'])
+      const next = withHooks(earlier, other) as unknown as { hooks: Record<string, { matcher?: string; hooks: { command: string }[] }[]> }
+      assert.deepEqual(next.hooks.PreToolUse?.map((group) => group.matcher), ['Bash|Edit|Write|MultiEdit|NotebookEdit'])
+      const commands = Object.values(next.hooks).flat().flatMap((group) => group.hooks.map((hook) => hook.command))
+      assert.deepEqual(commands.filter((command) => command.includes(bin)), [])
+      assert.deepEqual(withoutHooks(earlier), existing)
+    })
+
+    it('is seen by the hooks check', () => {
+      const dir = mkdtempSync(join(tmpdir(), 'scrum-hooks-check-'))
+      writeFileSync(join(dir, 'settings.json'), JSON.stringify(withHooks(existing, other)))
+      assert.equal(claudeHooksInstalled(dir), true)
+    })
+  })
+
+  it('takes every command withHooks writes, from any checkout, and only the commands of that shape', () => {
+    const written = withHooks({}, '/work/c/bin/scrum', ['mcp__tracker__.*']) as unknown as { hooks: Record<string, { hooks: { command: string }[] }[]> }
+    const commands = Object.values(written.hooks).flat().flatMap((group) => group.hooks.map((hook) => hook.command))
+    assert.deepEqual(Object.keys(written.hooks).toSorted(), [...HOOK_EVENTS].toSorted(), 'the events written are the events listed')
+    assert.deepEqual([...new Set(commands)].toSorted(), [...HOOK_EVENTS.map((event) => `/work/c/bin/scrum hook ${event}`), '/work/c/bin/scrum watch'].toSorted())
+    for (const command of commands) assert.equal(isOurCommand(command), true, command)
+    for (const command of [
+      undefined,
+      '',
+      '~/.claude/hooks/stop-notify.sh',
+      '/usr/local/bin/scrum hook Whatever',
+      '/work/c/bin/scrum hook',
+      '/work/c/bin/scrum hook Stop extra',
+      '/work/c/bin/scrumble hook Stop',
+      '/work/c/scrum hook Stop',
+      '/work/c/bin/scrum status',
+      '/home/u/notes/scrum-harness-todo.sh',
+      'cd ~/scrum-harness && echo hi',
+      '~/scrum-harness/anything',
+    ]) assert.equal(isOurCommand(command), false, String(command))
   })
 })

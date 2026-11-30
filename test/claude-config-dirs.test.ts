@@ -2,7 +2,7 @@ import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { claudeConfigDirs, projectsDirs, sessionsDirs, settingsPaths } from '../src/adapters/claude-code/config-dirs.ts'
 import { settingsTargets } from '../src/adapters/claude-code/settings-targets.ts'
 import { isConfigPath } from '../src/paths.ts'
@@ -10,7 +10,7 @@ import { claudeCodeSessions } from '../src/adapters/claude-code/sessions.ts'
 import { claudeCodeTranscripts } from '../src/adapters/claude-code/transcripts.ts'
 import { installCommand } from '../src/cli-commands.ts'
 import { parseConfig } from '../src/config.ts'
-import { MARKER } from '../src/install.ts'
+import { claudeHooksInstalled } from '../src/adapters/claude-code/hooks-check.ts'
 import { paths } from '../src/store.ts'
 import { config as base } from './helpers.ts'
 
@@ -74,7 +74,7 @@ describe('reading what runs under more than one configuration directory', () => 
 })
 
 describe('scrum install across configuration directories', () => {
-  const hasHooks = (path: string): boolean => readFileSync(path, 'utf8').includes(MARKER)
+  const hasHooks = (path: string): boolean => claudeHooksInstalled(dirname(path))
 
   it('chooses the settings files: one directory, every configured directory, or ~/.claude', () => {
     const config = { ...base, claudeConfigDirs: ['/a', '/b'] }
