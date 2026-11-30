@@ -188,6 +188,65 @@ describe('the ask and reply ops', () => {
     })
   })
 
+  describe('the limit on requests that wait for an answer', () => {
+    const LIMIT = 20
+    const fill = (count: number, extra: object = {}): string[] => Array.from({ length: count }, () => filed(extra))
+    const add = (from: string): string => requestCommand(p, ['add'], { from }, JSON.stringify({ title: 'Which port?' }), NOW)
+
+    it('refuses the 21st request of a participant with a 429, before anything is filed', () => {
+      fill(LIMIT - 1)
+      assert.equal(run(ask()).exitCode, 0)
+      const { body } = run(ask())
+      assert.equal(body.error?.status, 429)
+      assert.match(body.error?.message ?? '', /already has 20 requests waiting/)
+      assert.equal(readRequests(p).length, LIMIT)
+    })
+
+    it('counts the requests that wait for another participant too, and the lead\'s own', () => {
+      fill(LIMIT, { to: 'SWE2' })
+      assert.equal(run(ask({ to: 'SWE2' })).body.error?.status, 429)
+      fill(LIMIT, { from: 'TechLead' })
+      assert.equal(run(ask({ from: 'TechLead' })).body.error?.status, 429)
+    })
+
+    it('does not count another participant\'s requests', () => {
+      fill(LIMIT)
+      assert.equal(run(ask({ from: 'SWE2' })).exitCode, 0)
+    })
+
+    it('is lifted by an answer and by a close', () => {
+      const ids = fill(LIMIT)
+      assert.equal(run(ask()).body.error?.status, 429)
+      writeRequest(p, { ...readRequest(p, ids[0]!)!, waiting: 'team' })
+      assert.equal(run(ask()).exitCode, 0)
+      assert.equal(run(ask()).body.error?.status, 429)
+      writeRequest(p, close(readRequest(p, ids[1]!)!, 'done', NOW))
+      assert.equal(run(ask()).exitCode, 0)
+      assert.equal(run(ask()).body.error?.status, 429)
+    })
+
+    it('does not count a reply: the request stays one', () => {
+      const ids = fill(LIMIT)
+      reply(ids[0]!)
+      assert.equal(readRequests(p).length, LIMIT)
+      assert.equal(run(ask()).body.error?.status, 429)
+    })
+
+    it('holds `scrum request add` to the same number, by the same name, and files nothing over it', () => {
+      for (let i = 0; i < LIMIT; i += 1) assert.match(add('SWE1'), /^added: /)
+      assert.match(add('SWE1'), /^could not add: SWE1 already has 20 requests waiting/)
+      assert.equal(readRequests(p).length, LIMIT)
+      assert.match(add('SWE2'), /^added: /)
+    })
+
+    it('counts what the command filed against `ask`, and the other way round', () => {
+      for (let i = 0; i < LIMIT - 1; i += 1) add('SWE1')
+      assert.equal(run(ask()).exitCode, 0)
+      assert.match(add('SWE1'), /^could not add/)
+      assert.equal(run(ask()).body.error?.status, 429)
+    })
+  })
+
   describe('the request as parsed', () => {
     const parse = (extra: object) => parseRuntimeRequest(JSON.stringify(extra))
     it('takes an ask with the fields it knows, and leaves out an absent or null one and what it does not know', () => {

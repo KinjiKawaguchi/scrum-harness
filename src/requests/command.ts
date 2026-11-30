@@ -2,12 +2,12 @@ import { readFileSync, statSync } from 'node:fs'
 import type { Flags } from '../cli-commands.ts'
 import type { Paths } from '../store.ts'
 import { quoteLine } from '../quote.ts'
-import { authorOf, close, isOpen, isReservedName, parseNewRequest, reply, LIMITS } from './model.ts'
+import { authorOf, close, isOpen, isReservedName, parseNewRequest, reply, waitingLimitProblem, LIMITS } from './model.ts'
 import { freshRequestId, readRequest, readRequests, writeRequest } from './store.ts'
 import type { OwnerRequest } from './types.ts'
 
 export const REQUEST_USAGE = `scrum request: requests from the team to the owner
-  scrum request add --from <name> [--document <Markdown file>]   Add one. The JSON on stdin: {"title","context","kind":"question|proposal","issue":"app#12","to":"<addressee's name; the owner if absent>","options":[{"key":"a","text":"...","isRecommended":true,"detail":"..."}],"blocks":["<people or issues that wait>"]}. A proposal needs two or more options; its body is the --document file.
+  scrum request add --from <name> [--document <Markdown file>]   Add one. The JSON on stdin: {"title","context","kind":"question|proposal","issue":"app#12","to":"<addressee's name; the owner if absent>","options":[{"key":"a","text":"...","isRecommended":true,"detail":"..."}],"blocks":["<people or issues that wait>"]}. A proposal needs two or more options; its body is the --document file. A name with 20 requests waiting for an answer cannot file another.
   scrum request list [--all]          Open requests (--all adds closed ones)
   scrum request show <id>             One request with its thread
   scrum request reply <id> --from <name> --text "<text>"   Reply for the team (the turn returns to the owner)
@@ -56,6 +56,8 @@ function addRequest(p: Paths, flags: Flags, stdin: string, now: Date): string {
   } catch {
     return 'pass JSON on stdin (run `scrum request` for the shape)'
   }
+  const full = waitingLimitProblem(readRequests(p), from)
+  if (full !== null) return `could not add: ${full}`
   const document = typeof flags.document === 'string' ? readDocument(flags.document) : null
   if (typeof document === 'object' && document !== null) return document.error
   const input = typeof document === 'string' && typeof raw === 'object' && raw !== null ? { ...(raw as Record<string, unknown>), document } : raw

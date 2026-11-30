@@ -30,7 +30,7 @@ The op (`describe`, `view`, `decide`, or the optional `tokenUsage`, `activity`, 
 
 `version` in the `describe` answer is the harness's own release (the `version` of its `package.json`, for example `0.7.2`), so a node can tell which release hosts a team. It is at most 64 characters with no control character, and it is left out when the harness cannot read its release.
 
-Errors use the specification's statuses: 400 for malformed input (not JSON, wrong runtime version, unknown op, an id that is not an id, a decision without text or a choice), 404 for a target that does not exist or is not waiting for a decision, 403 and 409 only for `ask`, `reply` and `talkReply` (a participant that may not act, a request that is closed, a message that is answered already), and 503 when the harness cannot act now (not configured, no board read yet, a script or `gh` failed). The node does not retry 400 and 404.
+Errors use the specification's statuses: 400 for malformed input (not JSON, wrong runtime version, unknown op, an id that is not an id, a decision without text or a choice), 404 for a target that does not exist or is not waiting for a decision, 403, 409 and 429 only for `ask`, `reply` and `talkReply` (a participant that may not act, a request that is closed, a message that is answered already), and 503 when the harness cannot act now (not configured, no board read yet, a script or `gh` failed). The node does not retry 400 and 404.
 
 ### The runtime server
 
@@ -93,6 +93,7 @@ Rules the command does not have, because the caller is the node and not a person
 - `from` must be the lead or a member of this team (404 otherwise), and never `owner`, `board` or `unverified` (403): the owner speaks only through a decision.
 - A participant can reply only on a request it filed itself (403). The node checks this first; the harness checks it again, so a node that does not is still safe.
 - A closed request takes no reply (409): the command lets it through, but a reply there is never shown to the owner.
+- A participant with 20 open requests that wait for an answer (`waiting` is `owner`, whoever the addressee is) is refused another (429), so that a loop cannot fill the owner's inbox. An answer or a close lowers the count; a reply does not change it. `scrum request add` holds to the same number, by the name in `--from`.
 - No text holds a control or invisible character (400), the rule of a view's labels (the line feed and the tab are kept).
 - A refusal says the reason in one line and never holds the text. Nothing is written to a log.
 
