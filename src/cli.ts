@@ -7,6 +7,7 @@ import { isRefreshDue, refreshSnapshot } from './board/snapshot.ts'
 import { readCostRecord } from './board/shared.ts'
 import {
   ackCommand,
+  asksForHelp,
   checkpointCommand,
   pointsCommand,
   acksCommand,
@@ -229,6 +230,8 @@ async function main(argv: readonly string[]): Promise<number> {
     if (text !== '') process.stdout.write(`${text}\n`)
     return 0
   }
+  // Before anything is read or written: a command that is asked for help must not run (`install` rewrites settings, `member move` moves a member).
+  if (asksForHelp(rest)) return print(USAGE)
   if (command === 'runtime-serve') return runRuntimeServe()
   if (command === 'runtime-stop') return runRuntimeStop()
   const config = loadConfig()
