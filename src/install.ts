@@ -2,8 +2,14 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from
 import { dirname } from 'node:path'
 import { writeJson, type Paths } from './store.ts'
 
-/** A mark that identifies the hooks that were added. It is included in the command's path. */
+/** The mark of the hooks that were added in the path of `bin/scrum`, which every checkout called `scrum-harness` has. A checkout with another name has none: see `isOurCommand`. */
 export const MARKER = 'scrum-harness'
+
+/** What the harness writes as a hook command whatever the checkout is called: `<path>/bin/scrum hook <Event>` or `<path>/bin/scrum watch`. */
+const OWN_COMMAND = /\/bin\/scrum (hook [A-Za-z]+|watch)$/
+
+/** Whether a command of a hook in a settings file is one the harness added, from any checkout of it: by its shape, or by the mark in its path. */
+export const isOurCommand = (command: string | undefined): boolean => command !== undefined && (command.includes(MARKER) || OWN_COMMAND.test(command))
 
 type HookEntry = { readonly type: string; readonly command?: string; readonly timeout?: number; readonly asyncRewake?: boolean }
 type HookGroup = { readonly matcher?: string; readonly hooks: readonly HookEntry[] }
@@ -29,7 +35,7 @@ function groups(bin: string, tools: readonly string[], watchSeconds: number): Re
   }
 }
 
-const isOurs = (group: HookGroup): boolean => group.hooks.some((hook) => hook.command?.includes(MARKER) === true)
+const isOurs = (group: HookGroup): boolean => group.hooks.some((hook) => isOurCommand(hook.command))
 
 export function withoutHooks(settings: Settings): Settings {
   const entries = Object.entries(settings.hooks ?? {})
