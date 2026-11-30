@@ -137,6 +137,44 @@ describe('install', () => {
     })
   })
 
+  describe('a user\'s own hook next to ours in the same group', () => {
+    type Written = { hooks: Record<string, { matcher?: string; hooks: { type: string; command: string }[] }[]> }
+    const mine = (event: string) => ({ type: 'command', command: `~/.claude/hooks/mine-${event}.sh` })
+    /** Settings the harness wrote, with a hook of the user's put into the first group of every event, next to the harness's. */
+    const shared = (): Written => {
+      const written = withHooks({ model: 'opus' }, '/work/c/bin/scrum', ['mcp__tracker__.*']) as unknown as Written
+      for (const [event, groups] of Object.entries(written.hooks)) groups[0]?.hooks.unshift(mine(event))
+      return written
+    }
+    const commandsOf = (settings: Written, event: string): string[] => (settings.hooks[event] ?? []).flatMap((group) => group.hooks.map((hook) => hook.command))
+    const ours = (command: string): boolean => command.startsWith('/work/c/bin/scrum ')
+
+    it('stays when ours are taken out, in every event, with the matcher of its group', () => {
+      const before = shared()
+      const after = withoutHooks(before as never) as unknown as Written & { model: string }
+      assert.equal(after.model, 'opus')
+      assert.deepEqual(Object.keys(after.hooks).toSorted(), Object.keys(before.hooks).toSorted(), 'every event still has the user\'s hook')
+      for (const event of Object.keys(before.hooks)) assert.deepEqual(commandsOf(after, event), [mine(event).command], event)
+      assert.equal(after.hooks.PreToolUse?.[0]?.matcher, before.hooks.PreToolUse?.[0]?.matcher, 'the group keeps its matcher')
+    })
+
+    it('stays when ours are put in again, and ours are there once in every event', () => {
+      const again = withHooks(shared() as never, '/other/checkout/bin/scrum', []) as unknown as Written
+      for (const event of HOOK_EVENTS) {
+        const commands = commandsOf(again, event)
+        assert.deepEqual(commands.filter((command) => !command.includes('/bin/scrum ')), [mine(event).command], event)
+        assert.equal(commands.filter((command) => command.includes('/other/checkout/bin/scrum hook ' + event)).length, 1, event)
+        assert.equal(commands.filter((command) => ours(command)).length, 0, 'what the first checkout wrote is replaced')
+      }
+    })
+
+    it('leaves a group of the user\'s alone, and drops a group that held only ours', () => {
+      const user = { hooks: { Stop: [{ matcher: '', hooks: [mine('Stop')] }] } }
+      assert.deepEqual(withoutHooks(user as never), user)
+      assert.deepEqual(withoutHooks(withHooks({}, '/work/c/bin/scrum') as never), {})
+    })
+  })
+
   it('takes every command withHooks writes, from any checkout, and only the commands of that shape', () => {
     const written = withHooks({}, '/work/c/bin/scrum', ['mcp__tracker__.*']) as unknown as { hooks: Record<string, { hooks: { command: string }[] }[]> }
     const commands = Object.values(written.hooks).flat().flatMap((group) => group.hooks.map((hook) => hook.command))

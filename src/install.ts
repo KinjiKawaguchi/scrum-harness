@@ -43,11 +43,16 @@ function groups(bin: string, tools: readonly string[], watchSeconds: number): Re
   }
 }
 
-const isOurs = (group: HookGroup): boolean => group.hooks.some((hook) => isOurCommand(hook.command))
+/** The group without the hooks the harness added; the group itself when it held none of them, and nothing when nothing else is left in it. A user's own hook stays, with the group's matcher. */
+function withoutOurEntries(group: HookGroup): HookGroup | null {
+  const kept = group.hooks.filter((hook) => !isOurCommand(hook.command))
+  if (kept.length === group.hooks.length) return group
+  return kept.length === 0 ? null : { ...group, hooks: kept }
+}
 
 export function withoutHooks(settings: Settings): Settings {
   const entries = Object.entries(settings.hooks ?? {})
-    .map(([event, list]) => [event, list.filter((group) => !isOurs(group))] as const)
+    .map(([event, list]) => [event, list.flatMap((group) => withoutOurEntries(group) ?? [])] as const)
     .filter(([, list]) => list.length > 0)
   const { hooks: _hooks, ...rest } = settings
   return entries.length === 0 ? rest : { ...rest, hooks: Object.fromEntries(entries) }
