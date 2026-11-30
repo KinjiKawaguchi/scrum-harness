@@ -9,7 +9,7 @@ export type MemberHost = {
   readonly stop: (session: string, name: string, how: 'graceful' | 'kill') => void
   /**
    * Whether the window named `name` holds the session the harness started for that member: true when it does, false when the window is there and holds none (a
-   * sidebar or a shell is all that is left of it), null when there is no such window (or no session). A host that cannot tell leaves it out, and a window is then taken to hold the member.
+   * sidebar or a shell is all that is left of it), null when there is no such window (or no session), or when the host could not read the window's panes (a failed or slow call). Only false means the member is gone: a caller that closes a window does so on false and on nothing else. A host that cannot tell leaves the method out, and a window is then taken to hold the member.
    */
   readonly holdsMember?: (session: string, name: string) => boolean | null
   /** The last lines on the screen of the window named `name`, or null when there is no such window. For a person (or a watchdog) to see what a member is waiting at. */
