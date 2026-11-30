@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { guarded, limitWords, type GhRun } from '../src/adapters/github/gh.ts'
-import { GithubLimited, isGraphqlCall, limitGuard, limitKindOf, pointsOf, retryAfterSeconds, whatOf } from '../src/adapters/github/limit-guard.ts'
+import { GithubLimited, PROBE_EVERY_MS, isGraphqlCall, limitGuard, limitKindOf, pointsOf, retryAfterSeconds, whatOf } from '../src/adapters/github/limit-guard.ts'
 import { readAllowance } from '../src/adapters/github/project-board.ts'
 import { describeCost, describeUse, isReadHeld, lintGraphqlUse } from '../src/board/allowance.ts'
 import { SMALL_QUERY_POINTS, readBackoff, readUse, recordUse, summarizeUse, useLedgerPath, type UseEntry } from '../src/board/graphql-use.ts'
@@ -315,5 +315,76 @@ describe('which words of a failed call are taken as GitHub\'s', () => {
     assert.equal(limitKindOf(limitWords(refused)), 'primary')
     assert.throws(() => guardedCall(refused)(graphql), /Command failed/)
     assert.equal(readBackoff(directory)?.until, at(1805).toISOString())
+  })
+})
+
+describe('asking again while the hour\'s points are used up', () => {
+  let directory: string
+  let clock: Date
+  let probes: number
+  let probeAnswer: 'refused' | 'passes'
+  beforeEach(() => {
+    directory = mkdtempSync(join(tmpdir(), 'scrum-probe-'))
+    clock = NOW
+    probes = 0
+    probeAnswer = 'refused'
+  })
+  const guard = (resetInSeconds: number) =>
+    limitGuard({
+      directory,
+      team: 'app',
+      now: () => clock,
+      raw: (args) => {
+        if (args[1] === 'rate_limit') return `${(NOW.getTime() / 1000) + resetInSeconds}\n`
+        probes += 1
+        if (probeAnswer === 'refused') throw failing(PRIMARY)
+        return JSON.stringify({ data: { viewer: { login: 'x' } } })
+      },
+    })
+  const graphql = ['api', 'graphql', '-f', 'query=query{ node(id:"x"){ id } }']
+  const limitedBy = (kind: string): GhRun => () => { throw failing(kind) }
+
+  it('asks with a probe every ten minutes, keeps waiting while it is refused, and ends the wait at the first probe that passes', () => {
+    assert.throws(() => guarded(limitedBy(PRIMARY), guard(3600))(graphql), /Command failed/)
+    const call = guarded(() => '{}', guard(3600))
+    clock = at(PROBE_EVERY_MS / 1000 - 1)
+    assert.throws(() => call(graphql), GithubLimited)
+    assert.equal(probes, 0)
+    clock = at(PROBE_EVERY_MS / 1000)
+    assert.throws(() => call(graphql), /refused/)
+    assert.equal(probes, 1)
+    assert.equal(readBackoff(directory)?.probedAt, clock.toISOString())
+    clock = at(2 * PROBE_EVERY_MS / 1000 - 1)
+    assert.throws(() => call(graphql), GithubLimited)
+    assert.equal(probes, 1)
+    probeAnswer = 'passes'
+    clock = at(2 * PROBE_EVERY_MS / 1000)
+    // The probe ends the wait by itself, whatever then becomes of the call that was waiting.
+    assert.throws(() => guarded(limitedBy('gh: Could not resolve to a node'), guard(3600))(graphql), /Command failed/)
+    assert.deepEqual([probes, readBackoff(directory)], [2, null])
+    assert.equal(call(graphql), '{}')
+    assert.deepEqual(readUse(directory).map((one) => [one.what, one.points]).slice(-2), [['graphql viewer (probe)', SMALL_QUERY_POINTS], [whatOf(graphql), SMALL_QUERY_POINTS]])
+  })
+
+  it('makes no probe when the reset is nearer than ten minutes, and none for a secondary limit', () => {
+    assert.throws(() => guarded(limitedBy(PRIMARY), guard(300))(graphql), /Command failed/)
+    clock = at(200)
+    assert.throws(() => guarded(() => '{}', guard(300))(graphql), GithubLimited)
+    clock = at(PROBE_EVERY_MS / 1000)
+    assert.equal(guarded(() => '{}', guard(300))(graphql), '{}')
+    assert.equal(probes, 0)
+    directory = mkdtempSync(join(tmpdir(), 'scrum-probe-'))
+    clock = NOW
+    assert.throws(() => guarded(limitedBy(`${SECONDARY}\nretry-after: 900`), guard(3600))(graphql), /Command failed/)
+    clock = at(PROBE_EVERY_MS / 1000 + 1)
+    assert.throws(() => guarded(() => '{}', guard(3600))(graphql), GithubLimited)
+    assert.equal(probes, 0)
+  })
+
+  it('does not probe a wait that an older harness wrote (it has no time of first sight)', () => {
+    writeFileSync(join(directory, 'github-backoff.json'), JSON.stringify({ until: at(3600).toISOString(), reason: 'the hour\'s GraphQL points are used up', streak: 1 }))
+    clock = at(2 * PROBE_EVERY_MS / 1000)
+    assert.throws(() => guarded(() => '{}', guard(3600))(graphql), GithubLimited)
+    assert.equal(probes, 0)
   })
 })
