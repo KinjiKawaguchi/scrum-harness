@@ -4,7 +4,7 @@ const KINDS: readonly RequestKind[] = ['question', 'proposal']
 const LABEL = /^[A-Za-z0-9._-]+#\d+$/
 const ID = /^r-\d{8}-\d{6}-[a-z0-9]{4}$/
 
-export const LIMITS = { title: 200, context: 4000, text: 4000, options: 8, optionKey: 20, optionText: 300, optionDetail: 2000, document: 40_000, blocks: 20, name: 80 } as const
+export const LIMITS = { title: 200, context: 4000, text: 4000, options: 8, optionKey: 20, optionText: 300, optionDetail: 2000, document: 40_000, blocks: 20, name: 80, waitingPerParticipant: 20 } as const
 
 export type Parsed<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly message: string }
 
@@ -149,6 +149,13 @@ export function close(request: OwnerRequest, note: string, now: Date): OwnerRequ
 }
 
 export const isOpen = (request: OwnerRequest): boolean => request.closedAt === undefined
+
+/** How many open requests of `from` wait for an answer (the owner's, or the addressee's). An answered or a closed request does not count. */
+export const waitingFrom = (requests: readonly OwnerRequest[], from: string): number => requests.filter((request) => request.from === from && isOpen(request) && request.waiting === OWNER).length
+
+/** Why a participant may not file another request, or null: it already has `LIMITS.waitingPerParticipant` waiting for an answer, so a loop cannot fill the owner's inbox. */
+export const waitingLimitProblem = (requests: readonly OwnerRequest[], from: string): string | null =>
+  waitingFrom(requests, from) >= LIMITS.waitingPerParticipant ? `${from} already has ${LIMITS.waitingPerParticipant} requests waiting for an answer; file another once one is answered or closed` : null
 
 /** Whether this answer is the one the request already ends with, so applying it again changes nothing. */
 export function isSameAnswer(request: OwnerRequest, input: AnswerInput, by: string, byParticipant: string): boolean {

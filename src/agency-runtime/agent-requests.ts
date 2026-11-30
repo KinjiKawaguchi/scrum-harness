@@ -1,6 +1,6 @@
 import { teamNamesOf, type Config } from '../config.ts'
-import { isOpen, isReservedName, LIMITS, parseNewRequest, reply as addReply } from '../requests/model.ts'
-import { freshRequestId, readRequest, writeRequest } from '../requests/store.ts'
+import { isOpen, isReservedName, LIMITS, parseNewRequest, reply as addReply, waitingLimitProblem } from '../requests/model.ts'
+import { freshRequestId, readRequest, readRequests, writeRequest } from '../requests/store.ts'
 import { OWNER } from '../requests/types.ts'
 import { hasHiddenCharacter } from '../talk/text-rule.ts'
 import { actorProblem } from './actor.ts'
@@ -38,6 +38,8 @@ export function ask(request: AskRequest, deps: RuntimeDeps): Answer<{ readonly i
   const addressee = addresseeProblem(deps.config, request.draft.to)
   if (addressee !== null) return { error: addressee }
   if (holdsHidden(request.draft)) return refusal(400, 'a text holds a character that is not allowed (a control or invisible character)')
+  const full = waitingLimitProblem(readRequests(deps.p), request.from)
+  if (full !== null) return refusal(429, full)
   const parsed = parseNewRequest(request.draft, request.from, deps.now, freshRequestId(deps.p, deps.now))
   if (!parsed.ok) return refusal(400, parsed.message)
   writeRequest(deps.p, parsed.value)
