@@ -56,6 +56,19 @@ describe('the talkReply op', () => {
       assert.equal(readFeed(talk()).at(-1)?.at, NOW.toISOString())
     })
 
+    it('is what the `conversation` op returns: a reply entry that names the message, in the same feed, after the entry of its delivery', () => {
+      reply()
+      const { entries: fed } = call({ op: 'conversation', limit: 10 }).result as { entries: { id: string; kind: string; participant: string; message?: string; inReplyTo?: string[]; text?: string }[] }
+      assert.deepEqual(fed.map((entry) => [entry.id, entry.kind, entry.message, entry.inReplyTo]), [[`d-${ID}`, 'delivered', ID, undefined], [`r-${ID}`, 'reply', undefined, [ID]]])
+      assert.deepEqual([fed[1]?.participant, fed[1]?.text], ['SWE1', 'The sign-in page is done.'])
+    })
+
+    it('is a held entry in the same feed, without the text, for a reply that looks like a secret', () => {
+      reply({ text: `ghp_${'a1B2'.repeat(6)}` })
+      const { entries: fed } = call({ op: 'conversation', limit: 10 }).result as { entries: { id: string; kind: string; inReplyTo?: string[]; text?: string }[] }
+      assert.deepEqual(fed.slice(1).map((entry) => [entry.id, entry.kind, entry.inReplyTo, entry.text]), [[`r-${ID}`, 'held', [ID], undefined]])
+    })
+
     it('spends the message\'s turn: it no longer waits for `Stop`, which then adds nothing', () => {
       const marker = join(awaitingOf(talk(), 'SWE1'), ID)
       assert.equal(existsSync(marker), true)
