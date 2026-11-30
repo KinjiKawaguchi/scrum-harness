@@ -1,4 +1,5 @@
 import { appendFileSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { randomBytes } from 'node:crypto'
 import { dirname, join } from 'node:path'
 import { stateDir } from './config.ts'
 
@@ -127,6 +128,31 @@ export function isPidAlive(pid: number): boolean {
   }
 }
 
+/**
+ * Puts `text` at `path` in one step that does not follow a link: it is written to a new file of an unpredictable name (opened with `wx`, so an existing file or
+ * link of that name is never used), then renamed over the path, which replaces a link there and does not write through it.
+ */
+export function replaceFile(path: string, text: string): void {
+  const tmp = `${path}.${randomBytes(6).toString('hex')}.tmp`
+  writeFileSync(tmp, text, { flag: 'wx', mode: 0o600 })
+  try {
+    renameSync(tmp, path)
+  } catch (error) {
+    rmSync(tmp, { force: true })
+    throw error
+  }
+}
+
+/** Whether a process of this user runs: a lock only ever names a pid of the user's own process, so one that the system will not let us signal (`EPERM`) is another account's. */
+function isOwnPidAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
+
 /** A lock that holds a pid. If the owner is alive, it cannot be taken. If the owner is dead, it is taken over. */
 export function tryLock(path: string): boolean {
   mkdirSync(dirname(path), { recursive: true })
@@ -134,10 +160,15 @@ export function tryLock(path: string): boolean {
     writeFileSync(path, String(process.pid), { flag: 'wx' })
     return true
   } catch {
-    const owner = Number(readFileSync(path, 'utf8'))
+    let owner = Number.NaN
+    try {
+      owner = Number(readFileSync(path, 'utf8'))
+    } catch {
+      // A lock that cannot be read (a link to nothing, say) is not a lock held by a live process.
+    }
     if (owner === process.pid) return true
-    if (Number.isInteger(owner) && owner > 0 && isPidAlive(owner)) return false
-    writeFileSync(path, String(process.pid))
+    if (Number.isInteger(owner) && owner > 0 && isOwnPidAlive(owner)) return false
+    replaceFile(path, String(process.pid))
     return true
   }
 }

@@ -1,5 +1,5 @@
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describeCost, describeUse } from './board/allowance.ts'
 import { isRefreshDue, refreshSnapshot } from './board/snapshot.ts'
@@ -25,7 +25,7 @@ import { dispatchOnce, formatOnce } from './dispatch/once.ts'
 import { handleHook } from './hooks/handlers.ts'
 import { linkPullRequests, type LinkPlan } from './links/run.ts'
 import { hookDeps, parseInput, readStdin, runtimeSocketPath, sourceRoot, spawnRefresh, spawnUsageIndex } from './runtime.ts'
-import { newestMtime, requestStop, serveThenSucceed } from './runtime-server.ts'
+import { newestMtime, requestStop, serveThenSucceed, socketDirectoryProblem, socketPathProblem } from './runtime-server.ts'
 import { runUsageIndex } from './usage/run.ts'
 import { initCommand } from './init/command.ts'
 import { scheduleCommand } from './schedule/command.ts'
@@ -142,7 +142,9 @@ function answerRuntime(stateDir: string, input: string): string {
 
 /** `scrum runtime-serve`: the long-lived process that answers `scrum runtime` for `bin/scrum` (see runtime-server.ts). Ends when it is idle, or the source changes (and then starts the server of the new source). */
 async function runRuntimeServe(): Promise<number> {
-  const reason = await serveThenSucceed({ socketPath: runtimeSocketPath(), answer: answerRuntime, sourceStamp: () => newestMtime(sourceRoot()) }, fileURLToPath(import.meta.url))
+  const socketPath = runtimeSocketPath()
+  const reason = await serveThenSucceed({ socketPath, answer: answerRuntime, sourceStamp: () => newestMtime(sourceRoot()) }, fileURLToPath(import.meta.url))
+  if (reason === 'unsafe') process.stderr.write(`scrum runtime server not started: ${socketPathProblem(socketPath) ?? `the directory ${socketDirectoryProblem(dirname(socketPath))}`}; the calls answer by themselves (keep the socket at a short path in a directory only this user can write, such as one in $XDG_RUNTIME_DIR)\n`)
   process.stderr.write(`scrum runtime server ended: ${reason}\n`)
   return 0
 }

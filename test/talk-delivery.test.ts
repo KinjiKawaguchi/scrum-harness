@@ -85,7 +85,7 @@ describe('delivering queued messages', () => {
   it('does not deliver twice when a hook and a watch run together: the lock decides', () => {
     queue(w, dir())
     // Another live process holds the store's lock: nothing is delivered, and the message stays queued for the next hook.
-    writeFileSync(join(dir(), 'store.lock'), '1')
+    writeFileSync(join(dir(), 'store.lock'), String(process.ppid))
     assert.equal(deliver(), null)
     assert.equal(readMessage(dir(), ID)?.state, 'queued')
   })
