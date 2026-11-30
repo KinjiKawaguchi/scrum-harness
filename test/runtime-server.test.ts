@@ -1,6 +1,6 @@
 import { after, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, statSync, utimesSync, writeFileSync, mkdirSync } from 'node:fs'
 import { connect } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -255,6 +255,57 @@ describe('scrum runtime through bin/scrum', () => {
     assert.equal(call(metrics, locked).status, 0)
     await untilListening(other)
     spawnSync('node', ['--no-warnings', CLI, 'runtime-stop'], { env: { ...env, ...locked }, encoding: 'utf8' })
+  })
+
+  /** A `node` that counts the runs that answer a call by themselves, and can make the server slow to start or fail to start. */
+  const shimmed = (name: string, extra: Record<string, string>) => {
+    const shimDir = join(dir, `${name}-bin`)
+    mkdirSync(shimDir, { recursive: true })
+    const log = join(dir, `${name}.log`)
+    writeFileSync(
+      join(shimDir, 'node'),
+      `#!/bin/sh\ncase " $* " in\n  *" runtime-serve "*) sleep "\${SHIM_SERVE_DELAY:-0}"; [ -n "\${SHIM_SERVE_FAIL:-}" ] && exit 1; exec "$SHIM_NODE" "$@" ;;\n  *" runtime "*) echo direct >>"$SHIM_LOG"; exec "$SHIM_NODE" "$@" ;;\n  *) exec "$SHIM_NODE" "$@" ;;\nesac\n`,
+      { mode: 0o755 },
+    )
+    const own = join(dir, `${name}.sock`)
+    return { log, own, env: { SCRUM_RUNTIME_SOCKET: own, SHIM_NODE: process.execPath, SHIM_LOG: log, PATH: `${shimDir}:${process.env.PATH ?? ''}`, ...extra } }
+  }
+  const asyncCall = (extra: Record<string, string>) =>
+    new Promise<{ status: number | null; stdout: string }>((resolve) => {
+      const child = spawn(BIN, ['runtime'], { env: { ...env, ...extra }, stdio: ['pipe', 'pipe', 'ignore'] })
+      let stdout = ''
+      child.stdout.on('data', (chunk: Buffer) => (stdout += chunk.toString()))
+      child.on('close', (status) => resolve({ status, stdout }))
+      child.stdin.end(JSON.stringify({ runtime: 'agency-runtime/1', org: 'acme', team: 'app', ...metrics }))
+    })
+
+  it('answers a burst of calls that arrive while the server starts through that server, and loads the harness in none of them', { skip: !hasNc }, async () => {
+    const slow = shimmed('burst', { SHIM_SERVE_DELAY: '1' })
+    const answers = await Promise.all([1, 2, 3, 4].map(() => asyncCall(slow.env)))
+    assert.deepEqual(answers.map((one) => one.status), [0, 0, 0, 0])
+    assert.deepEqual(answers.map((one) => JSON.parse(one.stdout).result.participants.length), [2, 2, 2, 2])
+    assert.equal(existsSync(slow.log) ? readFileSync(slow.log, 'utf8') : '', '')
+    spawnSync('node', ['--no-warnings', CLI, 'runtime-stop'], { env: { ...env, ...slow.env }, encoding: 'utf8' })
+  })
+
+  it('answers by itself, after a bounded wait, when the server it waits for does not come up', { skip: !hasNc }, async () => {
+    const dead = shimmed('dead', { SHIM_SERVE_FAIL: '1' })
+    const started = Date.now()
+    const answer = await asyncCall(dead.env)
+    assert.equal(answer.status, 0)
+    assert.equal(JSON.parse(answer.stdout).result.participants.length, 2)
+    assert.equal(readFileSync(dead.log, 'utf8'), 'direct\n')
+    assert.ok(Date.now() - started < 12_000, `waited ${Date.now() - started} ms`)
+  })
+
+  it('does not wait for a server whose start was a long time ago: it answers by itself at once', { skip: !hasNc }, async () => {
+    const stale = shimmed('stale', {})
+    writeFileSync(`${stale.own}.started`, `${Math.floor(Date.now() / 1000) - 30}\n`)
+    const started = Date.now()
+    const answer = await asyncCall(stale.env)
+    assert.equal(answer.status, 0)
+    assert.equal(readFileSync(stale.log, 'utf8'), 'direct\n')
+    assert.ok(Date.now() - started < 3_000, `waited ${Date.now() - started} ms`)
   })
 
   it('is stopped by runtime-stop, which removes the socket', { skip: !hasNc }, async () => {
