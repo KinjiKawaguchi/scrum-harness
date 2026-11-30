@@ -81,7 +81,7 @@ function startCommand(config: Config, ports: Ports, positional: readonly string[
   if (unknown.length > 0) return `not in the configuration (the lead, the members, or the liaison): ${unknown.join(', ')}`
   // The login directories of the funding sources are kept for reading sessions and transcripts; a start is when a member may land on a new one.
   const dirsProblem = flags['dry-run'] === true || watchdogDeps?.fundingDirsPath === undefined ? null : refreshFundingDirs(ports, watchdogDeps.fundingDirsPath, watchdogDeps.now())
-  const lines = wanted.map((name) => (report.rows.find((row) => row.name === name)?.isRunning === true ? `${name}: already runs, left alone` : startOne(config, ports, name, launch.tmuxSession, flags, watchdogDeps)))
+  const lines = wanted.map((name) => (report.rows.find((row) => row.name === name)?.isRunning === true ? `${name}: already runs, left alone` : report.rows.find((row) => row.name === name)?.isWindowEmpty === true ? `${name}: a window of that name holds no session the harness started for it; close it first (scrum member stop ${name}), then start` : startOne(config, ports, name, launch.tmuxSession, flags, watchdogDeps)))
   return [...lines, ...(dirsProblem === null ? [] : [`the funding sources could not be read, so their login directories are not updated: ${dirsProblem}`])].join('\n')
 }
 
@@ -95,6 +95,14 @@ function stopCommand(config: Config, ports: Ports, positional: readonly string[]
     const row = report.rows.find((one) => one.name === name)
     if (row === undefined) return `${name}: not in the configuration (the lead, the members, or the liaison)`
     if (!row.hasWindow) return `${name}: has no window in the tmux session ${launch.tmuxSession}${row.isRunning ? ' (it runs elsewhere, so it is not stopped from here)' : ''}`
+    if (row.isWindowEmpty) {
+      try {
+        ports.members.stop(launch.tmuxSession, name, 'kill')
+        return `${name}: window closed (it held no session the harness started for it)`
+      } catch (error) {
+        return `${name}: could not close its window: ${(error instanceof Error ? error.message : String(error)).slice(0, 200)}`
+      }
+    }
     const isBusy = row.state === 'busy' || row.state === 'waiting'
     if (isBusy && flags.force !== true) return `${name}: is ${row.state === 'waiting' ? 'waiting at a prompt' : 'busy'}; not stopped (--force closes its window)`
     try {
@@ -111,7 +119,9 @@ function stopCommand(config: Config, ports: Ports, positional: readonly string[]
 /** The report of what is configured against what runs: it asks the host, so it is made only for the commands that need it. */
 function reportOf(config: Config, ports: Ports): MemberReport {
   const windows = config.launch === undefined ? null : ports.members.windows(config.launch.tmuxSession)
-  return memberReport(config, windows, ports.sessions.signals())
+  const holds = ports.members.holdsMember
+  const session = config.launch?.tmuxSession
+  return memberReport(config, windows, ports.sessions.signals(), holds === undefined || session === undefined ? undefined : (name) => holds(session, name))
 }
 
 /** `scrum member ...`. Returns the text to print. */

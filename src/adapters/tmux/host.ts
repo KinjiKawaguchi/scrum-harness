@@ -30,12 +30,21 @@ export function tmuxHost(run: Run = realRun, sleep: (milliseconds: number) => vo
    * that pane by its id: to the window they would go to whichever pane has the focus, and a window can hold a sidebar or a shell next to the member. A window
    * with no such pane (a shell, a sidebar, another program, a pane that has ended) gets no keys: a program that reads them may do something with each line.
    */
-  const memberPane = (id: string, session: string, name: string): string => {
+  /**
+   * The member's pane in the window: its id, null when the window's panes were read and none is the member's, and undefined when they could not be read (tmux
+   * refused or did not answer). The two are not the same: a pane that could not be seen is not a pane that is gone, and nothing is closed on that.
+   */
+  const paneOf = (id: string, name: string): string | null | undefined => {
     const result = run('tmux', ['list-panes', '-t', id, '-F', '#{pane_id}\t#{pane_dead}\t#{pane_start_command}'])
+    if (result.status !== 0) return undefined
     const named = new RegExp(`(^|\\s)"?SCRUM_NAME=${escapeRegExp(name)}"?(\\s|$)`)
-    const panes = result.status === 0 ? result.stdout.split('\n').map((line) => line.split('\t')) : []
-    const pane = panes.find(([, dead = '', command = '']) => dead === '0' && named.test(command))?.[0]
-    if (pane === undefined || pane === '') throw new Error(`the window ${name} in the tmux session ${session} holds no session the harness started for ${name}, so nothing was typed into it`)
+    const pane = result.stdout.split('\n').map((line) => line.split('\t')).find(([, dead = '', command = '']) => dead === '0' && named.test(command))?.[0]
+    return pane === undefined || pane === '' ? null : pane
+  }
+  const memberPane = (id: string, session: string, name: string): string => {
+    const pane = paneOf(id, name)
+    if (pane === undefined) throw new Error(`the panes of the window ${name} in the tmux session ${session} could not be read, so nothing was typed into it`)
+    if (pane === null) throw new Error(`the window ${name} in the tmux session ${session} holds no session the harness started for ${name}, so nothing was typed into it`)
     return pane
   }
   /** Typed as text (`-l`, so a word of it is never read as a key), then Enter a moment later, as a person does: Enter sent with the text was not taken as a command by Codex. */
@@ -48,6 +57,12 @@ export function tmuxHost(run: Run = realRun, sleep: (milliseconds: number) => vo
     runOrThrow(run, 'tmux', ['send-keys', '-t', pane, 'Enter'])
   }
   return {
+    holdsMember: (session, name) => {
+      const id = windowId(session, name)
+      if (id === null) return null
+      const pane = paneOf(id, name)
+      return pane === undefined ? null : pane !== null
+    },
     windows: (session) => {
       const result = run('tmux', ['list-windows', '-t', `=${session}`, '-F', '#{window_name}'])
       return result.status === 0 ? result.stdout.split('\n').map((line) => line.trim()).filter((line) => line !== '') : null
