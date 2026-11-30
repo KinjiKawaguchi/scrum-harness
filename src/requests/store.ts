@@ -1,6 +1,6 @@
 import { readdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { readJson, writeJson, type Paths } from '../store.ts'
+import { readJson, withLock, writeJson, type Paths } from '../store.ts'
 import { isRequestId, newRequestId } from './model.ts'
 import type { OwnerRequest } from './types.ts'
 
@@ -56,6 +56,23 @@ export function readRequest(p: Paths, id: string): OwnerRequest | null {
 export function writeRequest(p: Paths, request: OwnerRequest): void {
   if (!isRequestId(request.id)) throw new Error(`not a request id: ${request.id}`)
   writeJson(join(requestsDir(p), `${request.id}.json`), request)
+}
+
+/** What a writer tells its caller when the request's lock could not be had in time: the caller runs it again (the node retries). */
+export const REQUEST_BUSY = 'the request is being changed by another writer, try again'
+
+/** How long a writer waits for the request's lock; a change takes a few milliseconds, so a longer wait means a holder that is stuck. */
+const REQUEST_LOCK_WAIT_MS = 1000
+
+/**
+ * Runs `work` while holding the lock of one request. Every change of a request that is already stored (the owner's answer, a reply, a close) reads it, changes
+ * it and writes it back, so two of them at once, in the harness's node and in a command, would each write a copy made from the same read, and the later one
+ * would take away the earlier one's change. Under the lock the read happens after the other writer's write. Null when the lock could not be had in time; the
+ * caller then asks to run it again (503 for the node, which retries). The lock file is `<id>.lock` beside the request, which `readRequests` does not read.
+ */
+export function withRequestLock<T>(p: Paths, id: string, work: () => T): { readonly value: T } | null {
+  if (!isRequestId(id)) throw new Error(`not a request id: ${id}`)
+  return withLock(join(requestsDir(p), `${id}.lock`), REQUEST_LOCK_WAIT_MS, work)
 }
 
 /** An id that no stored request has. A collision needs the same second and the same four characters, so a few tries are plenty. */

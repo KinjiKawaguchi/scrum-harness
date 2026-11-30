@@ -263,6 +263,27 @@ export function tryLock(path: string, self: LockSelf = {}): boolean {
   }
 }
 
+function pause(milliseconds: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, milliseconds)
+}
+
+/**
+ * Runs `work` while holding the lock at `path`, waiting up to `waitMs` for it (the lock of a holder that died is taken over by `tryLock`). The lock is let go
+ * when `work` returns or throws. Null when the lock could not be had in time, and `work` did not run.
+ */
+export function withLock<T>(path: string, waitMs: number, work: () => T): { readonly value: T } | null {
+  const deadline = Date.now() + waitMs
+  while (!tryLock(path)) {
+    if (Date.now() >= deadline) return null
+    pause(10)
+  }
+  try {
+    return { value: work() }
+  } finally {
+    releaseLock(path)
+  }
+}
+
 export function releaseLock(path: string): void {
   try {
     if (Number(readFileSync(path, 'utf8')) === process.pid) rmSync(path)

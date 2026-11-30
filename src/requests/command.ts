@@ -2,8 +2,8 @@ import { readFileSync, statSync } from 'node:fs'
 import type { Flags } from '../cli-commands.ts'
 import type { Paths } from '../store.ts'
 import { quoteLine } from '../quote.ts'
-import { authorOf, close, isOpen, isReservedName, parseNewRequest, reply, waitingLimitProblem, LIMITS } from './model.ts'
-import { freshRequestId, readRequest, readRequests, writeRequest } from './store.ts'
+import { authorOf, close, isOpen, isReservedName, isRequestId, parseNewRequest, reply, waitingLimitProblem, LIMITS } from './model.ts'
+import { freshRequestId, readRequest, readRequests, withRequestLock, writeRequest } from './store.ts'
 import type { OwnerRequest } from './types.ts'
 
 export const REQUEST_USAGE = `scrum request: requests from the team to the owner
@@ -67,13 +67,20 @@ function addRequest(p: Paths, flags: Flags, stdin: string, now: Date): string {
   return `added: ${parsed.value.id}`
 }
 
+const BUSY_MESSAGE = 'could not write: another change to this request is in progress; run the command again'
+
+/** Reads, changes and writes one stored request under its lock, so that a change made at the same moment elsewhere (the owner's answer, say) is not taken away. */
 function updateRequest(p: Paths, id: string | undefined, run: (request: OwnerRequest) => OwnerRequest | string): string {
-  const request = id === undefined ? null : readRequest(p, id)
-  if (request === null) return `no such request: ${id ?? '(no id)'}`
-  const result = run(request)
-  if (typeof result === 'string') return result
-  writeRequest(p, result)
-  return line(result)
+  if (id === undefined || !isRequestId(id)) return `no such request: ${id ?? '(no id)'}`
+  const locked = withRequestLock(p, id, () => {
+    const request = readRequest(p, id)
+    if (request === null) return `no such request: ${id}`
+    const result = run(request)
+    if (typeof result === 'string') return result
+    writeRequest(p, result)
+    return line(result)
+  })
+  return locked === null ? BUSY_MESSAGE : locked.value
 }
 
 export function requestCommand(p: Paths, positional: readonly string[], flags: Flags, stdin: string, now: Date): string {
