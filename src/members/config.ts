@@ -66,7 +66,18 @@ export type FundingConfig = {
   readonly autoMove?: boolean
 }
 
+/**
+ * The node's MCP server, which each member is started with its own entry for (`agency mcp --org <org> --team <team> --as <member>`). `command` is the node's
+ * program: a word looked up on the PATH, or an absolute path (or one under `~/`). Off when absent.
+ */
+export type McpConfig = { readonly org: string; readonly team: string; readonly command: string }
+
+/** The program the node's MCP server is started with, unless `launch.mcp.command` names another. */
+export const DEFAULT_MCP_COMMAND = 'agency'
+
 export type LaunchConfig = {
+  /** Each member is started with an entry for the node's MCP server, under its own name. Off when absent */
+  readonly mcp?: McpConfig
   /** The team's weekly budget is asked of the node: a cheaper model at `warning`, no new work at `over`. Off when absent */
   readonly budget?: BudgetConfig
   /** Which account a member's session runs under is asked of the node at each start. Off when absent */
@@ -128,6 +139,17 @@ function parseSpec(raw: unknown): MemberSpec | null {
   return { ...(dir === undefined ? {} : { dir }), ...(brief === undefined ? {} : { brief }), ...(product === undefined ? {} : { product: product as Product }), ...(model === undefined ? {} : { model }), ...(warningModel === undefined ? {} : { warningModel }), ...(effort === undefined ? {} : { effort }), ...(permissions === undefined ? {} : { permissions: permissions as Permissions }), ...(sandbox === undefined ? {} : { sandbox: sandbox as Sandbox }), ...(configDir === undefined ? {} : { configDir }), ...(startupSeconds === undefined ? {} : { startupSeconds: startupSeconds as number }), ...(startupRetries === undefined ? {} : { startupRetries: startupRetries as number }), ...(trustDirectory === undefined ? {} : { trustDirectory: trustDirectory as boolean }), ...(parsedContinuation === undefined || parsedContinuation === null ? {} : { continuation: parsedContinuation }) }
 }
 
+/** Agency's rule for an org or a team id. */
+const AGENCY_ID = /^[a-z0-9][a-z0-9-]{0,39}$/
+
+function parseMcp(raw: unknown): McpConfig | null {
+  if (!isObject(raw) || Object.keys(raw).some((key) => key !== 'org' && key !== 'team' && key !== 'command')) return null
+  const { org, team, command } = raw
+  if (typeof org !== 'string' || !AGENCY_ID.test(org) || typeof team !== 'string' || !AGENCY_ID.test(team)) return null
+  if (command !== undefined && !(typeof command === 'string' && (isPath(command) || WORD.test(command)))) return null
+  return { org, team, command: command ?? DEFAULT_MCP_COMMAND }
+}
+
 function parseFunding(raw: unknown): FundingConfig | null {
   if (!isObject(raw) || Object.keys(raw).some((key) => key !== 'command' && key !== 'dir' && key !== 'autoMove')) return null
   const { command, dir, autoMove } = raw
@@ -140,7 +162,7 @@ function parseFunding(raw: unknown): FundingConfig | null {
 /** Reads the `launch` section. A section of the wrong shape is ignored (undefined), so the other features keep working. */
 export function parseLaunch(raw: unknown): LaunchConfig | undefined {
   if (!isObject(raw)) return undefined
-  const { tmuxSession, defaults, members, ignoreWindows, funding, budget } = raw
+  const { tmuxSession, defaults, members, ignoreWindows, funding, budget, mcp } = raw
   if (typeof tmuxSession !== 'string' || !WORD.test(tmuxSession)) return undefined
   if (!isObject(members) || !Object.keys(members).every((name) => NAME.test(name))) return undefined
   const parsedDefaults = defaults === undefined ? {} : parseSpec(defaults)
@@ -151,7 +173,10 @@ export function parseLaunch(raw: unknown): LaunchConfig | undefined {
   if (parsedFunding === null) return undefined
   const parsedBudget = budget === undefined ? undefined : parseBudget(budget)
   if (parsedBudget === null) return undefined
+  const parsedMcp = mcp === undefined ? undefined : parseMcp(mcp)
+  if (parsedMcp === null) return undefined
   return {
+    ...(parsedMcp === undefined ? {} : { mcp: parsedMcp }),
     ...(parsedFunding === undefined ? {} : { funding: parsedFunding }),
     ...(parsedBudget === undefined ? {} : { budget: parsedBudget }),
     tmuxSession,

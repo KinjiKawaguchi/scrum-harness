@@ -4,6 +4,7 @@ import { expandHome } from '../paths.ts'
 import type { LaunchPlan, ProductLauncher } from '../ports/index.ts'
 import { withMessageRules } from '../talk/rules.ts'
 import type { MemberSpec, Product } from './config.ts'
+import { mcpServerOf } from './mcp.ts'
 
 export type Planned = { readonly plan: LaunchPlan; readonly brief: string; readonly spec: MemberSpec } | { readonly problem: string }
 
@@ -53,7 +54,8 @@ export function planMember(config: Config, name: string, stateDir: string, path:
   const written = resume === undefined ? briefOf(spec) : resume.note
   if (written === null) return { problem: `the brief of ${name} cannot be read: ${spec.brief}` }
   const brief = withMessageRules(config, written)
-  const argv = launchers[spec.product ?? 'claude-code']({ name, spec, brief, ...(resume === undefined ? {} : { resume: resume.sessionId }) })
+  const mcp = mcpServerOf(config, name)
+  const argv = launchers[spec.product ?? 'claude-code']({ name, spec, brief, ...(resume === undefined ? {} : { resume: resume.sessionId }), ...(mcp === null ? {} : { mcp }) })
   const env = {
     SCRUM_STATE_DIR: stateDir,
     SCRUM_NAME: name,
