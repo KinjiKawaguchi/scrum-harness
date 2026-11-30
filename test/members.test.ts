@@ -287,7 +287,10 @@ describe('stopping a member', () => {
 describe('the tmux host stops a window', () => {
   const listing = '@1 home\n@4 SWE1\n@7 SWE1 notes\n'
   const waits: number[] = []
-  const host = (calls: string[][], status = 0) => tmuxHost((command, args) => (calls.push([command, ...args]), { status, stdout: args[0] === 'list-windows' ? listing : '', stderr: 'tmux refused' }), (milliseconds) => void waits.push(milliseconds))
+  /** What tmux says of a window the harness started for SWE1 (the question that comes before anything is typed into it). */
+  const started = '0\tenv SCRUM_NAME=SWE1 claude'
+  const answer = (args: readonly string[]): string => (args[0] === 'list-windows' ? listing : args[0] === 'display-message' ? started : '')
+  const host = (calls: string[][], status = 0) => tmuxHost((command, args) => (calls.push([command, ...args]), { status, stdout: answer(args), stderr: 'tmux refused' }), (milliseconds) => void waits.push(milliseconds))
 
   it('finds the window by its exact name and types /exit into it, or closes it by its id', () => {
     const graceful: string[][] = []
@@ -302,7 +305,7 @@ describe('the tmux host stops a window', () => {
   it('throws when there is no such window (or no session), and tmux\'s own words when it refuses', () => {
     assert.throws(() => host([]).stop('team', 'SWE9', 'graceful'), /no window named SWE9 in the tmux session team/)
     assert.throws(() => host([], 1).stop('team', 'SWE1', 'graceful'), /no window named SWE1/)
-    const refusing = tmuxHost((_c, args) => ({ status: args[0] === 'send-keys' ? 1 : 0, stdout: args[0] === 'list-windows' ? listing : '', stderr: 'tmux refused' }), () => undefined)
+    const refusing = tmuxHost((_c, args) => ({ status: args[0] === 'send-keys' ? 1 : 0, stdout: answer(args), stderr: 'tmux refused' }), () => undefined)
     assert.throws(() => refusing.stop('team', 'SWE1', 'graceful'), /tmux refused/)
   })
 })
@@ -310,7 +313,8 @@ describe('the tmux host stops a window', () => {
 describe('the tmux host shows a window and presses a key in it', () => {
   const listing = '@1 home\n@4 CodexA\n'
   const calls: string[][] = []
-  const host = (screen = 'one\n\ntwo\n') => tmuxHost((command, args) => (calls.push([command, ...args]), { status: 0, stdout: args[0] === 'list-windows' ? listing : args[0] === 'capture-pane' ? screen : '', stderr: '' }))
+  const host = (screen = 'one\n\ntwo\n') =>
+    tmuxHost((command, args) => (calls.push([command, ...args]), { status: 0, stdout: args[0] === 'list-windows' ? listing : args[0] === 'capture-pane' ? screen : args[0] === 'display-message' ? '0\tenv SCRUM_NAME=CodexA codex' : '', stderr: '' }))
 
   it('captures the screen of the window by its id', () => {
     calls.length = 0
