@@ -8,7 +8,8 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { replaceFile, tryLock } from '../src/store.ts'
 import { posixCksum } from '../src/runtime-socket.ts'
-import { lockPathOf, newestMtime, serveRuntime, serveThenSucceed, startSuccessor, type RuntimeServerOptions } from '../src/runtime-server.ts'
+import { once } from 'node:events'
+import { lockPathOf, newestMtime, requestStop, serveRuntime, serveThenSucceed, startSuccessor, stopMarkOf, type RuntimeServerOptions } from '../src/runtime-server.ts'
 import { writeMetricsState } from './fixtures/metrics-state.ts'
 
 const BIN = fileURLToPath(new URL('../bin/scrum', import.meta.url))
@@ -315,6 +316,7 @@ describe('scrum runtime through bin/scrum', () => {
     assert.equal(stop.status, 0)
     for (let tries = 0; tries < 40 && existsSync(sock); tries += 1) await wait(50)
     assert.equal(existsSync(sock), false)
+    assert.match(readFileSync(`${sock}.stop`, 'utf8'), /^\d{13}\n$/, 'the command left the time of the stop')
   })
 })
 
@@ -546,5 +548,130 @@ describe('a runtime server and its socket directory', () => {
     })
     assert.equal(tryLock(lock), true)
     assert.equal(readFileSync(lock, 'utf8'), String(process.pid))
+  })
+})
+
+describe('a stop and a server that is still starting', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'scrum-rt-stop-'))
+  const stateDir = join(dir, 'state')
+  mkdirSync(stateDir)
+  writeFileSync(join(stateDir, 'config.json'), '{}')
+  let n = 0
+  const socket = (): string => join(dir, `s${(n += 1)}.sock`)
+  const options = (path: string, extra: Partial<RuntimeServerOptions> = {}): RuntimeServerOptions => ({ socketPath: path, answer: () => '{"result":1}\n', sourceStamp: () => 'a', sourcePollMs: 60_000, idleMs: 60_000, maxAgeMs: 60_000, ...extra })
+  /** Resolves when the server of these options listens. */
+  const listening = (path: string, extra: Partial<RuntimeServerOptions> = {}) => {
+    let isUp: () => void = () => undefined
+    const up = new Promise<void>((resolve) => (isUp = resolve))
+    const ended = serveRuntime(options(path, { ...extra, onListening: () => isUp() }))
+    return { up, ended }
+  }
+
+  it('leaves its mark before it asks, and reports that no server was reached when none listens', async () => {
+    const path = socket()
+    assert.equal(await requestStop(path, () => 1234), false)
+    assert.equal(readFileSync(stopMarkOf(path), 'utf8'), '1234\n')
+  })
+
+  it('puts the mark in place with a new file, so that a link at its path is replaced and what it pointed to is left alone', async () => {
+    const path = socket()
+    const target = join(dir, `target${n}.txt`)
+    writeFileSync(target, 'not a mark')
+    symlinkSync(target, stopMarkOf(path))
+    assert.equal(await requestStop(path, () => 7), false)
+    assert.equal(readFileSync(target, 'utf8'), 'not a mark', 'the file the link pointed to is as it was')
+    assert.equal(lstatSync(stopMarkOf(path)).isSymbolicLink(), false, 'the link is gone')
+    assert.equal(readFileSync(stopMarkOf(path), 'utf8'), '7\n')
+  })
+
+  it('writes no mark where a server would not have started, and does not connect: a directory others can write, one that is not the user\'s, a path too long for a socket', async () => {
+    const open = mkdtempSync(join(tmpdir(), 'scrum-rt-stop-open-'))
+    chmodSync(open, 0o777)
+    const inOpen = join(open, 's.sock')
+    assert.equal(await requestStop(inOpen, () => 1), false)
+    assert.equal(existsSync(stopMarkOf(inOpen)), false, 'a directory others can write gets no mark')
+    const missing = join(dir, 'no-such-directory', 's.sock')
+    assert.equal(await requestStop(missing, () => 1), false)
+    assert.equal(existsSync(join(dir, 'no-such-directory')), false, 'no directory is made for a stop')
+    const tooLong = join(dir, `${'x'.repeat(140)}.sock`)
+    assert.equal(await requestStop(tooLong, () => 1), false)
+    assert.equal(existsSync(stopMarkOf(tooLong)), false, 'a path too long for a socket gets no mark')
+  })
+
+  it('does not believe a mark dated more than a minute ahead, so that one stop cannot end every server that starts after it; a little ahead is believed', async () => {
+    const path = socket()
+    writeFileSync(stopMarkOf(path), `${Date.now() + 120_000}\n`)
+    const far = listening(path, { startedAtMs: 0 })
+    await Promise.race([far.up, far.ended.then((reason) => assert.fail(`the server ended (${reason}) for a mark two minutes ahead`))])
+    assert.equal(await ask(path, '!shutdown\n'), 'ok\n')
+    assert.equal(await far.ended, 'stopped')
+    writeFileSync(stopMarkOf(path), `${Date.now() + 30_000}\n`)
+    assert.equal(await serveRuntime(options(path, { startedAtMs: 0, onListening: () => assert.fail('it listened') })), 'stopped')
+  })
+
+  it('ends a server that was still loading when the stop came: it ends as soon as it listens, answers nothing, and leaves no socket or lock', async () => {
+    const path = socket()
+    await requestStop(path, () => 1_000)
+    // This server began at 500 (or exactly at 1000): the stop came while it was loading.
+    for (const startedAtMs of [500, 1_000]) {
+      let answered = false
+      const ended = serveRuntime(options(path, { startedAtMs, onListening: () => (answered = true) }))
+      assert.equal(await ended, 'stopped')
+      assert.equal(answered, false, 'it never says it listens')
+      assert.equal(existsSync(path), false)
+      assert.equal(existsSync(lockPathOf(path)), false)
+    }
+  })
+
+  it('does not touch a server that began after the stop: an old mark says nothing about it', async () => {
+    const path = socket()
+    await requestStop(path, () => 1_000)
+    const { up, ended } = listening(path, { startedAtMs: 1_001 })
+    await Promise.race([up, ended.then((reason) => assert.fail(`the server ended (${reason}) instead of listening`))])
+    assert.equal(await ask(path, `${stateDir}\n{"op":"view"}`), '{"result":1}\n')
+    assert.equal(await ask(path, '!shutdown\n'), 'ok\n')
+    assert.equal(await ended, 'stopped')
+  })
+
+  it('still reaches a server that listens, over the socket, and says so', async () => {
+    const path = socket()
+    const { up, ended } = listening(path, { startedAtMs: 0 })
+    await up
+    assert.equal(await requestStop(path, () => 5), true)
+    assert.equal(await ended, 'stopped')
+    assert.equal(readFileSync(stopMarkOf(path), 'utf8'), '5\n')
+  })
+
+  it('stops the successor of an update when the stop comes after the old server began to end for its source, even on a connection it had already accepted', async () => {
+    const path = socket()
+    let stamp = 'a'
+    let successorStarted: () => void = () => undefined
+    const isStarted = new Promise<void>((resolve) => (successorStarted = resolve))
+    const started: string[] = []
+    const { up, ended: old } = (() => {
+      let isUp: () => void = () => undefined
+      const isListening = new Promise<void>((resolve) => (isUp = resolve))
+      const run = serveThenSucceed(options(path, { sourceStamp: () => stamp, onListening: () => isUp() }), '/x/src/cli.ts', (socketPath) => (started.push(socketPath), successorStarted(), true))
+      return { up: isListening, ended: run }
+    })()
+    await up
+    // The stop's connection is accepted before the source changes, and writes its request only after the old server has ended for the change.
+    const early = connect(path)
+    await once(early, 'connect')
+    stamp = 'b'
+    assert.equal(await ask(path, `${stateDir}\n{"op":"view"}`), '', 'the call is not answered: the server ends for its source')
+    await isStarted
+    assert.deepEqual(started, [path], 'the successor was started before the stop')
+    // The stop: its mark first (nothing listens now), and its request on the connection that was accepted earlier, which the ending server lets go of.
+    assert.equal(await requestStop(path, () => 2_000), false)
+    const closed = once(early, 'close')
+    early.on('data', () => undefined)
+    early.end('!shutdown\n')
+    await closed
+    assert.equal(await old, 'source', 'what the old server was ended for does not change')
+    // The successor began at 1500, before the stop at 2000, and ends when it listens.
+    const successor = serveRuntime(options(path, { startedAtMs: 1_500, onListening: () => assert.fail('the successor listened') }))
+    assert.equal(await successor, 'stopped')
+    assert.equal(existsSync(path), false)
   })
 })

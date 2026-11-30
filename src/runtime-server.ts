@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process'
-import { existsSync, lstatSync, mkdirSync, readdirSync, statSync, unlinkSync, chmodSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, chmodSync } from 'node:fs'
 import { connect, createServer, type Socket } from 'node:net'
 import { dirname, isAbsolute, join } from 'node:path'
 import { releaseLock, replaceFile, tryLock } from './store.ts'
@@ -24,6 +24,11 @@ export type RuntimeServerOptions = {
   readonly sourcePollMs?: number
   /** How long it runs at most (default 6 hours), so that nothing it holds grows without end */
   readonly maxAgeMs?: number
+  /**
+   * When this process began, in milliseconds (default: now minus the time the process has run). A stop asked for from then on (`requestStop`) ends the server
+   * as soon as it listens: it reaches a server that was still loading when the stop came, which found no socket to ask.
+   */
+  readonly startedAtMs?: number
   /** Called when the server is listening */
   readonly onListening?: () => void
 }
@@ -35,6 +40,48 @@ const CLIENT_MS = 10_000
 /** How often the source is looked at (a request after that checks it again). */
 const STAMP_EVERY_MS = 1000
 const DEFAULT_SOURCE_POLL_MS = 5000
+
+/** The file a stop leaves next to the socket: the time, in milliseconds, at which it was asked for. */
+export const stopMarkOf = (socketPath: string): string => `${socketPath}.stop`
+
+/** How far ahead of now a mark may be dated: a clock that is a little ahead is no reason to disbelieve it, one that is far ahead would end every server that starts. */
+const STOP_MARK_AHEAD_MS = 60_000
+
+/** Whether a stop was asked for at or after `sinceMs`. A mark of an earlier stop says nothing about a server that began after it, and one dated more than a minute ahead says nothing true. */
+function isStopAsked(socketPath: string, sinceMs: number): boolean {
+  try {
+    const at = Number(readFileSync(stopMarkOf(socketPath), 'utf8'))
+    return Number.isFinite(at) && at >= sinceMs && at <= Date.now() + STOP_MARK_AHEAD_MS
+  } catch {
+    return false
+  }
+}
+
+/**
+ * `scrum runtime-stop`: leaves the mark first and then asks over the socket, so that a stop reaches every server there is: one that listens answers it, and one
+ * that is still loading (it has no socket yet: the successor of an update, or a server a call started) finds the mark when it listens, and ends. The mark is
+ * written before the socket is tried so that no moment is left in which a server listens without having seen it and the socket was refused. Resolves with
+ * whether a server was reached.
+ *
+ * Where the server would not have started (a path too long for a socket, a directory that others can write or that is not the user's: `socketPathProblem` and
+ * `socketDirectoryProblem`) there is no server of ours to reach, and nothing is written there or connected to: the mark would be the one thing such a directory
+ * could make this command write. The mark is put in place with `replaceFile`, which replaces a link at its path and does not write through it.
+ */
+export function requestStop(socketPath: string, nowMs: () => number = Date.now): Promise<boolean> {
+  if (socketPathProblem(socketPath) !== null || socketDirectoryProblem(dirname(socketPath)) !== null) return Promise.resolve(false)
+  try {
+    replaceFile(stopMarkOf(socketPath), `${nowMs()}\n`)
+  } catch {
+    // A directory that cannot be written has no server that could have been started in it either; a server that listens still gets the request over the socket.
+  }
+  return new Promise((resolve) => {
+    const client = connect(socketPath)
+    client.once('error', () => resolve(false))
+    client.once('connect', () => client.end('!shutdown\n'))
+    client.once('close', () => resolve(true))
+    client.on('data', () => undefined)
+  })
+}
 
 const errorLine = (status: number, message: string): string => `${JSON.stringify({ error: { status, message } })}\n`
 
@@ -226,6 +273,11 @@ export async function serveRuntime(options: RuntimeServerOptions): Promise<'idle
         chmodSync(socketPath, 0o600)
       } catch {
         // The directory's own permissions still apply.
+      }
+      // A stop that came while this process was loading found no socket: it left its mark, and this server ends now, without ever answering.
+      if (isStopAsked(socketPath, options.startedAtMs ?? Date.now() - process.uptime() * 1000)) {
+        finish('stopped')
+        return
       }
       arm()
       pollTimer = setInterval(() => {
