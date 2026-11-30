@@ -13,6 +13,8 @@ export type MemberRow = {
   readonly role: 'lead' | 'member' | 'liaison'
   /** Whether the host has a window of that name */
   readonly hasWindow: boolean
+  /** Whether the host has a window of that name that holds no session the harness started for the member (all that is left in it is a sidebar or a shell) */
+  readonly isWindowEmpty: boolean
   /** The activity of the live session of that name; `unknown` when there is none */
   readonly state: 'busy' | 'idle' | 'waiting' | 'unknown'
   readonly isRunning: boolean
@@ -34,13 +36,14 @@ function namedMembers(config: Config): readonly { readonly name: string; readonl
 }
 
 /** What is configured against what runs: the host's windows and the live sessions. Pure. */
-export function memberReport(config: Config, windows: readonly string[] | null, signals: readonly SessionSignal[]): MemberReport {
+export function memberReport(config: Config, windows: readonly string[] | null, signals: readonly SessionSignal[], holdsMember: (name: string) => boolean | null = () => true): MemberReport {
   const named = namedMembers(config)
   const states = new Map(aggregateMembers(signals, named.map((one) => one.name)).map((one) => [one.name, one.state]))
   const rows = named.map(({ name, role }): MemberRow => {
     const hasWindow = windows?.includes(name) ?? false
+    const isWindowEmpty = hasWindow && holdsMember(name) === false
     const state = states.get(name) ?? 'unknown'
-    return { name, role, hasWindow, state, isRunning: hasWindow || state !== 'unknown' }
+    return { name, role, hasWindow, isWindowEmpty, state, isRunning: (hasWindow && !isWindowEmpty) || state !== 'unknown' }
   })
   const ignored = new Set(config.launch?.ignoreWindows ?? [])
   const unlisted = (windows ?? []).filter((window) => !named.some((one) => one.name === window) && !ignored.has(window))
@@ -83,6 +86,7 @@ export function formatReport(report: MemberReport, sources: readonly MemberSourc
   const lines = report.rows.map((row) => `${row.name.padEnd(20)} ${row.role.padEnd(8)} ${row.isRunning ? `running (${row.state}${waiting.has(row.name) ? `, waiting at ${waiting.get(row.name)}` : ''})` : 'not running'}${row.hasWindow ? '' : report.isHostKnown ? ' [no window]' : ''}${sourceNote(row, sources)}${versions.has(row.name) ? ` [claude ${versions.get(row.name)}]` : ''}${standbyNote(standby.find((one) => one.name === row.name))}`)
   const drift = [
     ...report.unlisted.map((window) => `running but not in the configuration: ${window}`),
+    ...report.rows.filter((row) => row.isWindowEmpty).map((row) => `a window named ${row.name} holds no session the harness started for it (a sidebar or a shell is all that is left): \`scrum member stop ${row.name}\` closes it`),
     ...report.rows.filter((row) => !row.isRunning).map((row) => `listed but not running: ${row.name}`),
   ]
   const note = report.isHostKnown ? [] : ['The host\'s windows could not be read (no launch section, no such session, or no tmux), so only the session records are used.']

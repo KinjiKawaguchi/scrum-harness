@@ -25,7 +25,8 @@ AUTHOR_PATTERN='gh .*pr +create|create_pull_request'
 
 # `scrum runtime` is what the node calls for every read of a team's view. Starting node and loading the harness's modules for each costs about 0.2 CPU-s, and
 # seconds on a machine that swaps, so the call goes to a long-lived server (src/runtime-server.ts) when there is one, over its socket with nc. With none, or
-# when it does not answer, this call answers by itself, and starts a server for the next one (at most once a minute, and not while a server holds its lock). A decision writes to the board and can
+# when it does not answer, this call answers by itself, and starts a server (at most once a minute, and not while a server holds its lock); the calls that come while a server
+# starts wait for it for up to four seconds, instead of each loading the harness's modules by itself. A decision writes to the board and can
 # take seconds, so it is never queued behind the server's reads: it is answered here. The server takes its settings from the state directory of each call, but
 # not from the environment, so a call that sets CODEX_HOME, CLAUDE_CONFIG_DIR or SCRUM_SESSIONS_DIR is answered here too. SCRUM_RUNTIME_DIRECT=1 skips the server.
 if [ "$1" = runtime ] && [ -z "${SCRUM_RUNTIME_DIRECT:-}" ]; then
@@ -35,13 +36,16 @@ if [ "$1" = runtime ] && [ -z "${SCRUM_RUNTIME_DIRECT:-}" ]; then
     *'"decision"'*) ;;
     *)
       if [ -z "${CODEX_HOME:-}${CLAUDE_CONFIG_DIR:-}${SCRUM_SESSIONS_DIR:-}" ] && command -v nc >/dev/null 2>&1; then
-        if [ -S "$sock" ]; then
-          out=$(printf '%s\n%s' "$STATE" "$input" | nc -U -w 8 "$sock" 2>/dev/null)
-          case $out in
-            '{"result"'*) printf '%s\n' "$out"; exit 0 ;;
-            '{"error"'*) printf '%s\n' "$out"; exit 1 ;;
-          esac
-        fi
+        ask_server() {
+          if [ -S "$sock" ]; then
+            out=$(printf '%s\n%s' "$STATE" "$input" | nc -U -w 8 "$sock" 2>/dev/null)
+            case $out in
+              '{"result"'*) printf '%s\n' "$out"; exit 0 ;;
+              '{"error"'*) printf '%s\n' "$out"; exit 1 ;;
+            esac
+          fi
+        }
+        ask_server
         # A server that holds the lock is busy, not missing (a machine under load fills its queue and a call is refused): none is started then.
         # Otherwise one is started, at most once a minute; the server takes the lock itself, so two that start together are one.
         started="$sock.started"
@@ -50,9 +54,27 @@ if [ "$1" = runtime ] && [ -z "${SCRUM_RUNTIME_DIRECT:-}" ]; then
         if [ -n "$lockpid" ] && kill -0 "$lockpid" 2>/dev/null; then
           :
         elif [ -z "$(find "$started" -mmin -1 2>/dev/null)" ]; then
-          : >"$started" 2>/dev/null
+          # Written whole and put in place at once: a call that reads the mark while it is being written must not find it empty.
+          date +%s >"$started.$$" 2>/dev/null && mv -f "$started.$$" "$started" 2>/dev/null
           (node --no-warnings "$CLI" runtime-serve </dev/null >/dev/null 2>&1 &)
         fi
+        # A server that is starting (it loads the harness's modules, which on a loaded machine takes seconds) answers the calls that come meanwhile: each of
+        # them waits for its socket for a few seconds, and does not load the same modules by itself, which is what makes a burst of calls after a restart slow.
+        startedat=
+        [ -r "$started" ] && read -r startedat <"$started"
+        case $startedat in
+          ''|*[!0-9]*) ;;
+          *)
+            if [ ! -S "$sock" ] && [ $(($(date +%s) - startedat)) -le 15 ]; then
+              waited=0
+              while [ ! -S "$sock" ] && [ "$waited" -lt 20 ]; do
+                sleep 0.2
+                waited=$((waited + 1))
+              done
+              ask_server
+            fi
+            ;;
+        esac
       fi
       ;;
   esac

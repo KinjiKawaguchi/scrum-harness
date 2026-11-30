@@ -99,7 +99,15 @@ export function summarizeUse(entries: readonly UseEntry[], now: Date): UseSummar
 }
 
 /** Why and until when the harness does not ask GitHub's GraphQL. `streak` counts the limits in a row, so the wait grows while it goes on. */
-export type Backoff = { readonly until: string; readonly reason: string; readonly streak: number }
+export type Backoff = {
+  readonly until: string
+  readonly reason: string
+  readonly streak: number
+  /** When the limit was first seen (a wait written by an older harness has none, and is not probed) */
+  readonly since?: string
+  /** When the last probe was made that GitHub refused */
+  readonly probedAt?: string
+}
 
 export function readBackoff(directory: string): Backoff | null {
   const value = readJson<Partial<Backoff> | null>(backoffPath(directory), null)
