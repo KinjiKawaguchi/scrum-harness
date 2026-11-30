@@ -3,6 +3,7 @@ import { isOpen, isReservedName, LIMITS, parseNewRequest, reply as addReply } fr
 import { freshRequestId, readRequest, writeRequest } from '../requests/store.ts'
 import { OWNER } from '../requests/types.ts'
 import { hasHiddenCharacter } from '../talk/text-rule.ts'
+import { actorProblem } from './actor.ts'
 import type { RuntimeDeps } from './handle.ts'
 import type { AskRequest, ReplyRequest, RuntimeError } from './types.ts'
 
@@ -14,12 +15,6 @@ import type { AskRequest, ReplyRequest, RuntimeError } from './types.ts'
 
 type Answer<T> = { readonly result: T } | { readonly error: RuntimeError }
 const refusal = (status: number, message: string): { readonly error: RuntimeError } => ({ error: { status, message } })
-
-/** The participant that acts: a name of this team's lead or members. The owner, the board and the unverified mark are names of a person or the board, never of a session. */
-function actorProblem(config: Config, from: string): RuntimeError | null {
-  if (isReservedName(from)) return { status: 403, message: 'from names a person or the board, not a participant of the team' }
-  return teamNamesOf(config).includes(from) ? null : { status: 404, message: 'no such participant in this team' }
-}
 
 /** Whether a string, or any string inside an array or object, holds a character a label may not hold. */
 function holdsHidden(value: unknown): boolean {
