@@ -529,7 +529,7 @@ describe('a runtime server and its socket directory', () => {
     } finally {
       process.umask(previous)
     }
-    assert.equal(lstatSync(join(base, 'a', 'b')).mode & 0o777, 0o700)
+    assert.deepEqual([join(base, 'a'), join(base, 'a', 'b')].map((made) => lstatSync(made).mode & 0o777), [0o700, 0o700])
     assert.equal(await ask(path, '!shutdown\n'), 'ok\n')
     assert.equal(await ended, 'stopped')
   })

@@ -54,7 +54,7 @@ if [ "$1" = runtime ] && [ -z "${SCRUM_RUNTIME_DIRECT:-}" ]; then
         if [ "$(uname)" = Darwin ]; then sockmax=103; else sockmax=107; fi
         if [ "$socklen" -gt "$sockmax" ]; then dirproblem="the path $sock is $socklen bytes, more than a Unix socket path can be on this system ($sockmax)"
         else
-          [ -d "$sockdir" ] || mkdir -p -m 700 "$sockdir" 2>/dev/null
+          [ -d "$sockdir" ] || (umask 077 && mkdir -p "$sockdir") 2>/dev/null
           if [ -z "$(find "$sockdir" -maxdepth 0 -type d 2>/dev/null)" ]; then dirproblem="the directory $sockdir is not a directory (or is a link)"
           elif [ -z "$(find "$sockdir" -maxdepth 0 -user "$(id -u)" 2>/dev/null)" ]; then dirproblem="the directory $sockdir belongs to another account"
           elif [ -n "$(find "$sockdir" -maxdepth 0 -perm -020 2>/dev/null)" ]; then dirproblem="the directory $sockdir can be written by its group"

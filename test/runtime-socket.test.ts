@@ -51,6 +51,21 @@ describe('the directory of the runtime socket', () => {
     assert.equal(existsSync(join(dir, '.runtime.sock')), false)
   })
 
+  it('is under ~/.cache when there is no $XDG_RUNTIME_DIR (the default on macOS), in the place the code names', { skip: !hasNc }, async () => {
+    const home = mkdtempSync(join('/tmp', 'rh-'))
+    const dir = join(home, '.cache', 'scrum-harness', String(posixCksum(REPO)))
+    const env = baseEnv(state(), { HOME: home })
+    const first = spawnSync('sh', ['-c', 'umask 002; exec "$0" runtime', BIN], { input: request, env, encoding: 'utf8' })
+    assert.equal(first.status, 0, first.stderr)
+    for (let tries = 0; tries < 100 && !existsSync(join(dir, '.runtime.sock')); tries += 1) await wait(100)
+    assert.equal(existsSync(join(dir, '.runtime.sock')), true, 'the server listens in the directory the code names')
+    assert.equal(lstatSync(dir).mode & 0o777, 0o700)
+    const stop = spawnSync('node', ['--no-warnings', CLI, 'runtime-stop'], { env, encoding: 'utf8' })
+    assert.equal(stop.stdout.includes('no runtime server runs'), false, 'the code looks where the shell put the socket')
+    for (let tries = 0; tries < 100 && existsSync(join(dir, '.runtime.sock')); tries += 1) await wait(100)
+    assert.equal(existsSync(join(dir, '.runtime.sock')), false)
+  })
+
   it('says in the log of errors, once for each cause, why a call does not use the server, and the call answers by itself', { skip: !hasNc }, () => {
     for (const [mode, why] of [[0o775, 'can be written by its group'], [0o757, 'can be written by others']] as const) {
       const stateDir = state()
@@ -91,5 +106,17 @@ describe('the directory of the runtime socket', () => {
     assert.equal(socketPathProblem(`/${'a'.repeat(limit - 1)}`), null)
     assert.match(socketPathProblem(`/${'a'.repeat(limit)}`) ?? '', /more than a Unix socket path can be/)
     assert.match(socketPathProblem(`/${'\u3042'.repeat(Math.ceil(limit / 3))}`) ?? '', /bytes/)
+  })
+
+  it('makes the directories above the socket private too, under a umask of 002, when it makes them (a new home with no ~/.cache)', { skip: !hasNc }, async () => {
+    const home = mkdtempSync(join('/tmp', 'rh-'))
+    const env = baseEnv(state(), { HOME: home })
+    const run = spawnSync('sh', ['-c', 'umask 002; exec "$0" runtime', BIN], { input: request, env, encoding: 'utf8' })
+    assert.equal(run.status, 0, run.stderr)
+    const leaf = join(home, '.cache', 'scrum-harness', String(posixCksum(REPO)))
+    for (let tries = 0; tries < 100 && !existsSync(join(leaf, '.runtime.sock')); tries += 1) await wait(100)
+    for (const made of [join(home, '.cache'), join(home, '.cache', 'scrum-harness'), leaf]) assert.equal(lstatSync(made).mode & 0o022, 0, `${made} can be written by its group or others`)
+    assert.equal(lstatSync(leaf).mode & 0o777, 0o700)
+    spawnSync('node', ['--no-warnings', CLI, 'runtime-stop'], { env, encoding: 'utf8' })
   })
 })
