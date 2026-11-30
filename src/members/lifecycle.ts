@@ -89,7 +89,8 @@ const EXIT_SECONDS = 15
 export function finishExit(ports: Ports, session: string, name: string, deps: WatchdogDeps, product: Product = 'claude-code'): ExitResult {
   const since = deps.now()
   const isGone = (): boolean => !(ports.members.windows(session) ?? []).includes(name)
-  const ended = waitUntil(() => isGone() || showsEnd(deps.signals(), name, since), EXIT_SECONDS, deps)
+  const isMemberGone = (): boolean => ports.members.holdsMember?.(session, name) === false
+  const ended = waitUntil(() => isGone() || isMemberGone() || showsEnd(deps.signals(), name, since), EXIT_SECONDS, deps)
   if (!ended) return { isExited: false, text: `asked to exit, and still runs after ${EXIT_SECONDS} seconds (--force closes its window)` }
   if (isGone()) return { isExited: true, text: 'exited' }
   try {

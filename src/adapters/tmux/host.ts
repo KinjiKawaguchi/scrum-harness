@@ -30,12 +30,16 @@ export function tmuxHost(run: Run = realRun, sleep: (milliseconds: number) => vo
    * that pane by its id: to the window they would go to whichever pane has the focus, and a window can hold a sidebar or a shell next to the member. A window
    * with no such pane (a shell, a sidebar, another program, a pane that has ended) gets no keys: a program that reads them may do something with each line.
    */
-  const memberPane = (id: string, session: string, name: string): string => {
+  const paneOf = (id: string, name: string): string | null => {
     const result = run('tmux', ['list-panes', '-t', id, '-F', '#{pane_id}\t#{pane_dead}\t#{pane_start_command}'])
     const named = new RegExp(`(^|\\s)"?SCRUM_NAME=${escapeRegExp(name)}"?(\\s|$)`)
     const panes = result.status === 0 ? result.stdout.split('\n').map((line) => line.split('\t')) : []
     const pane = panes.find(([, dead = '', command = '']) => dead === '0' && named.test(command))?.[0]
-    if (pane === undefined || pane === '') throw new Error(`the window ${name} in the tmux session ${session} holds no session the harness started for ${name}, so nothing was typed into it`)
+    return pane === undefined || pane === '' ? null : pane
+  }
+  const memberPane = (id: string, session: string, name: string): string => {
+    const pane = paneOf(id, name)
+    if (pane === null) throw new Error(`the window ${name} in the tmux session ${session} holds no session the harness started for ${name}, so nothing was typed into it`)
     return pane
   }
   /** Typed as text (`-l`, so a word of it is never read as a key), then Enter a moment later, as a person does: Enter sent with the text was not taken as a command by Codex. */
@@ -48,6 +52,10 @@ export function tmuxHost(run: Run = realRun, sleep: (milliseconds: number) => vo
     runOrThrow(run, 'tmux', ['send-keys', '-t', pane, 'Enter'])
   }
   return {
+    holdsMember: (session, name) => {
+      const id = windowId(session, name)
+      return id === null ? null : paneOf(id, name) !== null
+    },
     windows: (session) => {
       const result = run('tmux', ['list-windows', '-t', `=${session}`, '-F', '#{window_name}'])
       return result.status === 0 ? result.stdout.split('\n').map((line) => line.trim()).filter((line) => line !== '') : null
