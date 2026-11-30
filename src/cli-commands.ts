@@ -28,6 +28,9 @@ export type Flags = Readonly<Record<string, string | true>>
 /** Flags that take no value. The next word is not taken as the value but stays a positional argument (so that the name in scrum dispatch --once <name> does not become the flag's value). */
 const SWITCH_FLAGS: ReadonlySet<string> = new Set(['once', 'json', 'refresh', 'dry-run', 'refused', 'off', 'unassigned', 'adopts-unassigned'])
 
+/** Whether the arguments ask for help (`--help` or `-h`). A command that is asked for help prints its usage and does nothing else, whatever else it was given. */
+export const asksForHelp = (args: readonly string[]): boolean => args.some((arg) => arg === '--help' || arg === '-h')
+
 export function parseFlags(args: readonly string[]): { readonly positional: readonly string[]; readonly flags: Flags } {
   const positional: string[] = []
   const flags: Record<string, string | true> = {}
