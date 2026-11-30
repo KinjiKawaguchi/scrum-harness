@@ -1,3 +1,4 @@
+import { isRequestId } from '../requests/model.ts'
 import type { PriorityChoice } from './bindings/PriorityChoice.js'
 import { MAX_ACTIVITY_LIMIT, MAX_CONVERSATION_LIMIT, MAX_USAGE_DAYS, MAX_UTC_OFFSET_MINUTES, MIN_UTC_OFFSET_MINUTES, RUNTIME_VERSION, type RuntimeDecision, type RuntimeError, type RuntimeInput } from './types.ts'
 
@@ -20,6 +21,10 @@ const MAX_NAME_LENGTH = 80
 type Obj = Record<string, unknown>
 const isObj = (value: unknown): value is Obj => typeof value === 'object' && value !== null && !Array.isArray(value)
 const malformed = (message: string): RuntimeError => ({ status: 400, message })
+const isName = (value: unknown): value is string => typeof value === 'string' && value.trim() !== '' && value.length <= MAX_NAME_LENGTH
+/** The fields of an `ask` that the harness reads, as they came; an absent or null one is left out. The command's rules check them (requests/model.ts). */
+const ASK_FIELDS = ['to', 'kind', 'title', 'context', 'document', 'options', 'issue', 'blocks'] as const
+const draftOf = (raw: Obj): Readonly<Record<string, unknown>> => Object.fromEntries(ASK_FIELDS.flatMap((field) => (raw[field] === undefined || raw[field] === null ? [] : [[field, raw[field]]])))
 
 function parseDecision(raw: unknown): RuntimeDecision | RuntimeError {
   if (!isObj(raw)) return malformed('decision must be an object')
@@ -93,7 +98,14 @@ export function parseRuntimeRequest(input: string): RuntimeInput | RuntimeError 
     const isLimit = typeof limit === 'number' && Number.isInteger(limit) && limit >= 1 && limit <= MAX_CONVERSATION_LIMIT
     return isLimit ? { ...base, op: 'conversation', limit, ...(after === undefined ? {} : { after }) } : malformed(`limit must be a whole number from 1 to ${MAX_CONVERSATION_LIMIT}`)
   }
-  if (raw.op !== 'decide') return malformed('op must be "describe", "view", "decide", "tokenUsage", "activity", "participantMetrics", "tickets", "prioritize", "message", "conversation", or "talkSettings"')
+  if (raw.op === 'ask') return isName(raw.from) ? { ...base, op: 'ask', from: raw.from, draft: draftOf(raw) } : malformed('from must be the name of a participant')
+  if (raw.op === 'reply') {
+    const { request, from, text } = raw
+    if (typeof request !== 'string' || !isRequestId(request)) return malformed('request must be a request id')
+    if (!isName(from)) return malformed('from must be the name of a participant')
+    return typeof text === 'string' ? { ...base, op: 'reply', request, from, text } : malformed('text must be a string')
+  }
+  if (raw.op !== 'decide') return malformed('op must be "describe", "view", "decide", "tokenUsage", "activity", "participantMetrics", "tickets", "prioritize", "message", "conversation", "talkSettings", "ask", or "reply"')
   const decision = parseDecision(raw.decision)
   return 'status' in decision ? decision : { ...base, op: 'decide', decision }
 }

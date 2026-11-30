@@ -188,4 +188,13 @@ export type ConversationEntry = {
 
 export type ConversationFeed = { readonly org: string; readonly team: string; readonly entries: readonly ConversationEntry[]; readonly cursor: string; readonly truncated: boolean }
 
-export type RuntimeInput = RuntimeRequest | TokenUsageRequest | ActivityRequest | ParticipantMetricsRequest | TicketsRequest | PrioritizeRequest | MessageRequest | ConversationRequest | ViewRequest | TalkSettingsRequest
+/**
+ * The optional ops `ask` and `reply` (agency#1167): what an agent writes, through the node's MCP server. `ask` files a request as `scrum request add` does and
+ * answers its id; `reply` adds to the thread of a request the same participant filed, as `scrum request reply` does. `from` is the participant the node names.
+ * The fields of an `ask` are checked by the same rules as the command's (src/requests/model.ts), so `draft` holds them as they came.
+ */
+export type AskRequest = { readonly runtime: string; readonly org: string; readonly team: string; readonly op: 'ask'; readonly from: string; readonly draft: Readonly<Record<string, unknown>> }
+
+export type ReplyRequest = { readonly runtime: string; readonly org: string; readonly team: string; readonly op: 'reply'; readonly request: string; readonly from: string; readonly text: string }
+
+export type RuntimeInput = RuntimeRequest | AskRequest | ReplyRequest | TokenUsageRequest | ActivityRequest | ParticipantMetricsRequest | TicketsRequest | PrioritizeRequest | MessageRequest | ConversationRequest | ViewRequest | TalkSettingsRequest

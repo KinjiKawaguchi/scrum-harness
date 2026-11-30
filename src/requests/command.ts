@@ -2,8 +2,8 @@ import { readFileSync, statSync } from 'node:fs'
 import type { Flags } from '../cli-commands.ts'
 import type { Paths } from '../store.ts'
 import { quoteLine } from '../quote.ts'
-import { authorOf, close, isOpen, isReservedName, newRequestId, parseNewRequest, reply, LIMITS } from './model.ts'
-import { readRequest, readRequests, writeRequest } from './store.ts'
+import { authorOf, close, isOpen, isReservedName, parseNewRequest, reply, LIMITS } from './model.ts'
+import { freshRequestId, readRequest, readRequests, writeRequest } from './store.ts'
 import type { OwnerRequest } from './types.ts'
 
 export const REQUEST_USAGE = `scrum request: requests from the team to the owner
@@ -46,12 +46,6 @@ function readDocument(path: string): string | { readonly error: string } {
   }
 }
 
-/** An id that no stored request has. A collision needs the same second and the same four characters, so a few tries are plenty. */
-function freshId(p: Paths, now: Date): string {
-  const ids = Array.from({ length: 5 }, () => newRequestId(now))
-  return ids.find((id) => readRequest(p, id) === null) ?? ids[0] ?? newRequestId(now)
-}
-
 function addRequest(p: Paths, flags: Flags, stdin: string, now: Date): string {
   const from = nameFlag(flags)
   if (from === null) return 'pass --from <name>, the name of the session that files it'
@@ -65,7 +59,7 @@ function addRequest(p: Paths, flags: Flags, stdin: string, now: Date): string {
   const document = typeof flags.document === 'string' ? readDocument(flags.document) : null
   if (typeof document === 'object' && document !== null) return document.error
   const input = typeof document === 'string' && typeof raw === 'object' && raw !== null ? { ...(raw as Record<string, unknown>), document } : raw
-  const parsed = parseNewRequest(input, from, now, freshId(p, now))
+  const parsed = parseNewRequest(input, from, now, freshRequestId(p, now))
   if (!parsed.ok) return `could not add: ${parsed.message}`
   writeRequest(p, parsed.value)
   return `added: ${parsed.value.id}`
