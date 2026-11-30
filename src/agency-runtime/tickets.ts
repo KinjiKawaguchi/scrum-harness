@@ -16,6 +16,9 @@ export const MOST_TICKETS = 5000
 export const MOST_PULL_REQUESTS = 50
 export const MOST_TEXT = 200
 
+/** A done ticket in no epic is listed only for this long after it closed: older ones are history, and a long-lived board holds thousands of them. */
+export const DONE_WITHOUT_EPIC_DAYS = 14
+
 /** At most `MOST_TEXT` characters (code points, so no character is cut in two). */
 const clip = (text: string): string => (text.length <= MOST_TEXT ? text : [...text].slice(0, MOST_TEXT).join(''))
 
@@ -38,8 +41,18 @@ function pullRequestsOf(ref: string, openByIssue: ReadonlyMap<string, readonly B
     .slice(0, MOST_PULL_REQUESTS)
 }
 
-/** The tickets the team answers for (with `prioritizeWith` when `canPrioritize`), from the whole board (every team's items): the epics whose Team is the team's with every child, and the team's tickets in no epic. */
-export function ticketsOf(items: readonly BoardItem[], config: Config, org: string, team: string, generatedAt: string, canPrioritize = false): Tickets | RuntimeError {
+/** Whether a ticket in no epic is listed: an open one always, a done one for `DONE_WITHOUT_EPIC_DAYS` after it closed (one whose close time is not known is kept, since it cannot be dated). */
+function isListedWithoutEpic(item: BoardItem, config: Config, now: Date): boolean {
+  if (statusOf(item, config) !== 'done' || item.closedAt === undefined) return true
+  const closed = Date.parse(item.closedAt)
+  return Number.isNaN(closed) || now.getTime() - closed <= DONE_WITHOUT_EPIC_DAYS * 24 * 60 * 60 * 1000
+}
+
+/**
+ * The tickets the team answers for (with `prioritizeWith` when `canPrioritize`), from the whole board (every team's items): the epics whose Team is the team's with every child, and the team's open tickets in no epic, with the done ones that closed in the last `DONE_WITHOUT_EPIC_DAYS` days.
+ * `now` is the time of the request, which the age of a done ticket is counted to.
+ */
+export function ticketsOf(items: readonly BoardItem[], config: Config, org: string, team: string, generatedAt: string, canPrioritize = false, now: Date = new Date(generatedAt)): Tickets | RuntimeError {
   const itemOf = itemsByRef(items)
   const tickets = items.filter((item) => isTicket(item, config))
   const refs = new Set(tickets.map(label))
@@ -84,7 +97,7 @@ export function ticketsOf(items: readonly BoardItem[], config: Config, org: stri
       return epic !== undefined && owns(epic) ? [{ ...ticketOf(epic), children: (children.get(ref) ?? []).map(ticketOf).toSorted(byOrder) }] : []
     })
     .toSorted(byOrder)
-  const withoutEpic = tickets.filter((item) => owns(item) && rootOf(item) === null && !epicRefs.has(label(item))).map(ticketOf).toSorted(byOrder)
+  const withoutEpic = tickets.filter((item) => owns(item) && rootOf(item) === null && !epicRefs.has(label(item)) && isListedWithoutEpic(item, config, now)).map(ticketOf).toSorted(byOrder)
   const count = epics.reduce((sum, epic) => sum + 1 + epic.children.length, withoutEpic.length)
   if (epics.length > MOST_EPICS) return { status: 503, message: `the team has ${epics.length} epics, more than the ${MOST_EPICS} an answer may list` }
   if (count > MOST_TICKETS) return { status: 503, message: `the team has ${count} tickets, more than the ${MOST_TICKETS} an answer may list` }
@@ -104,6 +117,6 @@ export function tickets(request: TicketsRequest, deps: RuntimeDeps): { readonly 
   if (whole === null && snapshot === null) return { error: { status: 503, message: 'the board has not been read yet; a refresh was started' } }
   const items = whole === null ? (snapshot?.items ?? []) : whole.board.items
   const generatedAt = new Date(whole === null ? (snapshot?.fetchedAt ?? now.toISOString()) : whole.fetchedAt).toISOString()
-  const answer = ticketsOf(items, config, request.org, request.team, generatedAt, ports.writer.setPriority !== undefined)
+  const answer = ticketsOf(items, config, request.org, request.team, generatedAt, ports.writer.setPriority !== undefined, now)
   return 'status' in answer ? { error: answer } : { result: answer }
 }
