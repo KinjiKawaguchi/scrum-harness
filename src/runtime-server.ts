@@ -206,12 +206,15 @@ export async function serveRuntime(options: RuntimeServerOptions): Promise<'idle
  * Starts the server of the new source in a process of its own, for the server that ended because its source changed: the new one loads and compiles the
  * harness now, at the update, and not in the first calls that come after it (on a loaded machine that took longer than the node waits). It is started after the old
  * one has let go of the socket and the lock. The start is marked as `bin/scrum` marks its own, so that a call does not start a second one. Returns whether the
- * process was started; a server that could not be started leaves the calls to answer by themselves and start one, as when there was none.
+ * process was started (it has a pid); a server that could not be started leaves the calls to answer by themselves and start one, as when there was none.
  */
 export function startSuccessor(socketPath: string, cli: string, spawnProcess: typeof spawn = spawn, nowSeconds: () => number = () => Math.floor(Date.now() / 1000)): boolean {
   try {
     const child = spawnProcess(process.execPath, ['--no-warnings', cli, 'runtime-serve'], { detached: true, stdio: 'ignore', env: process.env })
     child.on('error', () => undefined)
+    // Node does not throw when it cannot start the process (no such program, no process or file descriptor left): it returns a child with no pid, and the
+    // error comes later. That is a start that did not happen, and it is not marked, or every call would wait for a server that never comes.
+    if (child.pid === undefined) return false
     child.unref()
     writeFileSync(`${socketPath}.started`, `${nowSeconds()}\n`)
     return true
