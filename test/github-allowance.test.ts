@@ -323,10 +323,12 @@ describe('asking again while the hour\'s points are used up', () => {
   let clock: Date
   let probes: number
   let probeAnswer: 'refused' | 'passes'
+  let probeArgs: string[][]
   beforeEach(() => {
     directory = mkdtempSync(join(tmpdir(), 'scrum-probe-'))
     clock = NOW
     probes = 0
+    probeArgs = []
     probeAnswer = 'refused'
   })
   const guard = (resetInSeconds: number) =>
@@ -337,6 +339,7 @@ describe('asking again while the hour\'s points are used up', () => {
       raw: (args) => {
         if (args[1] === 'rate_limit') return `${(NOW.getTime() / 1000) + resetInSeconds}\n`
         probes += 1
+        probeArgs.push([...args])
         if (probeAnswer === 'refused') throw failing(PRIMARY)
         return JSON.stringify({ data: { viewer: { login: 'x' } } })
       },
@@ -354,6 +357,7 @@ describe('asking again while the hour\'s points are used up', () => {
     assert.throws(() => call(graphql), /refused/)
     assert.equal(probes, 1)
     assert.equal(readBackoff(directory)?.probedAt, clock.toISOString())
+    assert.deepEqual(probeArgs, [['api', 'graphql', '-f', 'query={ viewer { login } }']], 'the smallest query there is')
     clock = at(2 * PROBE_EVERY_MS / 1000 - 1)
     assert.throws(() => call(graphql), GithubLimited)
     assert.equal(probes, 1)

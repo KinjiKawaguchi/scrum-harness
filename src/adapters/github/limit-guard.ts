@@ -111,7 +111,11 @@ export function limitGuard(options: GuardOptions): Guard {
     const last = Date.parse(waiting.probedAt ?? waiting.since ?? '')
     return waiting.reason === PRIMARY_REASON && !Number.isNaN(last) && at.getTime() - last >= PROBE_EVERY_MS
   }
-  /** Asks GitHub with the smallest query. Passed: the wait is cleared and null is returned; refused (or no answer): the wait stays, with the time of the ask. */
+  /**
+   * Asks GitHub with the smallest query. Passed: the wait is cleared and null is returned; refused (or no answer): the wait stays, with the time of the ask.
+   * It runs inside the call that was waiting, with the time limit of `raw`, whatever limit that call has (a call that holds a lock too): it is at most one in ten
+   * minutes, and only while the hour's points are used up.
+   */
   const probe = (waiting: Backoff, at: Date): Backoff | null => {
     try {
       const stdout = options.raw(PROBE_ARGS)
