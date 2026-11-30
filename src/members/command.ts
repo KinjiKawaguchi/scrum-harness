@@ -15,6 +15,7 @@ import { finishExit, startWatched, type WatchdogDeps } from './lifecycle.ts'
 import { loadSnapshot } from '../board/snapshot.ts'
 import { standbyCommand, viewStandby, readStandby } from './standby.ts'
 import { watchdogOf } from './watchdog.ts'
+import { mcpAddCommand } from './mcp.ts'
 
 export type { WatchdogDeps }
 
@@ -25,6 +26,7 @@ export const MEMBER_USAGE = `scrum member: the members of this team and where th
   scrum member move [<name>...] [--dry-run]          With launch.funding: restart every idle member (the lead too) that runs on a source past its threshold on the source the node picks, continuing its conversation. Without names, the members (not the lead)
   scrum member standby <name> [--until <17:30|4h|time>] --reason <text> | --off   (lead only) Keep an idle member running on purpose: T-IDLE is not raised for it. It ends when the member gets an item, at --until, or with --off
   scrum member continue [--dry-run]                  Type the continuation text of a Codex member into its window when it has been idle at its prompt for its afterMinutes (once for each stretch of idleness, not while an acknowledgement of its idleness is in force); scrum refresh does this too
+  scrum member mcp <name>                            With launch.mcp: the one line a session that was not started by this command (a lead's) runs, in its own directory, to add the node's MCP server for <name> to itself. Members started by member start have it already
   scrum member start <name...> | --all [--dry-run] [--no-wait] [--resume]   Start members in the tmux session of the launch section, from their settings; one that already runs is left alone. --dry-run prints what would run. A member with a startup watchdog (a Codex member by default) is waited for, closed, and started again if it shows no sign of life; --no-wait skips that. --resume continues the member's latest recorded Claude Code conversation (claude --resume) with a short note instead of its brief`
 
 const shellWord = (word: string): string => (/^[A-Za-z0-9_@%+=:,./-]+$/.test(word) ? word : `'${word.replace(/'/g, `'\\''`)}'`)
@@ -146,6 +148,8 @@ export function memberCommand(config: Config, ports: Ports, positional: readonly
       return standbyArgs(config, positional, flags, watchdogDeps)
     case 'continue':
       return continueCommand(config, ports, flags, watchdogDeps)
+    case 'mcp':
+      return positional[1] === undefined ? 'usage: scrum member mcp <name>' : mcpAddCommand(config, positional[1], specOf(config, positional[1]).product ?? 'claude-code')
     case 'start':
       return startCommand(config, ports, positional, flags, reportOf(config, ports), watchdogDeps)
     default:

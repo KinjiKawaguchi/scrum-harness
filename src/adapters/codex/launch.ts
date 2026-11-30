@@ -1,5 +1,6 @@
 import { fileURLToPath } from 'node:url'
-import type { ProductLauncher } from '../../ports/launcher.ts'
+import { codexSetting } from '../../members/mcp.ts'
+import type { McpServer, ProductLauncher } from '../../ports/launcher.ts'
 
 /** The hooks a Codex member runs, with the time each may take (seconds). The same events and limits as the hooks of a Claude Code member. */
 const HOOKS: readonly (readonly [string, number])[] = [
@@ -28,18 +29,22 @@ function hookArguments(scrum: string): readonly string[] {
   return HOOKS.flatMap(([event, timeoutSec]) => ['-c', `hooks.${event}=[{hooks=[{type="command",command=${tomlString(`${shellWord(scrum)} hook ${event}`)},timeoutSec=${timeoutSec}}]}]`])
 }
 
+/** `-c mcp_servers.agency={command=...,args=[...]}`: the node's MCP server for this member, given at the start, so nothing is written under `~/.codex`. */
+const mcpArguments = (mcp: McpServer | undefined): readonly string[] => (mcp === undefined ? [] : ['-c', codexSetting(mcp)])
+
 /**
  * `codex [options] "<brief>"` with the harness's hooks passed by `-c`. Nobody can answer a hook trust prompt in a member's window, so the hooks are trusted
  * for the session (`--dangerously-bypass-hook-trust`); this also trusts any hook a project of the member defines. Approvals and the sandbox follow the
  * user's Codex configuration unless the member says `sandbox`, and `permissions: "skip"` is the only way `--dangerously-bypass-approvals-and-sandbox` is passed.
  * A Codex session has no name flag: the member is known by `SCRUM_NAME`.
  */
-export const codexLauncher: ProductLauncher = ({ spec, brief }, scrum = SCRUM) => [
+export const codexLauncher: ProductLauncher = ({ spec, brief, mcp }, scrum = SCRUM) => [
   'codex',
   ...(spec.permissions === 'skip' ? ['--dangerously-bypass-approvals-and-sandbox'] : spec.sandbox === undefined ? [] : ['-s', spec.sandbox]),
   '--dangerously-bypass-hook-trust',
   ...(spec.model === undefined ? [] : ['-m', spec.model]),
   ...(spec.effort === undefined ? [] : ['-c', `model_reasoning_effort=${tomlString(spec.effort)}`]),
   ...hookArguments(scrum),
+  ...mcpArguments(mcp),
   ...(brief === '' ? [] : [brief]),
 ]

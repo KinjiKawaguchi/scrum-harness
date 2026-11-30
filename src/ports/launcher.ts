@@ -1,5 +1,8 @@
 import type { MemberSpec, Product } from '../members/config.ts'
 
+/** The node's MCP server for one member: a program and its arguments, `--as` the member's own name. */
+export type McpServer = { readonly command: string; readonly args: readonly string[] }
+
 /** What a product needs to start a member: the settings with the defaults applied, and the first message. */
 export type LaunchRequest = {
   readonly name: string
@@ -8,6 +11,8 @@ export type LaunchRequest = {
   readonly brief: string
   /** The id of the session to continue (a member that is moved to another account keeps its conversation) */
   readonly resume?: string
+  /** The entry for the node's MCP server, under the name `agency`. Absent when the team has none configured */
+  readonly mcp?: McpServer
 }
 
 /** Builds the command line that starts a member of one product. Pure; it runs nothing. */
