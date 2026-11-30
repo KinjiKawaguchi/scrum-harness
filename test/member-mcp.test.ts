@@ -91,7 +91,15 @@ describe('scrum member mcp', () => {
 
   it('prints the one line a session adds the entry to itself with, for the product it runs', () => {
     assert.equal(run(configWith(ON), 'SWE1'), 'claude mcp add --scope local agency -- agency mcp --org acme --team app --as SWE1')
-    assert.equal(run(configWith(ON), 'SWE2'), 'codex mcp add agency -- agency mcp --org acme --team app --as SWE2')
+    assert.equal(run(configWith(ON), 'SWE2'), `codex -c 'mcp_servers.agency={command="agency",args=["mcp","--org","acme","--team","app","--as","SWE2"]}'`)
+  })
+
+  it('gives a Codex session the flag that starts it with the entry, and never `codex mcp add`, which would keep one name in ~/.codex for every session', () => {
+    const line = run(configWith(ON), 'SWE2')
+    assert.doesNotMatch(line, /mcp add/)
+    assert.match(line, /^codex -c /)
+    const argv = argvOf(configWith(ON), 'SWE2')
+    assert.equal(line.slice('codex -c '.length), `'${argv.find((word) => word.startsWith('mcp_servers.agency='))}'`)
   })
 
   it('works for the lead, who is not among the members, and quotes what a shell would split', () => {

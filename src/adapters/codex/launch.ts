@@ -1,4 +1,5 @@
 import { fileURLToPath } from 'node:url'
+import { codexSetting } from '../../members/mcp.ts'
 import type { McpServer, ProductLauncher } from '../../ports/launcher.ts'
 
 /** The hooks a Codex member runs, with the time each may take (seconds). The same events and limits as the hooks of a Claude Code member. */
@@ -29,8 +30,7 @@ function hookArguments(scrum: string): readonly string[] {
 }
 
 /** `-c mcp_servers.agency={command=...,args=[...]}`: the node's MCP server for this member, given at the start, so nothing is written under `~/.codex`. */
-const mcpArguments = (mcp: McpServer | undefined): readonly string[] =>
-  mcp === undefined ? [] : ['-c', `mcp_servers.agency={command=${tomlString(mcp.command)},args=[${mcp.args.map(tomlString).join(',')}]}`]
+const mcpArguments = (mcp: McpServer | undefined): readonly string[] => (mcp === undefined ? [] : ['-c', codexSetting(mcp)])
 
 /**
  * `codex [options] "<brief>"` with the harness's hooks passed by `-c`. Nobody can answer a hook trust prompt in a member's window, so the hooks are trusted
