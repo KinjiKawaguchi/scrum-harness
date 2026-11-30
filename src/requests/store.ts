@@ -1,7 +1,7 @@
 import { readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { readJson, writeJson, type Paths } from '../store.ts'
-import { isRequestId } from './model.ts'
+import { isRequestId, newRequestId } from './model.ts'
 import type { OwnerRequest } from './types.ts'
 
 export function requestsDir(p: Paths): string {
@@ -56,4 +56,10 @@ export function readRequest(p: Paths, id: string): OwnerRequest | null {
 export function writeRequest(p: Paths, request: OwnerRequest): void {
   if (!isRequestId(request.id)) throw new Error(`not a request id: ${request.id}`)
   writeJson(join(requestsDir(p), `${request.id}.json`), request)
+}
+
+/** An id that no stored request has. A collision needs the same second and the same four characters, so a few tries are plenty. */
+export function freshRequestId(p: Paths, now: Date): string {
+  const ids = Array.from({ length: 5 }, () => newRequestId(now))
+  return ids.find((id) => readRequest(p, id) === null) ?? ids[0] ?? newRequestId(now)
 }

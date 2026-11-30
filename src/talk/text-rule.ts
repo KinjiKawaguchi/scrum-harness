@@ -29,18 +29,21 @@ export const isHiddenChar = (codePoint: number): boolean => HIDDEN.some(([from, 
 
 const isKept = (codePoint: number): boolean => codePoint === 0x0a || codePoint === 0x09
 
+/** Whether a text is not well formed or holds a character the rule refuses (the line feed and the tab are kept). */
+export const hasHiddenCharacter = (text: string): boolean =>
+  !text.isWellFormed() ||
+  [...text].some((character) => {
+    const codePoint = character.codePointAt(0) ?? 0
+    return isHiddenChar(codePoint) && !isKept(codePoint)
+  })
+
 /** What is wrong with a text a person wrote, or null: it is empty or only white space, longer than 4,000 characters, or holds a character the rule refuses. */
 export function textProblem(text: string): 'empty' | 'long' | 'character' | null {
   if (!text.isWellFormed()) return 'character'
   const characters = [...text]
   if (text.trim() === '') return 'empty'
   if (characters.length > MAX_TEXT_CHARACTERS) return 'long'
-  return characters.some((character) => {
-    const codePoint = character.codePointAt(0) ?? 0
-    return isHiddenChar(codePoint) && !isKept(codePoint)
-  })
-    ? 'character'
-    : null
+  return hasHiddenCharacter(text) ? 'character' : null
 }
 
 /** A label as a line may show it: every hidden character is a `?`, and it is cut at `max` characters. */

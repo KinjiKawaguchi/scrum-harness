@@ -1,0 +1,190 @@
+import { beforeEach, describe, it } from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { runRuntime, type RuntimeDeps } from '../src/agency-runtime/handle.ts'
+import { parseRuntimeRequest } from '../src/agency-runtime/request.ts'
+import { storedRequestOf } from '../src/agency-runtime/requests.ts'
+import { requestCommand } from '../src/requests/command.ts'
+import { close } from '../src/requests/model.ts'
+import { readRequest, readRequests, writeRequest } from '../src/requests/store.ts'
+import { paths, type Paths } from '../src/store.ts'
+import { fakePorts } from './fake-ports.ts'
+import { config, NOW } from './helpers.ts'
+
+const envelope = { runtime: 'agency-runtime/1', org: 'acme', team: 'app' }
+const ask = (extra: object = {}) => ({ ...envelope, op: 'ask', from: 'SWE1', kind: 'question', title: 'Which port?', context: 'The tests need a free port.', options: [], ...extra })
+type Answer = { result?: Record<string, unknown>; error?: { status: number; message: string } }
+
+describe('the ask and reply ops', () => {
+  let p: Paths
+  const deps = (): RuntimeDeps => ({ p, config, now: NOW, ports: fakePorts(), spawnRefresh: () => undefined, spawnUsageIndex: () => undefined })
+  const run = (request: object): { exitCode: number; body: Answer } => {
+    const output = runRuntime(JSON.stringify(request), deps())
+    return { exitCode: output.exitCode, body: JSON.parse(output.stdout) as Answer }
+  }
+  const filed = (extra: object = {}): string => {
+    const { body } = run(ask(extra))
+    assert.equal(typeof body.result?.id, 'string', body.error?.message)
+    return body.result?.id as string
+  }
+  const reply = (id: string, extra: object = {}) => run({ ...envelope, op: 'reply', request: id, from: 'SWE1', text: 'Port 4100 works.', ...extra })
+
+  beforeEach(() => {
+    p = paths(mkdtempSync(join(tmpdir(), 'scrum-agent-requests-')))
+  })
+
+  describe('describe', () => {
+    it('lists both, always', () => {
+      const ops = (run({ ...envelope, op: 'describe' }).body.result as { ops: string[] }).ops
+      assert.deepEqual(ops.filter((op) => op === 'ask' || op === 'reply'), ['ask', 'reply'])
+    })
+  })
+
+  describe('ask', () => {
+    it('files the request the command files, and answers its id', () => {
+      const { exitCode, body } = run(ask({ issue: 'app#12', blocks: ['SWE2', 'app#13'], document: '# Plan' }))
+      assert.equal(exitCode, 0)
+      const id = body.result?.id as string
+      assert.match(id, /^r-\d{8}-\d{6}-[a-z0-9]{4}$/)
+      const viaCommand = ((): string => {
+        requestCommand(p, ['add'], { from: 'SWE1' }, JSON.stringify({ title: 'Which port?', context: 'The tests need a free port.', kind: 'question', issue: 'app#12', blocks: ['SWE2', 'app#13'] }), NOW)
+        return readRequests(p).find((one) => one.id !== id)?.id ?? ''
+      })()
+      const { id: _a, document: _b, ...mine } = readRequest(p, id) ?? { id }
+      const { id: _c, ...theirs } = readRequest(p, viaCommand) ?? { id }
+      assert.deepEqual(mine, theirs)
+      assert.deepEqual([readRequest(p, id)?.from, readRequest(p, id)?.waiting, readRequest(p, id)?.document], ['SWE1', 'owner', '# Plan'])
+    })
+
+    it('shows in the team view as a request of that participant, to the owner when it names no addressee', () => {
+      const id = filed()
+      const view = storedRequestOf(readRequest(p, id)!)
+      assert.deepEqual([view.from, view.to, view.title], ['SWE1', undefined, 'Which port?'])
+    })
+
+    it('takes a proposal with its options and keeps the recommended one', () => {
+      const id = filed({ kind: 'proposal', title: 'Use Redis?', options: [{ key: 'a', text: 'Yes', isRecommended: true, detail: 'one more service' }, { key: 'b', text: 'No' }] })
+      assert.deepEqual(readRequest(p, id)?.options, [{ key: 'a', text: 'Yes', isRecommended: true, detail: 'one more service' }, { key: 'b', text: 'No' }])
+    })
+
+    it('stores no addressee for the owner, and the addressee for another participant of the team', () => {
+      assert.equal(readRequest(p, filed({ to: 'owner' }))?.to, undefined)
+      assert.equal(readRequest(p, filed({ to: ' Owner ' }))?.to, undefined)
+      assert.equal(readRequest(p, filed({ to: 'SWE2' }))?.to, 'SWE2')
+    })
+
+    it('lets the lead file too', () => {
+      assert.equal(run(ask({ from: 'TechLead' })).exitCode, 0)
+    })
+
+    it('refuses a name that is not a participant of the team (404), and the owner, the board and the unverified mark (403)', () => {
+      assert.equal(run(ask({ from: 'stranger' })).body.error?.status, 404)
+      for (const from of ['owner', 'Owner', 'board', 'unverified', 'OWNER']) assert.equal(run(ask({ from })).body.error?.status, 403, from)
+      assert.deepEqual(readRequests(p), [])
+    })
+
+    it('refuses an addressee the team does not have, or that is the board (404)', () => {
+      for (const to of ['stranger', 'board', 'unverified']) assert.equal(run(ask({ to })).body.error?.status, 404, to)
+      assert.deepEqual(readRequests(p), [])
+    })
+
+    it('refuses what the command refuses, with its reason (400), and files nothing', () => {
+      const bad: object[] = [
+        { title: '' }, { title: 'x'.repeat(201) }, { context: 'x'.repeat(4001) }, { kind: 'poll' }, { kind: 'proposal', options: [{ key: 'a', text: 'Yes' }] }, { issue: 'twelve' },
+        { blocks: Array.from({ length: 21 }, (_, i) => `n${i}`) }, { blocks: ['x'.repeat(81)] }, { document: 'x'.repeat(40_001) }, { options: Array.from({ length: 9 }, (_, i) => ({ key: `k${i}`, text: 't' })) },
+        { options: [{ key: 'a', text: 'Yes' }, { key: 'a', text: 'No' }] }, { to: 7 },
+      ]
+      for (const extra of bad) assert.equal(run(ask(extra)).body.error?.status, 400, JSON.stringify(extra).slice(0, 80))
+      assert.deepEqual(readRequests(p), [])
+    })
+
+    it('refuses a text that holds a control or invisible character, wherever it is, and does not echo it', () => {
+      for (const extra of [{ title: 'a\u001b[2Jb' }, { context: 'a‮b' }, { document: 'a​b' }, { blocks: ['a\u0000b'] }, { options: [{ key: 'a', text: 'x⁠y' }] }, { options: [{ key: 'a', text: 'ok', detail: 'x\u007fy' }] }]) {
+        const { body } = run(ask(extra))
+        assert.equal(body.error?.status, 400, JSON.stringify(extra))
+        assert.doesNotMatch(body.error?.message ?? '', /\u001b|‮|​|⁠/)
+      }
+      assert.deepEqual(readRequests(p), [])
+    })
+
+    it('keeps the line feed and the tab', () => {
+      assert.equal(readRequest(p, filed({ context: 'line 1\n\tline 2' }))?.context, 'line 1\n\tline 2')
+    })
+
+    it('gives each request its own id', () => {
+      assert.notEqual(filed(), filed())
+    })
+  })
+
+  describe('reply', () => {
+    it('adds to the thread as the command does, and the turn returns to the owner', () => {
+      const id = filed()
+      const stored = { ...readRequest(p, id)!, waiting: 'team' as const }
+      writeRequest(p, stored)
+      const { exitCode, body } = reply(id)
+      assert.deepEqual([exitCode, body.result], [0, {}])
+      const after = readRequest(p, id)!
+      assert.equal(after.waiting, 'owner')
+      assert.deepEqual(after.messages.map((one) => [one.from, one.text, one.at]), [['SWE1', 'Port 4100 works.', NOW.toISOString()]])
+      const other = requestCommand(p, ['add'], { from: 'SWE1' }, JSON.stringify({ title: 'Other' }), NOW)
+      const otherId = other.replace('added: ', '')
+      requestCommand(p, ['reply', otherId], { from: 'SWE1', text: 'Port 4100 works.' }, '', NOW)
+      assert.deepEqual(readRequest(p, otherId)?.messages, after.messages)
+    })
+
+    it('trims the text, and refuses an empty or a long one (400)', () => {
+      const id = filed()
+      assert.equal(reply(id, { text: '  ok  ' }).exitCode, 0)
+      assert.equal(readRequest(p, id)?.messages[0]?.text, 'ok')
+      for (const text of ['', '   ', 'x'.repeat(4001)]) assert.equal(reply(id, { text }).body.error?.status, 400)
+      assert.equal(reply(id, { text: 'x'.repeat(4000) }).exitCode, 0)
+      assert.equal(readRequest(p, id)?.messages.length, 2)
+    })
+
+    it('refuses a character that is not allowed (400), and keeps the line feed and the tab', () => {
+      const id = filed()
+      for (const text of ['a\u001bb', 'a‮b', 'a​b']) assert.equal(reply(id, { text }).body.error?.status, 400)
+      assert.equal(reply(id, { text: 'a\n\tb' }).exitCode, 0)
+      assert.equal(readRequest(p, id)?.messages.length, 1)
+    })
+
+    it('refuses a reply on a request another participant filed (403), the lead too, and writes nothing', () => {
+      const id = filed({ from: 'SWE2' })
+      for (const from of ['SWE1', 'TechLead']) assert.equal(reply(id, { from }).body.error?.status, 403, from)
+      assert.deepEqual(readRequest(p, id)?.messages, [])
+    })
+
+    it('refuses the owner, the board and a stranger as the replier, before it looks at the request', () => {
+      const id = filed()
+      assert.equal(reply(id, { from: 'owner' }).body.error?.status, 403)
+      assert.equal(reply(id, { from: 'stranger' }).body.error?.status, 404)
+      assert.deepEqual(readRequest(p, id)?.messages, [])
+    })
+
+    it('refuses a request that is not there (404), and one that is closed (409)', () => {
+      assert.equal(reply('r-20261008-060000-zzzz').body.error?.status, 404)
+      const id = filed()
+      writeRequest(p, close(readRequest(p, id)!, 'done', NOW))
+      assert.equal(reply(id).body.error?.status, 409)
+      assert.deepEqual(readRequest(p, id)?.messages, [])
+    })
+
+    it('does not put the text into a refusal', () => {
+      const id = filed({ from: 'SWE2' })
+      assert.doesNotMatch(reply(id, { text: 'secret words' }).body.error?.message ?? '', /secret words/)
+    })
+  })
+
+  describe('the request as parsed', () => {
+    const parse = (extra: object) => parseRuntimeRequest(JSON.stringify(extra))
+    it('takes an ask with the fields it knows, and leaves out an absent or null one and what it does not know', () => {
+      assert.deepEqual(parse(ask({ to: null, document: undefined, extra: 1, blocks: ['SWE2'] })), { ...envelope, op: 'ask', from: 'SWE1', draft: { kind: 'question', title: 'Which port?', context: 'The tests need a free port.', options: [], blocks: ['SWE2'] } })
+    })
+    it('refuses an ask or a reply without a name or an id that fits (400)', () => {
+      const bad = [ask({ from: undefined }), ask({ from: '' }), ask({ from: 'x'.repeat(81) }), ask({ from: 3 }), { ...envelope, op: 'reply', request: 'nope', from: 'SWE1', text: 'a' }, { ...envelope, op: 'reply', request: 'r-20261008-060000-abcd', from: '', text: 'a' }, { ...envelope, op: 'reply', request: 'r-20261008-060000-abcd', from: 'SWE1', text: 5 }]
+      for (const one of bad) assert.equal((parse(one) as { status?: number }).status, 400, JSON.stringify(one))
+    })
+  })
+})
