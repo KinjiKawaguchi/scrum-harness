@@ -4,6 +4,7 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { loadSnapshot, saveSnapshot } from '../src/board/snapshot.ts'
+import { storedRequestOf } from '../src/agency-runtime/requests.ts'
 import { close, parseNewRequest } from '../src/requests/model.ts'
 import { lintRequests } from '../src/requests/rules.ts'
 import { readRequest, readRequests, writeRequest } from '../src/requests/store.ts'
@@ -239,6 +240,43 @@ describe('agency-runtime/1 decide: answering a request the team filed', () => {
   it('accepts text without a choice, and a choice without text', () => {
     assert.equal(run(answerWith({ payload: { text: 'Whatever is cheaper.' } })).exitCode, 0)
     assert.equal(run(answerWith({ payload: { text: '', choice: 'b' } })).exitCode, 0)
+  })
+
+  describe('an answer in words only, to a request that has options', () => {
+    const comment = () => run(answerWith({ payload: { text: 'Which one is cheaper to run?' } }))
+    const askAgain = () => runRuntime(JSON.stringify({ runtime: 'agency-runtime/1', org: 'acme', team: 'app', op: 'reply', request: REQUEST_ID, from: 'TechLead', text: 'SQLite: no server to run.' }), { p, config, now: NOW, ports: ports(), spawnRefresh: () => undefined, spawnUsageIndex: () => undefined })
+
+    it('is a comment: it chooses no option, decides nothing, and does not close the request', () => {
+      assert.equal(comment().exitCode, 0)
+      const stored = readRequest(p, REQUEST_ID)
+      assert.deepEqual([stored?.closedAt, stored?.messages[0]?.choice, stored?.messages[0]?.text], [undefined, undefined, 'Which one is cheaper to run?'])
+      assert.deepEqual(comments, [])
+    })
+
+    it('gives the turn to the team, and the thread shows the words with no choice', () => {
+      comment()
+      const stored = readRequest(p, REQUEST_ID)!
+      assert.equal(stored.waiting, 'team')
+      const { thread } = storedRequestOf(stored)
+      assert.deepEqual(thread?.map((one) => [one.from, one.text, one.choice]), [['owner', 'Which one is cheaper to run?', undefined]])
+      assert.deepEqual(lintRequests(readRequests(p), config).map((one) => one.rule), ['R-ANSWERED'])
+    })
+
+    it('is answered by the author\'s reply, which gives the turn back to the owner and still does not close it', () => {
+      comment()
+      assert.equal(askAgain().exitCode, 0)
+      const stored = readRequest(p, REQUEST_ID)!
+      assert.deepEqual([stored.waiting, stored.closedAt, stored.messages.map((one) => one.from)], ['owner', undefined, ['owner', 'TechLead']])
+      assert.deepEqual(lintRequests(readRequests(p), config), [])
+    })
+
+    it('can be followed by a choice, which is then the answer', () => {
+      comment()
+      askAgain()
+      run(answerWith({ payload: { text: '', choice: 'a' } }))
+      const stored = readRequest(p, REQUEST_ID)!
+      assert.deepEqual([stored.waiting, stored.messages.at(-1)?.choice], ['team', 'a'])
+    })
   })
 
   it('refuses an unknown request (404), and a choice that is not an option, or nothing at all (400)', () => {
