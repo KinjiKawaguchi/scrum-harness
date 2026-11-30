@@ -6,7 +6,7 @@ import { connect } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { lockPathOf, newestMtime, serveRuntime, type RuntimeServerOptions } from '../src/runtime-server.ts'
+import { lockPathOf, newestMtime, serveRuntime, serveThenSucceed, startSuccessor, type RuntimeServerOptions } from '../src/runtime-server.ts'
 import { writeMetricsState } from './fixtures/metrics-state.ts'
 
 const BIN = fileURLToPath(new URL('../bin/scrum', import.meta.url))
@@ -313,5 +313,99 @@ describe('scrum runtime through bin/scrum', () => {
     assert.equal(stop.status, 0)
     for (let tries = 0; tries < 40 && existsSync(sock); tries += 1) await wait(50)
     assert.equal(existsSync(sock), false)
+  })
+})
+
+describe('a server whose source changes', () => {
+  const quick = (path: string, stamp: () => string, extra: Partial<RuntimeServerOptions> = {}): RuntimeServerOptions => ({ socketPath: path, answer: () => '{}\n', sourceStamp: stamp, sourcePollMs: 20, idleMs: 8_000, maxAgeMs: 20_000, ...extra })
+
+  it('ends when the source changes, with no call to tell it, so that its successor can compile at the update', async () => {
+    const path = join(mkdtempSync(join(tmpdir(), 'scrum-rt-poll-')), 's.sock')
+    let stamp = 'a'
+    const ended = serveRuntime(quick(path, () => stamp))
+    await untilListening(path)
+    stamp = 'b'
+    const reason = await Promise.race([ended, wait(3_000).then(() => 'still running')])
+    assert.equal(reason, 'source')
+    assert.equal(existsSync(path), false)
+    assert.equal(existsSync(lockPathOf(path)), false)
+  })
+
+  it('does not end while the source stays as it was', async () => {
+    const path = join(mkdtempSync(join(tmpdir(), 'scrum-rt-stay-')), 's.sock')
+    const ended = serveRuntime(quick(path, () => 'same'))
+    await untilListening(path)
+    await wait(300)
+    assert.equal(await Promise.race([ended, wait(10).then(() => 'running')]), 'running')
+    assert.equal(await ask(path, '!shutdown\n'), 'ok\n')
+    assert.equal(await ended, 'stopped')
+  })
+})
+
+describe('a server that ends starts the server of the new source only when its source changed', () => {
+  const options = (path: string, stamp: () => string): RuntimeServerOptions => ({ socketPath: path, answer: () => '{}\n', sourceStamp: stamp, sourcePollMs: 20, idleMs: 8_000, maxAgeMs: 20_000 })
+
+  it('starts it after a change of the source, and ends all the same when it could not be started', async () => {
+    for (const started of [true, false]) {
+      const path = join(mkdtempSync(join(tmpdir(), 'scrum-rt-then-')), 's.sock')
+      const calls: string[][] = []
+      let stamp = 'a'
+      const ended = serveThenSucceed(options(path, () => stamp), '/x/src/cli.ts', (socket, cli) => (calls.push([socket, cli]), started))
+      await untilListening(path)
+      stamp = 'b'
+      assert.equal(await Promise.race([ended, wait(3_000).then(() => 'still running')]), 'source')
+      assert.deepEqual(calls, [[path, '/x/src/cli.ts']])
+      assert.equal(existsSync(lockPathOf(path)), false)
+    }
+  })
+
+  it('starts none when it was asked to stop', async () => {
+    const path = join(mkdtempSync(join(tmpdir(), 'scrum-rt-then-stop-')), 's.sock')
+    const calls: string[][] = []
+    const ended = serveThenSucceed(options(path, () => 'same'), '/x/src/cli.ts', (socket, cli) => (calls.push([socket, cli]), true))
+    await untilListening(path)
+    await ask(path, '!shutdown\n')
+    assert.equal(await ended, 'stopped')
+    assert.deepEqual(calls, [])
+  })
+})
+
+describe('the server of the new source', () => {
+  type Spawned = { readonly command: string; readonly args: readonly string[]; readonly options: { readonly detached?: boolean; readonly stdio?: unknown } }
+  const fakeSpawn = (log: Spawned[], fail: 'none' | 'throws' = 'none') =>
+    ((command: string, args: readonly string[], options: Spawned['options']) => {
+      if (fail === 'throws') throw new Error('spawn refused')
+      log.push({ command, args, options })
+      return { pid: 4242, on: () => undefined, unref: () => void (unrefs.count += 1) }
+    }) as unknown as typeof import('node:child_process').spawn
+  const unrefs = { count: 0 }
+
+  it('is started by the old one in a process of its own, and marked as started so that a call does not start another', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'scrum-rt-succ-'))
+    const sock = join(dir, 's.sock')
+    const log: Spawned[] = []
+    assert.equal(startSuccessor(sock, '/x/src/cli.ts', fakeSpawn(log), () => 1_700_000_000), true)
+    assert.deepEqual(log.map((one) => [one.command, one.args, one.options.detached, one.options.stdio]), [[process.execPath, ['--no-warnings', '/x/src/cli.ts', 'runtime-serve'], true, 'ignore']])
+    assert.equal(readFileSync(`${sock}.started`, 'utf8'), '1700000000\n')
+  })
+
+  it('lets go of the process, so that the old server ends while the new one runs on', () => {
+    unrefs.count = 0
+    assert.equal(startSuccessor(join(mkdtempSync(join(tmpdir(), 'scrum-rt-unref-')), 's.sock'), '/x/src/cli.ts', fakeSpawn([])), true)
+    assert.equal(unrefs.count, 1)
+  })
+
+  it('counts a process that could not be started (no program, no process left: node does not throw, it gives a child with no pid) as not started, and marks nothing', () => {
+    const sock = join(mkdtempSync(join(tmpdir(), 'scrum-rt-nopid-')), 's.sock')
+    const missing = ((_command: string, args: readonly string[], options: object) => spawn('/nonexistent/scrum-test-program', args, options)) as unknown as typeof spawn
+    assert.equal(startSuccessor(sock, '/x/src/cli.ts', missing), false)
+    assert.equal(existsSync(`${sock}.started`), false)
+  })
+
+  it('may fail to start: nothing is marked, and the calls answer by themselves and start a server as when there was none', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'scrum-rt-succ-fail-'))
+    const sock = join(dir, 's.sock')
+    assert.equal(startSuccessor(sock, '/x/src/cli.ts', fakeSpawn([], 'throws')), false)
+    assert.equal(existsSync(`${sock}.started`), false)
   })
 })
