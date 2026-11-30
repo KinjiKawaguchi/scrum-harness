@@ -157,12 +157,22 @@ function isOwnPidAlive(pid: number): boolean {
 export type LockSelf = {
   readonly pid?: number
   readonly isAlive?: (pid: number) => boolean
-  /** Called at two moments of the removal of a stale takeover guard, so that a test can make another process act just there: `found` (the guard was seen to be old) and `moved` (it was moved aside) */
-  readonly onStep?: (step: 'found' | 'moved', guard: string) => void
+  /** Called at moments of a takeover, so that a test can make another process act just there: `found` (a guard was seen to be old), `moved` (it was moved aside), `guarded` (this process has the guard) and `reread` (it has read the lock again under the guard) */
+  readonly onStep?: (step: 'found' | 'moved' | 'guarded' | 'reread', guard: string) => void
 }
 
 /** A takeover guard older than this was left by a process that died inside the takeover. */
 const STALE_GUARD_MS = 5_000
+
+/** Whether anything is at the path, a link to nothing included (reading it fails the same way as for a path with nothing). */
+function existsAtPath(path: string): boolean {
+  try {
+    lstatSync(path)
+    return true
+  } catch {
+    return false
+  }
+}
 
 const holderOf = (path: string): number => {
   try {
@@ -194,7 +204,8 @@ function takeGuard(guard: string, pid: number, onStep: LockSelf['onStep']): bool
     renameSync(guard, aside)
     onStep?.('moved', guard)
     const moved = lstatSync(aside)
-    if (moved.ino === found.ino && moved.dev === found.dev) rmSync(aside, { force: true })
+    // The same inode is not enough: a file made at once after another was removed can be given its number. It has to be as old as the one that was judged.
+    if (moved.ino === found.ino && moved.dev === found.dev && Date.now() - moved.mtimeMs > STALE_GUARD_MS) rmSync(aside, { force: true })
     else {
       try {
         linkSync(aside, guard)
@@ -229,13 +240,26 @@ export function tryLock(path: string, self: LockSelf = {}): boolean {
   const guard = `${path}.takeover`
   if (!takeGuard(guard, pid, self.onStep)) return false
   try {
+    self.onStep?.('guarded', guard)
+    if (!existsAtPath(path)) {
+      // Nothing is there now: a taker before this one has taken the lock, worked and let it go. A process that polls may make it at this moment, so it is made only with `wx`.
+      self.onStep?.('reread', guard)
+      try {
+        writeFileSync(path, String(pid), { flag: 'wx' })
+        return true
+      } catch {
+        return false
+      }
+    }
     const owner = holderOf(path)
+    self.onStep?.('reread', guard)
     if (owner === pid) return true
     if (Number.isInteger(owner) && owner > 0 && isAlive(owner)) return false
     replaceFile(path, String(pid))
     return true
   } finally {
-    rmSync(guard, { force: true })
+    // Only the guard that holds this process's pid: one that stalled for longer than the guard lasts must not take away another taker's.
+    if (holderOf(guard) === pid) rmSync(guard, { force: true })
   }
 }
 

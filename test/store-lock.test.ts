@@ -124,3 +124,59 @@ describe('removing a takeover guard that is stale, while another process acts', 
     assert.deepEqual(strays(base), [])
   })
 })
+
+describe('a lock that is gone when the taker gets its guard, and a guard that is not the taker\'s any more', () => {
+  const dead = (): { readonly lock: string; readonly guard: string } => {
+    const lock = join(dir(), 's.lock')
+    writeFileSync(lock, String(DEAD))
+    return { lock, guard: `${lock}.takeover` }
+  }
+
+  it('makes the lock only with wx when nothing is there under the guard: a process that polls and made it first keeps it', () => {
+    const { lock, guard } = dead()
+    const onStep = (step: string): void => {
+      // The taker before this one took the lock, worked and let it go, and then a process that polls made it.
+      if (step === 'guarded') rmSync(lock)
+      if (step === 'reread') writeFileSync(lock, '1003', { flag: 'wx' })
+    }
+    assert.equal(tryLock(lock, { pid: 1002, isAlive: (pid) => pid !== DEAD, onStep }), false)
+    assert.equal(readFileSync(lock, 'utf8'), '1003')
+    assert.equal(existsSync(guard), false)
+  })
+
+  it('takes the lock with wx when nothing is there under the guard and no one made it', () => {
+    const { lock } = dead()
+    const onStep = (step: string): void => {
+      if (step === 'guarded') rmSync(lock)
+    }
+    assert.equal(tryLock(lock, { pid: 1002, isAlive: (pid) => pid !== DEAD, onStep }), true)
+    assert.equal(readFileSync(lock, 'utf8'), '1002')
+  })
+
+  it('does not take a stale guard away when the file at its place has the same inode but is not old (an inode can be given again to a new file)', () => {
+    const base = dir()
+    const lock = join(base, 's.lock')
+    writeFileSync(lock, String(DEAD))
+    const guard = `${lock}.takeover`
+    writeFileSync(guard, '4242')
+    const old = new Date(Date.now() - 10_000)
+    utimesSync(guard, old, old)
+    // Another process made the guard again at once: here the same file, now new.
+    const onStep = (step: string): void => {
+      if (step === 'found') utimesSync(guard, new Date(), new Date())
+    }
+    assert.equal(tryLock(lock, { pid: 1001, isAlive: (pid) => pid !== DEAD, onStep }), false)
+    assert.equal(readFileSync(guard, 'utf8'), '4242')
+    assert.deepEqual(readdirSync(base).toSorted(), ['s.lock', 's.lock.takeover'])
+  })
+
+  it('does not remove a guard that holds another process\'s pid when it lets go (it stalled longer than the guard lasts)', () => {
+    const { lock, guard } = dead()
+    const onStep = (step: string): void => {
+      if (step === 'reread') writeFileSync(guard, '7777')
+    }
+    assert.equal(tryLock(lock, { pid: 1001, isAlive: (pid) => pid !== DEAD, onStep }), true)
+    assert.equal(readFileSync(lock, 'utf8'), '1001')
+    assert.equal(readFileSync(guard, 'utf8'), '7777')
+  })
+})
