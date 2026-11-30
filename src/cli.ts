@@ -1,6 +1,5 @@
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { connect } from 'node:net'
 import { fileURLToPath } from 'node:url'
 import { describeCost, describeUse } from './board/allowance.ts'
 import { isRefreshDue, refreshSnapshot } from './board/snapshot.ts'
@@ -26,7 +25,7 @@ import { dispatchOnce, formatOnce } from './dispatch/once.ts'
 import { handleHook } from './hooks/handlers.ts'
 import { linkPullRequests, type LinkPlan } from './links/run.ts'
 import { hookDeps, parseInput, readStdin, runtimeSocketPath, sourceRoot, spawnRefresh, spawnUsageIndex } from './runtime.ts'
-import { newestMtime, serveThenSucceed } from './runtime-server.ts'
+import { newestMtime, requestStop, serveThenSucceed } from './runtime-server.ts'
 import { runUsageIndex } from './usage/run.ts'
 import { initCommand } from './init/command.ts'
 import { scheduleCommand } from './schedule/command.ts'
@@ -148,15 +147,10 @@ async function runRuntimeServe(): Promise<number> {
   return 0
 }
 
-/** `scrum runtime-stop`: asks the runtime server to end. */
-function runRuntimeStop(): Promise<number> {
-  return new Promise((resolve) => {
-    const client = connect(runtimeSocketPath())
-    client.once('error', () => (process.stdout.write('no runtime server runs\n'), resolve(0)))
-    client.once('connect', () => client.end('!shutdown\n'))
-    client.once('close', () => resolve(0))
-    client.on('data', () => undefined)
-  })
+/** `scrum runtime-stop`: asks the runtime server to end, and one that is still starting too (see `requestStop`). */
+async function runRuntimeStop(): Promise<number> {
+  if (!(await requestStop(runtimeSocketPath()))) process.stdout.write('no runtime server runs (one that is starting ends when it is up)\n')
+  return 0
 }
 
 /** `scrum schedule`: a failure of the system's scheduler is shown with its own message and exit code 1. */
