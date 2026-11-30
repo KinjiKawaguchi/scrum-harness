@@ -1,11 +1,12 @@
 import { after, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, statSync, utimesSync, writeFileSync, mkdirSync } from 'node:fs'
-import { connect } from 'node:net'
+import { chmodSync, existsSync, lstatSync, mkdtempSync, readFileSync, statSync, symlinkSync, utimesSync, writeFileSync, mkdirSync } from 'node:fs'
+import { connect, createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { tryLock } from '../src/store.ts'
 import { lockPathOf, newestMtime, serveRuntime, serveThenSucceed, startSuccessor, type RuntimeServerOptions } from '../src/runtime-server.ts'
 import { writeMetricsState } from './fixtures/metrics-state.ts'
 
@@ -407,5 +408,101 @@ describe('the server of the new source', () => {
     const sock = join(dir, 's.sock')
     assert.equal(startSuccessor(sock, '/x/src/cli.ts', fakeSpawn([], 'throws')), false)
     assert.equal(existsSync(`${sock}.started`), false)
+  })
+})
+
+const hasNcAtTop = spawnSync('sh', ['-c', 'command -v nc'], { encoding: 'utf8' }).status === 0
+
+describe('a runtime server and its socket directory', () => {
+  const directory = (mode: number): string => {
+    const dir = mkdtempSync(join(tmpdir(), 'scrum-rt-dir-'))
+    chmodSync(dir, mode)
+    return dir
+  }
+  const options = (path: string): RuntimeServerOptions => ({ socketPath: path, answer: () => '{}\n', sourceStamp: () => 'a', idleMs: 4_000, maxAgeMs: 10_000 })
+
+  it('refuses a directory that its group or others can write, and creates no socket, lock or mark there', async () => {
+    for (const mode of [0o777, 0o775, 0o757]) {
+      const dir = directory(mode)
+      const path = join(dir, 's.sock')
+      assert.equal(await serveRuntime(options(path)), 'unsafe', mode.toString(8))
+      assert.deepEqual([existsSync(path), existsSync(`${path}.lock`), existsSync(`${path}.started`)], [false, false, false])
+    }
+  })
+
+  it('refuses a directory that is a link, and one that does not exist, and serves in a private one', async () => {
+    const real = directory(0o700)
+    const link = join(mkdtempSync(join(tmpdir(), 'scrum-rt-link-')), 'l')
+    symlinkSync(real, link)
+    assert.equal(await serveRuntime(options(join(link, 's.sock'))), 'unsafe')
+    assert.equal(await serveRuntime(options(join(real, 'missing', 's.sock'))), 'unsafe')
+    const path = join(real, 's.sock')
+    const ended = serveRuntime(options(path))
+    await untilListening(path)
+    assert.equal(await ask(path, '!shutdown\n'), 'ok\n')
+    assert.equal(await ended, 'stopped')
+  })
+
+  it('is not used by a call when the directory of its socket is open: the call answers by itself and never connects', { skip: !hasNcAtTop }, async () => {
+    const dir = directory(0o777)
+    const path = join(dir, 's.sock')
+    let connections = 0
+    const decoy = createServer((client) => {
+      connections += 1
+      client.end('{"result":{"planted":true}}\n')
+    })
+    await new Promise<void>((resolve) => decoy.listen(path, resolve))
+    const state = join(dir, 'state')
+    writeMetricsState(state, { repo: 'acme/app', pullRequests: [{ number: 12, by: 'SWE1' }] })
+    const env = { ...process.env, SCRUM_STATE_DIR: state, SCRUM_RUNTIME_SOCKET: path, SCRUM_NAME: '', CODEX_HOME: '', CLAUDE_CONFIG_DIR: '', SCRUM_SESSIONS_DIR: '' }
+    const run = await new Promise<{ status: number | null; stdout: string }>((resolve) => {
+      const child = spawn(BIN, ['runtime'], { env, stdio: ['pipe', 'pipe', 'ignore'] })
+      let stdout = ''
+      child.stdout.on('data', (chunk: Buffer) => (stdout += chunk.toString()))
+      child.on('close', (status) => resolve({ status, stdout }))
+      child.stdin.end(JSON.stringify({ runtime: 'agency-runtime/1', org: 'acme', team: 'app', op: 'participantMetrics', days: 3, utcOffsetMinutes: 0 }))
+    })
+    decoy.close()
+    assert.equal(connections, 0)
+    assert.equal(run.status, 0)
+    assert.equal(JSON.parse(run.stdout).result.planted, undefined)
+    assert.equal(existsSync(`${path}.started`), false)
+  })
+
+  it('writes the mark over a link that is at its place, not through it', () => {
+    const dir = directory(0o700)
+    const path = join(dir, 's.sock')
+    const target = join(dir, 'victim')
+    writeFileSync(target, 'old')
+    symlinkSync(target, `${path}.started`)
+    const child = { pid: 4242, on: () => undefined, unref: () => undefined }
+    assert.equal(startSuccessor(path, '/x/src/cli.ts', (() => child) as unknown as typeof spawn, () => 1_700_000_000), true)
+    assert.equal(readFileSync(target, 'utf8'), 'old')
+    assert.deepEqual([lstatSync(`${path}.started`).isSymbolicLink(), readFileSync(`${path}.started`, 'utf8')], [false, '1700000000\n'])
+  })
+
+  it('takes over a lock that holds a dead process, replacing a link at its place and not writing through it', () => {
+    const dir = directory(0o700)
+    const lock = join(dir, 's.lock')
+    const target = join(dir, 'victim')
+    writeFileSync(target, '2147483646')
+    symlinkSync(target, lock)
+    assert.equal(tryLock(lock), true)
+    assert.equal(readFileSync(target, 'utf8'), '2147483646')
+    assert.deepEqual([lstatSync(lock).isSymbolicLink(), readFileSync(lock, 'utf8')], [false, String(process.pid)])
+  })
+
+  it('takes over a lock whose link goes nowhere, and one that names a process of another account (EPERM)', (context) => {
+    const dir = directory(0o700)
+    const dangling = join(dir, 'd.lock')
+    symlinkSync(join(dir, 'nowhere'), dangling)
+    assert.equal(tryLock(dangling), true)
+    const lock = join(dir, 'e.lock')
+    writeFileSync(lock, '1')
+    context.mock.method(process, 'kill', () => {
+      throw Object.assign(new Error('not permitted'), { code: 'EPERM' })
+    })
+    assert.equal(tryLock(lock), true)
+    assert.equal(readFileSync(lock, 'utf8'), String(process.pid))
   })
 })

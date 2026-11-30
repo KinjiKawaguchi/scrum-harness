@@ -1,8 +1,8 @@
 import { spawn } from 'node:child_process'
-import { existsSync, readdirSync, statSync, unlinkSync, chmodSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, readdirSync, statSync, unlinkSync, chmodSync } from 'node:fs'
 import { connect, createServer, type Socket } from 'node:net'
-import { isAbsolute, join } from 'node:path'
-import { releaseLock, tryLock } from './store.ts'
+import { dirname, isAbsolute, join } from 'node:path'
+import { releaseLock, replaceFile, tryLock } from './store.ts'
 
 /**
  * A long-lived process that answers `scrum runtime` calls, so that a call does not start node and load the harness's modules (about 0.2 CPU-s and, on a
@@ -50,6 +50,24 @@ function isServed(socketPath: string): Promise<boolean> {
   })
 }
 
+/**
+ * Why a directory is not one to keep the socket, the lock and the marks of a runtime server in, or null when it is: it is a directory (not a link to one), it
+ * belongs to the user that runs the server, and no one else can write in it. Only the directory itself is judged: the ones above it may be writable by the user's own group.
+ */
+export function socketDirectoryProblem(directory: string): string | null {
+  let stat
+  try {
+    stat = lstatSync(directory)
+  } catch {
+    return `${directory} does not exist`
+  }
+  if (!stat.isDirectory()) return `${directory} is not a directory`
+  const uid = process.getuid?.()
+  if (uid !== undefined && stat.uid !== uid) return `${directory} belongs to another account`
+  if ((stat.mode & 0o022) !== 0) return `${directory} can be written by its group or by others`
+  return null
+}
+
 /** The newest modification time among the source files of a directory tree, as a string. */
 export function newestMtime(root: string): string {
   let newest = 0
@@ -81,8 +99,10 @@ function parse(received: string, isEnded: boolean): { readonly stateDir: string;
 }
 
 /** Runs until it has been idle, has run its time, the source changed, or it was asked to stop. Resolves with the reason. Resolves at once, with `already`, when a server answers. */
-export async function serveRuntime(options: RuntimeServerOptions): Promise<'idle' | 'age' | 'source' | 'stopped' | 'already'> {
+export async function serveRuntime(options: RuntimeServerOptions): Promise<'idle' | 'age' | 'source' | 'stopped' | 'already' | 'unsafe'> {
   const { socketPath, sourceStamp } = options
+  // Before anything is created: a socket in a directory that other accounts can write could be taken over or planted by them, and a lock or mark next to it linked away.
+  if (socketDirectoryProblem(dirname(socketPath)) !== null) return 'unsafe'
   // One server at most: the lock is what says so. A socket that refuses a connection is not proof that no server holds it (a busy server's queue is full,
   // and a machine under load fills it), so a socket is never taken from a server by looking at the socket alone.
   const lock = lockPathOf(socketPath)
@@ -216,7 +236,7 @@ export function startSuccessor(socketPath: string, cli: string, spawnProcess: ty
     // error comes later. That is a start that did not happen, and it is not marked, or every call would wait for a server that never comes.
     if (child.pid === undefined) return false
     child.unref()
-    writeFileSync(`${socketPath}.started`, `${nowSeconds()}\n`)
+    replaceFile(`${socketPath}.started`, `${nowSeconds()}\n`)
     return true
   } catch {
     return false

@@ -35,9 +35,13 @@ if [ "$1" = runtime ] && [ -z "${SCRUM_RUNTIME_DIRECT:-}" ]; then
   case $input in
     *'"decision"'*) ;;
     *)
-      if [ -z "${CODEX_HOME:-}${CLAUDE_CONFIG_DIR:-}${SCRUM_SESSIONS_DIR:-}" ] && command -v nc >/dev/null 2>&1; then
+      # The server is used only when its socket is in a directory that belongs to this user and that no one else can write: in another, an account could plant a
+      # socket and answer for the runtime, or link a lock or a mark away. The socket must be this user's too.
+      sockdir=$(dirname "$sock")
+      if [ -z "${CODEX_HOME:-}${CLAUDE_CONFIG_DIR:-}${SCRUM_SESSIONS_DIR:-}" ] && command -v nc >/dev/null 2>&1 \
+        && [ -n "$(find "$sockdir" -maxdepth 0 -type d -user "$(id -u)" ! -perm -020 ! -perm -002 2>/dev/null)" ]; then
         ask_server() {
-          if [ -S "$sock" ]; then
+          if [ -S "$sock" ] && [ -O "$sock" ]; then
             out=$(printf '%s\n%s' "$STATE" "$input" | nc -U -w 8 "$sock" 2>/dev/null)
             case $out in
               '{"result"'*) printf '%s\n' "$out"; exit 0 ;;
@@ -55,7 +59,7 @@ if [ "$1" = runtime ] && [ -z "${SCRUM_RUNTIME_DIRECT:-}" ]; then
           :
         elif [ -z "$(find "$started" -mmin -1 2>/dev/null)" ]; then
           # Written whole and put in place at once: a call that reads the mark while it is being written must not find it empty.
-          date +%s >"$started.$$" 2>/dev/null && mv -f "$started.$$" "$started" 2>/dev/null
+          markfile=$(mktemp "$started.XXXXXX" 2>/dev/null) && date +%s >"$markfile" && mv -f "$markfile" "$started" 2>/dev/null
           (node --no-warnings "$CLI" runtime-serve </dev/null >/dev/null 2>&1 &)
         fi
         # A server that is starting (it loads the harness's modules, which on a loaded machine takes seconds) answers the calls that come meanwhile: each of
