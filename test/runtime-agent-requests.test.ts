@@ -232,6 +232,12 @@ describe('the ask and reply ops', () => {
       assert.equal(readRequest(p, padded)?.closeNote, 'Done.')
     })
 
+    it('keeps the line feed and the tab in a note', () => {
+      const id = answered()
+      assert.equal(closeIt(id, { note: 'Done:\n\t- port 4100' }).exitCode, 0)
+      assert.equal(readRequest(p, id)?.closeNote, 'Done:\n\t- port 4100')
+    })
+
     it('refuses a note over 4,000 characters and one with a character that is not allowed (400), and closes nothing', () => {
       const id = answered()
       for (const note of ['x'.repeat(4001), 'a\u001bb', 'a\u202eb']) assert.equal(closeIt(id, { note }).body.error?.status, 400, note.slice(0, 10))
