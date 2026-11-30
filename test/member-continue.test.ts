@@ -204,10 +204,11 @@ describe('typing a line into a tmux window', () => {
     const sleeps: number[] = []
     const host = tmuxHost((command, args) => {
       calls.push([command, ...args])
-      return { status: 0, stdout: args[0] === 'list-windows' ? '@1 home\n@2 CodexA\n' : '', stderr: '' }
+      const stdout = args[0] === 'list-windows' ? '@1 home\n@2 CodexA\n' : args[0] === 'list-panes' ? '%2\t0\tenv SCRUM_NAME=CodexA codex\n' : ''
+      return { status: 0, stdout, stderr: '' }
     }, (ms) => void sleeps.push(ms))
     host.say('team', 'CodexA', 'go on -- with "quotes" and a trailing Enter')
-    assert.deepEqual(calls.slice(1), [['tmux', 'send-keys', '-t', '@2', '-l', 'go on -- with "quotes" and a trailing Enter'], ['tmux', 'send-keys', '-t', '@2', 'Enter']])
+    assert.deepEqual(calls.slice(2), [['tmux', 'send-keys', '-t', '%2', '-l', 'go on -- with "quotes" and a trailing Enter'], ['tmux', 'send-keys', '-t', '%2', 'Enter']])
     assert.deepEqual(sleeps, [1000])
   })
 
