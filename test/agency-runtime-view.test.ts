@@ -33,8 +33,8 @@ const deps = (overrides: Partial<RuntimeDeps> = {}): RuntimeDeps => ({
 
 const request = (op: string, extra: object = {}): string => JSON.stringify({ runtime: 'agency-runtime/1', org: 'acme', team: 'app', op, ...extra })
 
-function view(overrides: Partial<RuntimeDeps> = {}): TeamView {
-  const output = runRuntime(request('view'), deps(overrides))
+function view(overrides: Partial<RuntimeDeps> = {}, extra: object = {}): TeamView {
+  const output = runRuntime(request('view', extra), deps(overrides))
   assert.equal(output.exitCode, 0, output.stdout)
   return (JSON.parse(output.stdout) as { result: TeamView }).result
 }
@@ -244,6 +244,65 @@ describe('agency-runtime/1 view: requests the team filed', () => {
       { from: 'owner', text: 'What does the load test cover?', at: '2026-10-08T05:10:00.000Z' },
       { from: 'TechLead', text: 'Ten times the traffic.', at: '2026-10-08T05:20:00.000Z' },
     ])
+  })
+
+  describe('the requests of the team\'s turn (`teamTurn`)', () => {
+    const waiting = () => file('r-20261008-060000-w1w1', { title: 'Waiting question', blocks: ['SWE1'] }, new Date('2026-10-08T06:00:00Z'))
+    const answered = () => {
+      const base = file('r-20261008-061000-a1a1', { title: 'Answered question', blocks: ['SWE2'], options: [{ key: 'a', text: 'Yes' }, { key: 'b', text: 'No' }] }, new Date('2026-10-08T06:10:00Z'))
+      const done = answer(base, { text: 'Which one is cheaper?' }, new Date('2026-10-08T06:20:00Z'), 'alice', 'owner')
+      writeRequest(p, done)
+      return done
+    }
+    const ids = (teamView: TeamView) => teamView.requests.filter((one) => one.id.startsWith('r-')).map((one) => one.id)
+
+    it('lists an answered request, with its thread and the team\'s turn, only when the node asks', () => {
+      waiting()
+      answered()
+      assert.deepEqual(ids(view()), ['r-20261008-060000-w1w1'])
+      assert.deepEqual(ids(view({}, { teamTurn: false })), ['r-20261008-060000-w1w1'])
+      const both = view({}, { teamTurn: true })
+      assert.deepEqual(ids(both), ['r-20261008-061000-a1a1', 'r-20261008-060000-w1w1'])
+      const found = both.requests.find((one) => one.id === 'r-20261008-061000-a1a1')
+      assert.equal(found?.waiting, 'team')
+      assert.deepEqual(found?.thread?.map((one) => [one.from, one.text, one.choice]), [['owner', 'Which one is cheaper?', undefined]])
+    })
+
+    it('leaves `waiting` out for a request that waits for the addressee, as every earlier view is read', () => {
+      waiting()
+      answered()
+      assert.equal('waiting' in (view({}, { teamTurn: true }).requests.find((one) => one.id === 'r-20261008-060000-w1w1') ?? {}), false)
+      assert.equal(keysOf(view()).has('waiting'), false)
+    })
+
+    it('does not list a closed request, whichever turn it was in', () => {
+      const done = answered()
+      writeRequest(p, close(done, 'done', NOW))
+      assert.deepEqual(ids(view({}, { teamTurn: true })), [])
+    })
+
+    it('does not change who waits for whom: an answered request blocks nobody and is not counted for the owner', () => {
+      waiting()
+      answered()
+      const plain = view()
+      const both = view({}, { teamTurn: true })
+      assert.deepEqual(both.people, plain.people)
+      assert.equal(both.people.find((one) => one.id === 'SWE1')?.waitingOn?.kind, 'person')
+      assert.notEqual(both.people.find((one) => one.id === 'SWE2')?.waitingOn?.kind, 'person')
+      assert.match(both.people.find((one) => one.kind === 'human')?.status ?? '', /^2 requests are waiting for an answer$/)
+    })
+
+    it('puts a reply that gives the turn back to the owner into the plain view again, and passes the view check either way', () => {
+      const done = answered()
+      writeRequest(p, reply(done, 'TechLead', 'SQLite: no server to run.', new Date('2026-10-08T06:30:00Z')))
+      assert.deepEqual(ids(view()), ['r-20261008-061000-a1a1'])
+      assert.equal(view({}, { teamTurn: true }).requests.find((one) => one.id === done.id)?.waiting, undefined)
+      assert.equal(teamViewProblem(view({}, { teamTurn: true })), null)
+    })
+
+    it('refuses a teamTurn that is not true or false (400)', () => {
+      for (const teamTurn of ['yes', 1, null, []]) assert.equal(runRuntime(request('view', { teamTurn }), deps()).exitCode, 1, JSON.stringify(teamTurn))
+    })
   })
 
   it('does not show a stored message that claims to be the owner\'s without a recorded decider as the owner\'s', () => {
