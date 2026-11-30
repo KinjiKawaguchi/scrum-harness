@@ -109,13 +109,20 @@ export function parseRuntimeRequest(input: string): RuntimeInput | RuntimeError 
     if (!isName(from)) return malformed('from must be the name of a participant')
     return typeof text === 'string' ? { ...base, op: 'reply', request, from, text } : malformed('text must be a string')
   }
+  if (raw.op === 'close') {
+    const { request, from, note } = raw
+    if (typeof request !== 'string' || !isRequestId(request)) return malformed('request must be a request id')
+    if (!isName(from)) return malformed('from must be the name of a participant')
+    if (note !== undefined && note !== null && typeof note !== 'string') return malformed('note must be a string')
+    return { ...base, op: 'close', request, from, ...(typeof note === 'string' ? { note } : {}) }
+  }
   if (raw.op === 'talkReply') {
     const { inReplyTo, from, text } = raw
     if (!isMessageId(inReplyTo)) return malformed('inReplyTo must be the id of a message')
     if (!isName(from)) return malformed('from must be the name of a participant')
     return typeof text === 'string' ? { ...base, op: 'talkReply', inReplyTo, from, text } : malformed('text must be a string')
   }
-  if (raw.op !== 'decide') return malformed('op must be "describe", "view", "decide", "tokenUsage", "activity", "participantMetrics", "tickets", "prioritize", "message", "conversation", "talkSettings", "ask", "reply", or "talkReply"')
+  if (raw.op !== 'decide') return malformed('op must be "describe", "view", "decide", "tokenUsage", "activity", "participantMetrics", "tickets", "prioritize", "message", "conversation", "talkSettings", "ask", "reply", "close", or "talkReply"')
   const decision = parseDecision(raw.decision)
   return 'status' in decision ? decision : { ...base, op: 'decide', decision }
 }

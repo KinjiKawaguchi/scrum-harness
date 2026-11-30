@@ -8,6 +8,7 @@ import { parseRuntimeRequest } from '../src/agency-runtime/request.ts'
 import { storedRequestOf } from '../src/agency-runtime/requests.ts'
 import { requestCommand } from '../src/requests/command.ts'
 import { close } from '../src/requests/model.ts'
+import { lintRequests } from '../src/requests/rules.ts'
 import { readRequest, readRequests, writeRequest } from '../src/requests/store.ts'
 import { paths, type Paths } from '../src/store.ts'
 import { fakePorts } from './fake-ports.ts'
@@ -185,6 +186,102 @@ describe('the ask and reply ops', () => {
     it('does not put the text into a refusal', () => {
       const id = filed({ from: 'SWE2' })
       assert.doesNotMatch(reply(id, { text: 'secret words' }).body.error?.message ?? '', /secret words/)
+    })
+  })
+
+  describe('close', () => {
+    const closeIt = (id: string, extra: Record<string, unknown> = {}) => run({ ...envelope, op: 'close', request: id, from: 'SWE1', note: 'Used port 4100.', ...extra })
+    /** A request of SWE1 that the owner has answered: the turn is the team's. */
+    const answered = (extra: object = {}): string => {
+      const id = filed(extra)
+      writeRequest(p, { ...readRequest(p, id)!, waiting: 'team' as const })
+      return id
+    }
+
+    it('closes an answered request as the command does, with the note, and answers {}', () => {
+      const id = answered()
+      const viaCommand = ((): string => {
+        const other = answered()
+        requestCommand(p, ['close', other], { note: 'Used port 4100.' }, '', NOW)
+        return other
+      })()
+      assert.deepEqual(closeIt(id), { exitCode: 0, body: { result: {} } })
+      const { id: _a, createdAt: _c, ...mine } = readRequest(p, id)!
+      const { id: _b, createdAt: _d, ...theirs } = readRequest(p, viaCommand)!
+      assert.deepEqual(mine, theirs)
+      assert.deepEqual([readRequest(p, id)?.closedAt, readRequest(p, id)?.closeNote], [NOW.toISOString(), 'Used port 4100.'])
+    })
+
+    it('ends R-ANSWERED, which woke the lead, and leaves the thread as it was', () => {
+      const id = answered()
+      assert.deepEqual(lintRequests(readRequests(p), config).map((one) => one.rule), ['R-ANSWERED'])
+      closeIt(id)
+      assert.deepEqual(lintRequests(readRequests(p), config), [])
+      assert.deepEqual(readRequest(p, id)?.messages, [])
+    })
+
+    it('takes no note, trims one, and keeps no empty note', () => {
+      const none = answered()
+      assert.equal(closeIt(none, { note: undefined }).exitCode, 0)
+      assert.equal('closeNote' in readRequest(p, none)!, false)
+      const blank = answered()
+      closeIt(blank, { note: '   ' })
+      assert.equal('closeNote' in readRequest(p, blank)!, false)
+      const padded = answered()
+      closeIt(padded, { note: '  Done.  ' })
+      assert.equal(readRequest(p, padded)?.closeNote, 'Done.')
+    })
+
+    it('refuses a note over 4,000 characters and one with a character that is not allowed (400), and closes nothing', () => {
+      const id = answered()
+      for (const note of ['x'.repeat(4001), 'a\u001bb', 'a\u202eb']) assert.equal(closeIt(id, { note }).body.error?.status, 400, note.slice(0, 10))
+      assert.equal(readRequest(p, id)?.closedAt, undefined)
+      assert.equal(closeIt(id, { note: 'x'.repeat(4000) }).exitCode, 0)
+    })
+
+    it('refuses a request that still waits for an answer (409), and one that is closed already (409)', () => {
+      const waiting = filed()
+      assert.equal(closeIt(waiting).body.error?.status, 409)
+      assert.equal(readRequest(p, waiting)?.closedAt, undefined)
+      const id = answered()
+      closeIt(id)
+      assert.equal(closeIt(id).body.error?.status, 409)
+      assert.equal(readRequest(p, id)?.closeNote, 'Used port 4100.')
+    })
+
+    it('takes a request whose turn the owner gave back only after the next answer', () => {
+      const id = answered()
+      reply(id)
+      assert.equal(closeIt(id).body.error?.status, 409)
+      writeRequest(p, { ...readRequest(p, id)!, waiting: 'team' as const })
+      assert.equal(closeIt(id).exitCode, 0)
+    })
+
+    it('refuses another participant\'s request (403), the lead too, and closes nothing', () => {
+      const id = answered({ from: 'SWE2' })
+      for (const from of ['SWE1', 'TechLead']) assert.equal(closeIt(id, { from }).body.error?.status, 403, from)
+      assert.equal(readRequest(p, id)?.closedAt, undefined)
+    })
+
+    it('refuses the owner, the board and a stranger as the closer (403, 404), and a request that is not there (404)', () => {
+      const id = answered()
+      assert.equal(closeIt(id, { from: 'owner' }).body.error?.status, 403)
+      assert.equal(closeIt(id, { from: 'stranger' }).body.error?.status, 404)
+      assert.equal(closeIt('r-20261008-060000-zzzz').body.error?.status, 404)
+      assert.equal(readRequest(p, id)?.closedAt, undefined)
+    })
+
+    it('does not put the note into a refusal', () => {
+      const id = filed()
+      assert.doesNotMatch(closeIt(id, { note: 'secret words' }).body.error?.message ?? '', /secret words/)
+    })
+
+    it('is listed by describe, and parsed with a request id, a name, and a note that is a string when it is given', () => {
+      assert.ok((run({ ...envelope, op: 'describe' }).body.result?.ops as string[]).includes('close'))
+      const parse = (extra: object) => parseRuntimeRequest(JSON.stringify({ ...envelope, op: 'close', request: 'r-20261008-060000-abcd', from: 'SWE1', ...extra }))
+      assert.deepEqual(parse({}), { ...envelope, op: 'close', request: 'r-20261008-060000-abcd', from: 'SWE1' })
+      assert.deepEqual(parse({ note: null }), { ...envelope, op: 'close', request: 'r-20261008-060000-abcd', from: 'SWE1' })
+      for (const extra of [{ request: 'nope' }, { from: '' }, { note: 5 }]) assert.equal((parse(extra) as { status?: number }).status, 400, JSON.stringify(extra))
     })
   })
 
