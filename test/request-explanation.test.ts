@@ -48,9 +48,26 @@ describe('an explanation as it is filed', () => {
     ok({ summary: '', background: { about: '', whyNow: '', ifNobodyDecides: '' }, parts: [] })
   })
 
-  it('keeps only the members it knows, and reads null as absent', () => {
-    const parsed = parseExplanation({ ...full(), extra: 1, background: { ...full().background, extra: 2, terms: null }, parts: [{ type: 'caution', text: 'Care.', extra: 3 }, { type: 'text', title: null, text: 'T.' }] })
-    assert.deepEqual(parsed.ok && parsed.value, { summary: full().summary, background: { ...background }, parts: [{ type: 'caution', text: 'Care.' }, { type: 'text', text: 'T.' }] })
+  it('reads null as absent, for an optional member', () => {
+    const parsed = parseExplanation({ ...full(), background: { ...full().background, terms: null }, parts: [{ type: 'text', title: null, text: 'T.' }] })
+    assert.deepEqual(parsed.ok && parsed.value, { summary: full().summary, background: { ...background }, parts: [{ type: 'text', text: 'T.' }] })
+  })
+
+  it('refuses a member that no type has, at every level, and says which; a typo in an optional member is not an absent one', () => {
+    const stray = /a member that no type has: "extra"/
+    refused({ ...full(), extra: 1 }, stray)
+    refused({ ...full(), background: { ...full().background, extra: 2 } }, stray)
+    refused({ ...full(), background: { ...full().background, terms: [{ term: 't', meaning: 'm', extra: 1 }] } }, stray)
+    refused({ ...full(), background: { ...full().background, terms: [], term: [] } }, /"term"/)
+    refused(withParts({ type: 'text', text: 'T.', extra: 3 }), stray)
+    refused(withParts({ type: 'text', titel: 'Typo', text: 'T.' }), /"titel"/)
+    refused(withParts({ type: 'caution', text: 'Care.', title: 'No title here' }), /"title"/)
+    refused(withParts({ type: 'source', text: 'S.', extra: 1 }), stray)
+    refused(withParts({ type: 'delta', rows: [{ label: 'a', from: '1', to: '2', extra: 1 }] }), stray)
+    refused(withParts({ type: 'table', columns: ['a'], rows: [], extra: 1 }), stray)
+    refused(withParts({ type: 'bars', items: [{ label: 'a', value: 1, extra: 1 }] }), stray)
+    refused(withParts({ type: 'bars', items: [], decimal: 1 }), /"decimal"/)
+    refused(withParts({ type: 'checklist', items: [{ text: 'a', done: true, extra: 1 }] }), stray)
   })
 
   it('refuses what is not an explanation: not an object, a member of the wrong type, one that is missing', () => {

@@ -7,7 +7,7 @@ import { isHiddenChar } from '../talk/text-rule.ts'
  * The typed explanation of a request (`Request.explanation`, "Rich requests" in Agency's protocol): a summary, the background a reader with no context needs,
  * and parts from a closed catalog that the apps draw themselves. It is plain data (text, booleans, whole numbers), so its canonical JSON is the same
  * everywhere. Where a request is filed the rule is strict: a request whose explanation does not fit is refused, with the reason, and nothing is kept.
- * What is kept is what was read: the members this release knows, and nothing else.
+ * What is kept is what was read: a member that no type has is refused, and null counts as absent.
  */
 
 export const EXPLANATION_LIMITS = {
@@ -30,6 +30,12 @@ function text(what: string, value: unknown, limit: number, isParagraph = false):
   if ([...value].length > limit) return { error: `${what} is longer than ${limit} characters` }
   const isHidden = [...value].some((character) => isHiddenChar(character.codePointAt(0) ?? 0) && !(isParagraph && character === '\n'))
   return isHidden ? { error: `${what} holds a control or hidden character` } : value
+}
+
+/** A member that no type has is refused, so a typo in an optional member is never kept as if it were absent. */
+function unknownMember(what: string, object: Obj, known: readonly string[]): { readonly error: string } | null {
+  const stray = Object.keys(object).find((key) => !known.includes(key))
+  return stray === undefined ? null : { error: `${what} has a member that no type has: ${JSON.stringify(stray.slice(0, 40))}` }
 }
 
 const isError = (value: unknown): value is { readonly error: string } => isObj(value) && typeof value.error === 'string'
@@ -69,6 +75,8 @@ function readDelta(part: Obj, title: object): Part | { readonly error: string } 
   if (isError(rows)) return rows
   const read = each(rows, (row) => {
     if (!isObj(row)) return { error: 'a delta row must be an object' }
+    const stray = unknownMember('a delta row', row, ['label', 'from', 'to', 'effect'])
+    if (stray !== null) return stray
     const label = text("a delta row's label", row.label, L.deltaLabel)
     const from = text("a delta row's from", row.from, L.deltaValue)
     const to = text("a delta row's to", row.to, L.deltaValue)
@@ -109,6 +117,8 @@ function readBars(part: Obj, title: object): Part | { readonly error: string } {
   if (isError(items)) return items
   const read = each(items, (item) => {
     if (!isObj(item)) return { error: 'a bars item must be an object' }
+    const stray = unknownMember('a bars item', item, ['label', 'value'])
+    if (stray !== null) return stray
     const label = text("a bars item's label", item.label, L.barsLabel)
     const value = whole("a bars item's value", item.value, 0, U32_MAX)
     return isError(label) ? label : isError(value) ? value : { label, value }
@@ -127,6 +137,8 @@ function readChecklist(part: Obj, title: object): Part | { readonly error: strin
   if (isError(items)) return items
   const read = each(items, (item) => {
     if (!isObj(item)) return { error: 'a checklist item must be an object' }
+    const stray = unknownMember('a checklist item', item, ['text', 'done'])
+    if (stray !== null) return stray
     const words = text('a checklist item', item.text, L.checklistText)
     if (isError(words)) return words
     return typeof item.done === 'boolean' ? { text: words, done: item.done } : { error: "a checklist item's done must be true or false" }
@@ -134,8 +146,21 @@ function readChecklist(part: Obj, title: object): Part | { readonly error: strin
   return isError(read) ? read : { type: 'checklist', ...title, items: [...read] }
 }
 
+const PART_MEMBERS: Readonly<Record<string, readonly string[]>> = {
+  text: ['type', 'title', 'text'],
+  delta: ['type', 'title', 'rows'],
+  table: ['type', 'title', 'columns', 'rows', 'recommended'],
+  bars: ['type', 'title', 'items', 'decimals', 'max', 'unit'],
+  checklist: ['type', 'title', 'items'],
+  caution: ['type', 'text'],
+  source: ['type', 'text'],
+}
+
 function readPart(raw: unknown): Part | { readonly error: string } {
   if (!isObj(raw)) return { error: 'a part must be an object' }
+  const known = typeof raw.type === 'string' ? PART_MEMBERS[raw.type] : undefined
+  const stray = known === undefined ? null : unknownMember('a part', raw, known)
+  if (stray !== null) return stray
   const title = titleOf(raw)
   if (isError(title)) return title
   switch (raw.type) {
@@ -166,6 +191,8 @@ function readPart(raw: unknown): Part | { readonly error: string } {
 
 function readBackground(raw: unknown): Explanation['background'] | { readonly error: string } {
   if (!isObj(raw)) return { error: 'the background must be an object' }
+  const stray = unknownMember('the background', raw, ['about', 'whyNow', 'ifNobodyDecides', 'terms'])
+  if (stray !== null) return stray
   const about = text("the background's about", raw.about, L.background, true)
   const whyNow = text("the background's whyNow", raw.whyNow, L.background, true)
   const ifNobodyDecides = text("the background's ifNobodyDecides", raw.ifNobodyDecides, L.background, true)
@@ -176,6 +203,8 @@ function readBackground(raw: unknown): Explanation['background'] | { readonly er
   if (isError(terms)) return terms
   const read = each(terms, (term) => {
     if (!isObj(term)) return { error: 'a term must be an object' }
+    const stray = unknownMember('a term', term, ['term', 'meaning'])
+    if (stray !== null) return stray
     const name = text('a term', term.term, L.term)
     const meaning = text("a term's meaning", term.meaning, L.meaning)
     return isError(name) ? name : isError(meaning) ? meaning : { term: name, meaning }
@@ -183,9 +212,11 @@ function readBackground(raw: unknown): Explanation['background'] | { readonly er
   return isError(read) ? read : { about: about as string, whyNow: whyNow as string, ifNobodyDecides: ifNobodyDecides as string, terms: [...read] }
 }
 
-/** Reads an explanation as it is filed: what does not fit is refused with the reason. Returns the explanation as it is kept (the known members only). */
+/** Reads an explanation as it is filed: what does not fit is refused with the reason. Returns the explanation as it is kept. */
 export function parseExplanation(raw: unknown): Parsed<Explanation> {
   if (!isObj(raw)) return fail('the explanation must be an object')
+  const stray = unknownMember('the explanation', raw, ['summary', 'background', 'parts'])
+  if (stray !== null) return fail(stray.error)
   const summary = text('the summary', raw.summary, L.summary)
   if (isError(summary)) return fail(summary.error)
   const background = readBackground(raw.background)
