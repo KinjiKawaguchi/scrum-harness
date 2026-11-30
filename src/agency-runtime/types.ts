@@ -197,4 +197,10 @@ export type AskRequest = { readonly runtime: string; readonly org: string; reado
 
 export type ReplyRequest = { readonly runtime: string; readonly org: string; readonly team: string; readonly op: 'reply'; readonly request: string; readonly from: string; readonly text: string }
 
-export type RuntimeInput = RuntimeRequest | AskRequest | ReplyRequest | TokenUsageRequest | ActivityRequest | ParticipantMetricsRequest | TicketsRequest | PrioritizeRequest | MessageRequest | ConversationRequest | ViewRequest | TalkSettingsRequest
+/**
+ * The optional op `talkReply` (agency#1167), listed while messages are on: the agent's own answer to a message of the owner it was given, written through the
+ * node's MCP server instead of being taken from the transcript at `Stop`. `inReplyTo` is the id of the message (the `message` of a `delivered` entry of the feed).
+ */
+export type TalkReplyRequest = { readonly runtime: string; readonly org: string; readonly team: string; readonly op: 'talkReply'; readonly inReplyTo: string; readonly from: string; readonly text: string }
+
+export type RuntimeInput = RuntimeRequest | AskRequest | ReplyRequest | TalkReplyRequest | TokenUsageRequest | ActivityRequest | ParticipantMetricsRequest | TicketsRequest | PrioritizeRequest | MessageRequest | ConversationRequest | ViewRequest | TalkSettingsRequest

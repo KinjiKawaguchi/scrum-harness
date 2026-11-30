@@ -1,4 +1,5 @@
 import { isRequestId } from '../requests/model.ts'
+import { isMessageId } from '../talk/store.ts'
 import type { PriorityChoice } from './bindings/PriorityChoice.js'
 import { MAX_ACTIVITY_LIMIT, MAX_CONVERSATION_LIMIT, MAX_USAGE_DAYS, MAX_UTC_OFFSET_MINUTES, MIN_UTC_OFFSET_MINUTES, RUNTIME_VERSION, type RuntimeDecision, type RuntimeError, type RuntimeInput } from './types.ts'
 
@@ -105,7 +106,13 @@ export function parseRuntimeRequest(input: string): RuntimeInput | RuntimeError 
     if (!isName(from)) return malformed('from must be the name of a participant')
     return typeof text === 'string' ? { ...base, op: 'reply', request, from, text } : malformed('text must be a string')
   }
-  if (raw.op !== 'decide') return malformed('op must be "describe", "view", "decide", "tokenUsage", "activity", "participantMetrics", "tickets", "prioritize", "message", "conversation", "talkSettings", "ask", or "reply"')
+  if (raw.op === 'talkReply') {
+    const { inReplyTo, from, text } = raw
+    if (!isMessageId(inReplyTo)) return malformed('inReplyTo must be the id of a message')
+    if (!isName(from)) return malformed('from must be the name of a participant')
+    return typeof text === 'string' ? { ...base, op: 'talkReply', inReplyTo, from, text } : malformed('text must be a string')
+  }
+  if (raw.op !== 'decide') return malformed('op must be "describe", "view", "decide", "tokenUsage", "activity", "participantMetrics", "tickets", "prioritize", "message", "conversation", "talkSettings", "ask", "reply", or "talkReply"')
   const decision = parseDecision(raw.decision)
   return 'status' in decision ? decision : { ...base, op: 'decide', decision }
 }
