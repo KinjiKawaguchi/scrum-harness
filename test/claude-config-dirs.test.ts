@@ -100,4 +100,28 @@ describe('scrum install across configuration directories', () => {
     installCommand(p, false, targets)
     assert.deepEqual(targets.map(hasHooks), [false, false])
   })
+
+  it('keeps the user\'s own hook that sits next to ours in a group, when uninstalling and when installing again', () => {
+    const dir = tmp()
+    const file = join(dir, 'settings.json')
+    const p = paths(tmp())
+    writeFileSync(join(p.dir, 'config.json'), '{}')
+    const mine = { type: 'command', command: '~/.claude/hooks/mine.sh' }
+    writeFileSync(file, JSON.stringify({ theme: 'dark' }))
+    installCommand(p, true, [file])
+    // The user puts a hook of their own into every group the harness wrote.
+    const written = JSON.parse(readFileSync(file, 'utf8')) as { hooks: Record<string, { hooks: unknown[] }[]> }
+    for (const groups of Object.values(written.hooks)) groups[0]?.hooks.unshift(mine)
+    writeFileSync(file, JSON.stringify(written))
+    const eventsBefore = Object.keys(written.hooks).toSorted()
+    const userHooksOf = (): unknown[] => Object.values((JSON.parse(readFileSync(file, 'utf8')) as { hooks?: Record<string, { hooks: unknown[] }[]> }).hooks ?? {}).flat().flatMap((group) => group.hooks.filter((hook) => (hook as { command: string }).command === mine.command))
+    installCommand(p, true, [file])
+    assert.equal(userHooksOf().length, eventsBefore.length, 'installing again keeps the user\'s hook in every event')
+    installCommand(p, false, [file])
+    const after = JSON.parse(readFileSync(file, 'utf8')) as { theme: string; hooks: Record<string, { hooks: unknown[] }[]> }
+    assert.equal(after.theme, 'dark')
+    assert.deepEqual(Object.keys(after.hooks).toSorted(), eventsBefore, 'every event keeps its group')
+    assert.equal(userHooksOf().length, eventsBefore.length, 'uninstalling keeps the user\'s hook in every event')
+    assert.equal(hasHooks(file), false)
+  })
 })
