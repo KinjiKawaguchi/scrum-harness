@@ -300,6 +300,23 @@ describe('agency-runtime/1 view: requests the team filed', () => {
       assert.equal(teamViewProblem(view({}, { teamTurn: true })), null)
     })
 
+    it('drops a request from the view, for the agent that asks for the team\'s turn too, once its author closes it with the close op', () => {
+      const done = answered()
+      waiting()
+      assert.deepEqual(ids(view({}, { teamTurn: true })), ['r-20261008-061000-a1a1', 'r-20261008-060000-w1w1'])
+      const closed = runRuntime(request('close', { request: done.id, from: 'TechLead', note: 'Used SQLite.' }), deps())
+      assert.equal(closed.exitCode, 0, closed.stdout)
+      assert.deepEqual(ids(view({}, { teamTurn: true })), ['r-20261008-060000-w1w1'])
+      assert.deepEqual(ids(view()), ['r-20261008-060000-w1w1'])
+    })
+
+    it('keeps a request in the view when the close op is refused because it still waits for an answer', () => {
+      const open = waiting()
+      const refused = runRuntime(request('close', { request: open.id, from: 'TechLead' }), deps())
+      assert.equal(refused.exitCode, 1)
+      assert.deepEqual(ids(view({}, { teamTurn: true })), ['r-20261008-060000-w1w1'])
+    })
+
     it('refuses a teamTurn that is not true or false (400)', () => {
       for (const teamTurn of ['yes', 1, null, []]) assert.equal(runRuntime(request('view', { teamTurn }), deps()).exitCode, 1, JSON.stringify(teamTurn))
     })
