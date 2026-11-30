@@ -84,7 +84,7 @@ The main settings in the configuration (`config.json`):
 
 ### Several teams on one board
 
-Each team keeps its own harness (its own state directory and configuration). To share one board, add a single-select field such as `Team` with one option per team, and give each team its section:
+Each team keeps its own harness (its own state directory and configuration). A state directory belongs to one account: its locks name the pid of a process of that account, so a process that runs under other credentials (under `sudo`, or as another account that shares a group-writable state directory) cannot be told alive by a lock and may lose the lock to another process while it still runs. To share one board, add a single-select field such as `Team` with one option per team, and give each team its section:
 
 ```json
 "team": { "field": "Team", "value": "node", "adoptsUnassigned": true }

@@ -1,4 +1,4 @@
-import { appendFileSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, linkSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { randomBytes } from 'node:crypto'
 import { dirname, join } from 'node:path'
 import { stateDir } from './config.ts'
@@ -153,23 +153,89 @@ function isOwnPidAlive(pid: number): boolean {
   }
 }
 
-/** A lock that holds a pid. If the owner is alive, it cannot be taken. If the owner is dead, it is taken over. */
-export function tryLock(path: string): boolean {
-  mkdirSync(dirname(path), { recursive: true })
+/** What `tryLock` asks of the process it runs in: whose pid it writes, and how it tells a process of this user from one that is gone. A test plays two processes with them. */
+export type LockSelf = {
+  readonly pid?: number
+  readonly isAlive?: (pid: number) => boolean
+  /** Called at two moments of the removal of a stale takeover guard, so that a test can make another process act just there: `found` (the guard was seen to be old) and `moved` (it was moved aside) */
+  readonly onStep?: (step: 'found' | 'moved', guard: string) => void
+}
+
+/** A takeover guard older than this was left by a process that died inside the takeover. */
+const STALE_GUARD_MS = 5_000
+
+const holderOf = (path: string): number => {
   try {
-    writeFileSync(path, String(process.pid), { flag: 'wx' })
+    return Number(readFileSync(path, 'utf8'))
+  } catch {
+    // A lock that cannot be read (a link to nothing, say) is not a lock held by a live process.
+    return Number.NaN
+  }
+}
+
+/**
+ * Takes the guard that lets one process at a time take over a dead holder's lock: a file made with `wx`, holding the pid. One that exists and is fresh is another
+ * process's, and this one is refused; one older than `STALE_GUARD_MS` was left by a process that died inside the takeover: it is removed, this try is refused, and the
+ * next one settles it. The stale file is moved aside under a unique name before it is judged again (same file as the one that was found old), so that a guard
+ * another process has made in the meantime is not taken away; if it is not the same, it is put back, which fails if yet another guard is already there.
+ */
+function takeGuard(guard: string, pid: number, onStep: LockSelf['onStep']): boolean {
+  try {
+    writeFileSync(guard, String(pid), { flag: 'wx', mode: 0o600 })
     return true
   } catch {
-    let owner = Number.NaN
-    try {
-      owner = Number(readFileSync(path, 'utf8'))
-    } catch {
-      // A lock that cannot be read (a link to nothing, say) is not a lock held by a live process.
+    // It exists, or cannot be made: see below.
+  }
+  try {
+    const found = lstatSync(guard)
+    if (Date.now() - found.mtimeMs <= STALE_GUARD_MS) return false
+    onStep?.('found', guard)
+    const aside = `${guard}.${randomBytes(6).toString('hex')}`
+    renameSync(guard, aside)
+    onStep?.('moved', guard)
+    const moved = lstatSync(aside)
+    if (moved.ino === found.ino && moved.dev === found.dev) rmSync(aside, { force: true })
+    else {
+      try {
+        linkSync(aside, guard)
+      } catch {
+        // A newer guard is there already.
+      }
+      rmSync(aside, { force: true })
     }
-    if (owner === process.pid) return true
-    if (Number.isInteger(owner) && owner > 0 && isOwnPidAlive(owner)) return false
-    replaceFile(path, String(process.pid))
+  } catch {
+    // It went away, or cannot be looked at: the next try settles it.
+  }
+  return false
+}
+
+/**
+ * A lock that holds a pid. If the owner is alive, it cannot be taken. If the owner is dead, it is taken over, by one process: when a holder ends without releasing
+ * the lock, every process that waits for it reads the same dead pid, and each of them would rename its own file into place and believe it held the lock. The takeover
+ * is therefore guarded (`<lock>.takeover`), and under the guard the lock is read again: if another process finished its takeover first, this one is refused.
+ */
+export function tryLock(path: string, self: LockSelf = {}): boolean {
+  const pid = self.pid ?? process.pid
+  const isAlive = self.isAlive ?? isOwnPidAlive
+  mkdirSync(dirname(path), { recursive: true })
+  try {
+    writeFileSync(path, String(pid), { flag: 'wx' })
     return true
+  } catch {
+    const owner = holderOf(path)
+    if (owner === pid) return true
+    if (Number.isInteger(owner) && owner > 0 && isAlive(owner)) return false
+  }
+  const guard = `${path}.takeover`
+  if (!takeGuard(guard, pid, self.onStep)) return false
+  try {
+    const owner = holderOf(path)
+    if (owner === pid) return true
+    if (Number.isInteger(owner) && owner > 0 && isAlive(owner)) return false
+    replaceFile(path, String(pid))
+    return true
+  } finally {
+    rmSync(guard, { force: true })
   }
 }
 
