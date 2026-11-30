@@ -1,4 +1,5 @@
-import { existsSync, readdirSync, statSync, unlinkSync, chmodSync } from 'node:fs'
+import { spawn } from 'node:child_process'
+import { existsSync, readdirSync, statSync, unlinkSync, chmodSync, writeFileSync } from 'node:fs'
 import { connect, createServer, type Socket } from 'node:net'
 import { isAbsolute, join } from 'node:path'
 import { releaseLock, tryLock } from './store.ts'
@@ -19,6 +20,8 @@ export type RuntimeServerOptions = {
   readonly sourceStamp: () => string
   /** How long without a request before it ends (default 20 minutes) */
   readonly idleMs?: number
+  /** How often the source is looked at while no request comes (default 5 seconds), so that a change ends the server when it happens and not at the next call */
+  readonly sourcePollMs?: number
   /** How long it runs at most (default 6 hours), so that nothing it holds grows without end */
   readonly maxAgeMs?: number
   /** Called when the server is listening */
@@ -31,6 +34,7 @@ const DEFAULT_MAX_AGE_MS = 6 * 3_600_000
 const CLIENT_MS = 10_000
 /** How often the source is looked at (a request after that checks it again). */
 const STAMP_EVERY_MS = 1000
+const DEFAULT_SOURCE_POLL_MS = 5000
 
 const errorLine = (status: number, message: string): string => `${JSON.stringify({ error: { status, message } })}\n`
 
@@ -107,11 +111,13 @@ export async function serveRuntime(options: RuntimeServerOptions): Promise<'idle
   }
   return new Promise((resolve, reject) => {
     let idleTimer: NodeJS.Timeout | undefined
+    let pollTimer: NodeJS.Timeout | undefined
     let isEnding = false
     const finish = (reason: 'idle' | 'age' | 'source' | 'stopped'): void => {
       if (isEnding) return
       isEnding = true
       clearTimeout(idleTimer)
+      clearInterval(pollTimer)
       server.close()
       try {
         unlinkSync(socketPath)
@@ -185,9 +191,38 @@ export async function serveRuntime(options: RuntimeServerOptions): Promise<'idle
         // The directory's own permissions still apply.
       }
       arm()
+      pollTimer = setInterval(() => {
+        if (hasChanged()) finish('source')
+      }, options.sourcePollMs ?? DEFAULT_SOURCE_POLL_MS)
+      pollTimer.unref()
       const age = setTimeout(() => finish('age'), options.maxAgeMs ?? DEFAULT_MAX_AGE_MS)
       age.unref()
       options.onListening?.()
     })
   })
+}
+
+/**
+ * Starts the server of the new source in a process of its own, for the server that ended because its source changed: the new one loads and compiles the
+ * harness now, at the update, and not in the first calls that come after it (on a loaded machine that took longer than the node waits). It is started after the old
+ * one has let go of the socket and the lock. The start is marked as `bin/scrum` marks its own, so that a call does not start a second one. Returns whether the
+ * process was started; a server that could not be started leaves the calls to answer by themselves and start one, as when there was none.
+ */
+export function startSuccessor(socketPath: string, cli: string, spawnProcess: typeof spawn = spawn, nowSeconds: () => number = () => Math.floor(Date.now() / 1000)): boolean {
+  try {
+    const child = spawnProcess(process.execPath, ['--no-warnings', cli, 'runtime-serve'], { detached: true, stdio: 'ignore', env: process.env })
+    child.on('error', () => undefined)
+    child.unref()
+    writeFileSync(`${socketPath}.started`, `${nowSeconds()}\n`)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** Serves until the server ends, and when it ended because its source changed starts the server of the new source. Whether that start succeeded changes nothing for this one: it has ended. */
+export async function serveThenSucceed(options: RuntimeServerOptions, cli: string, start: (socketPath: string, cli: string) => boolean = startSuccessor): ReturnType<typeof serveRuntime> {
+  const reason = await serveRuntime(options)
+  if (reason === 'source') start(options.socketPath, cli)
+  return reason
 }

@@ -26,7 +26,7 @@ import { dispatchOnce, formatOnce } from './dispatch/once.ts'
 import { handleHook } from './hooks/handlers.ts'
 import { linkPullRequests, type LinkPlan } from './links/run.ts'
 import { hookDeps, parseInput, readStdin, runtimeSocketPath, sourceRoot, spawnRefresh, spawnUsageIndex } from './runtime.ts'
-import { newestMtime, serveRuntime } from './runtime-server.ts'
+import { newestMtime, serveThenSucceed } from './runtime-server.ts'
 import { runUsageIndex } from './usage/run.ts'
 import { initCommand } from './init/command.ts'
 import { scheduleCommand } from './schedule/command.ts'
@@ -141,9 +141,9 @@ function answerRuntime(stateDir: string, input: string): string {
   return runRuntime(input, deps).stdout
 }
 
-/** `scrum runtime-serve`: the long-lived process that answers `scrum runtime` for `bin/scrum` (see runtime-server.ts). Ends when it is idle, or the source changes. */
+/** `scrum runtime-serve`: the long-lived process that answers `scrum runtime` for `bin/scrum` (see runtime-server.ts). Ends when it is idle, or the source changes (and then starts the server of the new source). */
 async function runRuntimeServe(): Promise<number> {
-  const reason = await serveRuntime({ socketPath: runtimeSocketPath(), answer: answerRuntime, sourceStamp: () => newestMtime(sourceRoot()) })
+  const reason = await serveThenSucceed({ socketPath: runtimeSocketPath(), answer: answerRuntime, sourceStamp: () => newestMtime(sourceRoot()) }, fileURLToPath(import.meta.url))
   process.stderr.write(`scrum runtime server ended: ${reason}\n`)
   return 0
 }
