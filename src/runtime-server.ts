@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process'
-import { existsSync, lstatSync, readdirSync, statSync, unlinkSync, chmodSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readdirSync, statSync, unlinkSync, chmodSync } from 'node:fs'
 import { connect, createServer, type Socket } from 'node:net'
 import { dirname, isAbsolute, join } from 'node:path'
 import { releaseLock, replaceFile, tryLock } from './store.ts'
@@ -48,6 +48,15 @@ function isServed(socketPath: string): Promise<boolean> {
     probe.once('connect', () => (probe.destroy(), resolve(true)))
     probe.once('error', () => resolve(false))
   })
+}
+
+/** The longest path a Unix socket can have, in bytes (the system's `sun_path` less its end mark): 104 on macOS, 108 on Linux. */
+export const longestSocketPath = (): number => (process.platform === 'darwin' ? 103 : 107)
+
+/** Why the socket cannot be at this path, or null: a Unix socket's path is short, and a longer one cannot be bound (a long home directory, or a path someone set). */
+export function socketPathProblem(socketPath: string): string | null {
+  const length = Buffer.byteLength(socketPath, 'utf8')
+  return length > longestSocketPath() ? `the path ${socketPath} is ${length} bytes, more than a Unix socket path can be on this system (${longestSocketPath()})` : null
 }
 
 /**
@@ -101,6 +110,14 @@ function parse(received: string, isEnded: boolean): { readonly stateDir: string;
 /** Runs until it has been idle, has run its time, the source changed, or it was asked to stop. Resolves with the reason. Resolves at once, with `already`, when a server answers. */
 export async function serveRuntime(options: RuntimeServerOptions): Promise<'idle' | 'age' | 'source' | 'stopped' | 'already' | 'unsafe'> {
   const { socketPath, sourceStamp } = options
+  // A path that is too long for a socket is refused before anything is made for it.
+  if (socketPathProblem(socketPath) !== null) return 'unsafe'
+  // The directory is made when it is not there (0700: whatever the umask is, no more than that), and then judged like any other.
+  try {
+    mkdirSync(dirname(socketPath), { recursive: true, mode: 0o700 })
+  } catch {
+    // The check below says what is wrong.
+  }
   // Before anything is created: a socket in a directory that other accounts can write could be taken over or planted by them, and a lock or mark next to it linked away.
   if (socketDirectoryProblem(dirname(socketPath)) !== null) return 'unsafe'
   // One server at most: the lock is what says so. A socket that refuses a connection is not proof that no server holds it (a busy server's queue is full,

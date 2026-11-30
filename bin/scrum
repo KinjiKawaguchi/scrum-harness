@@ -31,6 +31,14 @@ AUTHOR_PATTERN='gh .*pr +create|create_pull_request'
 # not from the environment, so a call that sets CODEX_HOME, CLAUDE_CONFIG_DIR or SCRUM_SESSIONS_DIR is answered here too. SCRUM_RUNTIME_DIRECT=1 skips the server.
 if [ "$1" = runtime ] && [ -z "${SCRUM_RUNTIME_DIRECT:-}" ]; then
   input=$(cat)
+  # Where the server keeps its socket: a directory the harness makes for this checkout, with mode 0700, under $XDG_RUNTIME_DIR or else ~/.cache (src/runtime-socket.ts
+  # names the same place: the number is the `cksum` of the checkout's real path). Not next to the source: a checkout made under a umask of 002 has group-writable
+  # directories, and a socket's directory must not be one. SCRUM_RUNTIME_SOCKET says another place. It is exported, so that the server and the commands that find it agree.
+  if [ -z "${SCRUM_RUNTIME_SOCKET:-}" ] && [ -n "${XDG_RUNTIME_DIR:-}${HOME:-}" ]; then
+    sockdir=${XDG_RUNTIME_DIR:-$HOME/.cache}/scrum-harness/$(cd "$DIR" && pwd -P | tr -d '\n' | cksum | cut -d' ' -f1)
+    SCRUM_RUNTIME_SOCKET=$sockdir/.runtime.sock
+    export SCRUM_RUNTIME_SOCKET
+  fi
   sock=${SCRUM_RUNTIME_SOCKET:-$DIR/.runtime.sock}
   case $input in
     *'"decision"'*) ;;
@@ -38,8 +46,31 @@ if [ "$1" = runtime ] && [ -z "${SCRUM_RUNTIME_DIRECT:-}" ]; then
       # The server is used only when its socket is in a directory that belongs to this user and that no one else can write: in another, an account could plant a
       # socket and answer for the runtime, or link a lock or a mark away. The socket must be this user's too.
       sockdir=$(dirname "$sock")
-      if [ -z "${CODEX_HOME:-}${CLAUDE_CONFIG_DIR:-}${SCRUM_SESSIONS_DIR:-}" ] && command -v nc >/dev/null 2>&1 \
-        && [ -n "$(find "$sockdir" -maxdepth 0 -type d -user "$(id -u)" ! -perm -020 ! -perm -002 2>/dev/null)" ]; then
+      # A path that is too long for a Unix socket (104 bytes on macOS, 108 on Linux) is refused, and a directory that is not there is made (0700). What is wrong with
+      # the path or with a directory that is there is said, once for each cause, in the log of errors: without it every call would answer by itself and no one would know why.
+      dirproblem=
+      if [ -z "${CODEX_HOME:-}${CLAUDE_CONFIG_DIR:-}${SCRUM_SESSIONS_DIR:-}" ] && command -v nc >/dev/null 2>&1; then
+        socklen=$(printf '%s' "$sock" | wc -c | tr -d ' ')
+        if [ "$(uname)" = Darwin ]; then sockmax=103; else sockmax=107; fi
+        if [ "$socklen" -gt "$sockmax" ]; then dirproblem="the path $sock is $socklen bytes, more than a Unix socket path can be on this system ($sockmax)"
+        else
+          [ -d "$sockdir" ] || mkdir -p -m 700 "$sockdir" 2>/dev/null
+          if [ -z "$(find "$sockdir" -maxdepth 0 -type d 2>/dev/null)" ]; then dirproblem="the directory $sockdir is not a directory (or is a link)"
+          elif [ -z "$(find "$sockdir" -maxdepth 0 -user "$(id -u)" 2>/dev/null)" ]; then dirproblem="the directory $sockdir belongs to another account"
+          elif [ -n "$(find "$sockdir" -maxdepth 0 -perm -020 2>/dev/null)" ]; then dirproblem="the directory $sockdir can be written by its group"
+          elif [ -n "$(find "$sockdir" -maxdepth 0 -perm -002 2>/dev/null)" ]; then dirproblem="the directory $sockdir can be written by others"
+          fi
+        fi
+        if [ -n "$dirproblem" ]; then
+          line="runtime: the runtime socket cannot be used: $dirproblem; the calls answer by themselves (keep the socket at a short path in a directory only this user can write: unset SCRUM_RUNTIME_SOCKET for the default, or name one in \$XDG_RUNTIME_DIR)"
+          if [ "$(cat "$STATE/cache/runtime-socket-refused" 2>/dev/null)" != "$line" ]; then
+            mkdir -p "$STATE/log" "$STATE/cache" 2>/dev/null
+            printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%S.000Z)" "$line" >>"$STATE/log/errors.log" 2>/dev/null
+            printf '%s' "$line" >"$STATE/cache/runtime-socket-refused" 2>/dev/null
+          fi
+        fi
+      fi
+      if [ -z "${CODEX_HOME:-}${CLAUDE_CONFIG_DIR:-}${SCRUM_SESSIONS_DIR:-}" ] && command -v nc >/dev/null 2>&1 && [ -z "$dirproblem" ]; then
         ask_server() {
           if [ -S "$sock" ] && [ -O "$sock" ]; then
             out=$(printf '%s\n%s' "$STATE" "$input" | nc -U -w 8 "$sock" 2>/dev/null)

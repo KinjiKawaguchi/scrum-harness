@@ -26,7 +26,7 @@ import { dispatchOnce, formatOnce } from './dispatch/once.ts'
 import { handleHook } from './hooks/handlers.ts'
 import { linkPullRequests, type LinkPlan } from './links/run.ts'
 import { hookDeps, parseInput, readStdin, runtimeSocketPath, sourceRoot, spawnRefresh, spawnUsageIndex } from './runtime.ts'
-import { newestMtime, serveThenSucceed, socketDirectoryProblem } from './runtime-server.ts'
+import { newestMtime, serveThenSucceed, socketDirectoryProblem, socketPathProblem } from './runtime-server.ts'
 import { runUsageIndex } from './usage/run.ts'
 import { initCommand } from './init/command.ts'
 import { scheduleCommand } from './schedule/command.ts'
@@ -145,7 +145,7 @@ function answerRuntime(stateDir: string, input: string): string {
 async function runRuntimeServe(): Promise<number> {
   const socketPath = runtimeSocketPath()
   const reason = await serveThenSucceed({ socketPath, answer: answerRuntime, sourceStamp: () => newestMtime(sourceRoot()) }, fileURLToPath(import.meta.url))
-  if (reason === 'unsafe') process.stderr.write(`scrum runtime server not started: ${socketDirectoryProblem(dirname(socketPath))}; the calls answer by themselves (keep the socket in a directory only this user can write, such as $XDG_RUNTIME_DIR)\n`)
+  if (reason === 'unsafe') process.stderr.write(`scrum runtime server not started: ${socketPathProblem(socketPath) ?? `the directory ${socketDirectoryProblem(dirname(socketPath))}`}; the calls answer by themselves (keep the socket at a short path in a directory only this user can write, such as one in $XDG_RUNTIME_DIR)\n`)
   process.stderr.write(`scrum runtime server ended: ${reason}\n`)
   return 0
 }

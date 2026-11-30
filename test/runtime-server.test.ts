@@ -1,12 +1,13 @@
 import { after, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, lstatSync, mkdtempSync, readFileSync, statSync, symlinkSync, utimesSync, writeFileSync, mkdirSync } from 'node:fs'
+import { chmodSync, existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, realpathSync, statSync, symlinkSync, utimesSync, writeFileSync, mkdirSync } from 'node:fs'
 import { connect, createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { tryLock } from '../src/store.ts'
+import { replaceFile, tryLock } from '../src/store.ts'
+import { posixCksum } from '../src/runtime-socket.ts'
 import { lockPathOf, newestMtime, serveRuntime, serveThenSucceed, startSuccessor, type RuntimeServerOptions } from '../src/runtime-server.ts'
 import { writeMetricsState } from './fixtures/metrics-state.ts'
 
@@ -430,12 +431,11 @@ describe('a runtime server and its socket directory', () => {
     }
   })
 
-  it('refuses a directory that is a link, and one that does not exist, and serves in a private one', async () => {
+  it('refuses a directory that is a link, and serves in a private one', async () => {
     const real = directory(0o700)
     const link = join(mkdtempSync(join(tmpdir(), 'scrum-rt-link-')), 'l')
     symlinkSync(real, link)
     assert.equal(await serveRuntime(options(join(link, 's.sock'))), 'unsafe')
-    assert.equal(await serveRuntime(options(join(real, 'missing', 's.sock'))), 'unsafe')
     const path = join(real, 's.sock')
     const ended = serveRuntime(options(path))
     await untilListening(path)
@@ -443,8 +443,8 @@ describe('a runtime server and its socket directory', () => {
     assert.equal(await ended, 'stopped')
   })
 
-  it('is not used by a call when the directory of its socket is open: the call answers by itself and never connects', { skip: !hasNcAtTop }, async () => {
-    const dir = directory(0o777)
+  for (const mode of [0o777, 0o775, 0o757]) it(`is not used by a call when the directory of its socket is ${mode.toString(8)}: the call answers by itself and never connects`, { skip: !hasNcAtTop }, async () => {
+    const dir = directory(mode)
     const path = join(dir, 's.sock')
     let connections = 0
     const decoy = createServer((client) => {
@@ -490,6 +490,48 @@ describe('a runtime server and its socket directory', () => {
     assert.equal(tryLock(lock), true)
     assert.equal(readFileSync(target, 'utf8'), '2147483646')
     assert.deepEqual([lstatSync(lock).isSymbolicLink(), readFileSync(lock, 'utf8')], [false, String(process.pid)])
+  })
+
+  it('refuses a path that is too long for a socket, and makes no directory for it', async () => {
+    const base = directory(0o700)
+    const deep = join(base, 'd'.repeat(120))
+    assert.equal(await serveRuntime(options(join(deep, 's.sock'))), 'unsafe')
+    assert.equal(existsSync(deep), false)
+  })
+
+  it('refuses a directory of another account, and a path whose directory is a file', async (context) => {
+    const dir = directory(0o700)
+    const real = process as unknown as { getuid: () => number }
+    const other = real.getuid() + 1
+    context.mock.method(real, 'getuid', () => other)
+    assert.equal(await serveRuntime(options(join(dir, 's.sock'))), 'unsafe')
+    context.mock.restoreAll()
+    const file = join(dir, 'a-file')
+    writeFileSync(file, 'x', { mode: 0o600 })
+    assert.equal(await serveRuntime(options(join(file, 's.sock'))), 'unsafe')
+  })
+
+  it('leaves no temporary file behind when it cannot put the file in place', () => {
+    const dir = directory(0o700)
+    mkdirSync(join(dir, 'taken', 'inside'), { recursive: true })
+    assert.throws(() => replaceFile(join(dir, 'taken'), 'x'))
+    assert.deepEqual(readdirSync(dir), ['taken'])
+  })
+
+  it('makes the directory when it is not there, with mode 0700 whatever the umask, and serves in it', async () => {
+    const base = directory(0o700)
+    const path = join(base, 'a', 'b', 's.sock')
+    const previous = process.umask(0o002)
+    let ended: Promise<string>
+    try {
+      ended = serveRuntime(options(path))
+      await untilListening(path)
+    } finally {
+      process.umask(previous)
+    }
+    assert.equal(lstatSync(join(base, 'a', 'b')).mode & 0o777, 0o700)
+    assert.equal(await ask(path, '!shutdown\n'), 'ok\n')
+    assert.equal(await ended, 'stopped')
   })
 
   it('takes over a lock whose link goes nowhere, and one that names a process of another account (EPERM)', (context) => {
