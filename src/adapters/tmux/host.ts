@@ -25,24 +25,27 @@ export function tmuxHost(run: Run = realRun, sleep: (milliseconds: number) => vo
     return result.stdout.split('\n').map((line) => line.trim().split(' ')).find(([, ...words]) => words.join(' ') === name)?.[0] ?? null
   }
   /**
-   * Throws unless the window is one the harness started for this member: tmux keeps the command a window was started with, and the harness starts a member
-   * with its name in the environment (`SCRUM_NAME=<name>`, quoted by tmux when it holds a space). A window of anything else (a shell, a sidebar, a program that
-   * takes what it is typed as a request) gets no keys: a program that reads them may do something with each line, such as opening a session of its own.
+   * The pane of the window that holds the session the harness started for this member, or an error when there is none. tmux keeps the command a pane was
+   * started with, and the harness starts a member with its name in the environment (`SCRUM_NAME=<name>`, quoted by tmux when it holds a space). Keys go to
+   * that pane by its id: to the window they would go to whichever pane has the focus, and a window can hold a sidebar or a shell next to the member. A window
+   * with no such pane (a shell, a sidebar, another program, a pane that has ended) gets no keys: a program that reads them may do something with each line.
    */
-  const requireMember = (id: string, session: string, name: string): void => {
-    const result = run('tmux', ['display-message', '-p', '-t', id, '#{pane_dead}\t#{pane_start_command}'])
-    const [dead = '', command = ''] = result.status === 0 ? result.stdout.replace(/\n$/, '').split('\t') : []
-    const isMember = dead === '0' && new RegExp(`(^|\\s)"?SCRUM_NAME=${escapeRegExp(name)}"?(\\s|$)`).test(command)
-    if (!isMember) throw new Error(`the window ${name} in the tmux session ${session} holds no session the harness started for ${name}, so nothing was typed into it`)
+  const memberPane = (id: string, session: string, name: string): string => {
+    const result = run('tmux', ['list-panes', '-t', id, '-F', '#{pane_id}\t#{pane_dead}\t#{pane_start_command}'])
+    const named = new RegExp(`(^|\\s)"?SCRUM_NAME=${escapeRegExp(name)}"?(\\s|$)`)
+    const panes = result.status === 0 ? result.stdout.split('\n').map((line) => line.split('\t')) : []
+    const pane = panes.find(([, dead = '', command = '']) => dead === '0' && named.test(command))?.[0]
+    if (pane === undefined || pane === '') throw new Error(`the window ${name} in the tmux session ${session} holds no session the harness started for ${name}, so nothing was typed into it`)
+    return pane
   }
   /** Typed as text (`-l`, so a word of it is never read as a key), then Enter a moment later, as a person does: Enter sent with the text was not taken as a command by Codex. */
   const typeLine = (session: string, name: string, text: string): void => {
     const id = windowId(session, name)
     if (id === null) throw new Error(`there is no window named ${name} in the tmux session ${session}`)
-    requireMember(id, session, name)
-    runOrThrow(run, 'tmux', ['send-keys', '-t', id, '-l', text])
+    const pane = memberPane(id, session, name)
+    runOrThrow(run, 'tmux', ['send-keys', '-t', pane, '-l', text])
     sleep(TYPE_THEN_ENTER_MS)
-    runOrThrow(run, 'tmux', ['send-keys', '-t', id, 'Enter'])
+    runOrThrow(run, 'tmux', ['send-keys', '-t', pane, 'Enter'])
   }
   return {
     windows: (session) => {
@@ -58,8 +61,7 @@ export function tmuxHost(run: Run = realRun, sleep: (milliseconds: number) => vo
     press: (session, name, key) => {
       const id = windowId(session, name)
       if (id === null) throw new Error(`there is no window named ${name} in the tmux session ${session}`)
-      requireMember(id, session, name)
-      runOrThrow(run, 'tmux', ['send-keys', '-t', id, key])
+      runOrThrow(run, 'tmux', ['send-keys', '-t', memberPane(id, session, name), key])
     },
     say: (session, name, text) => typeLine(session, name, text),
     stop: (session, name, how) => {
