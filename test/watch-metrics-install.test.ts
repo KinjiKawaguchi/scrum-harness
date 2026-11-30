@@ -2,7 +2,7 @@ import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import type { LintContext } from '../src/findings/lint.ts'
 import { claudeHooksInstalled } from '../src/adapters/claude-code/hooks-check.ts'
-import { isOurCommand, MARKER, withHooks, withoutHooks } from '../src/install.ts'
+import { HOOK_EVENTS, isOurCommand, withHooks, withoutHooks } from '../src/install.ts'
 import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -112,10 +112,6 @@ describe('install', () => {
     assert.deepEqual(withoutHooks(withHooks(existing, bin)), existing)
   })
 
-  it('the marker is scrum-harness', () => {
-    assert.equal(MARKER, 'scrum-harness')
-  })
-
   describe('from a checkout whose path does not hold the marker', () => {
     const other = '/work/checkout-2/bin/scrum'
 
@@ -141,8 +137,25 @@ describe('install', () => {
     })
   })
 
-  it('takes a command by what the harness writes or by the marker in its path, and no other hook', () => {
-    for (const command of ['/work/c/bin/scrum hook PreToolUse', '/work/c/bin/scrum watch', '/opt/scrum-harness/bin/scrum hook Stop', '~/scrum-harness/anything']) assert.equal(isOurCommand(command), true, command)
-    for (const command of [undefined, '', '~/.claude/hooks/stop-notify.sh', '/work/c/bin/scrumble hook Stop', '/work/c/scrum hook Stop', '/work/c/bin/scrum hook', '/work/c/bin/scrum hook Stop extra', '/work/c/bin/scrum status']) assert.equal(isOurCommand(command), false, String(command))
+  it('takes every command withHooks writes, from any checkout, and only the commands of that shape', () => {
+    const written = withHooks({}, '/work/c/bin/scrum', ['mcp__tracker__.*']) as unknown as { hooks: Record<string, { hooks: { command: string }[] }[]> }
+    const commands = Object.values(written.hooks).flat().flatMap((group) => group.hooks.map((hook) => hook.command))
+    assert.deepEqual(Object.keys(written.hooks).toSorted(), [...HOOK_EVENTS].toSorted(), 'the events written are the events listed')
+    assert.deepEqual([...new Set(commands)].toSorted(), [...HOOK_EVENTS.map((event) => `/work/c/bin/scrum hook ${event}`), '/work/c/bin/scrum watch'].toSorted())
+    for (const command of commands) assert.equal(isOurCommand(command), true, command)
+    for (const command of [
+      undefined,
+      '',
+      '~/.claude/hooks/stop-notify.sh',
+      '/usr/local/bin/scrum hook Whatever',
+      '/work/c/bin/scrum hook',
+      '/work/c/bin/scrum hook Stop extra',
+      '/work/c/bin/scrumble hook Stop',
+      '/work/c/scrum hook Stop',
+      '/work/c/bin/scrum status',
+      '/home/u/notes/scrum-harness-todo.sh',
+      'cd ~/scrum-harness && echo hi',
+      '~/scrum-harness/anything',
+    ]) assert.equal(isOurCommand(command), false, String(command))
   })
 })

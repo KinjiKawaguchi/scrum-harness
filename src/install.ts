@@ -2,14 +2,22 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from
 import { dirname } from 'node:path'
 import { writeJson, type Paths } from './store.ts'
 
-/** The mark of the hooks that were added in the path of `bin/scrum`, which every checkout called `scrum-harness` has. A checkout with another name has none: see `isOurCommand`. */
-export const MARKER = 'scrum-harness'
+/**
+ * The events the harness writes a hook for. `groups()` has exactly these keys (its type says so, so an event cannot be added there without being added here),
+ * and the shape of the harness's own commands is built from them.
+ */
+export const HOOK_EVENTS = ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'Stop', 'StopFailure', 'Notification', 'SessionEnd'] as const
+type HookEvent = (typeof HOOK_EVENTS)[number]
 
-/** What the harness writes as a hook command whatever the checkout is called: `<path>/bin/scrum hook <Event>` or `<path>/bin/scrum watch`. */
-const OWN_COMMAND = /\/bin\/scrum (hook [A-Za-z]+|watch)$/
+/** What the harness writes as a hook command, whatever the checkout is called: `<path>/bin/scrum hook <one of its events>` or `<path>/bin/scrum watch`. */
+const OWN_COMMAND = new RegExp(`/bin/scrum (hook (${HOOK_EVENTS.join('|')})|watch)$`)
 
-/** Whether a command of a hook in a settings file is one the harness added, from any checkout of it: by its shape, or by the mark in its path. */
-export const isOurCommand = (command: string | undefined): boolean => command !== undefined && (command.includes(MARKER) || OWN_COMMAND.test(command))
+/**
+ * Whether a command of a hook in a settings file is one the harness added, from any checkout of it. Only the shape of what the installer writes counts: every
+ * command it ever wrote is of this shape (its events have only been added to), and a command that merely mentions the project, or has another event or
+ * subcommand, is someone else's and is left alone.
+ */
+export const isOurCommand = (command: string | undefined): boolean => command !== undefined && OWN_COMMAND.test(command)
 
 type HookEntry = { readonly type: string; readonly command?: string; readonly timeout?: number; readonly asyncRewake?: boolean }
 type HookGroup = { readonly matcher?: string; readonly hooks: readonly HookEntry[] }
@@ -18,8 +26,8 @@ type Settings = { readonly hooks?: Readonly<Record<string, readonly HookGroup[]>
 /** timeout applies to asyncRewake hooks, so it is set slightly longer than the watch's upper limit (50 minutes; hours while the owner's messages are on). */
 const WATCH_TIMEOUT_SECONDS = 3100
 
-function groups(bin: string, tools: readonly string[], watchSeconds: number): Readonly<Record<string, readonly HookGroup[]>> {
-  const hook = (event: string, timeout: number): HookEntry => ({ type: 'command', command: `${bin} hook ${event}`, timeout })
+function groups(bin: string, tools: readonly string[], watchSeconds: number): Readonly<Record<HookEvent, readonly HookGroup[]>> {
+  const hook = (event: HookEvent, timeout: number): HookEntry => ({ type: 'command', command: `${bin} hook ${event}`, timeout })
   const watch: HookEntry = { type: 'command', command: `${bin} watch`, asyncRewake: true, timeout: watchSeconds }
   return {
     SessionStart: [{ hooks: [hook('SessionStart', 30), watch] }],
@@ -48,7 +56,7 @@ export function withoutHooks(settings: Settings): Settings {
 /** `tools` are names (regular expressions) of tools besides Bash whose calls the write guard also reads, for example the tools of an MCP server (`mcp__<server>__.*`). */
 export function withHooks(settings: Settings, bin: string, tools: readonly string[] = [], watchSeconds: number = WATCH_TIMEOUT_SECONDS): Settings {
   const base = withoutHooks(settings).hooks ?? {}
-  const ours = groups(bin, tools, watchSeconds)
+  const ours: Readonly<Record<string, readonly HookGroup[]>> = groups(bin, tools, watchSeconds)
   const events = [...new Set([...Object.keys(base), ...Object.keys(ours)])]
   const hooks = Object.fromEntries(events.map((event) => [event, [...(base[event] ?? []), ...(ours[event] ?? [])]]))
   return { ...settings, hooks }
