@@ -3,11 +3,13 @@ import type { Flags } from '../cli-commands.ts'
 import type { Paths } from '../store.ts'
 import { quoteLine } from '../quote.ts'
 import { authorOf, close, isOpen, isReservedName, isRequestId, parseNewRequest, reply, waitingLimitProblem, LIMITS } from './model.ts'
+import { EXPLANATION_POINTS, NO_EXPLANATION_NOTE } from './guidance.ts'
 import { freshRequestId, readRequest, readRequests, withRequestLock, writeRequest } from './store.ts'
 import type { OwnerRequest } from './types.ts'
 
 export const REQUEST_USAGE = `scrum request: requests from the team to the owner
   scrum request add --from <name> [--document <Markdown file>]   Add one. The JSON on stdin: {"title","context","kind":"question|proposal","issue":"app#12","to":"<addressee's name; the owner if absent>","options":[{"key":"a","text":"...","isRecommended":true,"detail":"..."}],"blocks":["<people or issues that wait>"],"explanation":{"summary","background":{"about","whyNow","ifNobodyDecides","terms":[{"term","meaning"}]},"parts":[...]}}. A proposal needs two or more options; its body is the --document file. A name with 20 requests waiting for an answer cannot file another. With an explanation, a context begins with its summary, or is left out and filled from it.
+  Writing it, with or without an explanation (the same words as the ask_owner tool of the node): ${EXPLANATION_POINTS}
   scrum request list [--all]          Open requests (--all adds closed ones)
   scrum request show <id>             One request with its thread
   scrum request reply <id> --from <name> --text "<text>"   Reply for the team (the turn returns to the owner)
@@ -113,4 +115,14 @@ export function requestCommand(p: Paths, positional: readonly string[], flags: F
     default:
       return REQUEST_USAGE
   }
+}
+
+/**
+ * `scrum request` as a person or an agent runs it: the command, and after a request was filed without an explanation, one more line that tells how to write one.
+ * The request is filed as it is. The line is not part of `requestCommand`'s answer, which other code reads the id from.
+ */
+export function requestCli(p: Paths, positional: readonly string[], flags: Flags, stdin: string, now: Date): string {
+  const answer = requestCommand(p, positional, flags, stdin, now)
+  if (positional[0] !== 'add' || !answer.startsWith('added: ')) return answer
+  return readRequest(p, answer.slice('added: '.length))?.explanation === undefined ? `${answer}\n${NO_EXPLANATION_NOTE}` : answer
 }
