@@ -2,8 +2,8 @@ import { talkOf } from './config.ts'
 import type { RuntimeDeps } from './handle.ts'
 import type { AgentMessageRequest, RuntimeError } from './types.ts'
 import { checkAgentMessage } from '../talk/agent-message.ts'
-import { createAgentMessage, expireAgentMessages, latestExpiry, pruneAgentMessages, readAgentMessage, type StoredAgentMessage } from '../talk/agent-store.ts'
-import { readMessage } from '../talk/store.ts'
+import { createAgentMessage, expireAgentMessages, latestExpiry, pruneAgentMessages, readAgentMessage } from '../talk/agent-store.ts'
+import { readMessage, withStoreLock } from '../talk/store.ts'
 import { participantOf } from '../talk/target.ts'
 
 const refusal = (status: number, message: string): RuntimeError => ({ status, message })
@@ -32,13 +32,28 @@ export function agentMessage(request: AgentMessageRequest, deps: RuntimeDeps): A
   if (Number.isNaN(expiresAt) || expiresAt > latestExpiry(message.at) + EXPIRY_SLACK_MS) return { error: refusal(400, 'malformed') }
   const dir = deps.p.talk
   expireAgentMessages(dir, deps.now)
-  // One set of taken ids with the owner's messages: an id seen before, in whatever state, is answered as the first time was.
-  if (readAgentMessage(dir, message.id) !== null || readMessage(dir, message.id) !== null) return { result: {} }
-  if (expiresAt <= deps.now.getTime()) return { error: refusal(400, 'expired') }
-  const participant = participantOf(deps.config, message.to)
-  if (participant === null) return { error: refusal(404, 'no agent of this team takes messages at that target') }
-  const stored: StoredAgentMessage = { ...message, participant, expiresAt: new Date(expiresAt).toISOString(), state: 'queued' }
-  createAgentMessage(dir, stored)
-  pruneAgentMessages(dir, deps.now)
-  return { result: {} }
+  // One set of taken ids with the owner's messages: an id seen before, in whatever state, is answered as the first time was, even when it has expired since. The
+  // check, the other checks that depend on the store, and the creation are one step under the store's lock, which the op `message` takes too, so an id that both
+  // are given at once is kept by one. The node lets the id go on a 503 and tells it again, so a store that cannot be had now is not answered `{}`, which is a promise.
+  const isTaken = (): boolean => readAgentMessage(dir, message.id) !== null || readMessage(dir, message.id) !== null
+  let answer: Answer<Record<string, never>> = { error: refusal(503, 'the message store is busy; ask again') }
+  withStoreLock(dir, () => {
+    if (isTaken()) {
+      answer = { result: {} }
+      return
+    }
+    if (expiresAt <= deps.now.getTime()) {
+      answer = { error: refusal(400, 'expired') }
+      return
+    }
+    const participant = participantOf(deps.config, message.to)
+    if (participant === null) {
+      answer = { error: refusal(404, 'no agent of this team takes messages at that target') }
+      return
+    }
+    createAgentMessage(dir, { ...message, participant, expiresAt: new Date(expiresAt).toISOString(), state: 'queued' })
+    answer = { result: {} }
+  })
+  if ('result' in answer) pruneAgentMessages(dir, deps.now)
+  return answer
 }
