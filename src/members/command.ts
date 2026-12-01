@@ -26,7 +26,7 @@ export const MEMBER_USAGE = `scrum member: the members of this team and where th
   scrum member stop <name...> [--force]              Ask an idle member to exit. A busy member, or one at a permission prompt, only with --force, which closes its window
   scrum member adopt <name...> | --all [--source <name>]   Record members that already run (started some other way) as on the default login, or on the source named, without restarting them; needed by "member move"
   scrum member move [<name>...] [--dry-run]          With launch.funding: restart every idle member (the lead too) that runs on a source past its threshold on the source the node picks, continuing its conversation. Without names, the members (not the lead)
-  scrum member standby <name> [--until <17:30|4h|time>] --reason <text> | --off   (lead only) Keep an idle member running on purpose: T-IDLE is not raised for it. It ends when the member gets an item, at --until, or with --off
+  scrum member standby <name> [--until <17:30|4h|time>] [--budget] --reason <text> | --off   (lead only) Keep an idle member running on purpose: T-IDLE is not raised for it. It ends when the member gets an item, at --until, or with --off. With --budget (a hold to save the week's usage) it holds while the member keeps an item In Progress: no continuation text, hand-over or nudge reaches it until --until or --off
   scrum member continue [--dry-run]                  Type the continuation text of a Codex member into its window when it has been idle at its prompt for its afterMinutes (once for each stretch of idleness, not while an acknowledgement of its idleness is in force); scrum refresh does this too
   scrum member mcp <name>                            With launch.mcp: the one line a session that was not started by this command (a lead's) runs, in its own directory, to add the node's MCP server for <name> to itself. Members started by member start have it already
   scrum member stuck [--dry-run]                     Look at each member's window for a member that is stuck (an error that stopped its turn, text left in its input line, a folder that is gone, a busy window that does not change), act as each case says (tell it to go on once; press Enter once) and report what stays (the finding M-STUCK); scrum refresh does this too
@@ -171,9 +171,9 @@ export function memberCommand(config: Config, ports: Ports, positional: readonly
 /** `scrum member standby <name> ...`: the caller is the session that runs it (`SCRUM_NAME`; empty for a person at a terminal). */
 function standbyArgs(config: Config, positional: readonly string[], flags: Flags, deps: WatchdogDeps | undefined): string {
   const name = positional[1]
-  if (name === undefined || deps?.paths === undefined) return 'usage: scrum member standby <name> [--until <17:30|4h|time>] --reason <text>, or --off'
+  if (name === undefined || deps?.paths === undefined) return 'usage: scrum member standby <name> [--until <17:30|4h|time>] [--budget] --reason <text>, or --off'
   const text = (value: string | true | undefined): string | undefined => (typeof value === 'string' ? value : undefined)
-  return standbyCommand(deps.paths.memberStandby, config, { name, off: flags.off === true, reason: text(flags.reason), until: text(flags.until), caller: process.env.SCRUM_NAME ?? '' }, deps.now())
+  return standbyCommand(deps.paths.memberStandby, config, { name, off: flags.off === true, reason: text(flags.reason), until: text(flags.until), caller: process.env.SCRUM_NAME ?? '', isBudgetHold: flags.budget === true }, deps.now())
 }
 
 /** `scrum member stuck [--dry-run]`: looks at each member's window for a member that is stuck, as `scrum refresh` does (see `checkStuck`). */
