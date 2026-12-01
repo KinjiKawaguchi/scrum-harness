@@ -18,11 +18,16 @@ function zoneOf(offsetMinutes: number): string {
 }
 
 function table(name: string, days: readonly ParticipantDay[]): string {
-  const line = (date: string, busy: number, waiting: number, idle: number, cost: number, tail: string): string =>
-    `  ${date.padEnd(10)}  ${cell(duration(busy), 6)} ${cell(duration(waiting), 6)} ${cell(duration(idle), 6)}  ${cell(`$${cost.toFixed(2)}`, 8)}  ${tail}`
-  const rows = days.map((day) => line(day.date, day.busySeconds, day.waitingSeconds, day.idleSeconds, day.costUsd, `${cell(compact(day.tokens.input + day.tokens.output), 7)} in+out ${cell(compact(day.tokens.cacheRead), 7)} cache`))
-  const sums = line('total', total(days, (d) => d.busySeconds), total(days, (d) => d.waitingSeconds), total(days, (d) => d.idleSeconds), total(days, (d) => d.costUsd), '')
-  return [name, `  ${'date'.padEnd(10)}  ${cell('busy', 6)} ${cell('wait', 6)} ${cell('idle', 6)}  ${cell('cost', 8)}`, ...rows, sums.trimEnd()].join('\n')
+  const hasUsage = (day: ParticipantDay): boolean => day.costUsd > 0 || day.tokens.input + day.tokens.output + day.tokens.cacheRead + day.tokens.cacheWrite > 0
+  const hasTime = (day: ParticipantDay): boolean => day.busySeconds + day.waitingSeconds + day.idleSeconds > 0
+  const isUnknown = (day: ParticipantDay): boolean => hasUsage(day) && !hasTime(day)
+  const line = (date: string, busy: string, waiting: string, idle: string, cost: number, tail: string): string =>
+    `  ${date.padEnd(10)}  ${cell(busy, 7)} ${cell(waiting, 7)} ${cell(idle, 7)}  ${cell(`$${cost.toFixed(2)}`, 8)}  ${tail}`
+  const shown = (day: ParticipantDay): readonly [string, string, string] => isUnknown(day) ? ['unknown', 'unknown', 'unknown'] : [duration(day.busySeconds), duration(day.waitingSeconds), duration(day.idleSeconds)]
+  const rows = days.map((day) => line(day.date, ...shown(day), day.costUsd, `${cell(compact(day.tokens.input + day.tokens.output), 7)} in+out ${cell(compact(day.tokens.cacheRead), 7)} cache`))
+  const allKnown = days.every((day) => !isUnknown(day))
+  const sums = line('total', ...(allKnown ? [duration(total(days, (d) => d.busySeconds)), duration(total(days, (d) => d.waitingSeconds)), duration(total(days, (d) => d.idleSeconds))] as const : ['unknown', 'unknown', 'unknown'] as const), total(days, (d) => d.costUsd), '')
+  return [name, `  ${'date'.padEnd(10)}  ${cell('busy', 7)} ${cell('wait', 7)} ${cell('idle', 7)}  ${cell('cost', 8)}`, ...rows, sums.trimEnd()].join('\n')
 }
 
 /** The report for people: a table of days for each participant, then the pull requests whose author the hooks saw. */
@@ -30,6 +35,6 @@ export function formatParticipantMetrics(report: ParticipantMetrics): string {
   const header = `${report.team}: the last ${report.days} days (${zoneOf(report.utcOffsetMinutes)}), at ${report.generatedAt}`
   const participants = report.participants.length === 0 ? ['No participant has time, cost, or tokens in this range.'] : report.participants.flatMap((one) => [table(one.name, one.byDay), ''])
   const authors = report.pullRequests.length === 0 ? ['No pull request has a known author yet.'] : ['Pull requests with a known author:', ...report.pullRequests.map((pr) => `  ${pr.repo}#${pr.number}  ${pr.by}`)]
-  const note = 'Time counts only while a session of the participant was alive; overlapping sessions count once, busy before waiting before idle. A pull request is listed only when the hooks saw its session open it.'
+  const note = 'Time counts only while a session of the participant was alive; overlapping sessions count once, busy before waiting before idle. Unknown means the participant had usage but no readable session time. A pull request is listed only when the hooks saw its session open it.'
   return [header, '', ...participants, ...authors, '', note].join('\n')
 }

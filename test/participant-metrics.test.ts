@@ -110,6 +110,18 @@ describe('participantMetrics answers', () => {
     assert.deepEqual(swe1?.byDay.map((day) => [day.date, day.costUsd]), [['2026-10-08', 8]])
   })
 
+  it('records a running member from the session directory when no hook state was written', () => {
+    p = paths(mkdtempSync(join(tmpdir(), 'scrum-participants-live-')))
+    writeIndexForTest(p, index([row(2, '2026-10-08T02:00:00Z')]))
+    const running = { sessionId: 'linux-session', name: 'SWE1', state: 'busy' as const, since: '2026-10-08T01:00:00.000Z', updatedAt: '2026-10-08T01:00:00.000Z', isAlive: true, nameSince: null }
+    const live = deps()
+    const ports = fakePorts({ transcripts: { files: () => [], names: () => new Map([[SESSION_B, 'SWE1']]), scan: () => { throw new Error('not used') } }, sessions: { find: () => ({ name: null, pid: null }), signals: () => [running] } })
+    const response = runRuntime(request(), { ...live, ports }).stdout
+    const result = JSON.parse(response) as Response
+    const day = result.result?.participants.find((one) => one.name === 'SWE1')?.byDay.at(-1)
+    assert.ok((day?.busySeconds ?? 0) > 0, JSON.stringify(day))
+  })
+
   it('leaves out a participant that is not on the team, and a day with nothing in it', () => {
     const report = call(request({ days: 5 })).response.result
     assert.equal(report?.participants.some((one) => one.name === 'Stranger'), false)
@@ -179,6 +191,20 @@ describe('the report for people', () => {
     assert.match(text, /total +2h05 +10m +- +\$4\.50/)
     assert.match(text, /acme\/app#42 +SWE1/)
     assert.match(text, /overlapping sessions count once/)
+  })
+
+  it('prints unknown time instead of zero for a day with usage but no readable session time', () => {
+    const text = formatParticipantMetrics({
+      org: 'acme',
+      team: 'app',
+      days: 1,
+      generatedAt: NOW.toISOString(),
+      utcOffsetMinutes: 0,
+      participants: [{ name: 'SWE1', byDay: [{ date: '2026-10-08', busySeconds: 0, waitingSeconds: 0, idleSeconds: 0, costUsd: 4, tokens: { input: 1_000_000, output: 0, cacheRead: 0, cacheWrite: 0 } }] }],
+      pullRequests: [],
+    })
+    assert.match(text, /2026-10-08 +unknown +unknown +unknown +\$4\.00/)
+    assert.match(text, /total +unknown +unknown +unknown +\$4\.00/)
   })
 })
 
