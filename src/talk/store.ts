@@ -1,7 +1,7 @@
 import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync, writeSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
-import { releaseLock, tryLock } from '../store.ts'
+import { withLock } from '../store.ts'
 import { talkWithOf } from './target.ts'
 
 /**
@@ -85,25 +85,10 @@ export function syncQueuedMarker(dir: string): void {
   else if (!existsSync(queuedMarker(dir))) writeFileSync(queuedMarker(dir), '', { mode: 0o600 })
 }
 
-function pause(milliseconds: number): void {
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, milliseconds)
-}
-
 /** Runs `work` while holding the store's lock, waiting up to a second for it. False when it could not be had, and `work` did not run. */
 export function withStoreLock(dir: string, work: () => void): boolean {
-  const lock = join(dir, 'store.lock')
   ensure(dir)
-  const deadline = Date.now() + LOCK_WAIT_MS
-  while (!tryLock(lock)) {
-    if (Date.now() >= deadline) return false
-    pause(10)
-  }
-  try {
-    work()
-    return true
-  } finally {
-    releaseLock(lock)
-  }
+  return withLock(join(dir, 'store.lock'), LOCK_WAIT_MS, work) !== null
 }
 
 export function readMessage(dir: string, id: string): StoredMessage | null {

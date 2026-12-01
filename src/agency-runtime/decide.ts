@@ -5,8 +5,8 @@ import type { BoardItem, Snapshot } from '../board/types.ts'
 import type { Config } from '../config.ts'
 import type { Ports } from '../ports/index.ts'
 import { fencedBlock } from '../quote.ts'
-import { answer, isSameAnswer, parseAnswer } from '../requests/model.ts'
-import { readRequest, writeRequest } from '../requests/store.ts'
+import { answer, isRequestId, isSameAnswer, parseAnswer } from '../requests/model.ts'
+import { readRequest, REQUEST_BUSY, withRequestLock, writeRequest } from '../requests/store.ts'
 import type { Paths } from '../store.ts'
 import { OWNER_ID } from './people.ts'
 import { pendingDecisionItems } from './requests.ts'
@@ -81,17 +81,21 @@ function postOnce(deps: DecideDeps, item: BoardItem, decision: RuntimeDecision):
  * so a late answer still reaches the team. Applying the same answer again changes nothing.
  */
 function answerRequest(deps: DecideDeps, decision: RuntimeDecision): RuntimeError | null {
-  const request = readRequest(deps.p, decision.target)
   const unknown = `no such request: ${decision.target}`
-  if (request === null) return refusal(404, unknown)
-  const refused = checkDecider(decision, request.to, unknown)
-  if (refused !== null) return refused
-  const parsed = parseAnswer(decision.payload, request)
-  if (!parsed.ok) return refusal(400, parsed.message)
-  const participant = decision.byParticipant ?? ''
-  if (isSameAnswer(request, parsed.value, decision.by, participant)) return null
-  writeRequest(deps.p, answer(request, parsed.value, deps.now, decision.by, participant))
-  return null
+  if (!isRequestId(decision.target)) return refusal(404, unknown)
+  const locked = withRequestLock(deps.p, decision.target, (): RuntimeError | null => {
+    const request = readRequest(deps.p, decision.target)
+    if (request === null) return refusal(404, unknown)
+    const refused = checkDecider(decision, request.to, unknown)
+    if (refused !== null) return refused
+    const parsed = parseAnswer(decision.payload, request)
+    if (!parsed.ok) return refusal(400, parsed.message)
+    const participant = decision.byParticipant ?? ''
+    if (isSameAnswer(request, parsed.value, decision.by, participant)) return null
+    writeRequest(deps.p, answer(request, parsed.value, deps.now, decision.by, participant))
+    return null
+  })
+  return locked === null ? refusal(503, REQUEST_BUSY) : locked.value
 }
 
 /**
