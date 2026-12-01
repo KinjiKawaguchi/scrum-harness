@@ -16,15 +16,15 @@ import { config as base, NOW } from './helpers.ts'
 
 const CAPACITY = 'Selected model is at capacity. Please try a different model.'
 const minutesAfter = (start: Date, minutes: number): Date => new Date(start.getTime() + minutes * 60_000)
-const ready = (extra = ''): string => `  Reviewing the change.\n${extra}\n› Ask Codex to do anything\n  gpt-x medium · ~/work/app\n`
-const withError = `  Reviewing the change.\n■ ${CAPACITY}\n\n› Ask Codex to do anything\n  gpt-x medium · ~/work/app\n`
-const working = (seconds: number): string => `  Reviewing the change.\n• Working (${seconds}s • esc to interrupt)\n› Ask Codex to do anything\n`
-const typed = (text: string): string => `  Reviewing the change.\n\n› ${text}\n  gpt-x medium · ~/work/app\n`
+const ready = (extra = ''): string => `  Reviewing the change.\n${extra}\n\u203a Ask Codex to do anything\n  gpt-x medium \u00b7 ~/work/app\n`
+const withError = `  Reviewing the change.\n\u25a0 ${CAPACITY}\n\n\u203a Ask Codex to do anything\n  gpt-x medium \u00b7 ~/work/app\n`
+const working = (seconds: number): string => `  Reviewing the change.\n\u2022 Working (${seconds}s \u2022 esc to interrupt)\n\u203a Ask Codex to do anything\n`
+const typed = (text: string): string => `  Reviewing the change.\n\n\u203a ${text}\n  gpt-x medium \u00b7 ~/work/app\n`
 
 describe('what a window shows when a member is stuck', () => {
   it('finds a capacity or API error among the last lines, and only there', () => {
     assert.equal(errorLine(withError), CAPACITY)
-    assert.match(errorLine('  API Error: 529 overloaded_error\n❯ ') ?? '', /overloaded/)
+    assert.match(errorLine('  API Error: 529 overloaded_error\n\u276f ') ?? '', /overloaded/)
     assert.equal(errorLine(`${CAPACITY}\n${Array.from({ length: 14 }, (_, index) => `line ${index}`).join('\n')}`), null)
     assert.equal(errorLine(ready()), null)
     assert.equal(errorLine(null), null)
@@ -32,7 +32,7 @@ describe('what a window shows when a member is stuck', () => {
 
   it('finds the text in the input line, and none in an empty box (what the program shows there is no text)', () => {
     assert.equal(typedInput(typed('Review #12 when you can')), 'Review #12 when you can')
-    assert.equal(typedInput(`${typed('Review #12 when you can')}\n  ❯ Ask Codex to do anything`), null)
+    assert.equal(typedInput(`${typed('Review #12 when you can')}\n  \u276f Ask Codex to do anything`), null)
     for (const placeholder of ['Ask Codex to do anything', 'Find and fix a bug in @filename', 'Try "fix the build"']) assert.equal(typedInput(typed(placeholder)), null, placeholder)
     assert.equal(typedInput('  nothing here\n'), null)
     assert.equal(typedInput(null), null)
@@ -47,7 +47,7 @@ describe('what a window shows when a member is stuck', () => {
 
   it('gives a window the same fingerprint while only its timers and spinner change', () => {
     assert.equal(fingerprintOf(working(12)), fingerprintOf(working(47)))
-    assert.equal(fingerprintOf(working(12).replace('• Working', '⠋ Working')), fingerprintOf(working(12)))
+    assert.equal(fingerprintOf(working(12).replace('\u2022 Working', '\u280b Working')), fingerprintOf(working(12)))
     assert.notEqual(fingerprintOf(working(12)), fingerprintOf(working(12).replace('Reviewing', 'Editing')))
   })
 })

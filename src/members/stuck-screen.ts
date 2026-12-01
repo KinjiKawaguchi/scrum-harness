@@ -25,7 +25,7 @@ export function errorLine(screen: string | null): string | null {
 }
 
 /** The mark of a prompt line, and what the programs show in an empty input box (it is drawn as text, so it is told from what a person typed by its words). */
-const PROMPT = /^[ \t]*[›❯>][ \t]+(\S.*)$/
+const PROMPT = /^[ \t]*[\u203a\u276f>][ \t]+(\S.*)$/
 const PLACEHOLDERS = [/^Ask Codex to do anything/i, /^Improve documentation in @/i, /^Find and fix a bug in @/i, /^Explain this codebase/i, /^Summarize recent commits/i, /^Write tests for @/i, /^Implement \{feature\}/i, /^Use \/skills/i, /^Try "/]
 
 /** The text in the input line, or null when the line is empty (or shows only what the program shows in an empty box). Only the last prompt line of the tail counts. */
@@ -50,7 +50,7 @@ export const showsMissingDirectory = (screen: string | null): boolean => tailOf(
  */
 export function fingerprintOf(screen: string | null): string {
   const text = tailOf(screen)
-    .map((line) => line.replace(/[0-9]+/g, '#').replace(/[⠀-⣿▀-▟○-●✦✳✶✻✽·•*]/g, '').replace(/\s+/g, ' ').trim())
+    .map((line) => line.replace(/[0-9]+/g, '#').replace(/[\u2800-\u28ff\u2580-\u259f\u25cb-\u25cf\u2726\u2733\u2736\u273b\u273d\u00b7\u2022*]/g, '').replace(/\s+/g, ' ').trim())
     .join('\n')
   return createHash('sha256').update(text).digest('hex').slice(0, 16)
 }
