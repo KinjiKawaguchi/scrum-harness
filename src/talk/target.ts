@@ -10,6 +10,9 @@ import { isReservedName } from '../requests/model.ts'
 
 const TARGET = /^[A-Za-z0-9][A-Za-z0-9_-]{0,119}$/
 
+/** Whether a text has the shape of a target (`talkWith`). */
+export const isTalkWith = (value: unknown): value is string => typeof value === 'string' && TARGET.test(value)
+
 export const talkWithOf = (name: string): string => (TARGET.test(name) ? name : `m-${createHash('sha256').update(name).digest('hex').slice(0, 12)}`)
 
 /** The names a message can go to: the TechLead and the configured members, never the owner, the board, or a person. */

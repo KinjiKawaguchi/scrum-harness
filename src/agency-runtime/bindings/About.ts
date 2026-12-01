@@ -16,8 +16,9 @@ node: string, contracts: Contracts,
  */
 capabilities: Array<string>, 
 /**
- * For each platform (`ios`, `macos`), the oldest app version the node serves. Absent when the node
- * sets no floor, which is always the case until a breaking Client API change needs one.
+ * For each platform (`ios`, `macos`, `android`, `windows`, `linux`), the oldest app version the node
+ * serves. Absent when the node sets no floor, which is always the case until a breaking Client API change
+ * needs one.
  */
 oldestApp?: { [key in string]: string }, 
 /**

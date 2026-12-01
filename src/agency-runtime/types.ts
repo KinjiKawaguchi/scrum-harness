@@ -210,4 +210,11 @@ export type TalkReplyRequest = Extract<RuntimeRequest, { readonly op: 'talkReply
 export type CloseRequest = { readonly runtime: string; readonly org: string; readonly team: string; readonly op: 'close'; readonly request: string; readonly from: string; readonly note?: string }
 
 /** The generated `ask` has the request's fields flat and typed; the harness reads them as they came and checks them with the command's rules, so its own `AskRequest` stands in for it. */
-export type RuntimeInput = Exclude<RuntimeRequest, { readonly op: 'ask' }> | AskRequest | CloseRequest | TokenUsageRequest | ActivityRequest | ParticipantMetricsRequest | TicketsRequest | PrioritizeRequest | MessageRequest | ConversationRequest | ViewRequest | TalkSettingsRequest
+/**
+ * The optional op `agentMessage` (agency#1373), listed while messages are on: a message from an agent of another team of the org, as the node read it back from
+ * the sender's team's node (`message`) and the time by which the runtime must have put it into the agent's session or dropped it. The generated type has the
+ * message typed; the harness reads it as it came and checks it itself (talk/agent-message.ts), so its own `AgentMessageRequest` stands in for it.
+ */
+export type AgentMessageRequest = { readonly runtime: string; readonly org: string; readonly team: string; readonly op: 'agentMessage'; readonly message: Readonly<Record<string, unknown>>; readonly expiresAt: string }
+
+export type RuntimeInput = Exclude<RuntimeRequest, { readonly op: 'ask' } | { readonly op: 'agentMessage' }> | AgentMessageRequest | AskRequest | CloseRequest | TokenUsageRequest | ActivityRequest | ParticipantMetricsRequest | TicketsRequest | PrioritizeRequest | MessageRequest | ConversationRequest | ViewRequest | TalkSettingsRequest

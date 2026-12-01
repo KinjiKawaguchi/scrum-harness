@@ -7,6 +7,7 @@ import type { Id } from "./Id.js";
 import type { PriorityChoice } from "./PriorityChoice.js";
 import type { RuntimeDecision } from "./RuntimeDecision.js";
 import type { RuntimeMessage } from "./RuntimeMessage.js";
+import type { RuntimeMessageFromAgent } from "./RuntimeMessageFromAgent.js";
 import type { Timestamp } from "./Timestamp.js";
 
 export type RuntimeRequest = { 
@@ -27,4 +28,4 @@ blocks: Array<string>,
  * It is kept as written here and read strictly by `Ask::explanation`: a lenient read would drop a part of a type
  * this release does not know, and an agent that wrote one must be told.
  */
-explanation?: Explanation, } | { "op": "reply", request: string, from: string, text: string, } | { "op": "close", request: string, from: string, note?: string, } | { "op": "talkReply", inReplyTo: EnvelopeId, from: string, text: string, });
+explanation?: Explanation, } | { "op": "reply", request: string, from: string, text: string, } | { "op": "close", request: string, from: string, note?: string, } | { "op": "agentMessage" } & RuntimeMessageFromAgent | { "op": "talkReply", inReplyTo: EnvelopeId, from: string, text: string, });

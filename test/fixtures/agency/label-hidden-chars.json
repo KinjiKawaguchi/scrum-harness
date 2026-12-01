@@ -1,5 +1,5 @@
 {
-  "about": "The characters a label from the node may hold that reorder or hide how a line reads, as the node's `is_hidden_char` (crates/agency-proto/src/org.rs) has them: every one is printed as `mark`. Ranges are inclusive code points in hex. The set is the controls (Cc), the line and paragraph separators (U+2028, U+2029), the bidirectional controls, and the format characters (Cf) that are invisible or change how a line is laid out: the soft hyphen, the Mongolian vowel separator, the word joiner and the invisible operators and deprecated format characters up to U+206F, the interlinear annotation marks, the byte-order mark and the language tag. U+200C, U+200D, the emoji tag characters and the format characters that belong to a script's own text (Arabic, Syriac and Kaithi number and end-of-verse signs, the Egyptian hieroglyph, shorthand and musical format controls) are not in it. Swift, the web client and the node read this one file. A text an agent or a person wrote with lines (a context, a document, a thread message, a decision's text) hides exactly `hidden` minus `textKeeps` (a tab, a line feed, a carriage return stay: they cannot reorder a line); `textCases` are such texts and what each prints as. Labels and titles use `cases`.",
+  "about": "The characters a label from the node may hold that reorder or hide how a line reads, as the node's `is_hidden_char` (crates/agency-proto/src/org.rs) has them: every one is printed as `mark`. Ranges are inclusive code points in hex. The set is the controls (Cc), the line and paragraph separators (U+2028, U+2029), the bidirectional controls, and the format characters (Cf) that are invisible or change how a line is laid out: the soft hyphen, the Mongolian vowel separator, the word joiner and the invisible operators and deprecated format characters up to U+206F, the interlinear annotation marks, the byte-order mark, the language tag and the tag characters (U+E0020 to U+E007F). U+200C, U+200D and the format characters that belong to a script's own text (Arabic, Syriac and Kaithi number and end-of-verse signs, the Egyptian hieroglyph, shorthand and musical format controls) are not in it. Swift, the web client and the node read this one file. A text an agent or a person wrote with lines (a context, a document, a thread message, a decision's text) hides exactly `hidden` minus `textKeeps` (a tab, a line feed, a carriage return stay: they cannot reorder a line); `textCases` are such texts and what each prints as. Labels and titles use `cases`. `keptSequences` are the only places where tag characters stay: the three subdivision flags that Unicode recommends (England, Scotland, Wales) as exact sequences (a black flag, the tag letters, the cancel tag U+E007F). A text is judged by walking it and passing over one of them whole; every other character is judged on its own by `hidden`, so a tag character right before, after or inside a flag is hidden, and so is a flag of any other subdivision.",
   "mark": "?",
   "hidden": [
     [
@@ -53,6 +53,39 @@
     [
       "E0001",
       "E0001"
+    ],
+    [
+      "E0020",
+      "E007F"
+    ]
+  ],
+  "keptSequences": [
+    [
+      "1F3F4",
+      "E0067",
+      "E0062",
+      "E0065",
+      "E006E",
+      "E0067",
+      "E007F"
+    ],
+    [
+      "1F3F4",
+      "E0067",
+      "E0062",
+      "E0073",
+      "E0063",
+      "E0074",
+      "E007F"
+    ],
+    [
+      "1F3F4",
+      "E0067",
+      "E0062",
+      "E0077",
+      "E006C",
+      "E0073",
+      "E007F"
     ]
   ],
   "cases": [
@@ -331,6 +364,78 @@
     {
       "text": "a\u2028b\u2029c",
       "printable": "a?b?c"
+    },
+    {
+      "text": "\ud83c\udff4\udb40\udc67\udb40\udc62\udb40\udc65\udb40\udc6e\udb40\udc67\udb40\udc7f",
+      "printable": "\ud83c\udff4\udb40\udc67\udb40\udc62\udb40\udc65\udb40\udc6e\udb40\udc67\udb40\udc7f"
+    },
+    {
+      "text": "\ud83c\udff4\udb40\udc67\udb40\udc62\udb40\udc73\udb40\udc63\udb40\udc74\udb40\udc7f",
+      "printable": "\ud83c\udff4\udb40\udc67\udb40\udc62\udb40\udc73\udb40\udc63\udb40\udc74\udb40\udc7f"
+    },
+    {
+      "text": "\ud83c\udff4\udb40\udc67\udb40\udc62\udb40\udc77\udb40\udc6c\udb40\udc73\udb40\udc7f",
+      "printable": "\ud83c\udff4\udb40\udc67\udb40\udc62\udb40\udc77\udb40\udc6c\udb40\udc73\udb40\udc7f"
+    },
+    {
+      "text": "Go \ud83c\udff4\udb40\udc67\udb40\udc62\udb40\udc65\udb40\udc6e\udb40\udc67\udb40\udc7f team",
+      "printable": "Go \ud83c\udff4\udb40\udc67\udb40\udc62\udb40\udc65\udb40\udc6e\udb40\udc67\udb40\udc7f team"
+    },
+    {
+      "text": "\ud83c\udff4\udb40\udc67\udb40\udc62\udb40\udc65\udb40\udc6e\udb40\udc67\udb40\udc7f\ud83c\udff4\udb40\udc67\udb40\udc62\udb40\udc77\udb40\udc6c\udb40\udc73\udb40\udc7f",
+      "printable": "\ud83c\udff4\udb40\udc67\udb40\udc62\udb40\udc65\udb40\udc6e\udb40\udc67\udb40\udc7f\ud83c\udff4\udb40\udc67\udb40\udc62\udb40\udc77\udb40\udc6c\udb40\udc73\udb40\udc7f"
+    },
+    {
+      "text": "\ud83c\udff4",
+      "printable": "\ud83c\udff4"
+    },
+    {
+      "text": "a\udb40\udc41b",
+      "printable": "a?b"
+    },
+    {
+      "text": "a\udb40\udc20b",
+      "printable": "a?b"
+    },
+    {
+      "text": "a\udb40\udc7eb",
+      "printable": "a?b"
+    },
+    {
+      "text": "\udb40\udc7f",
+      "printable": "?"
+    },
+    {
+      "text": "\ud83c\udff4\udb40\udc67\udb40\udc62\udb40\udc65\udb40\udc6e\udb40\udc67",
+      "printable": "\ud83c\udff4?????"
+    },
+    {
+      "text": "\ud83c\udff4\udb40\udc75\udb40\udc73\udb40\udc63\udb40\udc61\udb40\udc7f",
+      "printable": "\ud83c\udff4?????"
+    },
+    {
+      "text": "\ud83c\udff4\udb40\udc67\udb40\udc62\udb40\udc47\udb40\udc6e\udb40\udc67\udb40\udc7f",
+      "printable": "\ud83c\udff4??????"
+    },
+    {
+      "text": "\ud83d\ude00\udb40\udc67\udb40\udc62\udb40\udc65\udb40\udc6e\udb40\udc67\udb40\udc7f",
+      "printable": "\ud83d\ude00??????"
+    },
+    {
+      "text": "\ud83c\udff4\udb40\udc67\udb40\udc62\udb40\udc65\udb40\udc6e\udb40\udc67\udb40\udc7f\udb40\udc41",
+      "printable": "\ud83c\udff4\udb40\udc67\udb40\udc62\udb40\udc65\udb40\udc6e\udb40\udc67\udb40\udc7f?"
+    },
+    {
+      "text": "\udb40\udc41\ud83c\udff4\udb40\udc67\udb40\udc62\udb40\udc65\udb40\udc6e\udb40\udc67\udb40\udc7f",
+      "printable": "?\ud83c\udff4\udb40\udc67\udb40\udc62\udb40\udc65\udb40\udc6e\udb40\udc67\udb40\udc7f"
+    },
+    {
+      "text": "\ud83c\udff4\udb40\udc67\udb40\udc62\udb40\udc65\udb40\udc6e\udb40\udc67\udb40\udc41\udb40\udc7f",
+      "printable": "\ud83c\udff4???????"
+    },
+    {
+      "text": "\udb40\udc01\ud83c\udff4\udb40\udc67\udb40\udc62\udb40\udc65\udb40\udc6e\udb40\udc67\udb40\udc7f",
+      "printable": "?\ud83c\udff4\udb40\udc67\udb40\udc62\udb40\udc65\udb40\udc6e\udb40\udc67\udb40\udc7f"
     }
   ],
   "textKeeps": [
@@ -385,7 +490,7 @@
     },
     {
       "text": "\ud83d\udc69\u200d\ud83d\udcbb\n\ud83c\udff4\udb40\udc67\udb40\udc7f",
-      "printable": "\ud83d\udc69\u200d\ud83d\udcbb\n\ud83c\udff4\udb40\udc67\udb40\udc7f"
+      "printable": "\ud83d\udc69\u200d\ud83d\udcbb\n\ud83c\udff4??"
     },
     {
       "text": "# Title\n\n- a\n- b\u202e\n\n```\ncode\n```",
@@ -478,6 +583,14 @@
     {
       "text": "\u0627\u0644\u0639\u0631\u0628\u064a\u0629\u0600 12\nok",
       "printable": "\u0627\u0644\u0639\u0631\u0628\u064a\u0629\u0600 12\nok"
+    },
+    {
+      "text": "Ship \ud83c\udff4\udb40\udc67\udb40\udc62\udb40\udc77\udb40\udc6c\udb40\udc73\udb40\udc7f\ntoday",
+      "printable": "Ship \ud83c\udff4\udb40\udc67\udb40\udc62\udb40\udc77\udb40\udc6c\udb40\udc73\udb40\udc7f\ntoday"
+    },
+    {
+      "text": "Ship\n\udb40\udc41\udb40\udc42today",
+      "printable": "Ship\n??today"
     }
   ]
 }
