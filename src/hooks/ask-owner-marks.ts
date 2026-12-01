@@ -17,6 +17,7 @@ export const ASKS: readonly RegExp[] = [
   /(?:進め|続け|実行|着手|開始|再開|merge|マージ|リリース|適用|してよ|やって|して)(?:て|ても|よ)?(?:よろしい|よい|いい|良い|OK|ok)(?:です|でしょう|か|ですか)/,
   /(?:どう|どれ|どちら|どの方針|どの案)(?:しますか|しましょう|にしますか|が(?:よい|いい)|で(?:しょう|す)か|でしょうか)/,
   /(?:ますか|でしょうか|ですか|ませんか)[？?]\s*$/,
+  /(?:よければ|よろしければ|いただければ|くだされば|もらえれば|いただけたら|いただけますか|いただけませんか)/,
   // English
   /\b(?:please|pls)\s+(?:decide|approve|confirm|choose|pick|answer|reply|let me know|tell me|advise|sign off)/i,
   /\b(?:let me know|tell me|say|signal me)\s+(?:if|when|whether|which|what|how)\b/i,

@@ -13,7 +13,7 @@ function sentencesOf(message: string): readonly string[] {
   return withoutCode
     .split('\n')
     .filter((line) => !/^\s*>/.test(line))
-    .flatMap((line) => line.split(/(?<=[。！？!?])|(?<=\.)\s+/))
+    .flatMap((line) => line.split(/(?<=[\u3002\uff01\uff1f!?])|(?<=\.)\s+/))
     .map((sentence) => sentence.trim())
     .filter((sentence) => sentence !== '')
 }

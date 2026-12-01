@@ -26,6 +26,11 @@ const ASKING: readonly (readonly [string, string])[] = [
   ['waiting for your approval', 'The PR is ready. Waiting for your approval.'],
   ['tell me if', 'Tell me if I should continue with the migration.'],
   ['ok to merge', 'CI is green. OK to merge #42?'],
+  ['a go-ahead to resume, conditional', '再開してよければ、上の 1〜3 の続きから進めます。'],
+  ['a signal to resume, before starting', '再開の合図をいただければ、#12 のマージと、#13 の失敗をメンバーに伝えるところから始めます。'],
+  ['reviews that wait for a signal', 'レビューを回すのは、再開の合図をいただいてからにします。'],
+  ['what waits for the owner\'s decision, with no question mark', 'オーナーの判断を待っているもの: 招待した人がノードなしで答えられるようにする件で、#51 と #52 の 2 つです。これが決まるまで、その下の作業 2 件が止まっています。'],
+  ['still waiting for the signal', '引き続き、再開の合図を待っています。'],
   ['should I', 'Should I start the second epic now?'],
   ['your call', 'It is your call whether we ship on Friday.'],
 ]
@@ -43,6 +48,11 @@ const PASSING: readonly (readonly [string, string])[] = [
   ['a report in English', 'Merged #12. Waiting for CI on #13, then I will merge it.'],
   ['a notice', 'The weekly budget is at 85%. I will pause the second epic until the reset.'],
   ['a check that was done', 'ご指摘の点を確認しました。修正は #150 に入っています。'],
+  ['a merge of a feature, in a report', 'デスクトップのサインイン (#12) をマージしました。'],
+  ['what the lead will do once approval and CI are there', '承認と CI がそろったら、私がマージします。'],
+  ['a request put in the inbox, with an explanation', '署名の選び方を、説明と比べの表をつけて受信箱に入れました。'],
+  ['questions that the lead decided and answered itself', 'AgencyCore2 から問いが 2 つ来たので、私が決めて答えました。'],
+  ['what the lead will do when a contract returns', '12/2 の夜 9 時にプランの 2 つ目の契約が戻ったら、メンバーを再開されます。'],
   ['an empty message', ''],
 ]
 
