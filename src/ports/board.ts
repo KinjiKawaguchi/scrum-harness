@@ -14,7 +14,16 @@ export type GraphqlAllowance = { readonly remaining: number; readonly limit: num
  * The whole board as a read of the tracker gives it, before it is narrowed to a team: every item, and the open issues the scope watches. It is what teams that
  * use the same board can share, since it does not depend on the team.
  */
-export type WholeBoard = { readonly items: readonly BoardItem[]; readonly openIssues: readonly OpenIssue[]; readonly cost?: GraphqlCost }
+export type WholeBoard = {
+  readonly items: readonly BoardItem[]
+  readonly openIssues: readonly OpenIssue[]
+  readonly cost?: GraphqlCost
+  /** When every item was last read from the tracker. A read that took the finished items from the copy before it keeps the time of the read that did read them (absent: they were all read). */
+  readonly fullReadAt?: string
+}
+
+/** The whole board as an earlier read left it, and when that read was made. A read may take from it what a tracker would charge much to read again. */
+export type EarlierRead = { readonly board: WholeBoard; readonly fetchedAt: string }
 
 /** What a tracker says of an issue besides its Status: its labels, and the issues that still block it (its dependencies, in the same `<repo>#<number>` form). */
 export type ItemRelations = { readonly labels: readonly string[]; readonly blockedBy: readonly string[] }
@@ -35,7 +44,7 @@ export type BoardSource = {
    */
   readonly shared?: {
     readonly key: string
-    readonly readWhole: (now: Date) => WholeBoard
+    readonly readWhole: (now: Date, earlier?: EarlierRead) => WholeBoard
     /** Optional (a tracker may not say). What is left of the hour's points; null when it cannot be asked. It costs nothing, and is asked only before a read that would be made. */
     readonly allowance?: () => GraphqlAllowance | null
     readonly scope: (whole: WholeBoard, now: Date) => Snapshot
