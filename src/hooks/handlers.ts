@@ -13,6 +13,7 @@ import { baseName } from '../usage/attribution.ts'
 import { openedPullRequest, recordPrAuthor } from '../team/pr-authors.ts'
 import { roleOf, type Identity } from '../team/identity.ts'
 import type { ActivityState } from '../team/types.ts'
+import { askingSentence, chatAskReason } from './ask-owner.ts'
 import { selfGuardReason } from './self-guard.ts'
 import { techleadAfterTool, techleadDiff, techleadSessionStart, techleadStop } from './techlead.ts'
 
@@ -100,6 +101,19 @@ function guard(input: HookInput, deps: HookDeps): HookResult {
   }
 }
 
+/** At the lead's `Stop`: the instruction to file with Agency when its last message asks the owner to decide in chat. Never fails the hook. */
+function chatAskStop(input: HookInput, deps: HookDeps): string | null {
+  if (!deps.config.isStopBlockEnabled || deps.identity === null) return null
+  try {
+    const words = lastWords(input, deps.identity.sessionId, deps, new Date(deps.now.getTime() - CHAT_LOOKBACK_MS))
+    const sentence = words === null ? null : askingSentence(words)
+    return sentence === null ? null : chatAskReason(sentence)
+  } catch (error) {
+    logError(deps.p, 'chat ask check', error)
+    return null
+  }
+}
+
 function techlead(event: string, input: HookInput, deps: HookDeps): HookResult {
   switch (event) {
     case 'SessionStart':
@@ -111,8 +125,9 @@ function techlead(event: string, input: HookInput, deps: HookDeps): HookResult {
       return inject(event, call === null ? techleadDiff(deps) : techleadAfterTool(deps, call))
     }
     case 'Stop': {
-      const reason = techleadStop(deps, input.stop_hook_active === true)
-      return reason === null ? NOTHING : { exitCode: 0, stdout: { decision: 'block', reason } }
+      const isActive = input.stop_hook_active === true
+      const reasons = [techleadStop(deps, isActive), isActive ? null : chatAskStop(input, deps)].filter((reason): reason is string => reason !== null)
+      return reasons.length === 0 ? NOTHING : { exitCode: 0, stdout: { decision: 'block', reason: reasons.join('\n\n') } }
     }
     default:
       return NOTHING
@@ -159,6 +174,9 @@ function withMessages(result: HookResult, event: string, identity: Identity, dep
     return result
   }
 }
+
+/** How far back the lead's last words are looked for in its transcript (its last turn is meant; this only bounds the read). */
+const CHAT_LOOKBACK_MS = 30 * 60_000
 
 /** How long a `Stop` waits for the last line of the transcript to be written, before it gives the reply up. */
 const TRANSCRIPT_WAIT_MS = 2000
