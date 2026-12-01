@@ -1,6 +1,6 @@
 import type { Config } from '../../config.ts'
 import { createHash } from 'node:crypto'
-import type { BoardSource, GraphqlAllowance, GraphqlCost, WholeBoard } from '../../ports/index.ts'
+import type { BoardSource, EarlierRead, GraphqlAllowance, GraphqlCost, WholeBoard } from '../../ports/index.ts'
 import { FetchError } from '../../board/fetch-log.ts'
 import { watchedIssues } from '../../board/off-board-scope.ts'
 import { scopeToTeam } from '../../board/team-scope.ts'
@@ -8,6 +8,7 @@ import type { BoardItem, OpenIssue, Snapshot } from '../../board/types.ts'
 import type { GhRun } from './gh.ts'
 import { itemNodeSelection, normalizeNodes, type RawNode } from './item-node.ts'
 import { readMissingItems } from './off-board.ts'
+import { canTakeFinished, filteredItemsQuery, readPartly } from './partial-read.ts'
 import { assertTeamValue } from './team-field.ts'
 import { relationsFor } from './relations.ts'
 import { statusEventsFor, withStatusHistory } from './status-history.ts'
@@ -53,12 +54,12 @@ const UNREADABLE_MIN_ITEMS = 10
  * A failed fetch can come back as empty items or items with no content, without raising an exception. If written to the board copy as is,
  * every open issue would show up as "not on the board" (B-OFF-BOARD), so it is rejected before writing.
  */
-function assertReadable(items: readonly BoardItem[], total: number): void {
+function assertReadable(items: readonly BoardItem[], total: number, allowEmpty: boolean): void {
   const allowedMissing = Math.max(MISSING_TOLERANCE_COUNT, Math.floor(total * MISSING_TOLERANCE_RATIO))
   if (items.length < total - allowedMissing) {
     throw new Error(`Only ${items.length} of ${total} board items were fetched. Paging may have been cut short, so the board copy is not rewritten`)
   }
-  if (items.length === 0) throw new Error('The board has 0 items. The fetch may have failed, so the board copy is not rewritten')
+  if (items.length === 0 && !allowEmpty) throw new Error('The board has 0 items. The fetch may have failed, so the board copy is not rewritten')
   const contentItems = items.filter((item) => item.kind !== 'draft')
   const unreadable = contentItems.filter((item) => item.number === null).length
   if (contentItems.length >= UNREADABLE_MIN_ITEMS && unreadable / contentItems.length > UNREADABLE_LIMIT) {
@@ -67,7 +68,7 @@ function assertReadable(items: readonly BoardItem[], total: number): void {
 }
 
 /** From the output of `gh api graphql --paginate --slurp`, extracts the board's items. Throws if the shape differs or the items cannot be read. */
-export function parseItemPages(output: string): readonly BoardItem[] {
+export function parseItemPages(output: string, allowEmpty = false): readonly BoardItem[] {
   const pages: unknown = JSON.parse(output)
   if (!Array.isArray(pages) || pages.length === 0) {
     throw new Error(`The board fetch result is not an array of pages: ${output.slice(0, 200)}`)
@@ -82,14 +83,14 @@ export function parseItemPages(output: string): readonly BoardItem[] {
     return found as readonly RawNode[]
   })
   const items = normalizeNodes(nodes)
-  assertReadable(items, total)
+  assertReadable(items, total, allowEmpty)
   return items
 }
 
 /** About 2 points per page of 100. A board of 1000 items costs 20 points for all of them and takes ten-odd seconds. */
-function parseOrCarry(raw: string): readonly BoardItem[] {
+function parseOrCarry(raw: string, allowEmpty = false): readonly BoardItem[] {
   try {
-    return parseItemPages(raw)
+    return parseItemPages(raw, allowEmpty)
   } catch (error) {
     throw new FetchError(error instanceof Error ? error.message : String(error), raw)
   }
@@ -115,16 +116,28 @@ function listOpen(run: GhRun, kind: 'issue' | 'pr', config: Config): readonly Op
 }
 
 /** The board as it is read, before it is narrowed to a team. Does not depend on the team, so teams on one board can share it. */
-export function readWholeBoard(run: GhRun, config: Config): WholeBoard {
-  const raw = run(['api', 'graphql', '--paginate', '--slurp', '-f', `query=${itemsQuery(config)}`, '-F', `projectId=${config.projectId}`])
-  const pagedItems = parseOrCarry(raw)
+export function readWholeBoard(run: GhRun, config: Config, now: Date = new Date(), earlier?: EarlierRead): WholeBoard {
+  const partly = canTakeFinished(config, earlier, now) ? readPartly(config, earlier, (filter) => readFiltered(run, config, filter)) : null
+  const raw = partly === null ? run(['api', 'graphql', '--paginate', '--slurp', '-f', `query=${itemsQuery(config)}`, '-F', `projectId=${config.projectId}`]) : null
+  const pagedItems = partly?.items ?? parseOrCarry(raw ?? '')
   // Only the issues the scope watches are read, so a team in a large shared repository does not list or flag every other team's issue.
   const openIssues = config.offBoard?.scope === 'none' ? [] : watchedIssues(listOpen(run, 'issue', config), config.offBoard)
   // A PR is not a target of B-OFF-BOARD, so it is not put into the board copy's openIssues and is used only as a candidate to read and add.
   const openPullRequests = listOpen(run, 'pr', config)
   // An item on the board may appear neither in the list nor in the total (it can last for hours after it is added). Before flagging it as not on the board, read it one by one and add it.
-  const cost = costOfPages(raw)
-  return { items: [...pagedItems, ...readMissingItems(pagedItems, openIssues, config, run, openPullRequests)], openIssues, ...(cost === undefined ? {} : { cost }) }
+  const cost = partly === null ? costOfPages(raw ?? '') : partly.cost
+  return {
+    items: [...pagedItems, ...readMissingItems(pagedItems, openIssues, config, run, openPullRequests)],
+    openIssues,
+    ...(cost === undefined ? {} : { cost }),
+    fullReadAt: partly?.fullReadAt ?? now.toISOString(),
+  }
+}
+
+/** The items the board's own filter lets through, every page of them. An empty answer is a read like another. */
+function readFiltered(run: GhRun, config: Config, filter: string): { readonly items: readonly BoardItem[]; readonly cost: GraphqlCost | undefined } {
+  const raw = run(['api', 'graphql', '--paginate', '--slurp', '-f', `query=${filteredItemsQuery(config)}`, '-F', `projectId=${config.projectId}`, '-f', `filter=${filter}`])
+  return { items: parseOrCarry(raw, true), cost: costOfPages(raw) }
 }
 
 /** Narrows the whole board to the team and attaches what is the team's own (the Status changes of its In Progress issues). */
@@ -136,7 +149,7 @@ export function scopeWholeBoard(run: GhRun, config: Config, whole: WholeBoard, n
 
 export function fetchSnapshot(run: GhRun, config: Config, now: Date): Snapshot {
   assertTeamValue(run, config)
-  return scopeWholeBoard(run, config, readWholeBoard(run, config), now)
+  return scopeWholeBoard(run, config, readWholeBoard(run, config, now), now)
 }
 
 /** What is left of the hour's GraphQL points, from `gh api rate_limit` (which costs none). Null when it cannot be read. */
@@ -164,7 +177,7 @@ export function projectBoardSource(run: GhRun, config: Config): BoardSource {
     relations: (items) => relationsFor(items, run),
     shared: {
       key: shareKey(config),
-      readWhole: () => readWholeBoard(run, config),
+      readWhole: (now, earlier) => readWholeBoard(run, config, now, earlier),
       allowance: () => readAllowance(run),
       scope: (whole, now) => (assertTeamValue(run, config), scopeWholeBoard(run, config, whole, now)),
     },

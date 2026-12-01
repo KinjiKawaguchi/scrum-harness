@@ -1,6 +1,8 @@
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { loadSnapshot, refreshSnapshot } from './board/snapshot.ts'
+import { answeredWaiting, waitedText } from './requests/answered.ts'
+import { readRequests } from './requests/store.ts'
 import { runCheckpoint } from './sprint/checkpoint-run.ts'
 import { localClock } from './sprint/checkpoints.ts'
 import { loadCompletions } from './sprint/completion.ts'
@@ -69,7 +71,9 @@ export function teamCommand(p: Paths, config: Config, sessions: SessionDirectory
   })
   // A member that idles while ready work waits is named under the table, with the work and the standby reason.
   const waiting = lintAll(context).active.filter((finding) => finding.rule === 'T-READY-WAITS').map((finding) => finding.message)
-  return [...rows, ...waiting].join('\n')
+  // An answered request waits for the member that filed it; it is named with how long the answer has waited, so that a silent member is not taken for a slow one.
+  const answered = answeredWaiting(readRequests(p)).filter((wait) => context.members.some((member) => member.name === wait.member)).map((wait) => `${wait.member}: the owner answered ${wait.id} "${wait.title}" ${waitedText(wait.answeredAt, now)} ago; it waits for ${wait.member}`)
+  return [...rows, ...waiting, ...answered].join('\n')
 }
 
 /** The check of a T-IDLE acknowledgement. If there is no config, the reason cannot be checked, so nothing is recorded. */

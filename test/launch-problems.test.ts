@@ -9,11 +9,13 @@ import { parseConfig, type Config } from '../src/config.ts'
 import { lintAll, loadContext } from '../src/findings/lint.ts'
 import { memberCommand } from '../src/members/command.ts'
 import { readLaunch } from '../src/members/config.ts'
+import { answer, parseNewRequest } from '../src/requests/model.ts'
+import { writeRequest } from '../src/requests/store.ts'
 import { lintLaunchConfig } from '../src/members/launch-check.ts'
 import type { LaunchPlan } from '../src/ports/index.ts'
 import { paths } from '../src/store.ts'
 import { fakePorts } from './fake-ports.ts'
-import { config as base } from './helpers.ts'
+import { config as base, NOW } from './helpers.ts'
 
 const dir = mkdtempSync(join(tmpdir(), 'scrum-launch-work-'))
 const launchOf = (members: Record<string, unknown>, extra: Record<string, unknown> = {}) => ({ tmuxSession: 'team', defaults: { model: 'model-a' }, members, ...extra })
@@ -94,6 +96,16 @@ describe('the member commands with an entry that is not valid', () => {
     assert.match(text, /Bob +member +running/)
     assert.match(text, /Alice +member +not running +\[no window\]/)
     assert.doesNotMatch(text, /could not be read/)
+  })
+
+  it('shows the launch problems and an answered request that waits for a member in one list', () => {
+    const state = paths(mkdtempSync(join(tmpdir(), 'scrum-launch-answered-')))
+    const made = parseNewRequest({ title: 'Which mock?', context: 'Two layouts.', options: [{ key: 'a', text: 'Wide' }, { key: 'b', text: 'Narrow' }] }, 'Bob', NOW, 'r-20261008-060000-aaaa')
+    if (!made.ok) throw new Error(made.message)
+    writeRequest(state, answer(made.value, { choice: 'b', text: 'Narrow' }, NOW, 'owner', 'owner'))
+    const text = memberCommand(configOf(wrongAlice), portsOf(['Bob']), ['list'], {}, { startFailuresPath: state.startFailures, paths: state, now: () => NOW, sleep: () => undefined, signals: () => [] })
+    assert.match(text, /^The launch section of the configuration has 2 problems/)
+    assert.match(text, /Bob +member +running.*\[answered, waits for it: r-20261008-060000-aaaa 0 min\]/)
   })
 
   it('does not start the member on the defaults alone, says why, and starts the others', () => {

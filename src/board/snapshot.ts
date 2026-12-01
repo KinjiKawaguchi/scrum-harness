@@ -11,6 +11,8 @@ import { BoardReadHeld, obtainBoard, recordCost } from './shared.ts'
 import { logError, readJson, releaseLock, tryLock, writeJson, type Paths } from '../store.ts'
 import { withAssignee } from '../compat.ts'
 import { pruneStandby } from '../members/standby.ts'
+import { latestAnswers } from '../requests/answered.ts'
+import { readRequests } from '../requests/store.ts'
 import type { Snapshot } from './types.ts'
 
 /** A saved board copy, with every item's `tanto` read as `assignee`. */
@@ -93,7 +95,7 @@ export function refreshSnapshot(p: Paths, config: Config, now: Date, source: Boa
     recordCost(p.graphqlCost, obtained, now)
     saveSnapshot(p, snapshot)
     noteActivity(p, previous, snapshot, config, now)
-    pruneStandby(p.memberStandby, snapshot, config, now)
+    pruneStandby(p.memberStandby, snapshot, config, now, latestAnswers(readRequests(p)))
     noteDone(p, previous, snapshot, config)
     if (noteCompletions(p, previous, snapshot, config, now, source)) writeJson(p.fetchedSnapshot, snapshot)
     return snapshot
