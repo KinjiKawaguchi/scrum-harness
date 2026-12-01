@@ -85,8 +85,8 @@ export function writeHeartbeat(
 
 /**
  * Saves the state that the session directory reports for each configured running member. Hooks remain the more precise source, but a Linux node can read
- * Claude Code's session records even when its hooks did not run there. The record's `since` is trustworthy for its current state, so the first mark starts
- * there rather than at the later observation. Subsequent observations keep the heartbeat alive without adding duplicate marks.
+ * Claude Code's session records even when its hooks did not run there. The record's `since` supplies the current state's mark; accounting still starts no
+ * earlier than the log's recording marker. Subsequent observations keep the heartbeat alive without adding duplicate marks.
  */
 export function recordSessionStates(p: Paths, signals: readonly SessionSignal[], members: ReadonlySet<string>, now: Date): void {
   for (const signal of signals) {

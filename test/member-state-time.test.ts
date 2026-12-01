@@ -79,9 +79,9 @@ describe('the state log written by the heartbeat', () => {
       observedAt,
     )
     assert.deepEqual(readStateMarks(p.memberStates), [mark('2026-11-26T09:00:00.000Z', 'linux-session', 'busy')])
-    assert.equal(recordingStart(p.memberStates)?.toISOString(), '2026-11-26T09:00:00.000Z')
     assert.equal(readHeartbeats(p, observedAt)[0]?.updatedAt, observedAt.toISOString())
-    assert.equal(readHeartbeats(p, new Date('2026-11-26T12:03:00Z')).length, 0, 'a session that is no longer observed does not keep counting')
+    assert.equal(readJson<{ isObserved?: boolean }>(join(p.heartbeats, 'linux-session.json'), {}).isObserved, true)
+    assert.equal(readHeartbeats(p, new Date('2026-11-26T12:03:00Z'))[0]?.isAlive, false, 'a session that is no longer observed does not keep counting')
   })
 
   it('does not record an unconfigured session from the session directory', () => {

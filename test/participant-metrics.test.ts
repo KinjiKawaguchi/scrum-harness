@@ -113,6 +113,8 @@ describe('participantMetrics answers', () => {
   it('records a running member from the session directory when no hook state was written', () => {
     p = paths(mkdtempSync(join(tmpdir(), 'scrum-participants-live-')))
     writeIndexForTest(p, index([row(2, '2026-10-08T02:00:00Z')]))
+    mkdirSync(dirname(p.memberStates), { recursive: true })
+    writeFileSync(p.memberStates.replace(/\.jsonl$/, '.since'), '2026-10-08T00:00:00Z\n')
     const running = { sessionId: 'linux-session', name: 'SWE1', state: 'busy' as const, since: '2026-10-08T01:00:00.000Z', updatedAt: '2026-10-08T01:00:00.000Z', isAlive: true, nameSince: null }
     const live = deps()
     const ports = fakePorts({ transcripts: { files: () => [], names: () => new Map([[SESSION_B, 'SWE1']]), scan: () => { throw new Error('not used') } }, sessions: { find: () => ({ name: null, pid: null }), signals: () => [running] } })
