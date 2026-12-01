@@ -16,6 +16,11 @@ export type Standby = {
   /** When it ends by itself; absent when it lasts until the member gets an item or it is turned off */
   readonly until?: string
   readonly by: string
+  /**
+   * A budget hold: the lead parks the member to save the week's usage, so the mark holds while the member keeps an issue In Progress (a plain standby ends
+   * when the member gets an item). No continuation text and no hand-over or nudge reaches the member until `until` or until the lead lifts it.
+   */
+  readonly isBudgetHold?: boolean
 }
 
 export const readStandby = (path: string): readonly Standby[] => readJson<readonly Standby[]>(path, [])
@@ -34,7 +39,7 @@ export function viewStandby(records: readonly Standby[], snapshot: Snapshot | nu
   const ended: { readonly standby: Standby; readonly why: 'item' | 'until' }[] = []
   const active = records.filter((one) => {
     if (one.until !== undefined && Date.parse(one.until) <= now.getTime()) return (ended.push({ standby: one, why: 'until' }), false)
-    if (itemsOf(snapshot, config, one.name).length > 0) return (ended.push({ standby: one, why: 'item' }), false)
+    if (one.isBudgetHold !== true && itemsOf(snapshot, config, one.name).length > 0) return (ended.push({ standby: one, why: 'item' }), false)
     return true
   })
   return { active, ended }
@@ -43,6 +48,10 @@ export function viewStandby(records: readonly Standby[], snapshot: Snapshot | nu
 /** Whether a member is on standby now (a mark in force). */
 export const isOnStandby = (records: readonly Standby[], snapshot: Snapshot | null, config: Config, name: string, now: Date): boolean =>
   viewStandby(records, snapshot, config, now).active.some((one) => one.name === name)
+
+/** Whether a member is on a budget hold now: a standby marked as one, in force, whatever the member has In Progress. */
+export const isOnBudgetHold = (records: readonly Standby[], snapshot: Snapshot | null, config: Config, name: string, now: Date): boolean =>
+  viewStandby(records, snapshot, config, now).active.some((one) => one.name === name && one.isBudgetHold === true)
 
 /** Drops the marks that have ended, so that a member that took an item and is idle again is not on standby without the lead saying so. */
 export function pruneStandby(path: string, snapshot: Snapshot | null, config: Config, now: Date): void {
@@ -67,7 +76,7 @@ export function parseUntil(text: string, now: Date, config: Config): Date | null
   return Number.isNaN(at) ? null : new Date(at)
 }
 
-export type StandbyRequest = { readonly name: string; readonly off: boolean; readonly reason: string | undefined; readonly until: string | undefined; readonly caller: string }
+export type StandbyRequest = { readonly name: string; readonly off: boolean; readonly reason: string | undefined; readonly until: string | undefined; readonly caller: string; readonly isBudgetHold?: boolean }
 
 /** Whether the caller is the lead: the session of the lead, or a person at a terminal (no session name). A member's session is not. */
 export const isLeadCaller = (caller: string, config: Config): boolean => caller === '' || baseName(caller) === config.techlead
@@ -87,14 +96,15 @@ export function standbyCommand(path: string, config: Config, request: StandbyReq
   if (reason === '') return '--reason is needed: say why the member is kept idle (it is shown in `scrum member list`)'
   const until = request.until === undefined ? null : parseUntil(request.until, now, config)
   if (request.until !== undefined && (until === null || until.getTime() <= now.getTime())) return '--until must be a time in the future: 17:30, 4h, 90m, or 2026-12-01T09:00:00Z'
-  const mark: Standby = { name, reason, since: now.toISOString(), by: request.caller === '' ? 'terminal' : request.caller, ...(until === null ? {} : { until: until.toISOString() }) }
+  const mark: Standby = { name, reason, since: now.toISOString(), by: request.caller === '' ? 'terminal' : request.caller, ...(until === null ? {} : { until: until.toISOString() }), ...(request.isBudgetHold === true ? { isBudgetHold: true } : {}) }
   writeJson(path, [...records.filter((one) => one.name !== name), mark])
-  return `${name}: on standby${until === null ? '' : ` until ${until.toISOString()}`} (${reason}); it ends when the member gets an item, or with ${SCRUM_CLI} member standby ${name} --off`
+  const ends = request.isBudgetHold === true ? `it holds while the member has an item In Progress, and ends ${until === null ? 'only' : 'at that time or'} with ${SCRUM_CLI} member standby ${name} --off` : `it ends when the member gets an item, or with ${SCRUM_CLI} member standby ${name} --off`
+  return `${name}: on ${request.isBudgetHold === true ? 'a budget hold' : 'standby'}${until === null ? '' : ` until ${until.toISOString()}`} (${reason}); ${ends}`
 }
 
 /** What \`scrum member list\` adds to a member's line. */
 export function standbyNote(standby: Standby | undefined): string {
-  return standby === undefined ? '' : ` [standby since ${standby.since.slice(0, 16)}Z${standby.until === undefined ? '' : ` until ${standby.until.slice(0, 16)}Z`}: ${standby.reason}]`
+  return standby === undefined ? '' : ` [${standby.isBudgetHold === true ? 'budget hold' : 'standby'} since ${standby.since.slice(0, 16)}Z${standby.until === undefined ? '' : ` until ${standby.until.slice(0, 16)}Z`}: ${standby.reason}]`
 }
 
 const minutesSince = (iso: string, now: Date): number => Math.floor((now.getTime() - Date.parse(iso)) / 60_000)

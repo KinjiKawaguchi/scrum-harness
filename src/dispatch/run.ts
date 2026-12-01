@@ -5,6 +5,7 @@ import { label } from '../board/rules.ts'
 import type { BoardItem } from '../board/types.ts'
 import { isRefreshDue, refreshSnapshot, saveSnapshot } from '../board/snapshot.ts'
 import { hasCodeChanged, SOURCE_DIR } from '../code-change.ts'
+import { isOnBudgetHold } from '../members/standby.ts'
 import { dispatchOf, type Config } from '../config.ts'
 import { loadContext } from '../findings/lint.ts'
 import type { LinkOutcome, Ports } from '../ports/index.ts'
@@ -57,6 +58,8 @@ export function dispatchStep(
   if (!dispatchOf(config).enabled || !ports.writer.canAssign || isBackingOff(p, now)) return null
   const quick = loadContext(p, config, now, ports.sessions)
   const quickMember = quick.members.find((member) => member.name === memberName)
+  // A member the lead parked to save the week's usage is neither handed work nor nudged, whatever it has In Progress.
+  if (isOnBudgetHold(quick.standby ?? [], quick.snapshot, config, memberName, now)) return null
   if (quickMember === undefined || !idleGate(quickMember, quick.acks, config, now).isDue) return null
   if (!tryLock(p.dispatchLock)) return null
   try {
