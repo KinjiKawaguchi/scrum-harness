@@ -18,6 +18,7 @@ import { loadSnapshot } from '../board/snapshot.ts'
 import { standbyCommand, viewStandby, readStandby } from './standby.ts'
 import { watchdogOf } from './watchdog.ts'
 import { mcpAddCommand } from './mcp.ts'
+import { problemLines, problemsOf } from './launch-check.ts'
 
 export type { WatchdogDeps }
 
@@ -76,24 +77,33 @@ function noteSource(path: string | undefined, deps: WatchdogDeps | undefined, na
   if (path !== undefined && deps !== undefined) recordMemberSource(path, { name, at: deps.now().toISOString(), ...entry })
 }
 
+/** Why there is no launch section: it is not in the configuration, or it is and has something wrong in it (which is said, with the key). */
+function noLaunch(config: Config, what: string): string {
+  const problems = config.launchProblems ?? []
+  if (problems.length === 0) return `there is no launch section in the configuration, so there is no tmux session to ${what}`
+  return [`the launch section of the configuration is not valid, so it is ignored and there is no tmux session to ${what}:`, ...problemLines(problems)].join('\n')
+}
+
 function startCommand(config: Config, ports: Ports, positional: readonly string[], flags: Flags, report: MemberReport, watchdogDeps: WatchdogDeps | undefined): string {
   const launch = config.launch
-  if (launch === undefined) return 'there is no launch section in the configuration, so there is no tmux session to start members in'
+  if (launch === undefined) return noLaunch(config, 'start members in')
   const known = report.rows.map((row) => row.name)
-  const wanted = flags.all === true ? known.filter((name) => launch.members[name] !== undefined) : positional.slice(1)
+  // A member whose launch entry is not valid is not started on the defaults alone: it would not be what the configuration meant.
+  const broken = (name: string): readonly string[] => problemLines(problemsOf(config, name))
+  const wanted = flags.all === true ? known.filter((name) => launch.members[name] !== undefined || broken(name).length > 0) : positional.slice(1)
   if (wanted.length === 0) return 'name the members to start, or pass --all'
   const unknown = wanted.filter((name) => !known.includes(name))
   if (unknown.length > 0) return `not in the configuration (the lead, the members, or the liaison): ${unknown.join(', ')}`
   // The login directories of the funding sources are kept for reading sessions and transcripts; a start is when a member may land on a new one.
   const dirsProblem = flags['dry-run'] === true || watchdogDeps?.fundingDirsPath === undefined ? null : refreshFundingDirs(ports, watchdogDeps.fundingDirsPath, watchdogDeps.now())
-  const lines = wanted.map((name) => (report.rows.find((row) => row.name === name)?.isRunning === true ? `${name}: already runs, left alone` : report.rows.find((row) => row.name === name)?.isWindowEmpty === true ? `${name}: a window of that name holds no session the harness started for it; close it first (scrum member stop ${name}), then start` : startOne(config, ports, name, launch.tmuxSession, flags, watchdogDeps)))
+  const lines = wanted.map((name) => (broken(name).length > 0 ? `${name}: not started: its launch entry is not valid:\n${broken(name).join('\n')}` : report.rows.find((row) => row.name === name)?.isRunning === true ? `${name}: already runs, left alone` : report.rows.find((row) => row.name === name)?.isWindowEmpty === true ? `${name}: a window of that name holds no session the harness started for it; close it first (scrum member stop ${name}), then start` : startOne(config, ports, name, launch.tmuxSession, flags, watchdogDeps)))
   return [...lines, ...(dirsProblem === null ? [] : [`the funding sources could not be read, so their login directories are not updated: ${dirsProblem}`])].join('\n')
 }
 
 /** Stops the members named. An idle one is asked to exit; a busy one, or one waiting at a prompt, is left alone unless `--force`, which closes its window. */
 function stopCommand(config: Config, ports: Ports, positional: readonly string[], flags: Flags, report: MemberReport, deps: WatchdogDeps | undefined): string {
   const launch = config.launch
-  if (launch === undefined) return 'there is no launch section in the configuration, so there is no tmux session to stop members in'
+  if (launch === undefined) return noLaunch(config, 'stop members in')
   const wanted = positional.slice(1)
   if (wanted.length === 0) return 'name the members to stop'
   const lines = wanted.map((name) => {
@@ -139,7 +149,7 @@ function listCommand(config: Config, ports: Ports, flags: Flags, watchdogDeps: W
   if (flags.json === true) return JSON.stringify(memberEntries(config, report, sources, standby, mcp), null, 2)
   const session = config.launch?.tmuxSession
   const waiting = waitingQuestions(report, (name) => (session === undefined ? null : ports.members.screen(session, name)))
-  return formatReport(report, sources, runningVersions(report, signals, ports.sessions), waiting, standby, mcp)
+  return formatReport(report, sources, runningVersions(report, signals, ports.sessions), waiting, standby, mcp, config.launchProblems ?? [], config.launch !== undefined)
 }
 
 /** `scrum member ...`. Returns the text to print. */

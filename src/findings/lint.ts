@@ -35,6 +35,7 @@ import { readOver, type OverRecord } from '../members/over-threshold.ts'
 import { lintContinued, lintOverThreshold, lintRefusedStarts, lintStartFailures } from '../members/rules.ts'
 import { lintStandbyBusy, readStandby, viewStandby, type Standby } from '../members/standby.ts'
 import { readStartFailures, type StartFailure } from '../members/start-failures.ts'
+import { lintLaunchConfig } from '../members/launch-check.ts'
 import { lintStuck, readStuck, type Stuck } from '../members/stuck.ts'
 import { readRequests } from '../requests/store.ts'
 import type { OwnerRequest } from '../requests/types.ts'
@@ -126,6 +127,7 @@ export function lintAll(ctx: LintContext): LintResult {
     ...lintBudget(ctx.budget ?? null),
     ...lintTurnErrors(ctx.turnErrors ?? []),
     ...lintStuck(ctx.stuck ?? {}, ctx.now),
+    ...lintLaunchConfig(ctx.config),
   ]
   // While the weekly budget is used the harness holds back new work on purpose, so an idle member is no finding.
   const isHeld = ctx.budget?.team.state === 'over'

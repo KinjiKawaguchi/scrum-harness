@@ -30,9 +30,9 @@ describe('the continuation setting of a member', () => {
     assert.deepEqual(parse({ continuation: { text: ` ${TEXT} `, afterMinutes: 25 } })?.continuation, { text: TEXT, afterMinutes: 25 })
   })
 
-  it('is refused for a member that is not a Codex member, and for a value of the wrong shape', () => {
-    assert.equal(parseLaunch({ tmuxSession: 't', members: { ClaudeA: { continuation: { text: TEXT } } } }), undefined)
-    assert.equal(parseLaunch({ tmuxSession: 't', members: { ClaudeA: { product: 'claude-code', continuation: { text: TEXT } } } }), undefined)
+  it('is refused for a member that is not a Codex member, and for a value of the wrong shape (the member is left out)', () => {
+    assert.equal(parseLaunch({ tmuxSession: 't', members: { ClaudeA: { continuation: { text: TEXT } } } })?.members.ClaudeA, undefined)
+    assert.equal(parseLaunch({ tmuxSession: 't', members: { ClaudeA: { product: 'claude-code', continuation: { text: TEXT } } } })?.members.ClaudeA, undefined)
     for (const bad of [{}, { text: '' }, { text: 'two\nlines' }, { text: 'x'.repeat(1001) }, { text: TEXT, afterMinutes: 0 }, { text: TEXT, afterMinutes: 1441 }, { text: TEXT, afterMinutes: 1.5 }, { text: TEXT, tell: 'agency:Lead' }, { text: TEXT, extra: 1 }]) {
       assert.equal(parse({ continuation: bad }), undefined, JSON.stringify(bad))
     }

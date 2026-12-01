@@ -97,12 +97,12 @@ describe('the funding setting', () => {
   it('takes autoMove as a switch, off unless set', () => {
     assert.equal(launch({ command: ['/a'], autoMove: true })?.funding?.autoMove, true)
     assert.equal(launch({ command: ['/a'] })?.funding?.autoMove, undefined)
-    assert.equal(launch({ command: ['/a'], autoMove: 'yes' }), undefined)
+    assert.equal(launch({ command: ['/a'], autoMove: 'yes' })?.funding, undefined)
   })
 
-  it('is refused when the program is not an absolute path, the list is empty, or something else is in it', () => {
+  it('is turned off when the program is not an absolute path, the list is empty, or something else is in it, and the rest of the section stays', () => {
     for (const bad of [{ command: ['agency'] }, { command: [] }, { command: ['/a', ''] }, { command: '/a' }, { command: ['/a'], dir: 'relative' }, { command: ['/a'], extra: 1 }, 'agency']) {
-      assert.equal(launch(bad), undefined, JSON.stringify(bad))
+      assert.deepEqual([launch(bad)?.tmuxSession, launch(bad)?.funding], ['t', undefined], JSON.stringify(bad))
     }
   })
 })

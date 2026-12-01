@@ -7,7 +7,7 @@ import { parseRuntime, type RuntimeConfig } from './agency-runtime/config.ts'
 import { parseAdapterModule, type AdaptersConfig } from './adapter-module.ts'
 import { parseOffBoardScope, type OffBoardScope } from './board/off-board-scope.ts'
 import { parseTeamScope, type TeamScope } from './board/team-scope.ts'
-import { parseLaunch, type LaunchConfig } from './members/config.ts'
+import { readLaunch, type LaunchConfig, type LaunchProblem } from './members/config.ts'
 import { isConfigPath } from './paths.ts'
 import { withConfigAliases } from './compat.ts'
 
@@ -140,7 +140,7 @@ export const DEFAULT_DISPATCH: DispatchConfig = { enabled: false, baseBranch: 'm
 
 export type Config = ProjectConfig &
   Tuning &
-  Adapters & { readonly sprint?: SprintConfig; readonly dispatch?: DispatchConfig; readonly links?: LinksConfig; readonly alerts?: AlertsConfig; readonly runtime?: RuntimeConfig; readonly team?: TeamScope; readonly host?: string; readonly claudeConfigDirs?: readonly string[]; readonly offBoard?: OffBoardScope; readonly launch?: LaunchConfig; readonly adapters?: AdaptersConfig; readonly hookTools?: readonly string[] }
+  Adapters & { readonly sprint?: SprintConfig; readonly dispatch?: DispatchConfig; readonly links?: LinksConfig; readonly alerts?: AlertsConfig; readonly runtime?: RuntimeConfig; readonly team?: TeamScope; readonly host?: string; readonly claudeConfigDirs?: readonly string[]; readonly offBoard?: OffBoardScope; readonly launch?: LaunchConfig; readonly launchProblems?: readonly LaunchProblem[]; readonly adapters?: AdaptersConfig; readonly hookTools?: readonly string[] }
 
 /** The lead and the members, each name once (the lead may also be listed in `members`). */
 export const teamNamesOf = (config: Config): readonly string[] => [...new Set([config.techlead, ...config.members])]
@@ -264,7 +264,7 @@ export function parseConfig(raw: unknown): Config | null {
   const alerts = parseAlerts(rawAlerts)
   const runtime = parseRuntime(rawRuntime)
   const team = parseTeamScope(rawTeam)
-  const launch = parseLaunch(rawLaunch)
+  const { launch, problems: launchProblems } = readLaunch(rawLaunch)
   if (team === null) return null
   const offBoard = parseOffBoardScope(rawOffBoard)
   if (offBoard === null) return null
@@ -284,6 +284,7 @@ export function parseConfig(raw: unknown): Config | null {
     ...(offBoard === undefined ? {} : { offBoard }),
     ...(adapters === undefined ? {} : { adapters }),
     ...(launch === undefined ? {} : { launch }),
+    ...(launchProblems.length === 0 ? {} : { launchProblems }),
   } as Config
 }
 

@@ -35,10 +35,10 @@ const briefOf = (config: Config, name: string, resume?: { sessionId: string; not
 }
 
 describe('launch.members.<name>.handoff', () => {
-  it('is a path, absolute or under ~/, and a value of another shape drops the section as the other settings do', () => {
+  it('is a path, absolute or under ~/, and a value of another shape leaves the member out', () => {
     assert.equal(parseLaunch({ tmuxSession: 't', members: { Lead: { handoff: '/notes/handoff.md' } } })?.members.Lead?.handoff, '/notes/handoff.md')
     assert.equal(parseLaunch({ tmuxSession: 't', members: { Lead: { handoff: '~/notes/handoff.md' } } })?.members.Lead?.handoff, '~/notes/handoff.md')
-    for (const bad of ['handoff.md', '', 5, ['/a']]) assert.equal(parseLaunch({ tmuxSession: 't', members: { Lead: { handoff: bad } } }), undefined, JSON.stringify(bad))
+    for (const bad of ['handoff.md', '', 5, ['/a']]) assert.equal(parseLaunch({ tmuxSession: 't', members: { Lead: { handoff: bad } } })?.members.Lead, undefined, JSON.stringify(bad))
   })
 })
 

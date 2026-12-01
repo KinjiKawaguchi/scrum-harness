@@ -121,27 +121,55 @@ function parseContinuation(raw: unknown): Continuation | null {
   return { text: text.trim(), afterMinutes: (afterMinutes as number | undefined) ?? DEFAULT_CONTINUE_MINUTES }
 }
 
+/** What a key of a member's settings must be, and how it is said when it is not. */
+type SpecRule = { readonly isValid: (value: unknown) => boolean; readonly expected: string }
+
+const PATH_WORDS = 'an absolute path, or one that starts with ~/'
+const SETTING_WORDS = 'letters, digits and . _ : - only, starting with a letter or digit'
+const SPEC_RULES: Readonly<Record<Exclude<(typeof KEYS)[number], 'continuation'>, SpecRule>> = {
+  dir: { isValid: isPath, expected: PATH_WORDS },
+  configDir: { isValid: isPath, expected: PATH_WORDS },
+  brief: { isValid: isPath, expected: PATH_WORDS },
+  handoff: { isValid: isPath, expected: PATH_WORDS },
+  product: { isValid: (value) => PRODUCTS.includes(value as Product), expected: `one of ${PRODUCTS.join(', ')}` },
+  model: { isValid: isSetting, expected: SETTING_WORDS },
+  warningModel: { isValid: isSetting, expected: SETTING_WORDS },
+  effort: { isValid: isSetting, expected: SETTING_WORDS },
+  permissions: { isValid: (value) => PERMISSIONS.includes(value as Permissions), expected: `one of ${PERMISSIONS.join(', ')}` },
+  sandbox: { isValid: (value) => SANDBOXES.includes(value as Sandbox), expected: `one of ${SANDBOXES.join(', ')}` },
+  startupSeconds: { isValid: (value) => isWhole(value, 5, 600), expected: 'a whole number from 5 to 600' },
+  startupRetries: { isValid: (value) => isWhole(value, 0, 5), expected: 'a whole number from 0 to 5' },
+  trustDirectory: { isValid: (value) => typeof value === 'boolean', expected: 'true or false' },
+}
+
+/** A value as it is quoted in a message: short, and not more than the line it is on. */
+const shown = (value: unknown): string => {
+  const text = JSON.stringify(value) ?? 'undefined'
+  return text.length > 40 ? `${text.slice(0, 37)}...` : text
+}
+
+/**
+ * What is wrong with one member's settings (or the defaults), one sentence for each key: which key, what it must be, and what it is. `path` says where it is
+ * (`launch.members.Alice`). Empty when the settings are valid. A key that is not known is wrong too, since a misspelled key would otherwise be ignored.
+ */
+export function specProblems(raw: unknown, path: string): readonly string[] {
+  if (!isObject(raw)) return [`${path} must be an object of settings (it is ${shown(raw)})`]
+  const unknown = Object.keys(raw).filter((key) => !(KEYS as readonly string[]).includes(key)).map((key) => `${path}.${key} is not a known key (known: ${KEYS.join(', ')})`)
+  const wrong = Object.entries(SPEC_RULES).flatMap(([key, rule]) => (raw[key] === undefined || rule.isValid(raw[key]) ? [] : [`${path}.${key} must be ${rule.expected} (it is ${shown(raw[key])})`]))
+  const { continuation, product } = raw
+  if (continuation === undefined) return [...unknown, ...wrong]
+  const shape = parseContinuation(continuation) === null ? [`${path}.continuation must be an object with a one-line "text" (up to 1000 characters) and, optionally, "afterMinutes" (1 to 1440)`] : []
+  const forCodex = product === 'codex' ? [] : [`${path}.continuation is only for product codex (${product === undefined ? 'product is not set on this entry' : `product is ${shown(product)}`}; set "product": "codex" on the same entry, or remove continuation)`]
+  return [...unknown, ...wrong, ...shape, ...forCodex]
+}
+
 /** One member's settings, or null when a value is of the wrong shape or a key is not known (a misspelled key would otherwise be ignored). */
 function parseSpec(raw: unknown): MemberSpec | null {
-  if (!isObject(raw) || Object.keys(raw).some((key) => !(KEYS as readonly string[]).includes(key))) return null
-  const { dir, brief, handoff, product, model, effort, permissions, sandbox, configDir, startupSeconds, startupRetries, trustDirectory, warningModel, continuation } = raw
+  if (specProblems(raw, '').length > 0 || !isObject(raw)) return null
+  // The values are checked by specProblems above; here they are only given their types.
+  const { dir, brief, handoff, model, effort, configDir, warningModel } = raw as Readonly<Record<'dir' | 'brief' | 'handoff' | 'model' | 'effort' | 'configDir' | 'warningModel', string | undefined>>
+  const { product, permissions, sandbox, startupSeconds, startupRetries, trustDirectory, continuation } = raw
   const parsedContinuation = continuation === undefined ? undefined : parseContinuation(continuation)
-  const isValid =
-    (continuation === undefined || (parsedContinuation !== null && product === 'codex')) &&
-    (dir === undefined || isPath(dir)) &&
-    (configDir === undefined || isPath(configDir)) &&
-    (brief === undefined || isPath(brief)) &&
-    (handoff === undefined || isPath(handoff)) &&
-    (product === undefined || PRODUCTS.includes(product as Product)) &&
-    (model === undefined || isSetting(model)) &&
-    (warningModel === undefined || isSetting(warningModel)) &&
-    (effort === undefined || isSetting(effort)) &&
-    (permissions === undefined || PERMISSIONS.includes(permissions as Permissions)) &&
-    (sandbox === undefined || SANDBOXES.includes(sandbox as Sandbox)) &&
-    (startupSeconds === undefined || isWhole(startupSeconds, 5, 600)) &&
-    (startupRetries === undefined || isWhole(startupRetries, 0, 5)) &&
-    (trustDirectory === undefined || typeof trustDirectory === 'boolean')
-  if (!isValid) return null
   return { ...(dir === undefined ? {} : { dir }), ...(brief === undefined ? {} : { brief }), ...(handoff === undefined ? {} : { handoff }), ...(product === undefined ? {} : { product: product as Product }), ...(model === undefined ? {} : { model }), ...(warningModel === undefined ? {} : { warningModel }), ...(effort === undefined ? {} : { effort }), ...(permissions === undefined ? {} : { permissions: permissions as Permissions }), ...(sandbox === undefined ? {} : { sandbox: sandbox as Sandbox }), ...(configDir === undefined ? {} : { configDir }), ...(startupSeconds === undefined ? {} : { startupSeconds: startupSeconds as number }), ...(startupRetries === undefined ? {} : { startupRetries: startupRetries as number }), ...(trustDirectory === undefined ? {} : { trustDirectory: trustDirectory as boolean }), ...(parsedContinuation === undefined || parsedContinuation === null ? {} : { continuation: parsedContinuation }) }
 }
 
@@ -165,29 +193,52 @@ function parseFunding(raw: unknown): FundingConfig | null {
   return { command: command as readonly string[], ...(dir === undefined ? {} : { dir }), ...(autoMove === undefined ? {} : { autoMove }) }
 }
 
-/** Reads the `launch` section. A section of the wrong shape is ignored (undefined), so the other features keep working. */
-export function parseLaunch(raw: unknown): LaunchConfig | undefined {
-  if (!isObject(raw)) return undefined
+/** Something wrong in the `launch` section: a sentence that names the key, and the member it is on (when it is on one; that member is then left out). */
+export type LaunchProblem = { readonly text: string; readonly member?: string }
+
+export type LaunchRead = { readonly launch: LaunchConfig | undefined; readonly problems: readonly LaunchProblem[] }
+
+const MCP_WORDS = 'it takes only org and team (lowercase letters, digits and -, up to 40, starting with a letter or digit) and command (a word, or an absolute path)'
+const FUNDING_WORDS = 'it takes only command (a list of words, the first an absolute path), dir (an absolute path) and autoMove (true or false)'
+const BUDGET_WORDS = 'it takes only command (a list of words, the first an absolute path), org and team (lowercase letters, digits and -), dir (an absolute path) and warningModel'
+
+/**
+ * Reads the `launch` section and says everything that is wrong with it. A member whose settings are wrong is left out and the others stay, so that their windows,
+ * holds, and continuation keep working; a feature (`mcp`, `funding`, `budget`) that is wrong is off, as when it is absent. What the others depend on (the
+ * tmux session, the member names, the defaults, the windows to ignore) being wrong leaves no section at all. Nothing is ignored without a sentence for it.
+ */
+export function readLaunch(raw: unknown): LaunchRead {
+  if (raw === undefined) return { launch: undefined, problems: [] }
+  if (!isObject(raw)) return { launch: undefined, problems: [{ text: `launch must be an object (it is ${shown(raw)})` }] }
   const { tmuxSession, defaults, members, ignoreWindows, funding, budget, mcp } = raw
-  if (typeof tmuxSession !== 'string' || !WORD.test(tmuxSession)) return undefined
-  if (!isObject(members) || !Object.keys(members).every((name) => NAME.test(name))) return undefined
-  const parsedDefaults = defaults === undefined ? {} : parseSpec(defaults)
-  const parsedMembers = Object.entries(members).map(([name, spec]) => [name, parseSpec(spec)] as const)
-  if (parsedDefaults === null || parsedMembers.some(([, spec]) => spec === null)) return undefined
-  if (ignoreWindows !== undefined && !(Array.isArray(ignoreWindows) && ignoreWindows.every((one) => typeof one === 'string'))) return undefined
-  const parsedFunding = funding === undefined ? undefined : parseFunding(funding)
-  if (parsedFunding === null) return undefined
-  const parsedBudget = budget === undefined ? undefined : parseBudget(budget)
-  if (parsedBudget === null) return undefined
-  const parsedMcp = mcp === undefined ? undefined : parseMcp(mcp)
-  if (parsedMcp === null) return undefined
+  const fatal: readonly string[] = [
+    ...(typeof tmuxSession === 'string' && WORD.test(tmuxSession) ? [] : [`launch.tmuxSession must be a name for tmux: letters, digits and . _ - only, no spaces or colons (it is ${shown(tmuxSession)})`]),
+    ...(isObject(members) ? Object.keys(members).filter((name) => !NAME.test(name)).map((name) => `launch.members has a name that is not allowed: ${shown(name)} (letters, digits, spaces and . _ -)`) : [`launch.members must be an object of member names to settings (it is ${shown(members)})`]),
+    ...(defaults === undefined ? [] : specProblems(defaults, 'launch.defaults')),
+    ...(ignoreWindows === undefined || (Array.isArray(ignoreWindows) && ignoreWindows.every((one) => typeof one === 'string')) ? [] : [`launch.ignoreWindows must be a list of window names (it is ${shown(ignoreWindows)})`]),
+  ]
+  const entries = isObject(members) ? Object.entries(members) : []
+  const memberProblems = entries.flatMap(([name, spec]) => specProblems(spec, `launch.members.${name}`).map((text): LaunchProblem => ({ text, member: name })))
+  const features: readonly (readonly [string, unknown, unknown, string])[] = [['mcp', mcp, mcp === undefined ? undefined : parseMcp(mcp), MCP_WORDS], ['funding', funding, funding === undefined ? undefined : parseFunding(funding), FUNDING_WORDS], ['budget', budget, budget === undefined ? undefined : parseBudget(budget), BUDGET_WORDS]]
+  const featureProblems = features.filter(([, value, parsed]) => value !== undefined && parsed === null).map(([name, value, , words]): LaunchProblem => ({ text: `launch.${name} is not valid, so it is off: ${words} (it is ${shown(value)})` }))
+  const problems = [...fatal.map((text): LaunchProblem => ({ text })), ...memberProblems, ...featureProblems]
+  if (fatal.length > 0) return { launch: undefined, problems }
+  const left = new Set(memberProblems.map((problem) => problem.member))
+  const kept = entries.filter(([name]) => !left.has(name)).map(([name, spec]) => [name, parseSpec(spec) as MemberSpec] as const)
+  const [parsedMcp, parsedFunding, parsedBudget] = features.map(([, , parsed]) => parsed)
   return {
-    ...(parsedMcp === undefined ? {} : { mcp: parsedMcp }),
-    ...(parsedFunding === undefined ? {} : { funding: parsedFunding }),
-    ...(parsedBudget === undefined ? {} : { budget: parsedBudget }),
-    tmuxSession,
-    defaults: parsedDefaults,
-    members: Object.fromEntries(parsedMembers.map(([name, spec]) => [name, spec as MemberSpec])),
-    ignoreWindows: (ignoreWindows as readonly string[] | undefined) ?? [],
+    launch: {
+      ...(parsedMcp === undefined || parsedMcp === null ? {} : { mcp: parsedMcp as McpConfig }),
+      ...(parsedFunding === undefined || parsedFunding === null ? {} : { funding: parsedFunding as FundingConfig }),
+      ...(parsedBudget === undefined || parsedBudget === null ? {} : { budget: parsedBudget as BudgetConfig }),
+      tmuxSession: tmuxSession as string,
+      defaults: defaults === undefined ? {} : (parseSpec(defaults) as MemberSpec),
+      members: Object.fromEntries(kept),
+      ignoreWindows: (ignoreWindows as readonly string[] | undefined) ?? [],
+    },
+    problems,
   }
 }
+
+/** The `launch` section alone (see `readLaunch`, which also says what is wrong with it). */
+export const parseLaunch = (raw: unknown): LaunchConfig | undefined => readLaunch(raw).launch

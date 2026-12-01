@@ -13,7 +13,7 @@ import { lintBudget } from '../src/budget/rules.ts'
 import type { Config } from '../src/config.ts'
 import { lintAll } from '../src/findings/lint.ts'
 import { memberCommand, type WatchdogDeps } from '../src/members/command.ts'
-import { parseLaunch } from '../src/members/config.ts'
+import { parseLaunch, readLaunch } from '../src/members/config.ts'
 import type { BudgetStatus, LaunchPlan } from '../src/ports/index.ts'
 import { paths, type Paths } from '../src/store.ts'
 import { fakePorts } from './fake-ports.ts'
@@ -57,10 +57,12 @@ describe('launch.budget', () => {
     }
   })
 
-  it('makes the launch section ignored when it is wrong, and a member can set its own warningModel', () => {
-    assert.equal(parseLaunch({ tmuxSession: 't', members: {}, budget: { command: ['x'] } }), undefined)
+  it('turns the budget off when it is wrong and keeps the rest, and a member can set its own warningModel', () => {
+    const wrong = readLaunch({ tmuxSession: 't', members: { A: {} }, budget: { command: ['x'] } })
+    assert.deepEqual([wrong.launch?.budget, Object.keys(wrong.launch?.members ?? {})], [undefined, ['A']])
+    assert.match(wrong.problems[0]?.text ?? '', /^launch\.budget is not valid, so it is off/)
     assert.equal(parseLaunch({ tmuxSession: 't', members: { A: { warningModel: 'small' } } })?.members.A?.warningModel, 'small')
-    assert.equal(parseLaunch({ tmuxSession: 't', members: { A: { warningModel: 'bad model' } } }), undefined)
+    assert.equal(parseLaunch({ tmuxSession: 't', members: { A: { warningModel: 'bad model' } } })?.members.A, undefined)
   })
 })
 
