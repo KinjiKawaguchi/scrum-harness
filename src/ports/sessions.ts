@@ -27,4 +27,9 @@ export type SessionDirectory = {
   readonly turnError?: (sessionId: string) => TurnError | null
   /** The Claude Code version the session runs, as its record says; null when it cannot be told. Absent when the adapter cannot tell */
   readonly version?: (sessionId: string) => string | null
+  /**
+   * Whether the session was started with the node's MCP entry, as its command line says: true or false when the line can be read, null when it cannot (the
+   * process is gone, or the adapter does not know it). An entry added after the start, in the user's configuration, is not in the command line. Absent when the adapter cannot tell
+   */
+  readonly hasMcpEntry?: (sessionId: string) => boolean | null
 }

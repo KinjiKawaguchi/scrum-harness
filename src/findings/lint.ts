@@ -5,6 +5,7 @@ import { teamNamesOf, type Config } from '../config.ts'
 import type { SessionDirectory } from '../ports/index.ts'
 import { readJson, type Paths } from '../store.ts'
 import { readHeartbeats, recordSessionStates } from '../team/heartbeat.ts'
+import { lintReadyWaits } from '../team/ready.ts'
 import { lintTeam } from '../team/rules.ts'
 import { aggregateMembers } from '../team/state.ts'
 import type { MemberState, SessionSignal } from '../team/types.ts'
@@ -34,6 +35,7 @@ import { readOver, type OverRecord } from '../members/over-threshold.ts'
 import { lintContinued, lintOverThreshold, lintRefusedStarts, lintStartFailures } from '../members/rules.ts'
 import { lintStandbyBusy, readStandby, viewStandby, type Standby } from '../members/standby.ts'
 import { readStartFailures, type StartFailure } from '../members/start-failures.ts'
+import { lintStuck, readStuck, type Stuck } from '../members/stuck.ts'
 import { readRequests } from '../requests/store.ts'
 import type { OwnerRequest } from '../requests/types.ts'
 import { applyAcks, type Ack } from './acks.ts'
@@ -74,6 +76,8 @@ export type LintContext = {
   readonly budget?: BudgetStatus | null
   /** Members whose last reply was an API error (M-API-ERROR) */
   readonly turnErrors?: readonly MemberTurnError[]
+  /** Members whose window shows that they are stuck (M-STUCK) */
+  readonly stuck?: Stuck
 }
 
 export type LintResult = { readonly active: readonly Finding[]; readonly acked: readonly Finding[] }
@@ -121,15 +125,20 @@ export function lintAll(ctx: LintContext): LintResult {
     ...lintOverThreshold(ctx.overThreshold ?? [], ctx.now),
     ...lintBudget(ctx.budget ?? null),
     ...lintTurnErrors(ctx.turnErrors ?? []),
+    ...lintStuck(ctx.stuck ?? {}, ctx.now),
   ]
   // While the weekly budget is used the harness holds back new work on purpose, so an idle member is no finding.
   const isHeld = ctx.budget?.team.state === 'over'
-  const stuck = new Set((ctx.turnErrors ?? []).map((error) => error.name))
-  // A member stuck on an API error is reported as that, not as idle (assigning it work would not help).
+  const stuck = new Set([...(ctx.turnErrors ?? []).map((error) => error.name), ...Object.entries(ctx.stuck ?? {}).filter(([, one]) => one.isReported).map(([name]) => name)])
+  // A member stuck on an API error, or in a window that shows it is stuck, is reported as that, not as idle (assigning it work would not help).
   const reported = findings.filter((finding) => !((finding.rule === 'T-IDLE' && (isHeld || stuck.has(finding.subject) || standbyNames.has(finding.subject))) || (finding.rule === 'T-BUSY-UNTRACKED' && standbyNames.has(finding.subject))))
   // A T-IDLE acknowledgement that does not pass the check at creation (at most 1 hour, a fixed reason) does not silence the finding
   const { active, acked } = applyAcks(reported, ctx.acks.filter((ack) => isValidIdleAck(ack, ctx.config)), ctx.now)
-  return { active: active.toSorted(bySeverity), acked }
+  // A member that idles or stands by while ready work waits is reported on its own, unless its idleness is reported already (T-IDLE), it is stuck, or the budget holds the work back.
+  const hasIdle = new Set(active.filter((finding) => finding.rule === 'T-IDLE').map((finding) => finding.subject))
+  const unreadied = isHeld ? new Set(subordinates.map((member) => member.name)) : new Set([...hasIdle, ...stuck])
+  const waiting = lintReadyWaits(subordinates, onStandby, ctx.snapshot, ctx.config, ctx.now, unreadied)
+  return { active: [...active, ...waiting].toSorted(bySeverity), acked }
 }
 
 /** Combines the hook heartbeat and the session records. A member without a heartbeat is also known to be free. */
@@ -167,5 +176,6 @@ export function loadContext(p: Paths, config: Config, now: Date, sessions: Sessi
     memberSources: readMemberSources(p.memberSources),
     budget: currentBudget(readBudgetRecord(p.budget), now),
     turnErrors: findTurnErrors(signals, sessions, names, now),
+    stuck: readStuck(p.memberStuck),
   }
 }

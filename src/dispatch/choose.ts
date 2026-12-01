@@ -68,10 +68,8 @@ function compare(a: number | null | undefined, b: number | null | undefined): nu
   return a - b
 }
 
-/** The order of issues to hand over: tier, the effective priority (highest first; none after low, or not handed over when `dispatch.unprioritized` is `skip`; deferred is never handed over), the board's "order" (smaller first, none last), Epics with fewer people working, then number. */
-export function chooseNext(snapshot: Snapshot, member: string, config: Config): ChooseResult {
-  // In Progress is counted the same way as the guard before a write (checkGuard). In Progress by excluded authors (a different development party) is also counted
-  if (countDoing(snapshot, config) >= config.wipLimit) return { kind: 'none', reason: 'wip-limit' }
+/** The issues that can be handed to a member, best first, whatever the number of issues In Progress. */
+export function candidatesFor(snapshot: Snapshot, member: string, config: Config): readonly { readonly item: BoardItem; readonly tier: Tier }[] {
   const load = peoplePerEpic(snapshot, config)
   const itemOf = itemsByRef(snapshot.items)
   const candidates = snapshot.items
@@ -82,15 +80,22 @@ export function chooseNext(snapshot: Snapshot, member: string, config: Config): 
       const isHeld = priority === 'deferred' || (priority === null && dispatchOf(config).unprioritized === 'skip')
       return tier === null || isHeld ? [] : [{ item, tier, rank: priorityRank(priority) }]
     })
-  const sorted = candidates.toSorted(
-    (a, b) =>
-      a.tier - b.tier ||
-      a.rank - b.rank ||
-      compare(a.item.order, b.item.order) ||
-      (load.get(a.item.epic ?? '') ?? 0) - (load.get(b.item.epic ?? '') ?? 0) ||
-      (a.item.number ?? 0) - (b.item.number ?? 0),
-  )
-  const first = sorted[0]
-  return first === undefined ? { kind: 'none', reason: 'no-candidate' } : { kind: 'chosen', item: first.item, tier: first.tier }
+  return candidates
+    .toSorted(
+      (a, b) =>
+        a.tier - b.tier ||
+        a.rank - b.rank ||
+        compare(a.item.order, b.item.order) ||
+        (load.get(a.item.epic ?? '') ?? 0) - (load.get(b.item.epic ?? '') ?? 0) ||
+        (a.item.number ?? 0) - (b.item.number ?? 0),
+    )
+    .map(({ item, tier }) => ({ item, tier }))
 }
 
+/** The order of issues to hand over: tier, the effective priority (highest first; none after low, or not handed over when `dispatch.unprioritized` is `skip`; deferred is never handed over), the board's "order" (smaller first, none last), Epics with fewer people working, then number. */
+export function chooseNext(snapshot: Snapshot, member: string, config: Config): ChooseResult {
+  // In Progress is counted the same way as the guard before a write (checkGuard). In Progress by excluded authors (a different development party) is also counted
+  if (countDoing(snapshot, config) >= config.wipLimit) return { kind: 'none', reason: 'wip-limit' }
+  const first = candidatesFor(snapshot, member, config)[0]
+  return first === undefined ? { kind: 'none', reason: 'no-candidate' } : { kind: 'chosen', item: first.item, tier: first.tier }
+}

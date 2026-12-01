@@ -66,6 +66,8 @@ export function writeHeartbeat(
   const path = join(p.heartbeats, `${identity.sessionId}.json`)
   withSessionLock(path, () => {
     const prev = readJson<HeartbeatFile | null>(path, null)
+    // A session whose own hooks write its heartbeat is the more precise source: an observation of its record does not replace the hook's pid or state.
+    if (isObservedState && prev !== null && prev.isObserved !== true) return
     const isStale = prev !== null && now.getTime() < Date.parse(prev.updatedAt)
     const next = nextHeartbeat(prev, identity.sessionId, identity.name, state, now, stateSince)
     const isUnlogged = prev !== null && prev.isLogged !== true

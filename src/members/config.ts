@@ -17,6 +17,11 @@ export type MemberSpec = {
   readonly dir?: string
   /** A file holding the first message the member is started with */
   readonly brief?: string
+  /**
+   * A file the previous session leaves for the next one (the lead's notes for its restart). When the file is there at a start, the first message tells the
+   * session to read it first, whether the start is new or a resume; when it is not, nothing is said of it.
+   */
+  readonly handoff?: string
   readonly product?: Product
   readonly model?: string
   /** The model this member starts on while the team's weekly budget is at `warning`; replaces `launch.budget.warningModel` of its product */
@@ -97,7 +102,7 @@ const SETTING = /^[A-Za-z0-9][A-Za-z0-9._:-]*$/
 const PRODUCTS: readonly Product[] = ['claude-code', 'codex']
 const SANDBOXES: readonly Sandbox[] = ['read-only', 'workspace-write', 'danger-full-access']
 const PERMISSIONS: readonly Permissions[] = ['ask', 'skip']
-const KEYS = ['dir', 'brief', 'product', 'model', 'effort', 'permissions', 'sandbox', 'configDir', 'startupSeconds', 'startupRetries', 'trustDirectory', 'warningModel', 'continuation'] as const
+const KEYS = ['dir', 'brief', 'product', 'model', 'effort', 'permissions', 'sandbox', 'configDir', 'startupSeconds', 'startupRetries', 'trustDirectory', 'warningModel', 'continuation', 'handoff'] as const
 
 export const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
 export const isPath = (value: unknown): value is string => typeof value === 'string' && (value.startsWith('/') || value.startsWith('~/')) && value.length > 1
@@ -119,13 +124,14 @@ function parseContinuation(raw: unknown): Continuation | null {
 /** One member's settings, or null when a value is of the wrong shape or a key is not known (a misspelled key would otherwise be ignored). */
 function parseSpec(raw: unknown): MemberSpec | null {
   if (!isObject(raw) || Object.keys(raw).some((key) => !(KEYS as readonly string[]).includes(key))) return null
-  const { dir, brief, product, model, effort, permissions, sandbox, configDir, startupSeconds, startupRetries, trustDirectory, warningModel, continuation } = raw
+  const { dir, brief, handoff, product, model, effort, permissions, sandbox, configDir, startupSeconds, startupRetries, trustDirectory, warningModel, continuation } = raw
   const parsedContinuation = continuation === undefined ? undefined : parseContinuation(continuation)
   const isValid =
     (continuation === undefined || (parsedContinuation !== null && product === 'codex')) &&
     (dir === undefined || isPath(dir)) &&
     (configDir === undefined || isPath(configDir)) &&
     (brief === undefined || isPath(brief)) &&
+    (handoff === undefined || isPath(handoff)) &&
     (product === undefined || PRODUCTS.includes(product as Product)) &&
     (model === undefined || isSetting(model)) &&
     (warningModel === undefined || isSetting(warningModel)) &&
@@ -136,7 +142,7 @@ function parseSpec(raw: unknown): MemberSpec | null {
     (startupRetries === undefined || isWhole(startupRetries, 0, 5)) &&
     (trustDirectory === undefined || typeof trustDirectory === 'boolean')
   if (!isValid) return null
-  return { ...(dir === undefined ? {} : { dir }), ...(brief === undefined ? {} : { brief }), ...(product === undefined ? {} : { product: product as Product }), ...(model === undefined ? {} : { model }), ...(warningModel === undefined ? {} : { warningModel }), ...(effort === undefined ? {} : { effort }), ...(permissions === undefined ? {} : { permissions: permissions as Permissions }), ...(sandbox === undefined ? {} : { sandbox: sandbox as Sandbox }), ...(configDir === undefined ? {} : { configDir }), ...(startupSeconds === undefined ? {} : { startupSeconds: startupSeconds as number }), ...(startupRetries === undefined ? {} : { startupRetries: startupRetries as number }), ...(trustDirectory === undefined ? {} : { trustDirectory: trustDirectory as boolean }), ...(parsedContinuation === undefined || parsedContinuation === null ? {} : { continuation: parsedContinuation }) }
+  return { ...(dir === undefined ? {} : { dir }), ...(brief === undefined ? {} : { brief }), ...(handoff === undefined ? {} : { handoff }), ...(product === undefined ? {} : { product: product as Product }), ...(model === undefined ? {} : { model }), ...(warningModel === undefined ? {} : { warningModel }), ...(effort === undefined ? {} : { effort }), ...(permissions === undefined ? {} : { permissions: permissions as Permissions }), ...(sandbox === undefined ? {} : { sandbox: sandbox as Sandbox }), ...(configDir === undefined ? {} : { configDir }), ...(startupSeconds === undefined ? {} : { startupSeconds: startupSeconds as number }), ...(startupRetries === undefined ? {} : { startupRetries: startupRetries as number }), ...(trustDirectory === undefined ? {} : { trustDirectory: trustDirectory as boolean }), ...(parsedContinuation === undefined || parsedContinuation === null ? {} : { continuation: parsedContinuation }) }
 }
 
 /** Agency's rule for an org or a team id. */
