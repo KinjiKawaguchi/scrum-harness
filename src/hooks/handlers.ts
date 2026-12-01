@@ -13,8 +13,10 @@ import { baseName } from '../usage/attribution.ts'
 import { openedPullRequest, recordPrAuthor } from '../team/pr-authors.ts'
 import { roleOf, type Identity } from '../team/identity.ts'
 import type { ActivityState } from '../team/types.ts'
+import { specOf } from '../members/plan.ts'
 import { askingSentence, chatAskReason } from './ask-owner.ts'
 import { selfGuardReason } from './self-guard.ts'
+import { hasStopMeasure, noteStopMeasure } from './stop-measure.ts'
 import { techleadAfterTool, techleadDiff, techleadSessionStart, techleadStop } from './techlead.ts'
 
 export type HookDeps = {
@@ -105,7 +107,7 @@ function guard(input: HookInput, deps: HookDeps): HookResult {
 function chatAskStop(input: HookInput, deps: HookDeps): string | null {
   if (!deps.config.isStopBlockEnabled || deps.identity === null) return null
   try {
-    const words = lastWords(input, deps.identity.sessionId, deps, new Date(deps.now.getTime() - CHAT_LOOKBACK_MS))
+    const words = lastWords(input, deps.identity.sessionId, null, deps, new Date(deps.now.getTime() - CHAT_LOOKBACK_MS))
     const sentence = words === null ? null : askingSentence(words)
     return sentence === null ? null : chatAskReason(sentence)
   } catch (error) {
@@ -186,17 +188,34 @@ function pause(milliseconds: number): void {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, milliseconds)
 }
 
-/** What the agent said last: the field the hook was given when it has one, else the end of the session's transcript, which may not be written yet at `Stop`. */
-function lastWords(input: HookInput, sessionId: string, deps: HookDeps, since: Date): string | null {
-  if (typeof input.last_assistant_message === 'string' && input.last_assistant_message.trim() !== '') return input.last_assistant_message
+/** The end of the session's transcript, which may not be written yet at `Stop`: read until it gives the reply or the wait is over. `readyAfterMs` is null when it did not. */
+function replyFromTranscript(input: HookInput, sessionId: string, deps: HookDeps, since: Date): { readonly text: string | null; readonly readyAfterMs: number | null; readonly waitedMs: number } | null {
   const reader = deps.ports.transcripts?.lastReply
   if (reader === undefined) return null
   const path = typeof input.transcript_path === 'string' ? input.transcript_path : null
   for (let waited = 0; ; waited += TRANSCRIPT_POLL_MS) {
     const text = reader({ sessionId, path, since })
-    if (text !== null || waited >= TRANSCRIPT_WAIT_MS) return text
+    if (text !== null) return { text, readyAfterMs: waited, waitedMs: waited }
+    if (waited >= TRANSCRIPT_WAIT_MS) return { text, readyAfterMs: null, waitedMs: waited }
     pause(TRANSCRIPT_POLL_MS)
   }
+}
+
+/**
+ * What the agent said last: the field the hook was given when it has one, else the end of the session's transcript. At a member's first such Stop the transcript is
+ * read too when the field is there, and what was seen is kept (see stop-measure.ts), so it is known whether the field is given at all and whether the transcript is
+ * written in time when it is not. `member` is the member whose reply is taken, or null when the words are read for something else.
+ */
+function lastWords(input: HookInput, sessionId: string, member: string | null, deps: HookDeps, since: Date): string | null {
+  const given = typeof input.last_assistant_message === 'string' && input.last_assistant_message.trim() !== '' ? input.last_assistant_message : null
+  // Only the Stop that takes the reply to a delivered message is measured (`member` is null for the lead's check of its chat).
+  const isMeasuring = member !== null && !hasStopMeasure(deps.p.talk, member)
+  if (given !== null && !isMeasuring) return given
+  const read = replyFromTranscript(input, sessionId, deps, since)
+  if (member !== null && isMeasuring && read !== null) {
+    noteStopMeasure(deps.p.talk, { member, product: specOf(deps.config, member).product ?? 'claude-code', measuredAt: deps.now.toISOString(), payloadHasLastMessage: given !== null, payloadKeys: Object.keys(input), transcriptReadyAfterMs: read.readyAfterMs, waitedMs: read.waitedMs })
+  }
+  return given ?? read?.text ?? null
 }
 
 /**
@@ -208,7 +227,7 @@ function withReply(result: HookResult, input: HookInput, identity: Identity, dep
   if ((result.stdout as { decision?: unknown } | undefined)?.decision === 'block') return
   if (talkOf(deps.config) === null) return
   try {
-    captureReply(deps.p.talk, deps.config, member, identity.sessionId, deps.now, (since) => lastWords(input, identity.sessionId, deps, since))
+    captureReply(deps.p.talk, deps.config, member, identity.sessionId, deps.now, (since) => lastWords(input, identity.sessionId, member, deps, since))
   } catch (error) {
     logError(deps.p, 'talk reply', error)
   }
