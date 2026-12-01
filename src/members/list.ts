@@ -71,6 +71,21 @@ export function runningVersions(report: MemberReport, signals: readonly SessionS
 }
 
 /**
+ * Whether each running member's session was started with the node's MCP entry (`name` to true or false), where its command line can be read. Only a team that
+ * has `launch.mcp` is asked: for the others the entry is not expected. The lead, which a person may have started by hand, is the one it is for.
+ */
+export function runningMcp(report: MemberReport, signals: readonly SessionSignal[], sessions: SessionDirectory, isExpected: boolean): ReadonlyMap<string, boolean> {
+  const read = sessions.hasMcpEntry
+  if (read === undefined || !isExpected) return new Map()
+  const entries = report.rows.flatMap((row): readonly (readonly [string, boolean])[] => {
+    const live = signals.filter((signal) => signal.isAlive && signal.state !== 'ended' && baseName(signal.name) === row.name).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0]
+    const has = live === undefined ? null : read(live.sessionId)
+    return has === null ? [] : [[row.name, has]]
+  })
+  return new Map(entries)
+}
+
+/**
  * What each running member whose state is unknown waits at, for the ones whose window shows a question the harness knows (`name` to the question). A member that
  * runs but has not been heard from shows as `running (unknown)`; this says that it is waiting for an answer, which is why. Reads only the windows of those members.
  */
@@ -82,8 +97,11 @@ export function waitingQuestions(report: MemberReport, screenOf: (name: string) 
   return new Map(asked)
 }
 
-export function formatReport(report: MemberReport, sources: readonly MemberSource[] = [], versions: ReadonlyMap<string, string> = new Map(), waiting: ReadonlyMap<string, string> = new Map(), standby: readonly Standby[] = []): string {
-  const lines = report.rows.map((row) => `${row.name.padEnd(20)} ${row.role.padEnd(8)} ${row.isRunning ? `running (${row.state}${waiting.has(row.name) ? `, waiting at ${waiting.get(row.name)}` : ''})` : 'not running'}${row.hasWindow ? '' : report.isHostKnown ? ' [no window]' : ''}${sourceNote(row, sources)}${versions.has(row.name) ? ` [claude ${versions.get(row.name)}]` : ''}${standbyNote(standby.find((one) => one.name === row.name))}`)
+/** What `scrum member list` says of the node's MCP entry: nothing when it cannot be told. */
+const mcpNote = (has: boolean | undefined): string => (has === undefined ? '' : has ? ' [agency mcp]' : ' [no agency mcp]')
+
+export function formatReport(report: MemberReport, sources: readonly MemberSource[] = [], versions: ReadonlyMap<string, string> = new Map(), waiting: ReadonlyMap<string, string> = new Map(), standby: readonly Standby[] = [], mcp: ReadonlyMap<string, boolean> = new Map()): string {
+  const lines = report.rows.map((row) => `${row.name.padEnd(20)} ${row.role.padEnd(8)} ${row.isRunning ? `running (${row.state}${waiting.has(row.name) ? `, waiting at ${waiting.get(row.name)}` : ''})` : 'not running'}${row.hasWindow ? '' : report.isHostKnown ? ' [no window]' : ''}${sourceNote(row, sources)}${versions.has(row.name) ? ` [claude ${versions.get(row.name)}]` : ''}${mcpNote(mcp.get(row.name))}${standbyNote(standby.find((one) => one.name === row.name))}`)
   const drift = [
     ...report.unlisted.map((window) => `running but not in the configuration: ${window}`),
     ...report.rows.filter((row) => row.isWindowEmpty).map((row) => `a window named ${row.name} holds no session the harness started for it (a sidebar or a shell is all that is left): \`scrum member stop ${row.name}\` closes it`),

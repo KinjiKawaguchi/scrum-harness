@@ -4,6 +4,7 @@ import type { SessionDirectory } from '../../ports/index.ts'
 import { isPidAlive, readJson } from '../../store.ts'
 import type { ActivityState, SessionSignal } from '../../team/types.ts'
 import { claudeConfigDirs, projectsDirs, sessionsDirs } from './config-dirs.ts'
+import { commandLineOf, hasAgencyEntry } from './process-args.ts'
 import { claudeCodeTurnError, claudeCodeVersion } from './turn-error.ts'
 
 type SessionRecord = { readonly pid?: unknown; readonly sessionId?: unknown; readonly name?: unknown }
@@ -61,6 +62,11 @@ export function claudeCodeSessions(dirs: readonly string[] = sessionsDirs(claude
   return {
     turnError: (sessionId) => claudeCodeTurnError(projects, sessionId),
     version: (sessionId) => claudeCodeVersion(projects, sessionId),
+    hasMcpEntry: (sessionId) => {
+      const record = readSessionRecordsIn(dirs).find((one) => one.sessionId === sessionId)
+      const line = typeof record?.pid === 'number' ? commandLineOf(record.pid) : null
+      return line === null ? null : hasAgencyEntry(line)
+    },
     find: (sessionId) => {
       const records = readSessionRecordsIn(dirs)
       const record = records.find((one) => one.sessionId === sessionId)
