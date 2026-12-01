@@ -1,7 +1,7 @@
 import type { Config } from '../config.ts'
 import type { Ports } from '../ports/index.ts'
 import { stateDir } from '../config.ts'
-import { formatReport, memberReport, runningVersions, waitingQuestions, type MemberReport } from './list.ts'
+import { formatReport, memberReport, runningMcp, runningVersions, waitingQuestions, type MemberReport } from './list.ts'
 import { planMember, specOf } from './plan.ts'
 import type { Flags } from '../cli-commands.ts'
 import { refreshFundingDirs } from './funding-dirs.ts'
@@ -136,7 +136,8 @@ export function memberCommand(config: Config, ports: Ports, positional: readonly
       const session = config.launch?.tmuxSession
       const waiting = waitingQuestions(report, (name) => (session === undefined ? null : ports.members.screen(session, name)))
       const standby = watchdogDeps?.paths === undefined ? [] : viewStandby(readStandby(watchdogDeps.paths.memberStandby), loadSnapshot(watchdogDeps.paths), config, watchdogDeps.now()).active
-      return formatReport(report, sources, runningVersions(report, watchdogDeps?.signals() ?? ports.sessions.signals(), ports.sessions), waiting, standby)
+      const signals = watchdogDeps?.signals() ?? ports.sessions.signals()
+      return formatReport(report, sources, runningVersions(report, signals, ports.sessions), waiting, standby, runningMcp(report, signals, ports.sessions, config.launch?.mcp !== undefined))
     }
     case 'stop':
       return stopCommand(config, ports, positional, flags, reportOf(config, ports), watchdogDeps)

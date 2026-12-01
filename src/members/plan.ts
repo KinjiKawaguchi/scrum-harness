@@ -4,6 +4,7 @@ import { expandHome } from '../paths.ts'
 import type { LaunchPlan, ProductLauncher } from '../ports/index.ts'
 import { withMessageRules } from '../talk/rules.ts'
 import type { MemberSpec, Product } from './config.ts'
+import { handoffLine, withLeadRules } from './lead-brief.ts'
 import { mcpServerOf } from './mcp.ts'
 
 export type Planned = { readonly plan: LaunchPlan; readonly brief: string; readonly spec: MemberSpec } | { readonly problem: string }
@@ -53,7 +54,8 @@ export function planMember(config: Config, name: string, stateDir: string, path:
   if (!isDirectory(dir)) return { problem: `the directory of ${name} does not exist: ${dir}` }
   const written = resume === undefined ? briefOf(spec) : resume.note
   if (written === null) return { problem: `the brief of ${name} cannot be read: ${spec.brief}` }
-  const brief = withMessageRules(config, written)
+  const handoff = handoffLine(spec)
+  const brief = withLeadRules(config, name, withMessageRules(config, [handoff, written].filter((part) => part !== '').join('\n\n')))
   const mcp = mcpServerOf(config, name)
   const argv = launchers[spec.product ?? 'claude-code']({ name, spec, brief, ...(resume === undefined ? {} : { resume: resume.sessionId }), ...(mcp === null ? {} : { mcp }) })
   const env = {
