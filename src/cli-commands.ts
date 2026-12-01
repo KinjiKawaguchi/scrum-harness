@@ -62,13 +62,14 @@ export function lintCommand(p: Paths, config: Config, flags: Flags, ports: Pick<
 
 export function teamCommand(p: Paths, config: Config, sessions: SessionDirectory): string {
   const now = new Date()
-  const { members } = loadContext(p, config, now, sessions)
-  return members
-    .map((member) => {
-      const minutes = member.since === null ? '' : ` ${Math.floor((now.getTime() - Date.parse(member.since)) / 60_000)} min`
-      return `${member.name}\t${member.state}${minutes}`
-    })
-    .join('\n')
+  const context = loadContext(p, config, now, sessions)
+  const rows = context.members.map((member) => {
+    const minutes = member.since === null ? '' : ` ${Math.floor((now.getTime() - Date.parse(member.since)) / 60_000)} min`
+    return `${member.name}\t${member.state}${minutes}`
+  })
+  // A member that idles while ready work waits is named under the table, with the work and the standby reason.
+  const waiting = lintAll(context).active.filter((finding) => finding.rule === 'T-READY-WAITS').map((finding) => finding.message)
+  return [...rows, ...waiting].join('\n')
 }
 
 /** The check of a T-IDLE acknowledgement. If there is no config, the reason cannot be checked, so nothing is recorded. */
