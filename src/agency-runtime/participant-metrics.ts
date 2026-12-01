@@ -5,7 +5,7 @@ import { ownerWaits } from '../requests/waits.ts'
 import { readPrAuthorRecords, type PrAuthor } from '../team/pr-authors.ts'
 import { readStateMarks, recordingStart } from '../team/state-log.ts'
 import { stateSecondsByMember, type SessionLife } from '../team/state-time.ts'
-import { readHeartbeats } from '../team/heartbeat.ts'
+import { readHeartbeats, recordSessionStates } from '../team/heartbeat.ts'
 import { baseName, membersBySession, sessionNames } from '../usage/attribution.ts'
 import { dailyUsage } from '../usage/daily.ts'
 import { readIndex } from '../usage/index-store.ts'
@@ -62,8 +62,10 @@ export function participantMetrics(request: ParticipantMetricsRequest, deps: Run
   const isTeam = (name: string): boolean => team.has(baseName(name))
   const memberOf = membersBySession(index, sessionNames(p, ports.transcripts), team)
   const usage = dailyUsage({ index, memberOf, days: request.days, now, offsetMinutes })
+  const observed = ports.sessions.signals()
+  recordSessionStates(p, observed, team, now)
   const sessions = new Map<string, SessionLife>(
-    readHeartbeats(p, now).filter((one) => isTeam(one.name)).map((one) => [one.sessionId, { isAlive: one.isAlive, updatedAt: one.updatedAt, name: one.name, state: one.state, since: one.since }]),
+    [...observed, ...readHeartbeats(p, now)].filter((one) => isTeam(one.name)).map((one) => [one.sessionId, { isAlive: one.isAlive, updatedAt: one.updatedAt, name: one.name, state: one.state, since: one.since }]),
   )
   const times = new Map(
     stateSecondsByMember({ marks: readStateMarks(p.memberStates).filter((mark) => isTeam(mark.name)), sessions, days: request.days, now, offsetMinutes, recordedSince: recordingStart(p.memberStates), ownerWaits: ownerWaits(readRequests(p), now) }).map((one) => [one.name, one.byDay]),

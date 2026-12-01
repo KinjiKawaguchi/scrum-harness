@@ -36,11 +36,12 @@ export function recordingStart(path: string): Date | null {
   }
 }
 
-export function appendStateMark(path: string, mark: StateMark): void {
+export function appendStateMark(path: string, mark: StateMark, recordingStartAt?: Date): void {
   const marker = startPathOf(path)
   if (!existsSync(marker)) {
-    // The first line of a log that already exists keeps the time the log was made; the first line of a new log, now.
-    const start = recordingStart(path) ?? new Date()
+    // The first line of a log that already exists keeps the time the log was made; the first line of a new log is now, unless a session record told us
+    // when its current state began.
+    const start = recordingStart(path) ?? recordingStartAt ?? new Date()
     try {
       writeFileSync(marker, `${start.toISOString()}\n`, { flag: 'wx' })
     } catch {

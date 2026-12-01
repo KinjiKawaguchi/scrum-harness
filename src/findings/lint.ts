@@ -4,7 +4,7 @@ import type { Snapshot } from '../board/types.ts'
 import { teamNamesOf, type Config } from '../config.ts'
 import type { SessionDirectory } from '../ports/index.ts'
 import { readJson, type Paths } from '../store.ts'
-import { readHeartbeats } from '../team/heartbeat.ts'
+import { readHeartbeats, recordSessionStates } from '../team/heartbeat.ts'
 import { lintReadyWaits } from '../team/ready.ts'
 import { lintTeam } from '../team/rules.ts'
 import { aggregateMembers } from '../team/state.ts'
@@ -142,8 +142,10 @@ export function lintAll(ctx: LintContext): LintResult {
 }
 
 /** Combines the hook heartbeat and the session records. A member without a heartbeat is also known to be free. */
-export function collectSignals(p: Paths, now: Date, sessions: SessionDirectory): readonly SessionSignal[] {
-  return [...sessions.signals(), ...readHeartbeats(p, now)]
+export function collectSignals(p: Paths, config: Config, now: Date, sessions: SessionDirectory): readonly SessionSignal[] {
+  const observed = sessions.signals()
+  recordSessionStates(p, observed, new Set(teamNamesOf(config)), now)
+  return [...observed, ...readHeartbeats(p, now)]
 }
 
 /** What the harness spent in the last hour, from the ledger the teams of this machine share; nothing when sharing is off. */
@@ -153,7 +155,7 @@ export function graphqlUseOf(now: Date, directory: string | null = sharedDir()):
 
 export function loadContext(p: Paths, config: Config, now: Date, sessions: SessionDirectory, snapshot?: Snapshot | null): LintContext {
   const names = teamNamesOf(config)
-  const signals = collectSignals(p, now, sessions)
+  const signals = collectSignals(p, config, now, sessions)
   return {
     snapshot: snapshot === undefined ? loadSnapshot(p) : snapshot,
     members: aggregateMembers(signals, names),

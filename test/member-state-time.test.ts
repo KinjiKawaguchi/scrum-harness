@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { dirname } from 'node:path'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { writeHeartbeat } from '../src/team/heartbeat.ts'
+import { readHeartbeats, recordSessionStates, writeHeartbeat } from '../src/team/heartbeat.ts'
 import { appendStateMark, keptMarks, readStateMarks, recordingStart, trimStateLog, type StateMark } from '../src/team/state-log.ts'
 import { stateSecondsByMember, type SessionLife } from '../src/team/state-time.ts'
 import type { ActivityState } from '../src/team/types.ts'
@@ -67,6 +67,43 @@ describe('the state log written by the heartbeat', () => {
     const p = paths(mkdtempSync(join(tmpdir(), 'scrum-state-')))
     writeHeartbeat(p, { sessionId: 's1', name: 'SWE1', pid: null }, 'busy', NOW)
     assert.equal(existsSync(join(p.heartbeats, 's1.json.lock')), false)
+  })
+
+  it('records the current state from a running session record when hooks did not run on this node', () => {
+    const p = paths(mkdtempSync(join(tmpdir(), 'scrum-state-')))
+    const observedAt = new Date('2026-11-26T12:00:00Z')
+    recordSessionStates(
+      p,
+      [{ sessionId: 'linux-session', name: 'SWE1', state: 'busy', since: '2026-11-26T09:00:00.000Z', updatedAt: '2026-11-26T09:00:00.000Z', isAlive: true, nameSince: null }],
+      new Set(['SWE1']),
+      observedAt,
+    )
+    assert.deepEqual(readStateMarks(p.memberStates), [mark('2026-11-26T09:00:00.000Z', 'linux-session', 'busy')])
+    assert.equal(readHeartbeats(p, observedAt)[0]?.updatedAt, observedAt.toISOString())
+    assert.equal(readJson<{ isObserved?: boolean }>(join(p.heartbeats, 'linux-session.json'), {}).isObserved, true)
+    assert.equal(readHeartbeats(p, new Date('2026-11-26T12:03:00Z'))[0]?.isAlive, false, 'a session that is no longer observed does not keep counting')
+  })
+
+  it('leaves the heartbeat of a session whose hooks write it as the hooks wrote it: its pid and its state are not replaced by an observation of its record', () => {
+    const p = paths(mkdtempSync(join(tmpdir(), 'scrum-state-')))
+    writeHeartbeat(p, { sessionId: 'hooked', name: 'SWE1', pid: process.pid }, 'idle', new Date('2026-11-26T11:00:00Z'))
+    const before = readFileSync(join(p.heartbeats, 'hooked.json'), 'utf8')
+    const marks = readStateMarks(p.memberStates).length
+    recordSessionStates(p, [{ sessionId: 'hooked', name: 'SWE1', state: 'busy', since: '2026-11-26T11:30:00.000Z', updatedAt: '2026-11-26T11:30:00.000Z', isAlive: true, nameSince: null }], new Set(['SWE1']), new Date('2026-11-26T12:00:00Z'))
+    assert.equal(readFileSync(join(p.heartbeats, 'hooked.json'), 'utf8'), before)
+    assert.equal(readStateMarks(p.memberStates).length, marks)
+    assert.equal(readHeartbeats(p, new Date('2026-11-26T12:30:00Z'))[0]?.isAlive, true, 'its pid still says it is alive')
+  })
+
+  it('does not record an unconfigured session from the session directory', () => {
+    const p = paths(mkdtempSync(join(tmpdir(), 'scrum-state-')))
+    recordSessionStates(
+      p,
+      [{ sessionId: 'outside', name: 'Elsewhere', state: 'busy', since: '2026-11-26T09:00:00.000Z', updatedAt: '2026-11-26T09:00:00.000Z', isAlive: true, nameSince: null }],
+      new Set(['SWE1']),
+      NOW,
+    )
+    assert.equal(readStateMarks(p.memberStates).length, 0)
   })
 
   it('drops a line it cannot read', () => {
