@@ -1,6 +1,7 @@
 import type { Config } from '../config.ts'
 import type { Ports } from '../ports/index.ts'
 import { stateDir } from '../config.ts'
+import { memberEntries } from './list-json.ts'
 import { formatReport, memberReport, runningMcp, runningVersions, waitingQuestions, type MemberReport } from './list.ts'
 import { planMember, specOf } from './plan.ts'
 import type { Flags } from '../cli-commands.ts'
@@ -21,7 +22,7 @@ import { mcpAddCommand } from './mcp.ts'
 export type { WatchdogDeps }
 
 export const MEMBER_USAGE = `scrum member: the members of this team and where they run
-  scrum member list                                  Each member in the configuration, whether it runs, and what runs but is not listed (or is listed and does not run)
+  scrum member list [--json]                         Each member in the configuration, whether it runs, and what runs but is not listed (or is listed and does not run). With --json: an array with one object for each member (name, role, running, state, source, tool, standby, agencyMcp)
   scrum member stop <name...> [--force]              Ask an idle member to exit. A busy member, or one at a permission prompt, only with --force, which closes its window
   scrum member adopt <name...> | --all [--source <name>]   Record members that already run (started some other way) as on the default login, or on the source named, without restarting them; needed by "member move"
   scrum member move [<name>...] [--dry-run]          With launch.funding: restart every idle member (the lead too) that runs on a source past its threshold on the source the node picks, continuing its conversation. Without names, the members (not the lead)
@@ -128,19 +129,24 @@ function reportOf(config: Config, ports: Ports): MemberReport {
   return memberReport(config, windows, ports.sessions.signals(), holds === undefined || session === undefined ? undefined : (name) => holds(session, name))
 }
 
+/** `scrum member list [--json]`: what is configured against what runs, as text for a person or, with `--json`, as an array of one object per member (see `memberEntries`). */
+function listCommand(config: Config, ports: Ports, flags: Flags, watchdogDeps: WatchdogDeps | undefined): string {
+  const report = reportOf(config, ports)
+  const sources = watchdogDeps?.memberSourcesPath === undefined ? [] : readMemberSources(watchdogDeps.memberSourcesPath)
+  const standby = watchdogDeps?.paths === undefined ? [] : viewStandby(readStandby(watchdogDeps.paths.memberStandby), loadSnapshot(watchdogDeps.paths), config, watchdogDeps.now()).active
+  const signals = watchdogDeps?.signals() ?? ports.sessions.signals()
+  const mcp = runningMcp(report, signals, ports.sessions, config.launch?.mcp !== undefined)
+  if (flags.json === true) return JSON.stringify(memberEntries(config, report, sources, standby, mcp), null, 2)
+  const session = config.launch?.tmuxSession
+  const waiting = waitingQuestions(report, (name) => (session === undefined ? null : ports.members.screen(session, name)))
+  return formatReport(report, sources, runningVersions(report, signals, ports.sessions), waiting, standby, mcp)
+}
+
 /** `scrum member ...`. Returns the text to print. */
 export function memberCommand(config: Config, ports: Ports, positional: readonly string[], flags: Flags = {}, watchdogDeps?: WatchdogDeps): string {
   switch (positional[0]) {
     case 'list':
-    {
-      const report = reportOf(config, ports)
-      const sources = watchdogDeps?.memberSourcesPath === undefined ? [] : readMemberSources(watchdogDeps.memberSourcesPath)
-      const session = config.launch?.tmuxSession
-      const waiting = waitingQuestions(report, (name) => (session === undefined ? null : ports.members.screen(session, name)))
-      const standby = watchdogDeps?.paths === undefined ? [] : viewStandby(readStandby(watchdogDeps.paths.memberStandby), loadSnapshot(watchdogDeps.paths), config, watchdogDeps.now()).active
-      const signals = watchdogDeps?.signals() ?? ports.sessions.signals()
-      return formatReport(report, sources, runningVersions(report, signals, ports.sessions), waiting, standby, runningMcp(report, signals, ports.sessions, config.launch?.mcp !== undefined))
-    }
+      return listCommand(config, ports, flags, watchdogDeps)
     case 'stop':
       return stopCommand(config, ports, positional, flags, reportOf(config, ports), watchdogDeps)
     case 'adopt':
