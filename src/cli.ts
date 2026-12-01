@@ -16,6 +16,7 @@ import {
   reportCommand,
   statuslineCommand,
   teamCommand,
+  graphqlCommand,
   writeShellPatterns,
   type Flags,
 } from './cli-commands.ts'
@@ -58,6 +59,7 @@ const DEFAULT_STATE_DIR = join(homedir(), '.claude', 'scrum')
 const USAGE = `scrum: check the GitHub Project board and member activity
   scrum lint [--refresh] [--json]   all findings
   scrum team                        TechLead and member activity
+  scrum graphql                     the hour's GraphQL points: all users of the login, and the harness's part by team and by kind of call
   scrum refresh                     refresh the board copy
   scrum ack <rule> <subject> (--for 2h | --until <time>) --reason "<reason>"
                                     A T-IDLE acknowledgement lasts at most 1 hour; the reason is "Waiting for <owner>'s answer" or "slot HH:MM"
@@ -278,6 +280,8 @@ async function main(argv: readonly string[]): Promise<number> {
       return needConfig((c, ports) => lintCommand(p, c, flags, ports))
     case 'team':
       return needConfig((c, ports) => teamCommand(p, c, ports.sessions))
+    case 'graphql':
+      return needConfig((_c, ports) => graphqlCommand(ports.board, new Date()))
     case 'ack':
       return print(ackCommand(p, positional, flags, config, new Date(), ports?.issues ?? null))
     case 'acks':

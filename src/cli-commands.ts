@@ -1,5 +1,8 @@
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { formatHour, hourOf } from './board/graphql-hour.ts'
+import { readUse } from './board/graphql-use.ts'
+import { sharedDir } from './board/shared.ts'
 import { loadSnapshot, refreshSnapshot } from './board/snapshot.ts'
 import { runCheckpoint } from './sprint/checkpoint-run.ts'
 import { localClock } from './sprint/checkpoints.ts'
@@ -21,7 +24,7 @@ import { alertsOf } from './alerts/config.ts'
 import { dispatchOf } from './config.ts'
 import { checkIdleAck, type IdleAckCheck } from './dispatch/idle-ack.ts'
 import { checkOverrunAck } from './sprint/overrun-ack.ts'
-import type { ActionReader, IssueThread, Ports, SessionDirectory } from './ports/index.ts'
+import type { ActionReader, BoardSource, IssueThread, Ports, SessionDirectory } from './ports/index.ts'
 
 export type Flags = Readonly<Record<string, string | true>>
 
@@ -185,4 +188,13 @@ export function pointsCommand(p: Paths, config: Config): string {
   const snapshot = loadSnapshot(p) ?? { fetchedAt: new Date(0).toISOString(), items: [], openIssues: [] }
   const now = new Date()
   return formatPoints(snapshot, loadCountingHistory(p, now), config, now, loadCompletions(p))
+}
+
+/**
+ * `scrum graphql`: the hour's GraphQL points of the whole login against what the harness of this machine counted of them, with the harness's part by team and by
+ * kind of call. The account's own count comes from `rate_limit`, which costs no points.
+ */
+export function graphqlCommand(board: Pick<BoardSource, 'shared'>, now: Date, directory: string | null = sharedDir()): string {
+  const report = hourOf(directory === null ? [] : readUse(directory), board.shared?.allowance?.() ?? null, now)
+  return formatHour(report, now, directory !== null)
 }

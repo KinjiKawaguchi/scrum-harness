@@ -73,16 +73,17 @@ export function recordUse(directory: string, entry: UseEntry, now: Date): void {
   }
 }
 
-/** What the harness spent in the hour up to `now`: the points, the calls, and the most expensive kinds of call. */
+/** What the harness spent in the hour up to `now`: the points, the calls, and the most expensive kinds of call and teams. */
 export type UseSummary = {
   readonly points: number
   readonly calls: number
   readonly byWhat: readonly { readonly what: string; readonly points: number; readonly calls: number }[]
-  readonly byTeam: readonly { readonly team: string; readonly points: number }[]
+  readonly byTeam: readonly { readonly team: string; readonly points: number; readonly calls: number }[]
 }
 
-export function summarizeUse(entries: readonly UseEntry[], now: Date): UseSummary {
-  const since = now.getTime() - HOUR_MS
+/** What the harness spent from `from` (default: an hour ago) up to `now`. GitHub's own hour starts at `resetAt` minus an hour, which is what the account's count is measured over. */
+export function summarizeUse(entries: readonly UseEntry[], now: Date, from: Date = new Date(now.getTime() - HOUR_MS)): UseSummary {
+  const since = from.getTime()
   const recent = entries.filter((entry) => Date.parse(entry.at) > since && Date.parse(entry.at) <= now.getTime())
   const group = <K extends string>(key: (entry: UseEntry) => K): ReadonlyMap<K, { points: number; calls: number }> =>
     recent.reduce((acc, entry) => {
@@ -94,7 +95,7 @@ export function summarizeUse(entries: readonly UseEntry[], now: Date): UseSummar
     points: recent.reduce((sum, entry) => sum + entry.points, 0),
     calls: recent.length,
     byWhat: [...group((entry) => entry.what)].map(([what, sum]) => ({ what, ...sum })).toSorted(byPoints),
-    byTeam: [...group((entry) => entry.team)].map(([team, sum]) => ({ team, points: sum.points })).toSorted(byPoints),
+    byTeam: [...group((entry) => entry.team)].map(([team, sum]) => ({ team, ...sum })).toSorted(byPoints),
   }
 }
 

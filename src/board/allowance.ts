@@ -14,9 +14,11 @@ const clock = (iso: string): string => iso.slice(11, 16)
 /**
  * B-GRAPHQL-LOW: the board read says that less than a fifth of the hour's GraphQL points is left. Every harness, member, daemon, and tool that uses the owner's
  * login spends from the same allowance, and past it GitHub refuses reads and, before that, the creation of comments, issues, and pull requests. Medium, so
- * the lead hears of it once for the hour (the key has the time the allowance resets). It is not shown once that time has passed.
+ * the lead hears of it once for the hour (the key has the time the allowance resets). It is not shown once that time has passed. `counted` is what the
+ * harness of this machine counted of its own in the last hour: the message says how little of the used points that is, when it is little, for the rest is
+ * not the harness's to cut.
  */
-export function lintGraphqlAllowance(record: CostRecord | null, now: Date): readonly Finding[] {
+export function lintGraphqlAllowance(record: CostRecord | null, now: Date, counted?: number): readonly Finding[] {
   const cost = record?.cost
   if (record === null || cost === undefined) return []
   if (now.getTime() >= Date.parse(cost.resetAt) || now.getTime() - Date.parse(record.boardAt) > STALE_MS) return []
@@ -26,11 +28,18 @@ export function lintGraphqlAllowance(record: CostRecord | null, now: Date): read
       rule: 'B-GRAPHQL-LOW',
       subject: 'github',
       severity: 'medium',
-      message: `Only ${cost.remaining} of ${cost.limit} GraphQL points are left this hour (they reset at ${clock(cost.resetAt)} UTC, as of the board read at ${clock(record.boardAt)} UTC). Every harness, member, and daemon that uses this login spends from them`,
+      message: `Only ${cost.remaining} of ${cost.limit} GraphQL points are left this hour (they reset at ${clock(cost.resetAt)} UTC, as of the board read at ${clock(record.boardAt)} UTC). Every harness, member, and daemon that uses this login spends from them${countedWords(counted, cost.limit - cost.remaining)}`,
       fix: 'Hold back what reads GitHub in bulk (board refreshes, scans, full test runs that call it) until the reset; teams on one machine share one board read (SCRUM_SHARED_DIR), so check that sharing is on',
       keySuffix: cost.resetAt,
     }),
   ]
+}
+
+/** The part of the used points that the harness on this machine counted, and who spent the rest. Empty when it is not known. */
+function countedWords(counted: number | undefined, used: number): string {
+  if (counted === undefined || used <= 0) return ''
+  const own = Math.min(Math.round(counted), used)
+  return `. The harness on this machine counted about ${own} of the ${used} used (${Math.round((own / used) * 100)}%); the rest was spent by other machines, members' own gh calls, and scripts (\`scrum graphql\` shows the split)`
 }
 
 /** The words `scrum refresh` adds about how it got the board and what that cost. Empty when there is nothing to say. */

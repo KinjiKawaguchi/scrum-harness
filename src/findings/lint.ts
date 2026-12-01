@@ -119,7 +119,7 @@ export function lintAll(ctx: LintContext): LintResult {
     ...lintStartFailures(ctx.startFailures ?? [], ctx.members),
     ...lintRefusedStarts(ctx.memberSources ?? [], ctx.members),
     ...lintContinued(ctx.continued ?? {}, ctx.now),
-    ...lintGraphqlAllowance(ctx.graphqlCost ?? null, ctx.now),
+    ...lintGraphqlAllowance(ctx.graphqlCost ?? null, ctx.now, ctx.graphqlUse?.points),
     ...(ctx.graphqlUse === undefined ? [] : lintGraphqlUse(ctx.graphqlUse, ctx.graphqlCost?.cost?.limit ?? null)),
     ...lintStandbyBusy(onStandby, subordinates, ctx.config, ctx.now),
     ...lintOverThreshold(ctx.overThreshold ?? [], ctx.now),

@@ -147,7 +147,7 @@ describe('the ledger of what the harness spent', () => {
     const summary = summarizeUse(entries, NOW)
     assert.deepEqual([summary.points, summary.calls], [30, 4])
     assert.deepEqual(summary.byWhat, [{ what: 'graphql node', points: 29, calls: 3 }, { what: 'issue list', points: 1, calls: 1 }])
-    assert.deepEqual(summary.byTeam, [{ team: 'app', points: 21 }, { team: 'web', points: 9 }])
+    assert.deepEqual(summary.byTeam, [{ team: 'app', points: 21, calls: 2 }, { team: 'web', points: 9, calls: 2 }])
   })
 
   it('keeps what is written, in order, and skips a line that is not an entry', () => {
