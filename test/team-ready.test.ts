@@ -106,6 +106,11 @@ describe('T-READY-WAITS next to the other findings', () => {
     assert.deepEqual(rules(context([member('SWE1', 'idle', 90)], { budget, standby: [standbyOf('SWE1')] })).filter((rule) => rule.startsWith('T-')), [])
   })
 
+  it('is not raised for a member whose window shows that it is stuck (M-STUCK)', () => {
+    const stuck = { SWE1: { kind: 'error', since: minutesAgo(30), seen: 'Selected model is at capacity.', isReported: true } }
+    assert.deepEqual(rules(context([member('SWE1', 'idle', 90)], { stuck, standby: [standbyOf('SWE1')] })), ['M-STUCK:SWE1'])
+  })
+
   it('is not raised after the standby has ended: the member is then reported as idle', () => {
     const ended = { ...standbyOf('SWE1'), until: minutesAgo(5) }
     assert.deepEqual(rules(context([member('SWE1', 'idle', 90)], { standby: [ended] })), ['T-IDLE:SWE1'])
