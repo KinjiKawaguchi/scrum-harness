@@ -39,6 +39,8 @@ export function paths(dir: string = stateDir()) {
     memberOver: join(dir, 'cache', 'member-over-threshold.json'),
     /** The idle stretch each Codex member was last told to go on in (see members/continue.ts) */
     memberContinued: join(dir, 'cache', 'member-continued.json'),
+    /** The members whose window shows that they are stuck, and the windows being watched for it (see members/stuck.ts) */
+    memberStuck: join(dir, 'cache', 'member-stuck.json'),
     /** The members the lead keeps idle on purpose (see members/standby.ts) */
     memberStandby: join(dir, 'cache', 'member-standby.json'),
     /** What the node last said of the team's weekly budget (see budget/record.ts) */
