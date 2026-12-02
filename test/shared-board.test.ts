@@ -191,6 +191,14 @@ describe('the warning that the allowance is low', () => {
     assert.equal(lintGraphqlAllowance(record({ ...COST, remaining: 999 }), NOW).length, 1)
   })
 
+  it('says how much of the used points the harness counted, when it is told, and keeps its words otherwise', () => {
+    const low = record({ ...COST, remaining: 812 })
+    assert.doesNotMatch(lintGraphqlAllowance(low, NOW)[0]?.message ?? '', /counted/)
+    assert.match(lintGraphqlAllowance(low, NOW, () => 419)[0]?.message ?? '', /The harness on this machine counted about 419 of the 4188 used \(10%\); the rest was spent by other machines, members' own gh calls, and scripts/)
+    // A count larger than what was used (the two hours do not start together) is not shown as more than all of it.
+    assert.match(lintGraphqlAllowance(low, NOW, () => 9000)[0]?.message ?? '', /counted about 4188 of the 4188 used \(100%\)/)
+  })
+
   it('is not shown after the allowance has reset, for a reading that is an hour old, or when the cost is not known', () => {
     const low = { ...COST, remaining: 10 }
     assert.deepEqual(lintGraphqlAllowance(record(low), at(40 * 60)), [])

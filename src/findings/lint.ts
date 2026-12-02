@@ -66,6 +66,8 @@ export type LintContext = {
   readonly graphqlCost?: CostRecord | null
   /** What the harness itself spent of the hour's GraphQL points, from its own calls */
   readonly graphqlUse?: UseSummary
+  /** What the harness of this machine counted of its own in the hour that ends at a reset time (for B-GRAPHQL-LOW) */
+  readonly graphqlCounted?: (resetAt: string) => number
   /** The members the lead keeps idle on purpose */
   readonly standby?: readonly Standby[]
   /** The members left on a source past its threshold */
@@ -121,7 +123,7 @@ export function lintAll(ctx: LintContext): LintResult {
     ...lintStartFailures(ctx.startFailures ?? [], ctx.members),
     ...lintRefusedStarts(ctx.memberSources ?? [], ctx.members),
     ...lintContinued(ctx.continued ?? {}, ctx.now),
-    ...lintGraphqlAllowance(ctx.graphqlCost ?? null, ctx.now),
+    ...lintGraphqlAllowance(ctx.graphqlCost ?? null, ctx.now, ctx.graphqlCounted),
     ...(ctx.graphqlUse === undefined ? [] : lintGraphqlUse(ctx.graphqlUse, ctx.graphqlCost?.cost?.limit ?? null)),
     ...lintStandbyBusy(onStandby, subordinates, ctx.config, ctx.now),
     ...lintOverThreshold(ctx.overThreshold ?? [], ctx.now),
@@ -156,6 +158,12 @@ export function graphqlUseOf(now: Date, directory: string | null = sharedDir()):
   return summarizeUse(directory === null ? [] : readUse(directory), now)
 }
 
+/** What the harness counted in the hour that ends at `resetAt`: the hour GitHub counts, which is not the last sixty minutes unless the read is at its boundary. */
+export function graphqlCountedBy(now: Date, directory: string | null = sharedDir()): (resetAt: string) => number {
+  const entries = directory === null ? [] : readUse(directory)
+  return (resetAt) => summarizeUse(entries, now, new Date(Date.parse(resetAt) - 60 * 60_000)).points
+}
+
 export function loadContext(p: Paths, config: Config, now: Date, sessions: SessionDirectory, snapshot?: Snapshot | null): LintContext {
   const names = teamNamesOf(config)
   const signals = collectSignals(p, config, now, sessions)
@@ -174,6 +182,7 @@ export function loadContext(p: Paths, config: Config, now: Date, sessions: Sessi
     continued: readContinued(p.memberContinued),
     graphqlCost: readCostRecord(p.graphqlCost),
     graphqlUse: graphqlUseOf(now),
+    graphqlCounted: graphqlCountedBy(now),
     standby: readStandby(p.memberStandby),
     overThreshold: readOver(p.memberOver),
     memberSources: readMemberSources(p.memberSources),
