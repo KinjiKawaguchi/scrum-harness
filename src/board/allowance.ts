@@ -14,11 +14,12 @@ const clock = (iso: string): string => iso.slice(11, 16)
 /**
  * B-GRAPHQL-LOW: the board read says that less than a fifth of the hour's GraphQL points is left. Every harness, member, daemon, and tool that uses the owner's
  * login spends from the same allowance, and past it GitHub refuses reads and, before that, the creation of comments, issues, and pull requests. Medium, so
- * the lead hears of it once for the hour (the key has the time the allowance resets). It is not shown once that time has passed. `counted` is what the
- * harness of this machine counted of its own in the last hour: the message says how little of the used points that is, when it is little, for the rest is
+ * the lead hears of it once for the hour (the key has the time the allowance resets). It is not shown once that time has passed. `counted` says what the
+ * harness of this machine counted of its own in the hour that ends at a given reset (the hour GitHub counts, the same as `scrum graphql` shows, and not the last
+ * sixty minutes): the message says how little of the used points that is, when it is little, for the rest is
  * not the harness's to cut.
  */
-export function lintGraphqlAllowance(record: CostRecord | null, now: Date, counted?: number): readonly Finding[] {
+export function lintGraphqlAllowance(record: CostRecord | null, now: Date, counted?: (resetAt: string) => number): readonly Finding[] {
   const cost = record?.cost
   if (record === null || cost === undefined) return []
   if (now.getTime() >= Date.parse(cost.resetAt) || now.getTime() - Date.parse(record.boardAt) > STALE_MS) return []
@@ -28,7 +29,7 @@ export function lintGraphqlAllowance(record: CostRecord | null, now: Date, count
       rule: 'B-GRAPHQL-LOW',
       subject: 'github',
       severity: 'medium',
-      message: `Only ${cost.remaining} of ${cost.limit} GraphQL points are left this hour (they reset at ${clock(cost.resetAt)} UTC, as of the board read at ${clock(record.boardAt)} UTC). Every harness, member, and daemon that uses this login spends from them${countedWords(counted, cost.limit - cost.remaining)}`,
+      message: `Only ${cost.remaining} of ${cost.limit} GraphQL points are left this hour (they reset at ${clock(cost.resetAt)} UTC, as of the board read at ${clock(record.boardAt)} UTC). Every harness, member, and daemon that uses this login spends from them${countedWords(counted?.(cost.resetAt), cost.limit - cost.remaining)}`,
       fix: 'Hold back what reads GitHub in bulk (board refreshes, scans, full test runs that call it) until the reset; teams on one machine share one board read (SCRUM_SHARED_DIR), so check that sharing is on',
       keySuffix: cost.resetAt,
     }),

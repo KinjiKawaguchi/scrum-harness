@@ -4,10 +4,12 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { graphqlCommand } from '../src/cli-commands.ts'
+import { lintGraphqlAllowance } from '../src/board/allowance.ts'
+import { lintAll, graphqlCountedBy } from '../src/findings/lint.ts'
 import { formatHour, hourOf, pointsText } from '../src/board/graphql-hour.ts'
 import { recordUse, type UseEntry } from '../src/board/graphql-use.ts'
 import type { GraphqlAllowance } from '../src/ports/index.ts'
-import { NOW } from './helpers.ts'
+import { config, NOW } from './helpers.ts'
 
 const at = (seconds: number): Date => new Date(NOW.getTime() + seconds * 1000)
 const entry = (seconds: number, team: string, what: string, points: number): UseEntry => ({ at: at(seconds).toISOString(), team, what, points })
@@ -84,5 +86,30 @@ describe('scrum graphql', () => {
   it('works when the tracker cannot say what is left, and when sharing is off', () => {
     assert.match(graphqlCommand({}, NOW, directory), /^GraphQL points, the last hour/)
     assert.match(graphqlCommand(board(4000), NOW, null), /sharing is off/)
+  })
+})
+
+describe('the finding\'s count of the harness\'s share', () => {
+  let directory: string
+  beforeEach(() => { directory = mkdtempSync(join(tmpdir(), 'scrum-graphql-finding-')) })
+
+  it('is of the hour that ends at the reset, the one `scrum graphql` shows, and not of the last sixty minutes', () => {
+    // GitHub's hour is 40 minutes old (it ends in 20 minutes). A call 50 minutes ago is in the last sixty minutes and not in GitHub's hour.
+    recordUse(directory, entry(-50 * 60, 'app', 'graphql node', 700), NOW)
+    recordUse(directory, entry(-10 * 60, 'app', 'graphql node', 100), NOW)
+    const resetAt = at(20 * 60).toISOString()
+    const counted = graphqlCountedBy(NOW, directory)
+    assert.equal(counted(resetAt), 100)
+    assert.equal(hourOf([entry(-50 * 60, 'app', 'graphql node', 700), entry(-10 * 60, 'app', 'graphql node', 100)], { remaining: 4000, limit: 5000, resetAt }, NOW).counted.points, counted(resetAt))
+    const cost = { cost: 1, remaining: 900, limit: 5000, resetAt }
+    const [finding] = lintGraphqlAllowance({ at: NOW.toISOString(), via: 'fetched', boardAt: NOW.toISOString(), cost }, NOW, counted)
+    assert.match(finding?.message ?? '', /The harness on this machine counted about 100 of the 4100 used \(2%\)/)
+  })
+
+  it('is not told while sharing is off, and goes through lintAll from the context', () => {
+    assert.equal(graphqlCountedBy(NOW, null)(at(60).toISOString()), 0)
+    const cost = { cost: 1, remaining: 900, limit: 5000, resetAt: at(1200).toISOString() }
+    const result = lintAll({ snapshot: null, members: [], acks: [], config, now: NOW, graphqlCost: { at: NOW.toISOString(), via: 'fetched', boardAt: NOW.toISOString(), cost }, graphqlCounted: graphqlCountedBy(NOW, directory) })
+    assert.equal(result.active.find((finding) => finding.rule === 'B-GRAPHQL-LOW')?.message.includes('The harness on this machine counted'), true)
   })
 })
