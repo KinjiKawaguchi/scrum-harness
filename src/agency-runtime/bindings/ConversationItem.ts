@@ -10,4 +10,9 @@ export type ConversationItem = { "kind": "message", id: EnvelopeId, at: Timestam
 /**
  * Why it was refused, as the node words it: never the runtime's own text.
  */
-reason?: string, } | { "kind": "reply", id: string, at: Timestamp, text: string, inReplyTo: Array<EnvelopeId>, } | { "kind": "held", id: string, at: Timestamp, inReplyTo: Array<EnvelopeId>, };
+reason?: string, } | { "kind": "reply", id: string, at: Timestamp, text: string, inReplyTo: Array<EnvelopeId>, 
+/**
+ * Written again after a held answer to one of its messages (agency#1544, RED-118): the agent knew its first
+ * answer was held, so the owner reads this one with that in mind. Left out when false.
+ */
+isWrittenAgain?: boolean, } | { "kind": "held", id: string, at: Timestamp, inReplyTo: Array<EnvelopeId>, };

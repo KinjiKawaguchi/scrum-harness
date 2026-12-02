@@ -69,11 +69,26 @@
         "negative": -1,
         "zero": 0
       }
+    },
+    {
+      "canonical": "{\"fallback\":\"A card with a \\\"Continue\\\" button,\\nthen the email field.\",\"html\":\"<!doctype html>\\n<html><head><style>\\n\\tp { font: 14px \\\"Noto Sans\\\", sans-serif; }\\n</style></head>\\n<body><p class=\\\"a&amp;b\\\">ログイン &lt;Sign in&gt; é 🔐</p><img src=\\\"data:image/png;base64,iVBORw0KGgo=\\\" alt=\\\"\\\"></body></html>\\n\",\"title\":\"Layout B: \\\"passkey\\\" first\",\"type\":\"mock\"}",
+      "name": "a mock part (agency#1644)",
+      "value": {
+        "fallback": "A card with a \"Continue\" button,\nthen the email field.",
+        "html": "<!doctype html>\n<html><head><style>\n\tp { font: 14px \"Noto Sans\", sans-serif; }\n</style></head>\n<body><p class=\"a&amp;b\">ログイン &lt;Sign in&gt; é 🔐</p><img src=\"data:image/png;base64,iVBORw0KGgo=\" alt=\"\"></body></html>\n",
+        "title": "Layout B: \"passkey\" first",
+        "type": "mock"
+      }
     }
   ],
   "commentEnvelope": {
     "canonical": "{\"account\":\"alice\",\"at\":\"2026-11-24T12:00:00Z\",\"id\":\"ffeeddccbbaa99887766554433221100\",\"kind\":\"answer\",\"org\":\"acme\",\"payload\":{\"text\":\"来週にしてください 🙏\\n\\\"理由\\\"は別途\"},\"target\":\"r-20260101-000000-abcd\",\"team\":\"app\"}",
     "signature": "90igHPNmdu5a6clmp010a1D5Yq7mpfInwUQTkN1VL7RrIsq5OA1VOCLsu9y/DZe+yTD+IZNzXyLHxWaKEyOIBg==",
+    "signer": "laptop"
+  },
+  "createTicketEnvelope": {
+    "canonical": "{\"account\":\"alice\",\"at\":\"2026-11-24T12:00:00Z\",\"id\":\"1a2b3c4d5e6f708192a3b4c5d6e7f801\",\"kind\":\"createTicket\",\"org\":\"acme\",\"payload\":{\"choice\":\"high\",\"text\":\"Fix the sign-in link\"},\"target\":\"app#10\",\"team\":\"app\"}",
+    "signature": "E1uV59Ur0/WzavlsGYDFcfn0C+zHRhHSkEbvx+zXyHJPo5KTm1NCf+elF/kZ3GTxRU418eSIDIQT5L+rYlV3CA==",
     "signer": "laptop"
   },
   "device": {
@@ -199,6 +214,11 @@
       }
     }
   },
+  "orgUnitBudgetWithPlan": {
+    "canonical": "{\"agents\":[{\"id\":\"lead\",\"label\":\"Lead\",\"unit\":\"dev\"}],\"at\":\"2026-11-24T12:00:00Z\",\"departments\":[],\"head\":\"lead\",\"label\":\"Acme\",\"org\":\"acme\",\"people\":[{\"account\":\"alice\",\"id\":\"owner\",\"label\":\"Alice\",\"publicKey\":\"6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw=\",\"role\":\"member\",\"unit\":\"dev\"},{\"account\":\"host\",\"id\":\"host\",\"kind\":\"node\",\"label\":\"Host\",\"publicKey\":\"Zr5+Myx6RTMyvZ0Kf32wVfXF7xoGraZtmLOftoEMRzo=\",\"role\":\"member\"}],\"prev\":\"bad73e43d6802ad31373265f99dc92b497a3d6888b20f57ffe85d20cd824d6c9\",\"revoked\":[],\"root\":{\"account\":\"alice\",\"publicKey\":\"6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw=\"},\"seats\":[{\"id\":\"designer\",\"label\":\"Designer\",\"unit\":\"app\"}],\"shape\":2,\"teams\":[],\"units\":[{\"head\":\"owner\",\"id\":\"dev\",\"label\":\"開発\"},{\"head\":\"lead\",\"id\":\"app\",\"label\":\"app\",\"parent\":\"dev\",\"team\":{\"node\":\"https://alice.example\"}},{\"id\":\"ios\",\"label\":\"iOS\",\"parent\":\"app\",\"plan\":{\"allocation\":{\"debt\":15,\"improvement\":20,\"incident\":5,\"maintenance\":20,\"newFeature\":40},\"weeklyBudgetUsd\":200},\"team\":{\"node\":\"https://host.example\"},\"weeklyBudgetUsd\":100}],\"version\":4}",
+    "digest": "b1eef3ea0572ede5ef1022f4a1b983e58a1d5a35336929fa0c28f1532be02489",
+    "signature": "kbQhOSH1MpXs96w8ywI6DgKYpUdHulBrwebxsKit73iwPkf3W8tVVP8bOB/n1oqO04A8r8Q9rHPf1TIIzp7wDg=="
+  },
   "orgWithClaimedSeat": {
     "canonical": "{\"at\":\"2026-11-24T12:00:00Z\",\"departments\":[{\"head\":\"owner\",\"id\":\"dev\",\"label\":\"開発\"}],\"label\":\"Acme\",\"org\":\"acme\",\"people\":[{\"account\":\"alice\",\"department\":\"dev\",\"id\":\"owner\",\"label\":\"Alice\",\"publicKey\":\"6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw=\",\"role\":\"member\"},{\"account\":\"dan\",\"askAbout\":[\"invoices\",\"budget approval\"],\"department\":\"dev\",\"formerly\":[\"carol\"],\"id\":\"dan\",\"label\":\"Dan\",\"publicKey\":\"ypOsFwUYcHHWe4PH/w7+gQjo7EUwV113JoeTM9vavnw=\",\"role\":\"member\"}],\"prev\":\"4fc964ae7a88afca590badef4f367bae2c002aed7b42cc0986c70f434140a3d4\",\"revoked\":[],\"root\":{\"account\":\"alice\",\"publicKey\":\"6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw=\"},\"teams\":[{\"department\":\"dev\",\"id\":\"app\",\"label\":\"app\",\"node\":\"https://alice.example\"}],\"version\":2}",
     "digest": "39b98d86fa43849f6be6c53439d6c2ae188db2178f09feb530a2bbea48912452",
@@ -228,6 +248,16 @@
     "canonical": "{\"at\":\"2026-11-24T12:00:00Z\",\"departments\":[{\"head\":\"owner\",\"id\":\"dev\",\"label\":\"開発\"}],\"externals\":[{\"askAbout\":[\"contract review\",\"legal checks\"],\"id\":\"erin\",\"label\":\"Erin (outside counsel)\",\"relays\":[\"owner\"]}],\"label\":\"Acme\",\"org\":\"acme\",\"people\":[{\"account\":\"alice\",\"department\":\"dev\",\"id\":\"owner\",\"label\":\"Alice\",\"publicKey\":\"6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw=\",\"role\":\"member\"}],\"prev\":\"4fc964ae7a88afca590badef4f367bae2c002aed7b42cc0986c70f434140a3d4\",\"revoked\":[],\"root\":{\"account\":\"alice\",\"publicKey\":\"6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw=\"},\"seats\":[{\"askAbout\":[\"invoices\",\"budget approval\"],\"department\":\"dev\",\"id\":\"carol\",\"label\":\"Carol (finance)\",\"relays\":[\"owner\"]}],\"teams\":[{\"department\":\"dev\",\"id\":\"app\",\"label\":\"app\",\"node\":\"https://alice.example\"}],\"version\":2}",
     "digest": "815d29153cd9957e14a1d022501502b4138de9a064ccd0a508128ec882dd3fa6",
     "signature": "vgdOkgrcriYxxYCZEfs/L1IMHYnJpGB3WGqhZBQ+oulPfGE+dqNAAb3x8WLLvxfh/xaNhTh98EpIvJa2aaI8Bw=="
+  },
+  "orgWithTargets": {
+    "canonical": "{\"agents\":[{\"id\":\"lead\",\"label\":\"Lead\",\"unit\":\"dev\"}],\"at\":\"2026-11-24T12:00:00Z\",\"departments\":[],\"head\":\"lead\",\"kpis\":[{\"currency\":\"JPY\",\"goodWhen\":\"higher\",\"id\":\"revenue\",\"kind\":\"business\",\"label\":\"Revenue\",\"unit\":\"money\"},{\"goodWhen\":\"higher\",\"id\":\"activation\",\"kind\":\"product\",\"label\":\"Activation\",\"unit\":\"percent\"}],\"label\":\"Acme\",\"org\":\"acme\",\"people\":[{\"account\":\"alice\",\"id\":\"owner\",\"label\":\"Alice\",\"publicKey\":\"6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw=\",\"role\":\"member\",\"unit\":\"dev\"},{\"account\":\"host\",\"id\":\"host\",\"kind\":\"node\",\"label\":\"Host\",\"publicKey\":\"Zr5+Myx6RTMyvZ0Kf32wVfXF7xoGraZtmLOftoEMRzo=\",\"role\":\"member\"}],\"prev\":\"bad73e43d6802ad31373265f99dc92b497a3d6888b20f57ffe85d20cd824d6c9\",\"revoked\":[],\"root\":{\"account\":\"alice\",\"publicKey\":\"6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw=\"},\"seats\":[{\"id\":\"designer\",\"label\":\"Designer\",\"unit\":\"app\"}],\"shape\":2,\"teams\":[],\"units\":[{\"head\":\"owner\",\"id\":\"dev\",\"label\":\"開発\",\"targets\":[{\"by\":\"2027-12-31\",\"kpi\":\"revenue\",\"value\":\"1200000\"}]},{\"head\":\"lead\",\"id\":\"app\",\"label\":\"app\",\"parent\":\"dev\",\"targets\":[{\"by\":\"2027-03-31\",\"kpi\":\"activation\",\"value\":\"41.5\"}],\"team\":{\"node\":\"https://alice.example\"}},{\"id\":\"ios\",\"label\":\"iOS\",\"parent\":\"app\",\"plan\":{\"allocation\":{\"debt\":15,\"improvement\":20,\"incident\":5,\"maintenance\":20,\"newFeature\":40},\"weeklyBudgetUsd\":200},\"team\":{\"node\":\"https://host.example\"}}],\"version\":4}",
+    "digest": "a50e79711f2c3cd76fde9b585f900893178566f1ed0c026542b1a19bac7325a9",
+    "signature": "+Srll0xKvWvTfNdrBqx5LR/PKRvwtbz3B7YwFehBbsZKmOGl72XFka1lrt6zj73NB7nVhRfbDaqIgHS18rnbAg=="
+  },
+  "orgWithUnitBudgets": {
+    "canonical": "{\"agents\":[{\"id\":\"lead\",\"label\":\"Lead\",\"unit\":\"dev\"}],\"at\":\"2026-11-24T12:00:00Z\",\"departments\":[],\"head\":\"lead\",\"label\":\"Acme\",\"org\":\"acme\",\"people\":[{\"account\":\"alice\",\"id\":\"owner\",\"label\":\"Alice\",\"publicKey\":\"6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw=\",\"role\":\"member\",\"unit\":\"dev\"},{\"account\":\"host\",\"id\":\"host\",\"kind\":\"node\",\"label\":\"Host\",\"publicKey\":\"Zr5+Myx6RTMyvZ0Kf32wVfXF7xoGraZtmLOftoEMRzo=\",\"role\":\"member\"}],\"prev\":\"bad73e43d6802ad31373265f99dc92b497a3d6888b20f57ffe85d20cd824d6c9\",\"revoked\":[],\"root\":{\"account\":\"alice\",\"publicKey\":\"6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw=\"},\"seats\":[{\"id\":\"designer\",\"label\":\"Designer\",\"unit\":\"app\"}],\"shape\":2,\"teams\":[],\"units\":[{\"head\":\"owner\",\"id\":\"dev\",\"label\":\"開発\",\"weeklyBudgetUsd\":500},{\"head\":\"lead\",\"id\":\"app\",\"label\":\"app\",\"parent\":\"dev\",\"team\":{\"node\":\"https://alice.example\"},\"weeklyBudgetUsd\":300},{\"id\":\"ios\",\"label\":\"iOS\",\"parent\":\"app\",\"plan\":{\"allocation\":{\"debt\":15,\"improvement\":20,\"incident\":5,\"maintenance\":20,\"newFeature\":40},\"weeklyBudgetUsd\":200},\"team\":{\"node\":\"https://host.example\"}}],\"version\":4}",
+    "digest": "1fa4ff9a88473a2c43188efddae86d878e28c9071abe787084fde752c144d552",
+    "signature": "cXGjxSthzDKFePYcFhoABWg847V3sAM8EY8ig+HkHhrhwetbH+ZUuTHtFCYtMF/MsNEkmN9ccVtbVTq0cbTuCw=="
   },
   "p256Device": {
     "commentSignature": "SMoU0WHlWHXyP/vft+7CVpvBD1y9qj2dU8ygGkvrrie/DEQc4k4+XpevDimTxs4Itj9qt8RDHaluV0WBPO/6Gw==",

@@ -4,6 +4,7 @@ import type { ChecklistItem } from "./ChecklistItem.js";
 import type { DeltaRow } from "./DeltaRow.js";
 
 /**
- * One part of an explanation, by `type`. Texts are plain: a client draws them as text, never as markup.
+ * One part of an explanation, by `type`. Texts are plain: a client draws them as text, never as markup. The one
+ * exception is a mock's `html`, which a client draws only in the sandbox of "Mocks" in protocol.md.
  */
-export type Part = { "type": "text", title?: string, text: string, } | { "type": "delta", title?: string, rows: Array<DeltaRow>, } | { "type": "table", title?: string, columns: Array<string>, rows: Array<Array<string>>, recommended?: number, } | { "type": "bars", title?: string, items: Array<BarsItem>, decimals?: number, max?: number, unit?: string, } | { "type": "checklist", title?: string, items: Array<ChecklistItem>, } | { "type": "caution", text: string, } | { "type": "source", text: string, };
+export type Part = { "type": "text", title?: string, text: string, } | { "type": "delta", title?: string, rows: Array<DeltaRow>, } | { "type": "table", title?: string, columns: Array<string>, rows: Array<Array<string>>, recommended?: number, } | { "type": "bars", title?: string, items: Array<BarsItem>, decimals?: number, max?: number, unit?: string, } | { "type": "checklist", title?: string, items: Array<ChecklistItem>, } | { "type": "caution", text: string, } | { "type": "source", text: string, } | { "type": "mock", title: string, html: string, fallback: string, };

@@ -9,6 +9,10 @@ import type { WorkStatus } from "./WorkStatus.js";
  */
 export type Epic = { children: Array<Ticket>, 
 /**
+ * The target a `createTicket` names to make a ticket that becomes a child of this epic (as `Tickets::create_with`).
+ */
+createWith?: string, 
+/**
  * The ticket's item reference (see "TeamView" in docs/protocol.md). Nothing parses it.
  */
 ref: string, title: string, 

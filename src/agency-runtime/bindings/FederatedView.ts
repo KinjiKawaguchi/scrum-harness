@@ -2,6 +2,7 @@
 import type { AgentParty } from "./AgentParty.js";
 import type { AnswersFor } from "./AnswersFor.js";
 import type { Custody } from "./Custody.js";
+import type { PersonParty } from "./PersonParty.js";
 import type { TeamView } from "./TeamView.js";
 
 /**
@@ -30,4 +31,10 @@ takesCustody: Array<Custody>,
  * the org agent's id, ordered by name. Left out when there is none. The reader's home node keeps only the entries
  * its own copy of the definition lists as agents.
  */
-agentParties: Array<AgentParty>, };
+agentParties: Array<AgentParty>, 
+/**
+ * The team's participants that are people of the org: the runtime name and the org person's id, ordered by
+ * name. Left out when there is none, and by a node that does not say it (which a reader takes as unknown, never
+ * as nobody). The reader's home node keeps only the entries its own copy of the definition puts in that team.
+ */
+personParties: Array<PersonParty>, };

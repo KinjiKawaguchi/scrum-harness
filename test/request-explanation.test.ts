@@ -27,6 +27,7 @@ const full = () => ({
     { type: 'checklist', items: [{ text: 'Brief written', done: true }, { text: 'Account ready', done: false }] },
     { type: 'caution', text: 'The new agent needs a day before it helps.' },
     { type: 'source', text: 'The weekly report of the board.' },
+    { type: 'mock', title: 'The new layout', html: '<!doctype html>\n<style>p { color: red }</style>\n<p>\tHello</p>', fallback: 'A page with one red line that says hello.' },
   ],
 })
 const withParts = (...parts: unknown[]) => ({ summary: 'S.', background, parts })
@@ -184,6 +185,74 @@ describe('an explanation as it is filed', () => {
         for (const bad of ['a\nb', 'a\tb', 'a\u001bb', 'a‮b', 'a​b', 'a\ud800b']) refused(make(bad), /control or hidden/)
       }
     })
+  })
+})
+
+describe('a mock part', () => {
+  const page = '<!doctype html>\n<style>p { color: red }</style>\n<p>\tHello</p>'
+  const mock = (extra: object = {}) => ({ type: 'mock', title: 'Layout', html: page, fallback: 'A red line.', ...extra })
+
+  it('is kept as it was written, with its page byte for byte', () => {
+    const parsed = parseExplanation(withParts(mock()))
+    assert.deepEqual(parsed.ok && parsed.value.parts, [mock()])
+  })
+
+  it('has a title, a page and a fallback, none of them empty (white space alone is empty)', () => {
+    for (const member of ['title', 'html', 'fallback']) {
+      refused(withParts(mock({ [member]: '' })), /empty title, html or fallback/)
+      refused(withParts(mock({ [member]: ' \n\t' })), /empty title, html or fallback|control or hidden/)
+      refused(withParts(mock({ [member]: undefined })), /must be text/)
+      refused(withParts(mock({ [member]: null })), /must be text/)
+      refused(withParts(mock({ [member]: 5 })), /must be text/)
+    }
+  })
+
+  it('refuses a member that no type has, and a mock with no title member in the absent sense of the other parts', () => {
+    refused(withParts(mock({ extra: 1 })), /a member that no type has: "extra"/)
+  })
+
+  it('takes the limits and refuses one character more: a title of 100, a page of 60,000, a fallback of 1,000, two to an explanation', () => {
+    ok(withParts(mock({ title: x(100) })))
+    refused(withParts(mock({ title: x(101) })), /longer than 100/)
+    ok(withParts(mock({ html: x(60_000) })))
+    refused(withParts(mock({ html: x(60_001) })), /longer than 60000/)
+    ok(withParts(mock({ fallback: x(1000) })))
+    refused(withParts(mock({ fallback: x(1001) })), /longer than 1000/)
+    ok(withParts(mock(), mock()))
+    refused(withParts(mock(), mock(), mock()), /more than 2 mock parts/)
+    refused(withParts(mock(), { type: 'text', text: 't' }, mock(), mock()), /more than 2 mock parts/)
+  })
+
+  it('counts the characters of a page, not its bytes', () => {
+    ok(withParts(mock({ html: '\u{1F600}'.repeat(60_000) })))
+    refused(withParts(mock({ html: '\u{1F600}'.repeat(60_001) })))
+  })
+
+  it('leaves the pages out of the whole 30,000, and counts the rest of the mocks (title, fallback) in it', () => {
+    const text = { type: 'text', text: x(1650) }
+    const texts = Array.from({ length: 17 }, () => text)
+    const pages = [mock({ html: x(60_000), fallback: 'f' }), mock({ html: x(60_000), fallback: 'f' })]
+    assert.equal(canonicalJson(withParts(...texts, ...pages)).length > 30_000 + 100_000, true)
+    ok(withParts(...texts, ...pages))
+    const fallbacks = [mock({ html: x(60_000), fallback: x(1000) }), mock({ html: x(60_000), fallback: x(1000) })]
+    refused(withParts(...texts, ...fallbacks), /longer than 30000/)
+  })
+
+  it('lets a page hold line feeds and tabs, and a fallback line feeds, and nothing else that is hidden', () => {
+    ok(withParts(mock({ html: 'a\nb\tc' })))
+    ok(withParts(mock({ fallback: 'one\ntwo' })))
+    for (const bad of ['a\rb', 'a\u001bb', 'a\u202eb', 'a\u200bb', 'a\u0000b', 'a\ud800b']) refused(withParts(mock({ html: bad })), /control or hidden/)
+    for (const bad of ['a\tb', 'a\rb', 'a\u001bb', 'a\u202eb', 'a\u200bb', 'a\ud800b']) refused(withParts(mock({ fallback: bad })), /control or hidden/)
+    for (const bad of ['a\nb', 'a\tb', 'a\u001bb', 'a\u202eb', 'a\u200bb', 'a\ud800b']) refused(withParts(mock({ title: bad })), /control or hidden/)
+  })
+
+  it('names mock among the types that exist when a type is not one of them', () => {
+    refused(withParts({ type: 'movie' }), /text, delta, table, bars, checklist, caution, source, mock/)
+  })
+
+  it('puts its fallback into the plain text, after the cautions and before the terms', () => {
+    const explanation = { ...full(), background: { about: 'About it.', whyNow: '', ifNobodyDecides: '', terms: [{ term: 'a', meaning: 'b' }] }, parts: [mock({ fallback: 'Shows a red line.' }), { type: 'caution', text: 'Care.' }, mock({ fallback: 'Shows two.' })] }
+    assert.equal(plainTextOf(explanation as never, 4000), `${explanation.summary}\nAbout it.\nCare.\nShows a red line.\nShows two.\na: b`)
   })
 })
 

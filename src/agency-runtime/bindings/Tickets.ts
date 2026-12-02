@@ -9,6 +9,11 @@ import type { Timestamp } from "./Timestamp.js";
  */
 export type Tickets = { org: Id, team: Id, generatedAt: Timestamp, 
 /**
+ * The target a `createTicket` names to make a ticket in no epic, under an envelope target's rule. Given
+ * only when the runtime can make a ticket there; a client offers to create one only then and never derives it.
+ */
+createWith?: string, 
+/**
  * The epics whose board Team is this team, each with every child, whatever the child's own Team.
  */
 epics: Array<Epic>, 

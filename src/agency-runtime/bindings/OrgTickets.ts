@@ -19,4 +19,9 @@ teams: Array<Tickets>, unavailable: Array<TeamUnavailable>,
  * and does not list the capability `prioritize`, each with the reason (its release, and that it needs an
  * update). Left out when there is none, and by a node that does not know of it.
  */
-prioritizeUnavailable?: Array<TeamUnavailable>, };
+prioritizeUnavailable?: Array<TeamUnavailable>, 
+/**
+ * The teams of `teams` whose tickets carry no `createWith`, because the team's node was read lately and does
+ * not list the capability `createTicket`, each with the reason, as `prioritize_unavailable` has it.
+ */
+createUnavailable?: Array<TeamUnavailable>, };

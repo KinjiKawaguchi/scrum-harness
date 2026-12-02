@@ -20,6 +20,22 @@ label?: string,
  */
 device?: Id, 
 /**
+ * The team an aim is of (`setAim`, `clearAim`).
+ */
+team?: Id, 
+/**
+ * The project an aim is of, as the team's plan has it (`setAim`, `clearAim`): printable text.
+ */
+epic?: string, 
+/**
+ * The KPI an aim is at, or that it is taken off (`setAim`, `clearAim`).
+ */
+kpi?: Id, 
+/**
+ * The KPI a `setAim` moves the aim away from, when it changes one.
+ */
+replaces?: Id, 
+/**
  * What it changes, in English words: "add member carol (Carol)", "add device iPhone for bob".
  */
 what: string, receivedAt: string, };
