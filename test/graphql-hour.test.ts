@@ -5,7 +5,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { graphqlCommand } from '../src/cli-commands.ts'
 import { lintGraphqlAllowance } from '../src/board/allowance.ts'
-import { lintAll, graphqlCountedBy } from '../src/findings/lint.ts'
+import { graphqlCountedBy, lintAll, loadContext } from '../src/findings/lint.ts'
+import { paths } from '../src/store.ts'
+import { fakePorts } from './fake-ports.ts'
 import { formatHour, hourOf, pointsText } from '../src/board/graphql-hour.ts'
 import { recordUse, type UseEntry } from '../src/board/graphql-use.ts'
 import type { GraphqlAllowance } from '../src/ports/index.ts'
@@ -104,6 +106,20 @@ describe('the finding\'s count of the harness\'s share', () => {
     const cost = { cost: 1, remaining: 900, limit: 5000, resetAt }
     const [finding] = lintGraphqlAllowance({ at: NOW.toISOString(), via: 'fetched', boardAt: NOW.toISOString(), cost }, NOW, counted)
     assert.match(finding?.message ?? '', /The harness on this machine counted about 100 of the 4100 used \(2%\)/)
+  })
+
+  it('is made by the context loader from the ledger of the shared directory', () => {
+    const before = process.env.SCRUM_SHARED_DIR
+    process.env.SCRUM_SHARED_DIR = directory
+    try {
+      recordUse(directory, entry(-50 * 60, 'app', 'graphql node', 700), NOW)
+      recordUse(directory, entry(-10 * 60, 'app', 'graphql node', 100), NOW)
+      const context = loadContext(paths(mkdtempSync(join(tmpdir(), 'scrum-graphql-context-'))), config, NOW, fakePorts().sessions, null)
+      assert.equal(context.graphqlCounted?.(at(20 * 60).toISOString()), 100)
+    } finally {
+      if (before === undefined) delete process.env.SCRUM_SHARED_DIR
+      else process.env.SCRUM_SHARED_DIR = before
+    }
   })
 
   it('is not told while sharing is off, and goes through lintAll from the context', () => {
