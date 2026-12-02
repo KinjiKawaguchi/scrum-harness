@@ -193,21 +193,24 @@ export type ConversationFeed = { readonly org: string; readonly team: string; re
  * answers its id; `reply` adds to the thread of a request the same participant filed, as `scrum request reply` does. `from` is the participant the node names.
  * The fields of an `ask` are checked by the same rules as the command's (src/requests/model.ts), so `draft` holds them as they came.
  */
-export type AskRequest = { readonly runtime: string; readonly org: string; readonly team: string; readonly op: 'ask'; readonly from: string; readonly draft: Readonly<Record<string, unknown>> }
+export type AskRequest = { readonly runtime: string; readonly org: string; readonly team: string; readonly op: 'ask'; readonly from: string; readonly draft: Readonly<Record<string, unknown>>; readonly writeId?: string }
 
-export type ReplyRequest = Extract<RuntimeRequest, { readonly op: 'reply' }>
+/** The idempotency key the node may send with a write (agency#1502; see write-id.ts). The generated types do not have it yet. */
+export type WriteKey = { readonly writeId?: string }
+
+export type ReplyRequest = Extract<RuntimeRequest, { readonly op: 'reply' }> & WriteKey
 
 /**
  * The optional op `talkReply` (agency#1167), listed while messages are on: the agent's own answer to a message of the owner it was given, written through the
  * node's MCP server instead of being taken from the transcript at `Stop`. `inReplyTo` is the id of the message (the `message` of a `delivered` entry of the feed).
  */
-export type TalkReplyRequest = Extract<RuntimeRequest, { readonly op: 'talkReply' }>
+export type TalkReplyRequest = Extract<RuntimeRequest, { readonly op: 'talkReply' }> & WriteKey
 
 /**
  * The optional op `close` (agency#1186): an agent closes its own request once it has acted on the owner's answer, as `scrum request close` does. Only a request
  * that has been answered (the turn is the team's) can be closed. `note` is what was done, as the command's `--note`.
  */
-export type CloseRequest = { readonly runtime: string; readonly org: string; readonly team: string; readonly op: 'close'; readonly request: string; readonly from: string; readonly note?: string }
+export type CloseRequest = { readonly runtime: string; readonly org: string; readonly team: string; readonly op: 'close'; readonly request: string; readonly from: string; readonly note?: string; readonly writeId?: string }
 
 /** The generated `ask` has the request's fields flat and typed; the harness reads them as they came and checks them with the command's rules, so its own `AskRequest` stands in for it. */
 /**
