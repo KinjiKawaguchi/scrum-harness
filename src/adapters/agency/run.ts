@@ -14,11 +14,11 @@ export const cut = (text: string): string => text.replace(/\s+/g, ' ').trim().sl
  * Runs the node's program with `words` after its own first arguments (and `--dir`, when set). The program is a file of the user that others cannot write.
  * Throws, with its own words, when it cannot be run or ends with a status that is not in `okStatuses`.
  */
-export function runAgency(program: AgencyProgram, words: readonly string[], okStatuses: readonly number[]): { readonly status: number; readonly stdout: string } {
+export function runAgency(program: AgencyProgram, words: readonly string[], okStatuses: readonly number[], timeoutMs: number = TIMEOUT_MS): { readonly status: number; readonly stdout: string } {
   const [first = '', ...leading] = program.command
   const file = assertTrustedFile(expandHome(first), 'node program')
   const args = [...leading, ...words, ...(program.dir === undefined ? [] : ['--dir', expandHome(program.dir)])]
-  const run = spawnSync(file, args, { encoding: 'utf8', timeout: TIMEOUT_MS, maxBuffer: 1024 * 1024 })
+  const run = spawnSync(file, args, { encoding: 'utf8', timeout: timeoutMs, maxBuffer: 1024 * 1024 })
   if (run.error !== undefined) throw new Error(`${file} did not answer: ${cut(run.error.message)}`)
   if (run.status === null || !okStatuses.includes(run.status)) throw new Error(`${file} failed (exit ${run.status ?? '?'}): ${cut(run.stderr || run.stdout)}`)
   return { status: run.status, stdout: run.stdout }

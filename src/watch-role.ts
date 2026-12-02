@@ -24,7 +24,7 @@ export type RoleWatchOptions = { readonly maxMs: number; readonly intervalMs: nu
 export async function watchFor(p: Paths, config: Config, name: string, options: RoleWatchOptions, ports: Ports): Promise<string | null> {
   const role = roleOf(name, config)
   // A member is also woken when the owner answers a request it filed; the lead is woken by R-ANSWERED.
-  const inbox = withAnswers(inboxFor(p, config, name, options.sessionId), role === 'member' ? answeredInbox(p, config, name) : undefined)
+  const inbox = withAnswers(inboxFor(p, config, name, options.sessionId, ports.agentRecords), role === 'member' ? answeredInbox(p, config, name) : undefined)
   const timing = { maxMs: options.maxMs, intervalMs: options.intervalMs, ...(inbox === undefined ? {} : { inbox }) }
   if (role === 'techlead') return runWatch(p, config, timing, ports)
   if (role === 'liaison') return alertsOf(config).enabled ? runLiaisonWatch(p, config, name, options, ports) : null

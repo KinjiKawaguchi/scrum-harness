@@ -1,6 +1,7 @@
 import { setTimeout as sleep } from 'node:timers/promises'
 import { talkOf } from '../agency-runtime/config.ts'
 import type { Config } from '../config.ts'
+import type { AgentRecordReader } from '../ports/index.ts'
 import { deliverFor } from './agent-deliver.ts'
 import { talkWithFor } from './target.ts'
 
@@ -27,9 +28,9 @@ export const watchTimeoutSecondsOf = (config: Config | null): number => Math.cei
 export type Inbox = () => string | null
 
 /** The inbox of a session whose member takes messages, or undefined when messages are off or the member takes none. */
-export function inboxFor(p: { readonly talk: string }, config: Config, name: string, sessionId: string | undefined): Inbox | undefined {
+export function inboxFor(p: { readonly talk: string }, config: Config, name: string, sessionId: string | undefined, records: AgentRecordReader | null): Inbox | undefined {
   if (sessionId === undefined || talkOf(config) === null || talkWithFor(config, name) === null) return undefined
-  return () => deliverFor(p.talk, config, name, new Date(), sessionId)
+  return () => deliverFor(p.talk, config, name, new Date(), sessionId, records)
 }
 
 /** Waits `ms`, looking at the inbox every `pollMs`. Returns what the inbox gave, or null when the time passed without it. */

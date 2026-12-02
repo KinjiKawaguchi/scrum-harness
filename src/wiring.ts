@@ -8,6 +8,7 @@ import { claudeCodeTranscripts } from './adapters/claude-code/transcripts.ts'
 import { githubPorts } from './adapters/github/index.ts'
 import { claudeCodeLauncher } from './adapters/claude-code/launch.ts'
 import { codexLauncher } from './adapters/codex/launch.ts'
+import { agencyAgentRecords } from './adapters/agency/agent-record.ts'
 import { agencyBudgetReader } from './adapters/agency/budget.ts'
 import { agencyFundingLister, agencyFundingPicker } from './adapters/agency/funding.ts'
 import { codexTranscripts } from './adapters/codex/transcripts.ts'
@@ -70,5 +71,5 @@ export function buildPorts(config: Config): Ports {
   const codexHomes = [...new Set([undefined, ...fundingDirsOf(config).codex.map(expandHome)])]
   // A board module, when the configuration names one, replaces the GitHub adapters it provides; the rest stays GitHub. A module that cannot be loaded throws: reading GitHub instead would read the wrong system.
   const board = { ...githubPorts(config), ...(config.adapters === undefined ? {} : adapterPorts(config.adapters, config)) }
-  return { ...board, ticketMaker: config.adapters === undefined ? board.ticketMaker : null, sessions: claudeCodeSessions(sessionsDirs(dirs), projectsDirs(dirs)), transcripts: composeTranscripts([claudeCodeTranscripts(projectsDirs(dirs), sessionsDirs(dirs)), ...codexHomes.map((home) => codexTranscripts(home))]), members: tmuxHost(), hasHooksIn: claudeHooksInstalled, hasTranscriptIn: claudeTranscriptIn, funding: config.launch?.funding === undefined ? null : agencyFundingPicker(config.launch.funding), budget: config.launch?.budget === undefined ? null : agencyBudgetReader(config.launch.budget), fundingSources: config.launch?.funding === undefined ? null : agencyFundingLister(config.launch.funding), launchers: { 'claude-code': claudeCodeLauncher, codex: codexLauncher }, notify: buildNotifier() }
+  return { ...board, ticketMaker: config.adapters === undefined ? board.ticketMaker : null, sessions: claudeCodeSessions(sessionsDirs(dirs), projectsDirs(dirs)), transcripts: composeTranscripts([claudeCodeTranscripts(projectsDirs(dirs), sessionsDirs(dirs)), ...codexHomes.map((home) => codexTranscripts(home))]), members: tmuxHost(), hasHooksIn: claudeHooksInstalled, hasTranscriptIn: claudeTranscriptIn, funding: config.launch?.funding === undefined ? null : agencyFundingPicker(config.launch.funding), budget: config.launch?.budget === undefined ? null : agencyBudgetReader(config.launch.budget), agentRecords: agencyAgentRecords(config), fundingSources: config.launch?.funding === undefined ? null : agencyFundingLister(config.launch.funding), launchers: { 'claude-code': claudeCodeLauncher, codex: codexLauncher }, notify: buildNotifier() }
 }

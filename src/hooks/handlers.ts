@@ -25,7 +25,7 @@ export type HookDeps = {
   readonly now: Date
   readonly identity: Identity | null
   /** Uses the reading of operations (actions), the issues that a PR touches (code), and activity (sessions) */
-  readonly ports: Pick<Ports, 'actions' | 'code' | 'sessions'> & Partial<Pick<Ports, 'transcripts'>>
+  readonly ports: Pick<Ports, 'actions' | 'code' | 'sessions'> & Partial<Pick<Ports, 'transcripts' | 'agentRecords'>>
   /** Starts the board re-fetch in the background */
   readonly spawnRefresh: () => void
   /** Starts the checkpoint recording in the background */
@@ -167,7 +167,7 @@ function withMessages(result: HookResult, event: string, identity: Identity, dep
   const member = baseName(identity.name)
   if (!DELIVERS_ON.has(event) || talkOf(deps.config) === null || talkWithFor(deps.config, member) === null) return result
   try {
-    const frames = deliverFor(deps.p.talk, deps.config, member, deps.now, identity.sessionId)
+    const frames = deliverFor(deps.p.talk, deps.config, member, deps.now, identity.sessionId, deps.ports.agentRecords ?? null)
     if (frames === null) return result
     const before = contextOf(result)
     return inject(event, before === '' ? frames : `${before}\n\n${frames}`)

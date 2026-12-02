@@ -1,5 +1,6 @@
 import type { Config } from '../config.ts'
 import { offsetMinutes } from '../dispatch/idle-ack.ts'
+import { isConfigPath } from '../paths.ts'
 import { parsePublicKey } from '../talk/keys.ts'
 
 /**
@@ -11,6 +12,13 @@ import { parsePublicKey } from '../talk/keys.ts'
  * Messages from the owner to the team's agents (agency#808). Off unless `enabled` is true, and then only with the pin: the org's root public key, the
  * member id of the team's owner, and the team this harness serves. A harness left at its defaults after an update takes no message.
  */
+export type AgentMessageCheck = {
+  /** The absolute path of the node's `agency` program (the one `launch.mcp.command` names). */
+  readonly command: string
+  /** The node's data directory, for `--dir`. Without it the node's own default (`AGENCY_DIR`, else `~/.agency`) is used, which a hook's environment may not carry. */
+  readonly dir?: string
+}
+
 export type TalkConfig = {
   readonly enabled: boolean
   /** The org's root public key, as the protocol writes it. A definition not signed by it is refused. */
@@ -23,6 +31,11 @@ export type TalkConfig = {
   readonly team: string
   /** The kinds of key custody a device may have to write to an agent (default `["hardware"]`). */
   readonly custody?: readonly string[]
+  /**
+   * How the harness asks the addressee's node about an agent message before it puts it into a session (agency#1478). Agent messages are taken only while this is
+   * set: without it nothing could tell a message the node handed over from a file someone wrote into the store.
+   */
+  readonly agentMessageCheck?: AgentMessageCheck
 }
 
 /** Where the tickets the app creates are made (agency#1525): one of the team's repositories. The runtime lists `createTicket` only when this is set. */
@@ -55,17 +68,27 @@ const REASON_KEYS = ['external', 'waitingOnPrevious', 'timeOrEquipment'] as cons
 
 const isNonEmptyString = (value: unknown): value is string => typeof value === 'string' && value !== ''
 
+/** Reads `agentMessageCheck`: an absolute `command` and an optional absolute `dir` (`~/` counts), and nothing else. One that is not of this shape is no check, so agent messages stay off. */
+function parseCheck(raw: unknown): AgentMessageCheck | null {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null
+  const { command, dir, ...rest } = raw as Record<string, unknown>
+  if (Object.keys(rest).length > 0 || !isConfigPath(command)) return null
+  if (dir !== undefined && !isConfigPath(dir)) return null
+  return { command, ...(dir === undefined ? {} : { dir }) }
+}
+
 /** Reads the `talk` section: a section that is not of this shape is ignored, so a mistake in the pin never turns messages on. */
 function parseTalk(raw: unknown): TalkConfig | null {
   if (typeof raw !== 'object' || raw === null) return null
-  const { enabled, rootKey, owner, org, team, custody } = raw as Record<string, unknown>
+  const { enabled, rootKey, owner, org, team, custody, agentMessageCheck } = raw as Record<string, unknown>
   if (typeof enabled !== 'boolean' || typeof rootKey !== 'string' || parsePublicKey(rootKey)?.kind !== 'ed25519') return null
   if (typeof owner !== 'string' || !MEMBER_ID.test(owner)) return null
   if (typeof org !== 'string' || !MEMBER_ID.test(org)) return null
   // Without the team, a real message of the owner for another team could be put into this one's inbox: messages stay off.
   if (typeof team !== 'string' || !MEMBER_ID.test(team)) return null
   if (custody !== undefined && !(Array.isArray(custody) && custody.length > 0 && custody.every((one) => (CUSTODIES as readonly unknown[]).includes(one)))) return null
-  return { enabled, rootKey, owner, org, team, ...(custody === undefined ? {} : { custody: custody as readonly string[] }) }
+  const check = agentMessageCheck === undefined ? null : parseCheck(agentMessageCheck)
+  return { enabled, rootKey, owner, org, team, ...(custody === undefined ? {} : { custody: custody as readonly string[] }), ...(check === null ? {} : { agentMessageCheck: check }) }
 }
 
 const REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/
@@ -90,6 +113,11 @@ export function talkOf(config: Config): TalkConfig | null {
 export function createTicketOf(config: Config): CreateTicketConfig | null {
   const setting = runtimeOf(config).createTicket
   return setting !== undefined && config.repos.includes(setting.repo) ? setting : null
+}
+
+/** The check agent messages are held against, when messages are on and it is set; null otherwise, and then no agent message is taken or delivered. */
+export function agentCheckOf(config: Config): AgentMessageCheck | null {
+  return talkOf(config)?.agentMessageCheck ?? null
 }
 
 /** Reads the `runtime` section. A section of the wrong shape is ignored (undefined), so the other features keep working. */

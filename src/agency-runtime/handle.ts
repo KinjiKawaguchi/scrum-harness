@@ -19,7 +19,7 @@ import { agentMessage } from './agent-message.ts'
 import { createTicket } from './create-ticket.ts'
 import { talkReply } from './talk-reply.ts'
 import { writeOnce } from './write-id.ts'
-import { createTicketOf, talkOf } from './config.ts'
+import { agentCheckOf, createTicketOf, talkOf } from './config.ts'
 import { talkSettings } from './talk-settings.ts'
 import { tickets } from './tickets.ts'
 import { tokenUsage } from './token-usage.ts'
@@ -43,11 +43,16 @@ export type RuntimeDeps = {
 }
 
 const OPS = ['describe', 'view', 'decide', 'tokenUsage', 'activity', 'participantMetrics', 'tickets', 'talkSettings', 'ask', 'reply', 'close']
-/** The ops this harness offers: `prioritize` only when the board can take a priority, `message`, `conversation`, `talkReply` and `agentMessage` only when messages are on and pinned, and `createTicket` only when `runtime.createTicket` names a repository and the tracker can make a ticket. */
+/**
+ * The ops this harness offers: `prioritize` only when the board can take a priority, `message`, `conversation` and `talkReply` only when messages are on and
+ * pinned, and `agentMessage` only when `runtime.talk.agentMessageCheck` is set too: without the node to check a message against, nothing tells one the node handed
+ * over from a file someone wrote into the store. `createTicket` only when `runtime.createTicket` names a repository and the tracker can make a ticket.
+ */
 const opsOf = (deps: RuntimeDeps): string[] => [
   ...OPS,
   ...(deps.ports.writer.setPriority === undefined ? [] : ['prioritize']),
-  ...(talkOf(deps.config) === null ? [] : ['message', 'conversation', 'talkReply', 'agentMessage']),
+  ...(talkOf(deps.config) === null ? [] : ['message', 'conversation', 'talkReply']),
+  ...(agentCheckOf(deps.config) === null ? [] : ['agentMessage']),
   // `createTicket` only where the runtime can keep its promises: it is set to make tickets in one of the team's repositories, and the tracker can make one.
   ...(createTicketOf(deps.config) === null || deps.ports.ticketMaker === null ? [] : ['createTicket']),
 ]
