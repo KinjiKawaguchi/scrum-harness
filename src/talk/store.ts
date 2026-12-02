@@ -64,7 +64,7 @@ export const isMessageId = (value: unknown): value is string => typeof value ===
 const messagePath = (dir: string, id: string): string => join(dir, 'messages', `${id}.json`)
 const feedPath = (dir: string): string => join(dir, 'feed.jsonl')
 /** The directory of a participant's queued messages: named by a hash, because a participant's name may hold any character. */
-const hashOf = (participant: string): string => createHash('sha256').update(participant).digest('hex').slice(0, 12)
+export const hashOf = (participant: string): string => createHash('sha256').update(participant).digest('hex').slice(0, 12)
 export const inboxOf = (dir: string, participant: string): string => join(dir, 'inbox', hashOf(participant))
 /** The markers of the messages delivered to a participant whose turn has not ended yet: the next `Stop` of that session takes the reply to them. */
 export const awaitingOf = (dir: string, participant: string): string => join(dir, 'awaiting', hashOf(participant))
@@ -74,10 +74,13 @@ const ensure = (path: string): void => void mkdirSync(path, { recursive: true, m
 /** A file that exists while any message is queued, so that `bin/scrum` can tell with one test that a hook has something to deliver before it starts node. */
 export const queuedMarker = (dir: string): string => join(dir, 'queued')
 
-const queuedIds = (dir: string): readonly string[] => {
-  const inbox = join(dir, 'inbox')
+const queuedIdsIn = (dir: string, folder: string): readonly string[] => {
+  const inbox = join(dir, folder)
   return existsSync(inbox) ? readdirSync(inbox).flatMap((participant) => readdirSync(join(inbox, participant)).filter(isMessageId)) : []
 }
+
+/** The ids waiting in an inbox: the owner's messages, and the messages of agents of other teams (agent-store.ts), which share the marker. */
+const queuedIds = (dir: string): readonly string[] => [...queuedIdsIn(dir, 'inbox'), ...queuedIdsIn(dir, 'agent-inbox')]
 
 /** Makes the marker say whether anything is queued. A marker left behind by a crash costs one extra start of node and is put right by the next pass. */
 export function syncQueuedMarker(dir: string): void {

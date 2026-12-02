@@ -41,3 +41,14 @@ export function lintRequests(requests: readonly OwnerRequest[], config: Config):
       }),
     )
 }
+
+/**
+ * What wakes the member that filed a request when the owner has answered it: who answered, the answer (quoted as data), and what to do next. The lead gets the
+ * same answer as R-ANSWERED, so the member is told to act on it and close the request, and not to wait for the lead.
+ */
+export function answeredMessage(request: OwnerRequest, config: Config): string {
+  return [
+    `${answererOf(request, config)} answered your request ${request.id} "${request.title}"${request.issue === undefined ? '' : ` (${request.issue})`}. ${answerText(request)}`,
+    `Act on the answer, then close the request with ${SCRUM_CLI} request close ${request.id} --note "<what was done>" (or with the close_request tool). To ask a follow-up: ${SCRUM_CLI} request reply ${request.id} --from ${request.from} --text "<question>"`,
+  ].join('\n')
+}

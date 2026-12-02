@@ -107,12 +107,13 @@ export function obtainBoard(p: Paths, config: Config, now: Date, source: BoardSo
   }
   try {
     const again = read()
+    const earlier = again === null ? undefined : { board: again.board, fetchedAt: again.fetchedAt }
     if (isFresh(again)) return from(again, 'shared')
     if (holdsRead(again)) {
       if (again === null) throw new BoardReadHeld()
       return from(again, 'held')
     }
-    const board = shared.readWhole(now)
+    const board = shared.readWhole(now, earlier)
     const entry: Entry = { version: 1, key: shared.key, fetchedAt: now.toISOString(), board }
     writeEntry(path, entry)
     pruneSharedCopies(directory, now)

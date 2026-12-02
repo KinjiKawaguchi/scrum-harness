@@ -6,7 +6,7 @@ import type { Ports, ToolCall } from '../ports/index.ts'
 import { logError, type Paths } from '../store.ts'
 import { dueCheckpoint, loadRecords } from '../sprint/record.ts'
 import { writeHeartbeat } from '../team/heartbeat.ts'
-import { deliverQueued } from '../talk/deliver.ts'
+import { deliverFor } from '../talk/agent-deliver.ts'
 import { captureReply } from '../talk/reply.ts'
 import { talkWithFor } from '../talk/target.ts'
 import { baseName } from '../usage/attribution.ts'
@@ -167,7 +167,7 @@ function withMessages(result: HookResult, event: string, identity: Identity, dep
   const member = baseName(identity.name)
   if (!DELIVERS_ON.has(event) || talkOf(deps.config) === null || talkWithFor(deps.config, member) === null) return result
   try {
-    const frames = deliverQueued(deps.p.talk, deps.config, member, deps.now, identity.sessionId)
+    const frames = deliverFor(deps.p.talk, deps.config, member, deps.now, identity.sessionId)
     if (frames === null) return result
     const before = contextOf(result)
     return inject(event, before === '' ? frames : `${before}\n\n${frames}`)
