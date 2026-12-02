@@ -4,7 +4,7 @@ import type { RuntimeDeps } from './handle.ts'
 import type { RuntimeError, TalkReplyRequest } from './types.ts'
 import { recheckerFor } from '../talk/recheck.ts'
 import { looksSecret } from '../talk/secrets.ts'
-import { appendFeedHeld, markReplied, readMessage, withStoreLock } from '../talk/store.ts'
+import { answerEntryId, appendFeedHeld, isAnswered, markHeldAnswer, markReplied, readMessage, withStoreLock } from '../talk/store.ts'
 import { hasHiddenCharacter, MAX_TEXT_CHARACTERS } from '../talk/text-rule.ts'
 
 type Reply = { readonly held?: true }
@@ -18,13 +18,15 @@ function record(request: TalkReplyRequest, text: string, deps: RuntimeDeps): Ans
   if (message === null) return refusal(404, 'no such message')
   if (message.participant !== request.from) return refusal(403, 'the message was not given to this participant')
   if (message.state !== 'delivered') return refusal(409, 'the message has not been delivered to the agent')
-  if (message.repliedAt !== undefined) return refusal(409, 'the message has been answered already')
+  // An answer that was held does not count: the agent may write the message again (and a rewrite is held by the same check as any answer).
+  if (isAnswered(message)) return refusal(409, 'the message has been answered already')
   // A record and a marker are files an agent can write, so the owner's signature is verified again, as it was at delivery (not as of now: a long turn must not make it too old), and the member the entry names is the one the verified message names, never a field of the record.
   const verdict = recheckerFor(config, p.talk, now)?.(message, request.from, new Date(message.deliveredAt ?? now))
   if (verdict?.ok !== true) return refusal(404, 'no such message')
   const held = looksSecret(text)
-  appendFeedHeld(p.talk, { id: `r-${message.id}`, at: now.toISOString(), kind: held ? 'held' : 'reply', member: verdict.message.by, participant: request.from, inReplyTo: [message.id], ...(held ? {} : { text }) })
-  markReplied(p.talk, message, now)
+  appendFeedHeld(p.talk, { id: answerEntryId(message), at: now.toISOString(), kind: held ? 'held' : 'reply', member: verdict.message.by, participant: request.from, inReplyTo: [message.id], ...(held ? {} : { text }) })
+  if (held) markHeldAnswer(p.talk, message, now)
+  else markReplied(p.talk, message, now)
   return { result: held ? { held: true } : {} }
 }
 
