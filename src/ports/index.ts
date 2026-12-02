@@ -8,12 +8,14 @@ import type { ProductLauncher } from './launcher.ts'
 import type { MemberHost } from './members.ts'
 import type { Product } from '../members/config.ts'
 import type { SessionDirectory } from './sessions.ts'
+import type { TicketMaker } from './ticket-maker.ts'
 import type { TranscriptSource } from './usage.ts'
 
 export type { ActionReader, BoardSource, BoardWriter, EarlierRead, GraphqlAllowance, GraphqlCost, ItemRelations, ToolCall, WholeBoard } from './board.ts'
 export type { CodeHost, LinkedBranch, LinkOutcome } from './code-host.ts'
 export type { BodyThread, IssueBody, IssueComment, IssueThread } from './issue-thread.ts'
 export type { ScheduledJob, ScheduleFile, Scheduler, ScheduleSetup } from './scheduler.ts'
+export type { IssueRef, Placement, TicketMaker } from './ticket-maker.ts'
 export type { AgentRecordReader, NodeRecord, RecordAnswer } from './agent-record.ts'
 export type { BudgetLine, BudgetReader, BudgetState, BudgetStatus } from './budget.ts'
 export type { FundingLister, FundingPick, FundingPicker, FundingSource, FundingTool } from './funding.ts'
@@ -43,6 +45,8 @@ export type Ports = {
   readonly fundingSources: FundingLister | null
   /** Null when the team has no `launch.budget` */
   readonly budget: BudgetReader | null
+  /** Null when the tracker cannot make a ticket (a board module replaces the GitHub tracker): then the runtime does not list `createTicket` */
+  readonly ticketMaker: TicketMaker | null
   /** Null when `runtime.talk` has no `agentMessageCheck` (or messages are off): then no agent message is taken or delivered */
   readonly agentRecords: AgentRecordReader | null
   /** Whether the harness's hooks are in a Claude Code configuration directory (a member under another login runs unguarded and unwatched without them) */

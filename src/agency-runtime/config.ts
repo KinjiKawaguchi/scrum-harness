@@ -38,6 +38,9 @@ export type TalkConfig = {
   readonly agentMessageCheck?: AgentMessageCheck
 }
 
+/** Where the tickets the app creates are made (agency#1525): one of the team's repositories. The runtime lists `createTicket` only when this is set. */
+export type CreateTicketConfig = { readonly repo: string }
+
 export type RuntimeConfig = {
   /** The team's display name. Defaults to the team id the node sends. */
   readonly label?: string
@@ -49,6 +52,8 @@ export type RuntimeConfig = {
   readonly finishedEpicDays?: number
   /** Messages from the team's owner to its agents. Off by default. */
   readonly talk?: TalkConfig
+  /** The tickets the app creates. Off by default. */
+  readonly createTicket?: CreateTicketConfig
   readonly blockedReasons?: {
     readonly external?: string
     readonly waitingOnPrevious?: string
@@ -86,6 +91,15 @@ function parseTalk(raw: unknown): TalkConfig | null {
   return { enabled, rootKey, owner, org, team, ...(custody === undefined ? {} : { custody: custody as readonly string[] }), ...(check === null ? {} : { agentMessageCheck: check }) }
 }
 
+const REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/
+
+/** Reads `createTicket`: `{ repo }` and nothing else. One that is not of this shape is no setting, so the op stays off. */
+function parseCreateTicket(raw: unknown): CreateTicketConfig | null {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null
+  const { repo, ...rest } = raw as Record<string, unknown>
+  return Object.keys(rest).length === 0 && typeof repo === 'string' && REPO.test(repo) ? { repo } : null
+}
+
 /** The custody a device may have to write, when the configuration does not say. */
 export const DEFAULT_TALK_CUSTODY: readonly string[] = ['hardware']
 
@@ -93,6 +107,12 @@ export const DEFAULT_TALK_CUSTODY: readonly string[] = ['hardware']
 export function talkOf(config: Config): TalkConfig | null {
   const talk = runtimeOf(config).talk
   return talk?.enabled === true ? talk : null
+}
+
+/** Where tickets are made when the setting is there and names one of the team's repositories, else null: the runtime then does not list `createTicket`. */
+export function createTicketOf(config: Config): CreateTicketConfig | null {
+  const setting = runtimeOf(config).createTicket
+  return setting !== undefined && config.repos.includes(setting.repo) ? setting : null
 }
 
 /** The check agent messages are held against, when messages are on and it is set; null otherwise, and then no agent message is taken or delivered. */
@@ -103,13 +123,14 @@ export function agentCheckOf(config: Config): AgentMessageCheck | null {
 /** Reads the `runtime` section. A section of the wrong shape is ignored (undefined), so the other features keep working. */
 export function parseRuntime(raw: unknown): RuntimeConfig | undefined {
   if (typeof raw !== 'object' || raw === null) return undefined
-  const { label, utcOffset, activity, finishedEpicDays, blockedReasons, talk } = raw as Record<string, unknown>
+  const { label, utcOffset, activity, finishedEpicDays, blockedReasons, talk, createTicket } = raw as Record<string, unknown>
   if (label !== undefined && !isNonEmptyString(label)) return undefined
   if (utcOffset !== undefined && !(typeof utcOffset === 'string' && OFFSET.test(utcOffset))) return undefined
   if (activity !== undefined && typeof activity !== 'boolean') return undefined
   if (finishedEpicDays !== undefined && !(typeof finishedEpicDays === 'number' && Number.isInteger(finishedEpicDays) && finishedEpicDays >= 0 && finishedEpicDays <= 365)) return undefined
   const parsedTalk = talk === undefined ? null : parseTalk(talk)
-  const head = { ...(label === undefined ? {} : { label }), ...(utcOffset === undefined ? {} : { utcOffset }), ...(activity === undefined ? {} : { activity }), ...(finishedEpicDays === undefined ? {} : { finishedEpicDays }), ...(parsedTalk === null ? {} : { talk: parsedTalk }) }
+  const parsedCreate = createTicket === undefined ? null : parseCreateTicket(createTicket)
+  const head = { ...(label === undefined ? {} : { label }), ...(utcOffset === undefined ? {} : { utcOffset }), ...(activity === undefined ? {} : { activity }), ...(finishedEpicDays === undefined ? {} : { finishedEpicDays }), ...(parsedTalk === null ? {} : { talk: parsedTalk }), ...(parsedCreate === null ? {} : { createTicket: parsedCreate }) }
   if (blockedReasons === undefined) return head
   if (typeof blockedReasons !== 'object' || blockedReasons === null) return undefined
   const names = blockedReasons as Record<string, unknown>
