@@ -133,3 +133,16 @@ describe('a secret across breaks, a label that is no exemption, and a key in hex
     }
   })
 })
+
+describe('looksSecret gives the same answer however often it is asked', () => {
+  it('for each rule: a text that is held is held every time, and one that is not is never', () => {
+    const varied = Buffer.from(Array.from({ length: 48 }, (_, i) => (i * 37 + 11) % 256)).toString('base64')
+    const held = [GITHUB, JWT, `bearer abcdEFGH1234ijklMNOP5678`, `seed: ${Buffer.alloc(32, 9).toString('base64')}`, `seed: ${Buffer.alloc(32, 9).toString('hex')}`, 'ab12'.repeat(30), varied, `${varied.slice(0, 20)}\n${varied.slice(20)}`, broken(GITHUB, ' ')]
+    const free = ['The sign-in page is done; PR #12 is open.', 'a'.repeat(60), `commit ${'a'.repeat(40)} is on main`]
+    for (let round = 0; round < 4; round += 1) {
+      for (const text of held) assert.equal(looksSecret(text), true, `${round}: ${text}`)
+      for (const text of free) assert.equal(looksSecret(text), false, `${round}: ${text}`)
+    }
+  })
+})
+
