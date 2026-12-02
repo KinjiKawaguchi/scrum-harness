@@ -20,4 +20,11 @@ reportsTo?: Id,
  * The units (`ChartUnit::id`) they head, in the order of `units`. Always there, `[]` when they head none, so
  * a screen decodes it as required.
  */
-heads: Array<Id>, };
+heads: Array<Id>, 
+/**
+ * The team (`ChartUnit::id` of a unit that has a team) whose view says what they are doing: for a person the
+ * nearest unit at or above their `unit` that has a team, for an agent its own `unit` when that unit has one. Left
+ * out for a member in no team (a person in a department above the teams, or in no unit), for whom a client has no
+ * state to draw: unknown, never idle. The node works it out so that a client climbs nothing.
+ */
+team?: Id, };

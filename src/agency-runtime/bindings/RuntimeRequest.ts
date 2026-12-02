@@ -4,6 +4,7 @@ import type { AskOption } from "./AskOption.js";
 import type { EnvelopeId } from "./EnvelopeId.js";
 import type { Explanation } from "./Explanation.js";
 import type { Id } from "./Id.js";
+import type { NewTicket } from "./NewTicket.js";
 import type { PriorityChoice } from "./PriorityChoice.js";
 import type { RuntimeDecision } from "./RuntimeDecision.js";
 import type { RuntimeMessage } from "./RuntimeMessage.js";
@@ -14,7 +15,7 @@ export type RuntimeRequest = {
 /**
  * Always `agency-runtime/1` (`RUNTIME_VERSION`).
  */
-runtime: string, org: Id, team: Id, } & ({ "op": "describe" } | { "op": "view", teamTurn?: boolean, } | { "op": "decide", decision: RuntimeDecision, } | { "op": "tokenUsage", days: number, } | { "op": "activity", since: Timestamp, limit: number, } | { "op": "participantMetrics", days: number, utcOffsetMinutes?: number, } | { "op": "tickets" } | { "op": "talkSettings" } | { "op": "prioritize", target: string, priority: PriorityChoice, by: Id, byParticipant?: string, } | { "op": "message" } & RuntimeMessage | { "op": "conversation", after?: string, limit: number, waitSeconds?: number, } | { "op": "ask", from: string, to?: string, kind: AskKind, title: string, context: string, document?: string, options: Array<AskOption>, 
+runtime: string, org: Id, team: Id, } & ({ "op": "describe" } | { "op": "view", teamTurn?: boolean, } | { "op": "decide", decision: RuntimeDecision, } | { "op": "tokenUsage", days: number, } | { "op": "activity", since: Timestamp, limit: number, } | { "op": "participantMetrics", days: number, utcOffsetMinutes?: number, } | { "op": "tickets" } | { "op": "talkSettings" } | { "op": "prioritize", target: string, priority: PriorityChoice, by: Id, byParticipant?: string, } | { "op": "createTicket" } & NewTicket | { "op": "message" } & RuntimeMessage | { "op": "conversation", after?: string, limit: number, waitSeconds?: number, } | { "op": "ask", from: string, to?: string, kind: AskKind, title: string, context: string, document?: string, options: Array<AskOption>, 
 /**
  * The work item the request is about, as `<repo>#<number>` (`is_issue_label`).
  */

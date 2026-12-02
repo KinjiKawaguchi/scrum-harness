@@ -3,6 +3,7 @@ import type { ChartHolds } from "./ChartHolds.js";
 import type { ChartRuntimeLead } from "./ChartRuntimeLead.js";
 import type { ChartTeam } from "./ChartTeam.js";
 import type { Id } from "./Id.js";
+import type { Target } from "./Target.js";
 
 /**
  * A unit of the org: an area of the chart, with a team when a harness runs it.
@@ -35,4 +36,9 @@ waiting?: number,
 /**
  * Left out unless the team's runtime names a lead who is not the unit's head (or the unit names none).
  */
-runtimeLead?: ChartRuntimeLead, };
+runtimeLead?: ChartRuntimeLead, 
+/**
+ * The unit's own targets as the signed definition states them, in its order; left out when it has none. A screen
+ * shows the targets of the units above as a reference, by `parent`, never as this unit's own.
+ */
+targets?: Array<Target>, };

@@ -4,6 +4,7 @@ import type { AskOption } from "./AskOption.js";
 import type { EnvelopeId } from "./EnvelopeId.js";
 import type { Explanation } from "./Explanation.js";
 import type { Id } from "./Id.js";
+import type { NewTicket } from "./NewTicket.js";
 import type { PriorityChoice } from "./PriorityChoice.js";
 import type { RuntimeDecision } from "./RuntimeDecision.js";
 import type { RuntimeMessage } from "./RuntimeMessage.js";
@@ -12,9 +13,9 @@ import type { Timestamp } from "./Timestamp.js";
 
 /**
  * The operation and its input. `describe`, `view`, and `decide` are required; `tokenUsage`, `activity`,
- * `participantMetrics`, `tickets`, and `prioritize` are optional, and the node calls one only when `Describe::ops` lists it.
+ * `participantMetrics`, `tickets`, `prioritize`, and `createTicket` are optional, and the node calls one only when `Describe::ops` lists it.
  */
-export type RuntimeCall = { "op": "describe" } | { "op": "view", teamTurn?: boolean, } | { "op": "decide", decision: RuntimeDecision, } | { "op": "tokenUsage", days: number, } | { "op": "activity", since: Timestamp, limit: number, } | { "op": "participantMetrics", days: number, utcOffsetMinutes?: number, } | { "op": "tickets" } | { "op": "talkSettings" } | { "op": "prioritize", target: string, priority: PriorityChoice, by: Id, byParticipant?: string, } | { "op": "message" } & RuntimeMessage | { "op": "conversation", after?: string, limit: number, waitSeconds?: number, } | { "op": "ask", from: string, to?: string, kind: AskKind, title: string, context: string, document?: string, options: Array<AskOption>, 
+export type RuntimeCall = { "op": "describe" } | { "op": "view", teamTurn?: boolean, } | { "op": "decide", decision: RuntimeDecision, } | { "op": "tokenUsage", days: number, } | { "op": "activity", since: Timestamp, limit: number, } | { "op": "participantMetrics", days: number, utcOffsetMinutes?: number, } | { "op": "tickets" } | { "op": "talkSettings" } | { "op": "prioritize", target: string, priority: PriorityChoice, by: Id, byParticipant?: string, } | { "op": "createTicket" } & NewTicket | { "op": "message" } & RuntimeMessage | { "op": "conversation", after?: string, limit: number, waitSeconds?: number, } | { "op": "ask", from: string, to?: string, kind: AskKind, title: string, context: string, document?: string, options: Array<AskOption>, 
 /**
  * The work item the request is about, as `<repo>#<number>` (`is_issue_label`).
  */

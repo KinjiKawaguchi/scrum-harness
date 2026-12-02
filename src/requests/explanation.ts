@@ -7,13 +7,14 @@ import { isHiddenChar } from '../talk/text-rule.ts'
  * The typed explanation of a request (`Request.explanation`, "Rich requests" in Agency's protocol): a summary, the background a reader with no context needs,
  * and parts from a closed catalog that the apps draw themselves. It is plain data (text, booleans, whole numbers), so its canonical JSON is the same
  * everywhere. Where a request is filed the rule is strict: a request whose explanation does not fit is refused, with the reason, and nothing is kept.
- * What is kept is what was read: a member that no type has is refused, and null counts as absent.
+ * What is kept is what was read: a member that no type has is refused, and null counts as absent. The page of a `mock` part is the one text that is not counted
+ * in the whole explanation (it is the author's, drawn only in a client's sandbox), so it has its own limit.
  */
 
 export const EXPLANATION_LIMITS = {
   summary: 300, background: 1000, terms: 20, term: 80, meaning: 300, parts: 20, title: 100, text: 2000, caution: 1000, source: 300,
   deltaRows: 12, deltaLabel: 100, deltaValue: 60, tableColumns: 6, tableRows: 30, tableCell: 120, barsItems: 20, barsLabel: 60, barsUnit: 12, barsDecimals: 3,
-  checklistItems: 30, checklistText: 200, whole: 30_000,
+  checklistItems: 30, checklistText: 200, whole: 30_000, mocks: 2, mockHtml: 60_000, mockFallback: 1000,
 } as const
 
 const U32_MAX = 4_294_967_295
@@ -23,12 +24,12 @@ const isObj = (value: unknown): value is Obj => typeof value === 'object' && val
 const fail = (message: string): { readonly ok: false; readonly message: string } => ({ ok: false, message })
 const absent = (value: unknown): boolean => value === undefined || value === null
 
-/** A string within `limit` characters, with no hidden character; a paragraph may also hold line feeds. */
-function text(what: string, value: unknown, limit: number, isParagraph = false): string | { readonly error: string } {
+/** A string within `limit` characters, with no hidden character; a paragraph may also hold line feeds, and a page (`allowed`) the characters it names. */
+function text(what: string, value: unknown, limit: number, isParagraph = false, allowed = isParagraph ? '\n' : ''): string | { readonly error: string } {
   if (typeof value !== 'string') return { error: `${what} must be text` }
   if (!value.isWellFormed()) return { error: `${what} holds a control or hidden character` }
   if ([...value].length > limit) return { error: `${what} is longer than ${limit} characters` }
-  const isHidden = [...value].some((character) => isHiddenChar(character.codePointAt(0) ?? 0) && !(isParagraph && character === '\n'))
+  const isHidden = [...value].some((character) => isHiddenChar(character.codePointAt(0) ?? 0) && !allowed.includes(character))
   return isHidden ? { error: `${what} holds a control or hidden character` } : value
 }
 
@@ -146,6 +147,17 @@ function readChecklist(part: Obj, title: object): Part | { readonly error: strin
   return isError(read) ? read : { type: 'checklist', ...title, items: [...read] }
 }
 
+/** A mock: a whole static page, a title and a fallback that says in words what it shows. None of them is empty, and the page may hold line feeds and tabs. */
+function readMock(part: Obj): Part | { readonly error: string } {
+  const title = text("a mock part's title", part.title, L.title)
+  const html = text("a mock part's html", part.html, L.mockHtml, true, '\n\t')
+  const fallback = text("a mock part's fallback", part.fallback, L.mockFallback, true)
+  const bad = [title, html, fallback].find(isError)
+  if (bad !== undefined) return bad as { readonly error: string }
+  if ([title, html, fallback].some((value) => (value as string).trim() === '')) return { error: 'a mock part has an empty title, html or fallback' }
+  return { type: 'mock', title: title as string, html: html as string, fallback: fallback as string }
+}
+
 const PART_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   text: ['type', 'title', 'text'],
   delta: ['type', 'title', 'rows'],
@@ -154,6 +166,7 @@ const PART_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   checklist: ['type', 'title', 'items'],
   caution: ['type', 'text'],
   source: ['type', 'text'],
+  mock: ['type', 'title', 'html', 'fallback'],
 }
 
 function readPart(raw: unknown): Part | { readonly error: string } {
@@ -161,6 +174,7 @@ function readPart(raw: unknown): Part | { readonly error: string } {
   const known = typeof raw.type === 'string' ? PART_MEMBERS[raw.type] : undefined
   const stray = known === undefined ? null : unknownMember('a part', raw, known)
   if (stray !== null) return stray
+  if (raw.type === 'mock') return readMock(raw)
   const title = titleOf(raw)
   if (isError(title)) return title
   switch (raw.type) {
@@ -185,7 +199,7 @@ function readPart(raw: unknown): Part | { readonly error: string } {
       return isError(words) ? words : { type: 'source', text: words }
     }
     default:
-      return { error: typeof raw.type === 'string' ? `a part of the type ${JSON.stringify(raw.type.slice(0, 40))} is not one of text, delta, table, bars, checklist, caution, source` : 'a part has no type' }
+      return { error: typeof raw.type === 'string' ? `a part of the type ${JSON.stringify(raw.type.slice(0, 40))} is not one of text, delta, table, bars, checklist, caution, source, mock` : 'a part has no type' }
   }
 }
 
@@ -225,8 +239,10 @@ export function parseExplanation(raw: unknown): Parsed<Explanation> {
   if (isError(parts)) return fail(parts.error)
   const readParts = each(parts, readPart)
   if (isError(readParts)) return fail(readParts.error)
+  if (readParts.filter((part) => part.type === 'mock').length > L.mocks) return fail(`an explanation has more than ${L.mocks} mock parts`)
   const explanation: Explanation = { summary, background, parts: [...readParts] }
-  return [...canonicalJson(explanation)].length > L.whole ? fail(`an explanation is longer than ${L.whole} characters`) : { ok: true, value: explanation }
+  const withoutPages: Explanation = { ...explanation, parts: explanation.parts.map((part) => (part.type === 'mock' ? { ...part, html: '' } : part)) }
+  return [...canonicalJson(withoutPages)].length > L.whole ? fail(`an explanation is longer than ${L.whole} characters`) : { ok: true, value: explanation }
 }
 
 /** Whether a kept explanation still fits (a file edited by hand may not). */
@@ -234,7 +250,7 @@ export const isExplanation = (value: unknown): value is Explanation => parseExpl
 
 /**
  * The text that stands for the explanation where a reader knows no parts: the summary, then the three texts of the background that are not empty, then the
- * text of each `caution` part, then each term as `term: meaning`, one to a line. It stops before the piece that would pass `limit` characters, so the summary
+ * text of each `caution` part, then the fallback of each `mock` part, then each term as `term: meaning`, one to a line. It stops before the piece that would pass `limit` characters, so the summary
  * is always there.
  */
 export function plainTextOf(explanation: Explanation, limit: number): string {
@@ -245,6 +261,7 @@ export function plainTextOf(explanation: Explanation, limit: number): string {
     background.whyNow,
     background.ifNobodyDecides,
     ...explanation.parts.flatMap((part) => (part.type === 'caution' ? [part.text] : [])),
+    ...explanation.parts.flatMap((part) => (part.type === 'mock' ? [part.fallback] : [])),
     ...(background.terms ?? []).map((term) => `${term.term}: ${term.meaning}`),
   ].filter((piece) => piece !== '')
   let result = ''
