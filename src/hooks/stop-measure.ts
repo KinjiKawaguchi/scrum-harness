@@ -1,6 +1,5 @@
-import { existsSync, mkdirSync } from 'node:fs'
+import { existsSync, linkSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { writeJson } from '../store.ts'
 
 /**
  * What is measured at a real member's first `Stop` after the owner's message was delivered to it, to settle two things that tests built from a transcript's shape
@@ -29,12 +28,21 @@ export const stopMeasurePath = (dir: string, member: string): string => join(dir
 
 export const hasStopMeasure = (dir: string, member: string): boolean => existsSync(stopMeasurePath(dir, member))
 
-/** Writes the measurement (the caller measures a member once). Never throws: the hook goes on without it. */
+/**
+ * Claims the measurement of a member: written once, by whoever gets there first. Two Stop hooks of one member can both find no file and both measure; the text
+ * is written aside and put in place with a hard link, which fails when the file is there, so the later one never replaces the first, and what is read is
+ * always a whole file. Never throws: the hook goes on without it.
+ */
 export function noteStopMeasure(dir: string, measure: StopMeasure): void {
+  const path = stopMeasurePath(dir, measure.member)
+  const aside = `${path}.${process.pid}.tmp`
   try {
     mkdirSync(dir, { recursive: true, mode: 0o700 })
-    writeJson(stopMeasurePath(dir, measure.member), measure)
+    writeFileSync(aside, `${JSON.stringify(measure)}\n`, { mode: 0o600 })
+    linkSync(aside, path)
   } catch {
-    // A measurement is a help, not a part of the hook.
+    // The file is there already (another hook claimed it first), or it cannot be written: a measurement is a help, not a part of the hook.
+  } finally {
+    rmSync(aside, { force: true })
   }
 }

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Config } from '../src/config.ts'
 import { handleHook, type HookDeps } from '../src/hooks/handlers.ts'
-import { stopMeasurePath, type StopMeasure } from '../src/hooks/stop-measure.ts'
+import { noteStopMeasure, stopMeasurePath, type StopMeasure } from '../src/hooks/stop-measure.ts'
 import { paths, type Paths } from '../src/store.ts'
 import { fakePorts } from './fake-ports.ts'
 import { config as baseConfig } from './helpers.ts'
@@ -79,6 +79,26 @@ describe('the measurement at a real member\'s first Stop after a delivered messa
     reads = 0
     handleHook('Stop', { last_assistant_message: 'Two.' }, deps('SWE1', () => 'x'))
     assert.equal(reads, 0)
+  })
+
+  it('is claimed by the first of two Stop hooks of a member that both found no file: the later one does not replace it', () => {
+    deliver()
+    // The first hook is reading the transcript when the second finishes: its reader writes the note of the other process before this hook writes its own.
+    const other = { member: 'SWE1', product: 'codex' as const, measuredAt: '2026-11-29T11:59:59.000Z', payloadHasLastMessage: false, payloadKeys: ['other'], transcriptReadyAfterMs: 400, waitedMs: 400 }
+    handleHook('Stop', { session_id: 'sid-SWE1' }, deps('SWE1', () => {
+      if (!existsSync(stopMeasurePath(p.talk, 'SWE1'))) noteStopMeasure(p.talk, other)
+      return 'The page is done.'
+    }))
+    assert.deepEqual(measured(), other)
+    assert.deepEqual(readdirSync(p.talk).filter((name) => name.startsWith('stop-measure')), ['stop-measure-SWE1.json'])
+  })
+
+  it('writes a whole file once, and leaves no file aside, whoever asks again', () => {
+    const first = { member: 'SWE1', product: 'claude-code' as const, measuredAt: NOW.toISOString(), payloadHasLastMessage: true, payloadKeys: ['a'], transcriptReadyAfterMs: 0, waitedMs: 0 }
+    noteStopMeasure(p.talk, first)
+    noteStopMeasure(p.talk, { ...first, payloadHasLastMessage: false, payloadKeys: ['b'] })
+    assert.deepEqual(measured(), first)
+    assert.deepEqual(readdirSync(p.talk).filter((name) => name.startsWith('stop-measure')), ['stop-measure-SWE1.json'])
   })
 
   it('holds no text: not the reply, not the payload\'s values', () => {
