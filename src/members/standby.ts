@@ -32,14 +32,23 @@ function itemsOf(snapshot: Snapshot | null, config: Config, name: string): reado
     .map(label)
 }
 
-export type StandbyView = { readonly active: readonly Standby[]; readonly ended: readonly { readonly standby: Standby; readonly why: 'item' | 'until' }[] }
+export type StandbyEnd = 'item' | 'until' | 'answer'
 
-/** Which marks are in force now, and which have ended and why: the member got an item, or `until` has passed. Pure. */
-export function viewStandby(records: readonly Standby[], snapshot: Snapshot | null, config: Config, now: Date): StandbyView {
-  const ended: { readonly standby: Standby; readonly why: 'item' | 'until' }[] = []
+export type StandbyView = { readonly active: readonly Standby[]; readonly ended: readonly { readonly standby: Standby; readonly why: StandbyEnd }[] }
+
+/**
+ * Which marks are in force now, and which have ended and why: the member got an item, `until` has passed, or the owner answered a request the member filed
+ * (`answers` says, for each member, when the latest answer came; a standby that began before it ends, since an answer is work to act on, and one that began
+ * after it was set by the lead knowing of the answer). A budget hold ends by `until` or by the lead only: it keeps the member quiet whatever comes. Pure.
+ */
+export function viewStandby(records: readonly Standby[], snapshot: Snapshot | null, config: Config, now: Date, answers: ReadonlyMap<string, string> = new Map()): StandbyView {
+  const ended: { readonly standby: Standby; readonly why: StandbyEnd }[] = []
   const active = records.filter((one) => {
     if (one.until !== undefined && Date.parse(one.until) <= now.getTime()) return (ended.push({ standby: one, why: 'until' }), false)
-    if (one.isBudgetHold !== true && itemsOf(snapshot, config, one.name).length > 0) return (ended.push({ standby: one, why: 'item' }), false)
+    if (one.isBudgetHold === true) return true
+    if (itemsOf(snapshot, config, one.name).length > 0) return (ended.push({ standby: one, why: 'item' }), false)
+    const answeredAt = answers.get(one.name)
+    if (answeredAt !== undefined && Date.parse(answeredAt) > Date.parse(one.since)) return (ended.push({ standby: one, why: 'answer' }), false)
     return true
   })
   return { active, ended }
@@ -54,9 +63,9 @@ export const isOnBudgetHold = (records: readonly Standby[], snapshot: Snapshot |
   viewStandby(records, snapshot, config, now).active.some((one) => one.name === name && one.isBudgetHold === true)
 
 /** Drops the marks that have ended, so that a member that took an item and is idle again is not on standby without the lead saying so. */
-export function pruneStandby(path: string, snapshot: Snapshot | null, config: Config, now: Date): void {
+export function pruneStandby(path: string, snapshot: Snapshot | null, config: Config, now: Date, answers: ReadonlyMap<string, string> = new Map()): void {
   const records = readStandby(path)
-  const { active } = viewStandby(records, snapshot, config, now)
+  const { active } = viewStandby(records, snapshot, config, now, answers)
   if (active.length !== records.length) writeJson(path, active)
 }
 
@@ -98,7 +107,7 @@ export function standbyCommand(path: string, config: Config, request: StandbyReq
   if (request.until !== undefined && (until === null || until.getTime() <= now.getTime())) return '--until must be a time in the future: 17:30, 4h, 90m, or 2026-12-01T09:00:00Z'
   const mark: Standby = { name, reason, since: now.toISOString(), by: request.caller === '' ? 'terminal' : request.caller, ...(until === null ? {} : { until: until.toISOString() }), ...(request.isBudgetHold === true ? { isBudgetHold: true } : {}) }
   writeJson(path, [...records.filter((one) => one.name !== name), mark])
-  const ends = request.isBudgetHold === true ? `it holds while the member has an item In Progress, and ends ${until === null ? 'only' : 'at that time or'} with ${SCRUM_CLI} member standby ${name} --off` : `it ends when the member gets an item, or with ${SCRUM_CLI} member standby ${name} --off`
+  const ends = request.isBudgetHold === true ? `it holds while the member has an item In Progress, and ends ${until === null ? 'only' : 'at that time or'} with ${SCRUM_CLI} member standby ${name} --off` : `it ends when the member gets an item or the owner answers a request it filed, or with ${SCRUM_CLI} member standby ${name} --off`
   return `${name}: on ${request.isBudgetHold === true ? 'a budget hold' : 'standby'}${until === null ? '' : ` until ${until.toISOString()}`} (${reason}); ${ends}`
 }
 

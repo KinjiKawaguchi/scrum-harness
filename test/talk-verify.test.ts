@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { canonicalJson } from '../src/talk/canonical.ts'
 import { isSignedBy, parsePublicKey } from '../src/talk/keys.ts'
-import { HIDDEN_RANGES, printable, textProblem } from '../src/talk/text-rule.ts'
+import { HIDDEN_RANGES, KEPT_SEQUENCES, printable, textProblem } from '../src/talk/text-rule.ts'
 import { verifyMessage, type Refusal } from '../src/talk/verify.ts'
 import { AT, ed25519Signer, NOW, p256Signer, world } from './talk-fixture.ts'
 
@@ -47,7 +47,19 @@ describe('the character rule', () => {
   it('holds the ranges of the shared sample, and prints each of its cases as the sample does', () => {
     const asText = (ranges: readonly (readonly (string | number)[])[]) => ranges.map(([from, to]) => [Number(typeof from === 'string' ? `0x${from}` : from), Number(typeof to === 'string' ? `0x${to}` : to)])
     assert.deepEqual(asText(HIDDEN_RANGES), asText(sample.hidden))
+    assert.deepEqual(KEPT_SEQUENCES.map((one) => one.map((point) => point.toString(16).toUpperCase())), sample.keptSequences)
     for (const one of sample.cases) assert.equal(printable(one.text, 1000), one.printable)
+    // A text keeps the line feed, the tab and the carriage return of the sample's `textKeeps` in the sample's `textCases`; the rule here refuses the carriage return (a message holds no line break but a line feed), so only the cases without one are compared: a text is refused exactly when the sample prints something of it as hidden.
+    for (const one of sample.textCases.filter((text: { text: string }) => !text.text.includes('\r'))) assert.equal(textProblem(one.text) === 'character', one.printable !== one.text, JSON.stringify(one.text))
+  })
+
+  it('keeps the three subdivision flags as whole sequences, and refuses a tag character anywhere else', () => {
+    const flag = '\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}'
+    assert.equal(textProblem(`Ops ${flag} done`), null)
+    assert.equal(textProblem(flag + flag), null)
+    for (const bad of [`${flag}\u{E0041}`, `\u{E007F}${flag}`, flag.slice(0, -2), '\u{1F3F4}\u{E0067}\u{E0062}\u{E0061}\u{E0062}\u{E0063}\u{E007F}', '\u{E0041}', '\u{E007F}']) assert.equal(textProblem(bad), 'character', JSON.stringify(bad))
+    assert.equal(printable('a\u{E0041}b', 10), 'a?b')
+    assert.equal(printable(`a${flag}b`, 20), `a${flag}b`)
   })
 
   it('keeps a line feed and a tab and refuses every other control and hidden character, and a text that is empty or too long', () => {

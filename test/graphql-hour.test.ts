@@ -108,6 +108,13 @@ describe('the finding\'s count of the harness\'s share', () => {
     assert.match(finding?.message ?? '', /The harness on this machine counted about 100 of the 4100 used \(2%\)/)
   })
 
+  it('says where the low number is from and the harness\'s share together, when `rate_limit` is the low counter', () => {
+    const resetAt = at(20 * 60).toISOString()
+    const record = { at: NOW.toISOString(), via: 'fetched' as const, boardAt: NOW.toISOString(), cost: { cost: 1, remaining: 4900, limit: 5000, resetAt }, rest: { remaining: 900, limit: 5000, resetAt } }
+    const [finding] = lintGraphqlAllowance(record, NOW, () => 100)
+    assert.match(finding?.message ?? '', /^Only 900 of 5000 GraphQL points are left this hour \(they reset at \d\d:\d\d UTC, from rate_limit, as of the refresh at 06:00 UTC\)\. .*The harness on this machine counted about 100 of the 4100 used/)
+  })
+
   it('is made by the context loader from the ledger of the shared directory', () => {
     const before = process.env.SCRUM_SHARED_DIR
     process.env.SCRUM_SHARED_DIR = directory

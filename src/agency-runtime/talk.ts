@@ -3,7 +3,8 @@ import type { RuntimeDeps } from './handle.ts'
 import type { ConversationFeed, ConversationRequest, MessageRequest, RuntimeError, RuntimeInput } from './types.ts'
 import { verifiedDefinition } from '../talk/definition.ts'
 import { participantOf } from '../talk/target.ts'
-import { createMessage, expireDue, isMessageId, prune, raiseHighestVersion, readFeed, readHighestVersion, readMessage, writeDefinition, type StoredMessage } from '../talk/store.ts'
+import { readAgentMessage } from '../talk/agent-store.ts'
+import { createMessage, expireDue, isMessageId, prune, raiseHighestVersion, readFeed, readHighestVersion, readMessage, withStoreLock, writeDefinition, type StoredMessage } from '../talk/store.ts'
 import { MESSAGE_LIFETIME_MS, verifyMessage } from '../talk/verify.ts'
 
 /** A member id, as it is printed in the frame an agent reads. */
@@ -57,7 +58,11 @@ export function message(request: MessageRequest, deps: RuntimeDeps): Answer<Reco
     by: verified.by, signed: request.signed, definitionVersion: verdict.definitionVersion, state: 'queued',
   }
   keepDefinition(dir, request.definition, verdict.definitionVersion)
-  createMessage(dir, stored)
+  // The id is in one set with the agent messages' (agent-store.ts): the check and the creation are one step under the store's lock, which the op `agentMessage` takes too.
+  const locked = withStoreLock(dir, () => {
+    if (readAgentMessage(dir, stored.id) === null) createMessage(dir, stored)
+  })
+  if (!locked) return { error: refusal(503, 'the message store is busy; ask again') }
   raiseHighestVersion(dir, verdict.definitionVersion)
   prune(dir, deps.now)
   return { result: {} }

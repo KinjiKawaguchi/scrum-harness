@@ -2,8 +2,8 @@ import { mkdirSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } f
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import type { Config } from '../config.ts'
-import type { BoardSource, GraphqlCost, WholeBoard } from '../ports/index.ts'
-import { isReadHeld } from './allowance.ts'
+import type { BoardSource, GraphqlAllowance, GraphqlCost, WholeBoard } from '../ports/index.ts'
+import { answerAsAllowance, isReadHeld, lowestAllowance } from './allowance.ts'
 import { readJson, releaseLock, tryLock, type Paths, writeJson } from '../store.ts'
 import type { Snapshot } from './types.ts'
 
@@ -37,6 +37,13 @@ export type CostRecord = {
   /** When the board was read (for a shared copy, by whichever team read it) */
   readonly boardAt: string
   readonly cost?: GraphqlCost
+  /** What `rate_limit` said at the refresh, when it was asked: GitHub may count GraphQL in two places, and it shows one (see `lowestAllowance`) */
+  readonly rest?: GraphqlAllowance
+  /**
+   * The lowest of the board reads' answers this team has had in the hour that is going. `cost` is the answer of the copy this refresh used, which may be another
+   * team's, and replaces the one before it; a low answer of the team's own, from the other counter, would be lost with it.
+   */
+  readonly low?: GraphqlAllowance
 }
 
 export const readCostRecord = (path: string): CostRecord | null => {
@@ -52,7 +59,7 @@ export class BoardReadHeld extends Error {
   }
 }
 
-export type Obtained = { readonly snapshot: Snapshot; readonly via: Via; readonly boardAt: string; readonly cost?: GraphqlCost }
+export type Obtained = { readonly snapshot: Snapshot; readonly via: Via; readonly boardAt: string; readonly cost?: GraphqlCost; readonly rest?: GraphqlAllowance }
 
 function writeEntry(path: string, entry: Entry): void {
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
@@ -84,11 +91,20 @@ export function pruneSharedCopies(directory: string, now: Date): void {
  */
 export function obtainBoard(p: Paths, config: Config, now: Date, source: BoardSource, directory: string | null = sharedDir()): Obtained {
   const shared = source.shared
+  // What is left of the hour's points is the lowest of what `rate_limit` says (asked once, and kept for the record) and what the last board reads were answered with
+  // (the team's own, and the shared copy's): GitHub may count GraphQL in two places and `rate_limit` shows one (see `lowestAllowance`).
+  let rest: GraphqlAllowance | null | undefined
+  const restReading = (): GraphqlAllowance | null => (rest === undefined ? (rest = shared?.allowance?.() ?? null) : rest)
+  const left = (copy: Entry | null): GraphqlAllowance | null => {
+    const own = readCostRecord(p.graphqlCost)
+    return lowestAllowance([restReading(), answerAsAllowance(copy?.board.cost), answerAsAllowance(own?.cost), own?.low], now)
+  }
+  const withRest = (obtained: Obtained): Obtained => (rest === undefined || rest === null ? obtained : { ...obtained, rest })
   // A read that would be made waits while the hour's points are low; the copy there is, however old, is used instead, and with none the refresh does nothing.
-  const holdsRead = (copy: Entry | null): boolean => isReadHeld(shared?.allowance?.() ?? null, copy?.fetchedAt ?? null, config.refreshSeconds, now)
+  const holdsRead = (copy: Entry | null): boolean => isReadHeld(left(copy), copy?.fetchedAt ?? null, config.refreshSeconds, now)
   if (shared === undefined || directory === null) {
     if (holdsRead(null)) throw new BoardReadHeld()
-    return { snapshot: source.fetchSnapshot(now), via: 'private', boardAt: now.toISOString() }
+    return withRest({ snapshot: source.fetchSnapshot(now), via: 'private', boardAt: now.toISOString() })
   }
   const path = join(directory, `board-${shared.key}.json`)
   const read = (): Entry | null => {
@@ -98,25 +114,26 @@ export function obtainBoard(p: Paths, config: Config, now: Date, source: BoardSo
   const isFresh = (entry: Entry | null): entry is Entry => entry !== null && now.getTime() - Date.parse(entry.fetchedAt) < config.refreshSeconds * 1000
   const from = (entry: Entry, via: Via): Obtained => ({ snapshot: { ...shared.scope(entry.board, now), fetchedAt: entry.fetchedAt }, via, boardAt: entry.fetchedAt, ...(entry.board.cost === undefined ? {} : { cost: entry.board.cost }) })
   const found = read()
-  if (isFresh(found)) return from(found, 'shared')
+  if (isFresh(found)) return withRest(from(found, 'shared'))
   const lock = `${path}.lock`
   mkdirSync(directory, { recursive: true, mode: 0o700 })
   if (!tryLock(lock)) {
     // Someone is reading it now: the copy there is, however old, is better than a second read.
-    return found !== null ? from(found, 'shared') : { snapshot: source.fetchSnapshot(now), via: 'private', boardAt: now.toISOString() }
+    return withRest(found !== null ? from(found, 'shared') : { snapshot: source.fetchSnapshot(now), via: 'private', boardAt: now.toISOString() })
   }
   try {
     const again = read()
-    if (isFresh(again)) return from(again, 'shared')
+    const earlier = again === null ? undefined : { board: again.board, fetchedAt: again.fetchedAt }
+    if (isFresh(again)) return withRest(from(again, 'shared'))
     if (holdsRead(again)) {
       if (again === null) throw new BoardReadHeld()
-      return from(again, 'held')
+      return withRest(from(again, 'held'))
     }
-    const board = shared.readWhole(now)
+    const board = shared.readWhole(now, earlier)
     const entry: Entry = { version: 1, key: shared.key, fetchedAt: now.toISOString(), board }
     writeEntry(path, entry)
     pruneSharedCopies(directory, now)
-    return from(entry, 'fetched')
+    return withRest(from(entry, 'fetched'))
   } finally {
     releaseLock(lock)
   }
@@ -142,5 +159,7 @@ export function patchWholeCopy(source: BoardSource, change: (item: WholeBoard['i
 
 /** Keeps what the refresh did and what it cost. */
 export function recordCost(path: string, obtained: Obtained, now: Date): void {
-  writeJson(path, { at: now.toISOString(), via: obtained.via, boardAt: obtained.boardAt, ...(obtained.cost === undefined ? {} : { cost: obtained.cost }) } satisfies CostRecord)
+  const before = readCostRecord(path)
+  const low = lowestAllowance([answerAsAllowance(obtained.cost), before?.low, answerAsAllowance(before?.cost)], now)
+  writeJson(path, { at: now.toISOString(), via: obtained.via, boardAt: obtained.boardAt, ...(obtained.cost === undefined ? {} : { cost: obtained.cost }), ...(obtained.rest === undefined ? {} : { rest: obtained.rest }), ...(low === null ? {} : { low }) } satisfies CostRecord)
 }

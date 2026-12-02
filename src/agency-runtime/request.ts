@@ -116,13 +116,20 @@ export function parseRuntimeRequest(input: string): RuntimeInput | RuntimeError 
     if (note !== undefined && note !== null && typeof note !== 'string') return malformed('note must be a string')
     return { ...base, op: 'close', request, from, ...(typeof note === 'string' ? { note } : {}) }
   }
+  if (raw.op === 'agentMessage') {
+    // The node writes the message and its time at the top level, beside `op`.
+    const { message, expiresAt } = raw
+    if (!isObj(message)) return malformed('message must be an object')
+    if (typeof expiresAt !== 'string' || !TIMESTAMP.test(expiresAt) || Number.isNaN(Date.parse(expiresAt))) return malformed('expiresAt must be a time such as 2026-11-24T12:00:00Z')
+    return { ...base, op: 'agentMessage', message, expiresAt }
+  }
   if (raw.op === 'talkReply') {
     const { inReplyTo, from, text } = raw
     if (!isMessageId(inReplyTo)) return malformed('inReplyTo must be the id of a message')
     if (!isName(from)) return malformed('from must be the name of a participant')
     return typeof text === 'string' ? { ...base, op: 'talkReply', inReplyTo, from, text } : malformed('text must be a string')
   }
-  if (raw.op !== 'decide') return malformed('op must be "describe", "view", "decide", "tokenUsage", "activity", "participantMetrics", "tickets", "prioritize", "message", "conversation", "talkSettings", "ask", "reply", "close", or "talkReply"')
+  if (raw.op !== 'decide') return malformed('op must be "describe", "view", "decide", "tokenUsage", "activity", "participantMetrics", "tickets", "prioritize", "message", "conversation", "talkSettings", "ask", "reply", "close", "talkReply", or "agentMessage"')
   const decision = parseDecision(raw.decision)
   return 'status' in decision ? decision : { ...base, op: 'decide', decision }
 }

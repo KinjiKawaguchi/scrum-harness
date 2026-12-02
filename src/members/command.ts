@@ -18,6 +18,8 @@ import { loadSnapshot } from '../board/snapshot.ts'
 import { standbyCommand, viewStandby, readStandby } from './standby.ts'
 import { watchdogOf } from './watchdog.ts'
 import { mcpAddCommand } from './mcp.ts'
+import { answeredNote, answeredWaiting } from '../requests/answered.ts'
+import { readRequests } from '../requests/store.ts'
 
 export type { WatchdogDeps }
 
@@ -129,6 +131,14 @@ function reportOf(config: Config, ports: Ports): MemberReport {
   return memberReport(config, windows, ports.sessions.signals(), holds === undefined || session === undefined ? undefined : (name) => holds(session, name))
 }
 
+/** For each member, the note of the answered requests that wait for it (empty without a state directory to read them from). */
+function answeredNotes(deps: WatchdogDeps | undefined): ReadonlyMap<string, string> {
+  if (deps?.paths === undefined) return new Map()
+  const now = deps.now()
+  const waits = answeredWaiting(readRequests(deps.paths))
+  return new Map([...new Set(waits.map((wait) => wait.member))].map((member) => [member, answeredNote(waits.filter((wait) => wait.member === member), now)]))
+}
+
 /** `scrum member list [--json]`: what is configured against what runs, as text for a person or, with `--json`, as an array of one object per member (see `memberEntries`). */
 function listCommand(config: Config, ports: Ports, flags: Flags, watchdogDeps: WatchdogDeps | undefined): string {
   const report = reportOf(config, ports)
@@ -139,7 +149,7 @@ function listCommand(config: Config, ports: Ports, flags: Flags, watchdogDeps: W
   if (flags.json === true) return JSON.stringify(memberEntries(config, report, sources, standby, mcp), null, 2)
   const session = config.launch?.tmuxSession
   const waiting = waitingQuestions(report, (name) => (session === undefined ? null : ports.members.screen(session, name)))
-  return formatReport(report, sources, runningVersions(report, signals, ports.sessions), waiting, standby, mcp)
+  return formatReport(report, sources, runningVersions(report, signals, ports.sessions), waiting, standby, mcp, answeredNotes(watchdogDeps))
 }
 
 /** `scrum member ...`. Returns the text to print. */

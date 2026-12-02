@@ -20,6 +20,7 @@ import { lintDispatch } from '../dispatch/rules.ts'
 import type { DispatchRecord } from '../dispatch/types.ts'
 import { currentRuleName } from '../compat.ts'
 import { isValidIdleAck } from '../dispatch/idle-ack.ts'
+import { latestAnswers } from '../requests/answered.ts'
 import { lintRequests } from '../requests/rules.ts'
 import { findTurnErrors, lintTurnErrors, type MemberTurnError } from '../members/api-errors.ts'
 import { currentBudget, readBudgetRecord } from '../budget/record.ts'
@@ -108,7 +109,7 @@ export function lintAll(ctx: LintContext): LintResult {
   const snapshot = ctx.snapshot ?? EMPTY
   const subordinates = ctx.members.filter((member) => ctx.config.members.includes(member.name))
   // A member the lead keeps idle on purpose is no T-IDLE, and its busy time without an item is reported as a stale mark.
-  const onStandby = viewStandby(ctx.standby ?? [], ctx.snapshot, ctx.config, ctx.now).active
+  const onStandby = viewStandby(ctx.standby ?? [], ctx.snapshot, ctx.config, ctx.now, latestAnswers(ctx.requests ?? [])).active
   const standbyNames = new Set(onStandby.map((one) => one.name))
   const findings = [
     ...lintFreshness(ctx.snapshot, ctx.config, ctx.now),
