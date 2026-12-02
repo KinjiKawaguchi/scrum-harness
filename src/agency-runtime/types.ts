@@ -217,4 +217,10 @@ export type CloseRequest = { readonly runtime: string; readonly org: string; rea
  */
 export type AgentMessageRequest = { readonly runtime: string; readonly org: string; readonly team: string; readonly op: 'agentMessage'; readonly message: Readonly<Record<string, unknown>>; readonly expiresAt: string }
 
-export type RuntimeInput = Exclude<RuntimeRequest, { readonly op: 'ask' } | { readonly op: 'agentMessage' }> | AgentMessageRequest | AskRequest | CloseRequest | TokenUsageRequest | ActivityRequest | ParticipantMetricsRequest | TicketsRequest | PrioritizeRequest | MessageRequest | ConversationRequest | ViewRequest | TalkSettingsRequest
+/**
+ * The optional op `createTicket` (agency#1525): the app made a ticket. `id` is the envelope's, the one thing that makes a ticket exactly once; `target` is a
+ * `createWith` the runtime gave in `tickets`; answers `{ ref }`. The generated types do not have it yet.
+ */
+export type CreateTicketRequest = { readonly runtime: string; readonly org: string; readonly team: string; readonly op: 'createTicket'; readonly id: string; readonly target: string; readonly title: string; readonly priority?: string; readonly by: string; readonly byParticipant?: string }
+
+export type RuntimeInput = Exclude<RuntimeRequest, { readonly op: 'ask' } | { readonly op: 'agentMessage' }> | AgentMessageRequest | CreateTicketRequest | AskRequest | CloseRequest | TokenUsageRequest | ActivityRequest | ParticipantMetricsRequest | TicketsRequest | PrioritizeRequest | MessageRequest | ConversationRequest | ViewRequest | TalkSettingsRequest

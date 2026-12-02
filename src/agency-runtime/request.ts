@@ -1,5 +1,7 @@
 import { isRequestId } from '../requests/model.ts'
+import { PRIORITIES } from '../board/priority.ts'
 import { isMessageId } from '../talk/store.ts'
+import { hasHiddenCharacter } from '../talk/text-rule.ts'
 import type { PriorityChoice } from './bindings/PriorityChoice.js'
 import { MAX_ACTIVITY_LIMIT, MAX_CONVERSATION_LIMIT, MAX_USAGE_DAYS, MAX_UTC_OFFSET_MINUTES, MIN_UTC_OFFSET_MINUTES, RUNTIME_VERSION, type RuntimeDecision, type RuntimeError, type RuntimeInput } from './types.ts'
 
@@ -22,6 +24,11 @@ const MAX_NAME_LENGTH = 80
 type Obj = Record<string, unknown>
 const isObj = (value: unknown): value is Obj => typeof value === 'object' && value !== null && !Array.isArray(value)
 const malformed = (message: string): RuntimeError => ({ status: 400, message })
+/** A ticket's title: 1 to 200 characters once trimmed, no line break and no hidden character. */
+const isTitle = (value: string): boolean => {
+  const title = value.trim()
+  return title !== '' && [...title].length <= 200 && !/[\r\n]/.test(title) && !hasHiddenCharacter(title)
+}
 const isName = (value: unknown): value is string => typeof value === 'string' && value.trim() !== '' && value.length <= MAX_NAME_LENGTH
 /** The fields of an `ask` that the harness reads, as they came; an absent or null one is left out. The command's rules check them (requests/model.ts). */
 const ASK_FIELDS = ['to', 'kind', 'title', 'context', 'document', 'options', 'issue', 'blocks', 'explanation'] as const
@@ -85,6 +92,16 @@ export function parseRuntimeRequest(input: string): RuntimeInput | RuntimeError 
     if (byParticipant !== undefined && !(typeof byParticipant === 'string' && byParticipant.trim() !== '' && byParticipant.length <= MAX_NAME_LENGTH)) return malformed('byParticipant must be a name')
     return { ...base, op: 'prioritize', target, priority: priority as PriorityChoice, by, ...(byParticipant === undefined ? {} : { byParticipant }) }
   }
+  if (raw.op === 'createTicket') {
+    const { id, target, title, priority, by, byParticipant } = raw
+    if (!isMessageId(id)) return malformed('id must be the 32 hexadecimal characters of an envelope id')
+    if (!isTarget(target)) return malformed('target must be 1 to 120 ASCII letters, digits, ".", "_", "#", or "-"')
+    if (typeof title !== 'string' || !isTitle(title)) return malformed('malformed title')
+    if (priority !== undefined && priority !== null && !(typeof priority === 'string' && (PRIORITIES as readonly string[]).includes(priority))) return malformed('malformed priority')
+    if (typeof by !== 'string' || !ID.test(by)) return malformed('by must be an id')
+    if (byParticipant !== undefined && !(typeof byParticipant === 'string' && byParticipant.trim() !== '' && byParticipant.length <= MAX_NAME_LENGTH)) return malformed('byParticipant must be a name')
+    return { ...base, op: 'createTicket', id, target, title: title.trim(), ...(typeof priority === 'string' ? { priority } : {}), by, ...(byParticipant === undefined ? {} : { byParticipant }) }
+  }
   if (raw.op === 'message') {
     // The node writes the signed document and the definition at the top level, beside `op`, and nowhere else: a `message` object is refused.
     if ('message' in raw) return malformed('the signed message and the definition go beside op, not inside a message object')
@@ -129,7 +146,7 @@ export function parseRuntimeRequest(input: string): RuntimeInput | RuntimeError 
     if (!isName(from)) return malformed('from must be the name of a participant')
     return typeof text === 'string' ? { ...base, op: 'talkReply', inReplyTo, from, text } : malformed('text must be a string')
   }
-  if (raw.op !== 'decide') return malformed('op must be "describe", "view", "decide", "tokenUsage", "activity", "participantMetrics", "tickets", "prioritize", "message", "conversation", "talkSettings", "ask", "reply", "close", "talkReply", or "agentMessage"')
+  if (raw.op !== 'decide') return malformed('op must be "describe", "view", "decide", "tokenUsage", "activity", "participantMetrics", "tickets", "prioritize", "message", "conversation", "talkSettings", "ask", "reply", "close", "talkReply", "agentMessage", or "createTicket"')
   const decision = parseDecision(raw.decision)
   return 'status' in decision ? decision : { ...base, op: 'decide', decision }
 }

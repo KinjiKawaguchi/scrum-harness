@@ -16,8 +16,9 @@ import { harnessRelease } from './release.ts'
 import { prioritize } from './prioritize.ts'
 import { conversation, message, noteDefinition } from './talk.ts'
 import { agentMessage } from './agent-message.ts'
+import { createTicket } from './create-ticket.ts'
 import { talkReply } from './talk-reply.ts'
-import { talkOf } from './config.ts'
+import { createTicketOf, talkOf } from './config.ts'
 import { talkSettings } from './talk-settings.ts'
 import { tickets } from './tickets.ts'
 import { tokenUsage } from './token-usage.ts'
@@ -29,16 +30,24 @@ export type RuntimeDeps = {
   readonly p: Paths
   readonly config: Config
   readonly now: Date
-  readonly ports: Pick<Ports, 'board' | 'writer' | 'issues' | 'sessions' | 'transcripts'>
+  readonly ports: Pick<Ports, 'board' | 'writer' | 'issues' | 'sessions' | 'transcripts' | 'ticketMaker'>
   /** Starts a board refresh in the background, so a call never waits for the board. */
   readonly spawnRefresh: () => void
   /** Starts reading the agents' transcripts in the background, for the same reason. */
   readonly spawnUsageIndex: () => void
+  /** How long a `createTicket` waits for the call for the same envelope that is still making the ticket; 15 seconds when not given. */
+  readonly makeWaitMs?: number
 }
 
 const OPS = ['describe', 'view', 'decide', 'tokenUsage', 'activity', 'participantMetrics', 'tickets', 'talkSettings', 'ask', 'reply', 'close']
-/** The ops this harness offers: `prioritize` only when the board can take a priority, and `message`, `conversation`, `talkReply` and `agentMessage` only when messages are on and pinned. */
-const opsOf = (deps: RuntimeDeps): string[] => [...OPS, ...(deps.ports.writer.setPriority === undefined ? [] : ['prioritize']), ...(talkOf(deps.config) === null ? [] : ['message', 'conversation', 'talkReply', 'agentMessage'])]
+/** The ops this harness offers: `prioritize` only when the board can take a priority, `message`, `conversation`, `talkReply` and `agentMessage` only when messages are on and pinned, and `createTicket` only when `runtime.createTicket` names a repository and the tracker can make a ticket. */
+const opsOf = (deps: RuntimeDeps): string[] => [
+  ...OPS,
+  ...(deps.ports.writer.setPriority === undefined ? [] : ['prioritize']),
+  ...(talkOf(deps.config) === null ? [] : ['message', 'conversation', 'talkReply', 'agentMessage']),
+  // `createTicket` only where the runtime can keep its promises: it is set to make tickets in one of the team's repositories, and the tracker can make one.
+  ...(createTicketOf(deps.config) === null || deps.ports.ticketMaker === null ? [] : ['createTicket']),
+]
 const fail = (status: number, message: string): { readonly error: RuntimeError } => ({ error: { status, message } })
 
 function labelOf(request: RuntimeInput, config: Config): string {
@@ -80,6 +89,7 @@ function handle(request: RuntimeInput, deps: RuntimeDeps): RuntimeResponse<unkno
   if (request.op === 'close') return close(request, deps)
   if (request.op === 'talkReply') return talkReply(request, deps)
   if (request.op === 'agentMessage') return agentMessage(request, deps)
+  if (request.op === 'createTicket') return createTicket(request, deps)
   const error = decide(deps, request.decision)
   return error === null ? { result: {} } : { error }
 }

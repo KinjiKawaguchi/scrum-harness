@@ -8,9 +8,10 @@ import { ghFor } from './gh.ts'
 import { limitGuard } from './limit-guard.ts'
 import { githubIssueThread } from './issues.ts'
 import { projectBoardSource } from './project-board.ts'
+import { githubTicketMaker } from './ticket-maker.ts'
 
 /** Handles the GitHub Project board, issues, and PRs with gh and the configured scripts. */
-export function githubPorts(config: Config): Pick<Ports, 'board' | 'writer' | 'actions' | 'issues' | 'code'> {
+export function githubPorts(config: Config): Pick<Ports, 'board' | 'writer' | 'actions' | 'issues' | 'code' | 'ticketMaker'> {
   const { run, within } = ghFor(config.host, (raw) => limitGuard({ directory: sharedDir(), team: config.team?.value ?? '', raw }))
   return {
     board: projectBoardSource(run, config),
@@ -18,5 +19,6 @@ export function githubPorts(config: Config): Pick<Ports, 'board' | 'writer' | 'a
     actions: bashActionReader(config),
     issues: githubIssueThread(run),
     code: githubCodeHost(run, config, within),
+    ticketMaker: githubTicketMaker(config, run),
   }
 }

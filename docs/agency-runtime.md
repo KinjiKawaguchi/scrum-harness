@@ -12,7 +12,7 @@ The node runs `scrum runtime` with no further arguments and `SCRUM_STATE_DIR` se
 → {"error":{"status":503,"message":"..."}}                exit code 1
 ```
 
-The op (`describe`, `view`, `decide`, or the optional `tokenUsage`, `activity`, `participantMetrics`, `tickets`, `talkSettings`, `prioritize`, `ask`, `reply`, `close`, and `talkReply`) is in the request. Fields the harness does not know are ignored.
+The op (`describe`, `view`, `decide`, or the optional `tokenUsage`, `activity`, `participantMetrics`, `tickets`, `talkSettings`, `prioritize`, `ask`, `reply`, `close`, `talkReply`, and `createTicket`) is in the request. Fields the harness does not know are ignored.
 
 | op | result |
 |---|---|
@@ -178,6 +178,17 @@ Input `{ "op": "prioritize", "target", "priority", "by", "byParticipant"? }`: `t
 - The shared copy of the whole board and the team's own copy take the new value at once, so the next `tickets` answer and the dispatch see it without a board read; the children of an epic take its new value as their effective priority.
 - `describe` lists `prioritize` only when the board can take a priority (the GitHub board can).
 
+## `createTicket`: the app makes a ticket, exactly once
+
+The optional op of agency#1525. Input `{ "op": "createTicket", "id": "<the envelope's 32 hexadecimal characters>", "target", "title", "priority"?, "by", "byParticipant"? }`, answer `{ "ref": "<item reference of the new ticket>" }`. It is off unless `runtime.createTicket` is set (below), and then `describe` lists it and `tickets` gives the places to make a ticket: `createWith` on the answer (`"new"`, a ticket in no epic) and on each epic that is not closed (the epic's own reference, which has a `#`, so the two never meet; the ticket becomes its child). A `target` that `tickets` did not give is 404, a title that is empty once trimmed, longer than 200 characters (counted as characters), with a line break or a hidden character, and a priority that is not one of `highest`, `high`, `medium`, `low`, `deferred` are 400, and nothing is made for any of them. The ticket is an issue in the configured repository, on the board with Status Backlog and this team's value in the team field, with the board's Priority when one is given, as a sub-issue of the epic when the place is an epic.
+
+**At most one ticket for an `id`**, because the node retries an envelope whose first try the runtime made and the node did not hear of (a timeout, a record that failed to be written):
+
+- **The board is the record.** The issue's body carries `<!-- agency-ticket: <id> -->`, and before it makes one the runtime looks for an issue of the repository with that mark (the listing, from 7 days and 15 minutes ago, newest first, up to 2,000 issues; never the search, which indexes a new issue some time after it is made and would miss a retry that comes seconds later). A runtime that lost its own files, or died between making the issue and writing it down, finds the issue and finishes what is left (the board, the priority, the parent: each step may already be done) and answers its reference. When the repository cannot be read all the way back (the tracker failed, or there are more than 2,000 issues since), the answer is 503 and nothing is made: absence is never guessed, and the node retries.
+- **The calls for one `id` are serialised.** A lock per `id` (`<state>/tickets-made/<id>.lock`, the pid of the process, taken over when that process is gone) is held while the ticket is made. A call that comes while the first still works, in the runtime's server or in a node child, waits for it up to 15 seconds and answers what it made; when the first is not finished by then it is 503 "the same ticket is being made", and nothing is made.
+- **`id` to `ref` is kept for 8 days**, in `<state>/tickets-made/<id>.json` (the directory 0700, the file 0600, no title in it), which is longer than the protocol asks (7 days and 5 minutes after the envelope's `at`; the record is made after `at`). It is a shortcut for a retry that comes soon, never the record: the mark on the board is, and is not dropped. A record is dropped after its 8 days when the harness next makes a ticket.
+- A failure of the tracker (the issue, the board, the priority or the parent) is 503, which the node retries with the same `id`; the retry finds the issue by its mark.
+
 ## `activity`: what the team did
 
 `{"runtime":"agency-runtime/1","org":"acme","team":"app","op":"activity","since":"2026-11-24T12:00:00Z","limit":100}` (`since` is a time in UTC ending in Z; `limit` is a whole number from 1 to 500) returns
@@ -211,7 +222,7 @@ An optional `runtime` section:
 }
 ```
 
-`label` is the team's display name (default: the team id the node sends). `finishedEpicDays` (a whole number from 0 to 365, default 30) is how long a finished epic stays in `epics` with its `doneAt`. `activity` (true or false, default false) makes the board read ask for each issue's parent, so the events of `activity` carry their `epic`. `utcOffset` is the time zone `tokenUsage` cuts days in. `blockedReasons` names the board's blocked reasons for the three kinds that are not decisions. A section of the wrong shape is ignored.
+`label` is the team's display name (default: the team id the node sends). `createTicket` (`{ "repo": "owner/name" }`, one of the team's `repos`) turns on the op `createTicket` below, and the repository is where its tickets are made; without it the op is not listed and `tickets` gives no `createWith`. A setting of another shape is none. `finishedEpicDays` (a whole number from 0 to 365, default 30) is how long a finished epic stays in `epics` with its `doneAt`. `activity` (true or false, default false) makes the board read ask for each issue's parent, so the events of `activity` carry their `epic`. `utcOffset` is the time zone `tokenUsage` cuts days in. `blockedReasons` names the board's blocked reasons for the three kinds that are not decisions. A section of the wrong shape is ignored.
 
 ### Messages to the team's agents (`runtime.talk`)
 

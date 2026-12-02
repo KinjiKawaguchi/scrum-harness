@@ -5,10 +5,18 @@ import { isRefreshDue, loadSnapshot } from '../board/snapshot.ts'
 import { isOwn } from '../board/team-scope.ts'
 import type { BoardItem } from '../board/types.ts'
 import type { Config } from '../config.ts'
+import { createTicketOf } from './config.ts'
 import type { RuntimeDeps } from './handle.ts'
 import { isTarget } from './request.ts'
+import type { Epic } from './bindings/Epic.js'
 import type { RuntimeError, Ticket, Tickets, TicketsRequest, WorkStatus } from './types.ts'
 import { workStatusOf } from './work.ts'
+
+/** The place for a ticket in no epic, as `Tickets.createWith` gives it. An epic's is its own reference, which always holds a `#`, so the two never meet. */
+export const NEW_TICKET_TARGET = 'new'
+
+/** What a team's tickets say, with the places a ticket may be made: `createWith` on the answer and on each epic, given only while the runtime lists `createTicket`. */
+export type TicketsAnswer = Omit<Tickets, 'epics'> & { readonly createWith?: string; readonly epics: Array<Epic & { readonly createWith?: string }> }
 
 /** The limits of an answer, as the contract has them: a node refuses an answer beyond them whole. */
 export const MOST_EPICS = 500
@@ -52,7 +60,7 @@ function isListedWithoutEpic(item: BoardItem, config: Config, now: Date): boolea
  * The tickets the team answers for (with `prioritizeWith` when `canPrioritize`), from the whole board (every team's items): the epics whose Team is the team's with every child, and the team's open tickets in no epic, with the done ones that closed in the last `DONE_WITHOUT_EPIC_DAYS` days.
  * `now` is the time of the request, which the age of a done ticket is counted to.
  */
-export function ticketsOf(items: readonly BoardItem[], config: Config, org: string, team: string, generatedAt: string, canPrioritize = false, now: Date = new Date(generatedAt)): Tickets | RuntimeError {
+export function ticketsOf(items: readonly BoardItem[], config: Config, org: string, team: string, generatedAt: string, canPrioritize = false, now: Date = new Date(generatedAt), canCreate = false): TicketsAnswer | RuntimeError {
   const itemOf = itemsByRef(items)
   const tickets = items.filter((item) => isTicket(item, config))
   const refs = new Set(tickets.map(label))
@@ -94,21 +102,20 @@ export function ticketsOf(items: readonly BoardItem[], config: Config, org: stri
   const epics = [...epicRefs]
     .flatMap((ref) => {
       const epic = itemOf(ref)
-      return epic !== undefined && owns(epic) ? [{ ...ticketOf(epic), children: (children.get(ref) ?? []).map(ticketOf).toSorted(byOrder) }] : []
+      // A closed epic takes no new child, so it is given no place to make one.
+      const createWith = canCreate && statusOf(epic ?? ({} as BoardItem), config) !== 'done' && isTarget(ref) ? { createWith: ref } : {}
+      return epic !== undefined && owns(epic) ? [{ ...ticketOf(epic), ...createWith, children: (children.get(ref) ?? []).map(ticketOf).toSorted(byOrder) }] : []
     })
     .toSorted(byOrder)
   const withoutEpic = tickets.filter((item) => owns(item) && rootOf(item) === null && !epicRefs.has(label(item)) && isListedWithoutEpic(item, config, now)).map(ticketOf).toSorted(byOrder)
   const count = epics.reduce((sum, epic) => sum + 1 + epic.children.length, withoutEpic.length)
   if (epics.length > MOST_EPICS) return { status: 503, message: `the team has ${epics.length} epics, more than the ${MOST_EPICS} an answer may list` }
   if (count > MOST_TICKETS) return { status: 503, message: `the team has ${count} tickets, more than the ${MOST_TICKETS} an answer may list` }
-  return { org, team, generatedAt, epics, withoutEpic }
+  return { org, team, generatedAt, epics, withoutEpic, ...(canCreate ? { createWith: NEW_TICKET_TARGET } : {}) }
 }
 
-/**
- * The tickets op. It reads the whole board as the teams of the machine last read it (so a child of another team is in its epic), and never the tracker: when
- * a refresh is due it starts one in the background, as `view` does. A team that is alone on its board needs no shared copy, since its own copy is the whole board.
- */
-export function tickets(request: TicketsRequest, deps: RuntimeDeps): { readonly result: Tickets } | { readonly error: RuntimeError } {
+/** The board as the team's tickets are read from it, and the answer made from it; an error when the board has not been read. */
+export function readTickets(deps: RuntimeDeps, org: string, team: string): { readonly items: readonly BoardItem[]; readonly answer: TicketsAnswer } | { readonly error: RuntimeError } {
   const { p, config, now, ports } = deps
   if (isRefreshDue(p, config, now)) deps.spawnRefresh()
   const whole = readWholeCopy(ports.board)
@@ -117,6 +124,16 @@ export function tickets(request: TicketsRequest, deps: RuntimeDeps): { readonly 
   if (whole === null && snapshot === null) return { error: { status: 503, message: 'the board has not been read yet; a refresh was started' } }
   const items = whole === null ? (snapshot?.items ?? []) : whole.board.items
   const generatedAt = new Date(whole === null ? (snapshot?.fetchedAt ?? now.toISOString()) : whole.fetchedAt).toISOString()
-  const answer = ticketsOf(items, config, request.org, request.team, generatedAt, ports.writer.setPriority !== undefined, now)
-  return 'status' in answer ? { error: answer } : { result: answer }
+  const canCreate = createTicketOf(config) !== null && ports.ticketMaker !== null
+  const answer = ticketsOf(items, config, org, team, generatedAt, ports.writer.setPriority !== undefined, now, canCreate)
+  return 'status' in answer ? { error: answer } : { items, answer }
+}
+
+/**
+ * The tickets op. It reads the whole board as the teams of the machine last read it (so a child of another team is in its epic), and never the tracker: when
+ * a refresh is due it starts one in the background, as `view` does. A team that is alone on its board needs no shared copy, since its own copy is the whole board.
+ */
+export function tickets(request: TicketsRequest, deps: RuntimeDeps): { readonly result: TicketsAnswer } | { readonly error: RuntimeError } {
+  const read = readTickets(deps, request.org, request.team)
+  return 'error' in read ? read : { result: read.answer }
 }
