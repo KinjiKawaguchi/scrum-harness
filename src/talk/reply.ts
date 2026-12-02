@@ -2,7 +2,7 @@ import { existsSync, readdirSync } from 'node:fs'
 import type { Config } from '../config.ts'
 import { recheckerFor } from './recheck.ts'
 import { looksSecret } from './secrets.ts'
-import { appendFeedHeld, awaitingOf, isMessageId, markReplied, readMessage, withStoreLock, type StoredMessage } from './store.ts'
+import { answerEntryId, appendFeedHeld, awaitingOf, isMessageId, markHeldAnswer, markReplied, readMessage, withStoreLock, type StoredMessage } from './store.ts'
 import { isHiddenChar, MAX_TEXT_CHARACTERS } from './text-rule.ts'
 
 /**
@@ -72,10 +72,10 @@ export function captureReply(dir: string, config: Config, participant: string, s
     if (body !== '') {
       const held = looksSecret(body)
       // A held reply is an entry of its own kind with no text at all, so the owner learns that it was held and nothing of what it said.
-      appendFeedHeld(dir, { id: `r-${first.message.id}`, at: now.toISOString(), kind: held ? 'held' : 'reply', member: first.by, participant, inReplyTo: answered.map(({ message }) => message.id), ...(held ? {} : { text: body }) })
+      appendFeedHeld(dir, { id: answerEntryId(first.message), at: now.toISOString(), kind: held ? 'held' : 'reply', member: first.by, participant, inReplyTo: answered.map(({ message }) => message.id), ...(held ? {} : { text: body }) })
       result = held ? 'held' : 'recorded'
     }
-    answered.forEach(({ message }) => markReplied(dir, message, now))
+    answered.forEach(({ message }) => (result === 'held' ? markHeldAnswer(dir, message, now) : markReplied(dir, message, now)))
   })
   return result
 }
