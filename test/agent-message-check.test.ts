@@ -184,7 +184,8 @@ describe('asking the node: `agency agent-message-record`', () => {
 
   it('reads a node that cannot be asked as failed, never as no record: a failing exit, no output, other output, a record of another shape, a program that is not there', () => {
     const odd = { record: { ...recordOf(message()), isHanded: 'yes' } }
-    for (const script of ['echo "cannot read the file" >&2; exit 1', 'exit 0', 'echo "not json"', `echo '{"record":null,"extra":1}'`, `echo '{"other":null}'`, `echo '${JSON.stringify(odd)}'`, `echo '{"record":[]}'`]) {
+    const extra = { record: { ...recordOf(message()), extra: 1 } }
+    for (const script of [`echo '${JSON.stringify(extra)}'`, 'echo "cannot read the file" >&2; exit 1', 'exit 0', 'echo "not json"', `echo '{"record":null,"extra":1}'`, `echo '{"other":null}'`, `echo '${JSON.stringify(odd)}'`, `echo '{"record":[]}'`]) {
       config = configWith(program(script))
       assert.equal(asked(), 'failed', script)
     }

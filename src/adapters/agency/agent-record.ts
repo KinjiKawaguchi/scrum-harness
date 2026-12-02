@@ -10,9 +10,12 @@ const isObject = (value: unknown): value is Record<string, unknown> => typeof va
 const isText = (value: unknown): value is string => typeof value === 'string'
 const isOptionalText = (value: unknown): value is string | undefined => value === undefined || typeof value === 'string'
 
-/** The record as the node prints it, or null when it is of another shape: anything unexpected is a node that could not be asked, never a record. */
+/** The keys of the record the node prints (agency#1478), and no others: a record of another shape is a node that could not be asked. */
+const RECORD_KEYS: readonly string[] = ['id', 'fromTeam', 'from', 'to', 'at', 'textSha256', 'takenAt', 'isHanded', 'isRefused']
+
+/** The record as the node prints it, or null when it is of another shape: anything unexpected (another type, a key it does not have, a key missing) is a node that could not be asked, never a record. */
 function recordOf(value: unknown): NodeRecord | null {
-  if (!isObject(value)) return null
+  if (!isObject(value) || !Object.keys(value).every((key) => RECORD_KEYS.includes(key))) return null
   const { id, fromTeam, from, to, at, textSha256, takenAt, isHanded, isRefused } = value
   if (![id, fromTeam, from, to, takenAt].every(isText) || !isOptionalText(at) || !isOptionalText(textSha256)) return null
   if (typeof isHanded !== 'boolean' || typeof isRefused !== 'boolean') return null
