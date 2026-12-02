@@ -52,7 +52,7 @@ const WRITES_LAST = new Set(['cp', 'install', 'rsync', 'ditto'])
 const WRITE_CALLS = /(?:writeFile|writeSync|appendFile|copyFile|rename|symlink|unlink|rmSync|\.write\(|shutil|\bopen\([^)]*['"][wax+]|>>?\s*['"]?\$?[~/\w])/
 
 /** The names under the state directory that only the message store has, which are written relative to it after a `cd`. */
-const STORE_NAMES = ['talk/messages', 'talk/inbox', 'talk/definitions', 'talk/awaiting', 'talk/feed', 'talk/queued', 'talk/definition-version']
+const STORE_NAMES = ['talk/messages', 'talk/inbox', 'talk/agent-messages', 'talk/agent-inbox', 'talk/definitions', 'talk/awaiting', 'talk/feed', 'talk/queued', 'talk/definition-version']
 
 /** The path with every symlink of the parts that exist resolved, so a link into the store or over the configuration is the file it points at. */
 function canonical(path: string): string {
