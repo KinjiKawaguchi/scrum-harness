@@ -10,7 +10,7 @@ import { hashOf, isMessageId, KEEP_ENTRIES, KEEP_MS, queuedMarker, syncQueuedMar
  * `Stop`: the node reads neither for an agent message, and an agent answers with its `message_agent` tool.
  */
 
-export type AgentMessageState = 'queued' | 'delivered' | 'expired'
+export type AgentMessageState = 'queued' | 'delivered' | 'expired' | 'refused'
 
 export type StoredAgentMessage = AgentMessageInput & {
   /** The participant of this team the message is for, from `to` */
@@ -19,6 +19,8 @@ export type StoredAgentMessage = AgentMessageInput & {
   readonly expiresAt: string
   readonly state: AgentMessageState
   readonly deliveredAt?: string
+  /** One word, set with `refused`: why the node's record did not stand for the message (talk/agent-check.ts). Never the text. */
+  readonly reason?: string
   readonly sessionId?: string
 }
 
@@ -57,7 +59,7 @@ export function createAgentMessage(dir: string, message: StoredAgentMessage): 'c
 }
 
 /** Takes a message out of its participant's inbox and sets its new state. The caller holds the store's lock. */
-export function settleAgentMessage(dir: string, message: StoredAgentMessage, change: Partial<StoredAgentMessage> & { readonly state: 'delivered' | 'expired' }): void {
+export function settleAgentMessage(dir: string, message: StoredAgentMessage, change: Partial<StoredAgentMessage> & { readonly state: 'delivered' | 'expired' | 'refused' }): void {
   const path = messagePath(dir, message.id)
   const tmp = `${path}.${process.pid}.tmp`
   writeFileSync(tmp, `${JSON.stringify({ ...message, ...change })}\n`, { mode: 0o600 })

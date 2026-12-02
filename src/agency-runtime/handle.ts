@@ -18,7 +18,7 @@ import { conversation, message, noteDefinition } from './talk.ts'
 import { agentMessage } from './agent-message.ts'
 import { talkReply } from './talk-reply.ts'
 import { writeOnce } from './write-id.ts'
-import { talkOf } from './config.ts'
+import { agentCheckOf, talkOf } from './config.ts'
 import { talkSettings } from './talk-settings.ts'
 import { tickets } from './tickets.ts'
 import { tokenUsage } from './token-usage.ts'
@@ -40,8 +40,17 @@ export type RuntimeDeps = {
 }
 
 const OPS = ['describe', 'view', 'decide', 'tokenUsage', 'activity', 'participantMetrics', 'tickets', 'talkSettings', 'ask', 'reply', 'close']
-/** The ops this harness offers: `prioritize` only when the board can take a priority, and `message`, `conversation`, `talkReply` and `agentMessage` only when messages are on and pinned. */
-const opsOf = (deps: RuntimeDeps): string[] => [...OPS, ...(deps.ports.writer.setPriority === undefined ? [] : ['prioritize']), ...(talkOf(deps.config) === null ? [] : ['message', 'conversation', 'talkReply', 'agentMessage'])]
+/**
+ * The ops this harness offers: `prioritize` only when the board can take a priority, `message`, `conversation` and `talkReply` only when messages are on and
+ * pinned, and `agentMessage` only when `runtime.talk.agentMessageCheck` is set too: without the node to check a message against, nothing tells one the node handed
+ * over from a file someone wrote into the store.
+ */
+const opsOf = (deps: RuntimeDeps): string[] => [
+  ...OPS,
+  ...(deps.ports.writer.setPriority === undefined ? [] : ['prioritize']),
+  ...(talkOf(deps.config) === null ? [] : ['message', 'conversation', 'talkReply']),
+  ...(agentCheckOf(deps.config) === null ? [] : ['agentMessage']),
+]
 const fail = (status: number, message: string): { readonly error: RuntimeError } => ({ error: { status, message } })
 
 function labelOf(request: RuntimeInput, config: Config): string {

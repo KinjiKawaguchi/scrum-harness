@@ -17,6 +17,8 @@ import { captureReply } from '../src/talk/reply.ts'
 import { AGENT_MESSAGE_RULES, withMessageRules } from '../src/talk/rules.ts'
 import { queuedMarker, readFeed, readMessage } from '../src/talk/store.ts'
 import { inboxFor } from '../src/talk/wait.ts'
+import { textSha256Of } from '../src/talk/agent-check.ts'
+import type { AgentRecordReader } from '../src/ports/index.ts'
 import { fakePorts } from './fake-ports.ts'
 import { config as baseConfig } from './helpers.ts'
 import { NOW, queue, talkConfig, world, type World } from './talk-fixture.ts'
@@ -25,6 +27,14 @@ const ID = '00112233445566778899aabbccddeeff'
 const SECOND = '11112233445566778899aabbccddeeff'
 const AT = '2026-11-29T11:30:00Z'
 const EXPIRES = new Date(Date.parse(AT) + 3_600_000).toISOString()
+const CHECK = { command: '/opt/agency/bin/agency' }
+/** The config with the node check set, as a harness that takes agent messages has it. */
+const withCheck = (base: Config): Config => ({ ...base, runtime: { ...base.runtime, talk: { ...base.runtime?.talk, agentMessageCheck: CHECK } } }) as Config
+/** A node that vouches for every message the store holds, with the record it would have kept of it. */
+const honest = (dir: () => string): AgentRecordReader => (id) => {
+  const stored = readAgentMessage(dir(), id)
+  return { record: stored === null ? null : { id, fromTeam: stored.fromTeam, from: stored.from, to: stored.to, at: stored.at, textSha256: textSha256Of(stored.text), takenAt: AT, isHanded: true, isRefused: false } }
+}
 type Answer = { result?: Record<string, unknown>; error?: { status: number; message: string } }
 
 const agentMessage = (changes: Record<string, unknown> = {}): Record<string, unknown> => ({ id: ID, org: 'acme', team: 'app', to: 'SWE1', fromTeam: 'web', from: 'reviewer', text: 'Line 40 drops the error. Can you fix it?', at: AT, ...changes })
@@ -121,7 +131,7 @@ describe('the agentMessage op', () => {
   beforeEach(() => {
     p = paths(mkdtempSync(join(tmpdir(), 'scrum-agent-message-')))
     w = world()
-    config = talkConfig({ ...baseConfig, members: ['SWE1', 'SWE2'] }, w)
+    config = withCheck(talkConfig({ ...baseConfig, members: ['SWE1', 'SWE2'] }, w))
     now = NOW
   })
 
@@ -130,6 +140,25 @@ describe('the agentMessage op', () => {
     const off = { ...baseConfig, runtime: parseRuntime({}) } as Config
     assert.ok(!(call({ op: 'describe' }, off).result?.ops as string[]).includes('agentMessage'))
     assert.equal(send({}, {}, off).error?.status, 404)
+  })
+
+  it('is not listed while messages are on without the node check, and is a 404 then, though the owner\'s messages stay on', () => {
+    const unchecked = talkConfig({ ...baseConfig, members: ['SWE1', 'SWE2'] }, w)
+    const ops = call({ op: 'describe' }, unchecked).result?.ops as string[]
+    assert.deepEqual(['message', 'conversation', 'talkReply'].filter((op) => !ops.includes(op)), [])
+    assert.ok(!ops.includes('agentMessage'))
+    assert.deepEqual(send({}, {}, unchecked).error, { status: 404, message: 'this runtime takes no agent messages' })
+    assert.equal(readAgentMessage(talk(), ID), null)
+  })
+
+  it('reads the check as an absolute command and an optional absolute directory, and anything else as no check', () => {
+    const read = (check: unknown) => parseRuntime({ talk: { enabled: true, rootKey: w.root.publicKey, owner: 'owner', org: 'acme', team: 'app', agentMessageCheck: check } })?.talk
+    assert.deepEqual(read({ command: '/opt/agency/bin/agency', dir: '/var/agency' })?.agentMessageCheck, { command: '/opt/agency/bin/agency', dir: '/var/agency' })
+    assert.deepEqual(read({ command: '~/.agency/bin/agency' })?.agentMessageCheck, { command: '~/.agency/bin/agency' })
+    for (const bad of [{}, { command: 'agency' }, { command: '' }, { command: '/a', dir: 'data' }, { command: '/a', extra: 1 }, { command: ['/a'] }, '/a', null, []]) {
+      assert.equal(read(bad)?.enabled, true, JSON.stringify(bad))
+      assert.equal(read(bad)?.agentMessageCheck, undefined, JSON.stringify(bad))
+    }
   })
 
   it('reads the message and its time beside op, and refuses a request that has neither', () => {
@@ -150,7 +179,7 @@ describe('the agentMessage op', () => {
 
   it('answers {} for an id it has, whatever its state, and stores nothing twice', () => {
     send()
-    deliverAgentMessages(talk(), 'SWE1', now, 's1')
+    deliverAgentMessages(talk(), 'SWE1', now, 's1', honest(talk))
     assert.deepEqual(send({ text: 'A different text under the same id.' }), { result: {} })
     assert.equal(readAgentMessage(talk(), ID)?.state, 'delivered')
     assert.equal(readAgentMessage(talk(), ID)?.text, 'Line 40 drops the error. Can you fix it?')
@@ -238,37 +267,37 @@ describe('putting an agent message into a session', () => {
   beforeEach(() => {
     p = paths(mkdtempSync(join(tmpdir(), 'scrum-agent-deliver-')))
     w = world()
-    config = talkConfig({ ...baseConfig, members: ['SWE1', 'SWE2'] }, w)
+    config = withCheck(talkConfig({ ...baseConfig, members: ['SWE1', 'SWE2'] }, w))
   })
 
   it('prints the frame once, to the member it is for, and then marks it delivered and clears the marker', () => {
     send()
-    assert.equal(deliverAgentMessages(talk(), 'SWE2', NOW, 's2'), null)
-    const text = deliverAgentMessages(talk(), 'SWE1', NOW, 's1') ?? ''
+    assert.equal(deliverAgentMessages(talk(), 'SWE2', NOW, 's2', honest(talk)), null)
+    const text = deliverAgentMessages(talk(), 'SWE1', NOW, 's1', honest(talk)) ?? ''
     assert.ok(text.startsWith(`[Agent message ${ID}] From the agent "reviewer" of team web`))
     assert.deepEqual([readAgentMessage(talk(), ID)?.state, readAgentMessage(talk(), ID)?.sessionId, readAgentMessage(talk(), ID)?.deliveredAt], ['delivered', 's1', NOW.toISOString()])
-    assert.equal(deliverAgentMessages(talk(), 'SWE1', NOW, 's1'), null)
+    assert.equal(deliverAgentMessages(talk(), 'SWE1', NOW, 's1', honest(talk)), null)
     assert.equal(existsSync(queuedMarker(talk())), false)
   })
 
   it('prints several oldest first, and keeps what does not fit one delivery for the next', () => {
     send({ id: SECOND, at: '2026-11-29T11:31:00Z', text: 'second' })
     send({ text: 'first' })
-    const text = deliverAgentMessages(talk(), 'SWE1', NOW, 's1') ?? ''
+    const text = deliverAgentMessages(talk(), 'SWE1', NOW, 's1', honest(talk)) ?? ''
     assert.ok(text.indexOf(ID) < text.indexOf(SECOND))
     for (const [index, id] of ['aa', 'bb', 'cc'].map((s, i) => [i, s.repeat(16)] as const)) send({ id, at: `2026-11-29T11:4${index}:00Z`, text: 'x'.repeat(3900) })
     // A frame of a long text is about 4,500 characters, so one delivery prints one and keeps the rest for the next hook.
-    const first = deliverAgentMessages(talk(), 'SWE1', NOW, 's1') ?? ''
+    const first = deliverAgentMessages(talk(), 'SWE1', NOW, 's1', honest(talk)) ?? ''
     assert.equal(first.split('[Agent message ').length - 1, 1)
     assert.deepEqual(['aa', 'bb', 'cc'].map((s) => readAgentMessage(talk(), s.repeat(16))?.state), ['delivered', 'queued', 'queued'])
-    assert.match(deliverAgentMessages(talk(), 'SWE1', NOW, 's1') ?? '', /bbbbbbbb/)
-    assert.match(deliverAgentMessages(talk(), 'SWE1', NOW, 's1') ?? '', /cccccccc/)
+    assert.match(deliverAgentMessages(talk(), 'SWE1', NOW, 's1', honest(talk)) ?? '', /bbbbbbbb/)
+    assert.match(deliverAgentMessages(talk(), 'SWE1', NOW, 's1', honest(talk)) ?? '', /cccccccc/)
   })
 
   it('settles one past its time as expired and never prints it', () => {
     send()
     const later = new Date(Date.parse(EXPIRES) + 1000)
-    assert.equal(deliverAgentMessages(talk(), 'SWE1', later, 's1'), null)
+    assert.equal(deliverAgentMessages(talk(), 'SWE1', later, 's1', honest(talk)), null)
     assert.equal(readAgentMessage(talk(), ID)?.state, 'expired')
     send({ id: SECOND, at: '2026-11-29T11:59:00Z' })
     expireAgentMessages(talk(), new Date(Date.parse('2026-11-29T11:59:00Z') + 3_700_000))
@@ -281,14 +310,14 @@ describe('putting an agent message into a session', () => {
     send({ id: SECOND, at: '2026-11-29T11:29:00Z' })
     const record = join(talk(), 'agent-messages', `${SECOND}.json`)
     writeFileBy(record, { ...JSON.parse(readFileSync(record, 'utf8')), from: 'x\ny' })
-    const text = deliverAgentMessages(talk(), 'SWE1', NOW, 's1') ?? ''
+    const text = deliverAgentMessages(talk(), 'SWE1', NOW, 's1', honest(talk)) ?? ''
     assert.ok(text.includes(`[Agent message ${ID}]`) && !text.includes(SECOND))
     assert.equal(readAgentMessage(talk(), SECOND)?.state, 'queued')
   })
 
   it('takes no reply at Stop, for there is no turn that waits for one: an agent answers with message_agent', () => {
     send()
-    deliverAgentMessages(talk(), 'SWE1', NOW, 's1')
+    deliverAgentMessages(talk(), 'SWE1', NOW, 's1', honest(talk))
     assert.equal(captureReply(talk(), config, 'SWE1', 's1', NOW, () => 'My reply, which no one asked for.'), 'none')
     assert.deepEqual(readFeed(talk()).filter((entry) => entry.kind === 'reply'), [])
     assert.equal(existsSync(join(talk(), 'awaiting')), false)
@@ -297,19 +326,19 @@ describe('putting an agent message into a session', () => {
   it('comes after the owner\'s messages in what a hook or a watch prints, and is printed with them', () => {
     queue(w, talk(), [{ id: SECOND }])
     send()
-    const text = deliverFor(talk(), config, 'SWE1', NOW, 's1') ?? ''
+    const text = deliverFor(talk(), config, 'SWE1', NOW, 's1', honest(talk)) ?? ''
     assert.ok(text.indexOf(`[Agency message ${SECOND}]`) >= 0 && text.indexOf(`[Agency message ${SECOND}]`) < text.indexOf(`[Agent message ${ID}]`))
-    assert.equal(deliverFor(talk(), config, 'SWE1', NOW, 's1'), null)
+    assert.equal(deliverFor(talk(), config, 'SWE1', NOW, 's1', honest(talk)), null)
   })
 
   it('reaches a session through its hook, and a watch through its inbox', () => {
     send()
-    const deps: HookDeps = { p, config, now: NOW, identity: { sessionId: 'sid-SWE1', name: 'SWE1', pid: null }, ports: { actions: fakePorts().actions, code: fakePorts().code, sessions: fakePorts().sessions }, spawnRefresh: () => undefined, spawnMoveRefused: () => undefined, spawnCheckpoint: () => undefined }
+    const deps: HookDeps = { p, config, now: NOW, identity: { sessionId: 'sid-SWE1', name: 'SWE1', pid: null }, ports: { actions: fakePorts().actions, code: fakePorts().code, sessions: fakePorts().sessions, agentRecords: honest(talk) }, spawnRefresh: () => undefined, spawnMoveRefused: () => undefined, spawnCheckpoint: () => undefined }
     const out = handleHook('UserPromptSubmit', { session_id: 'sid-SWE1' }, deps)
     assert.match(JSON.stringify(out.stdout), /\[Agent message 00112233445566778899aabbccddeeff\]/)
     // The watch takes its time from the clock, so this message is as old as the clock says.
     send({ id: SECOND, at: new Date(Date.now() - 5000).toISOString().replace(/\.\d+Z$/, 'Z'), text: 'for the watch' })
-    const inbox = inboxFor(p, config, 'SWE1', 'sid-SWE1')
+    const inbox = inboxFor(p, config, 'SWE1', 'sid-SWE1', honest(talk))
     assert.match(inbox?.() ?? '', /for the watch/)
     assert.equal(inbox?.() ?? null, null)
   })

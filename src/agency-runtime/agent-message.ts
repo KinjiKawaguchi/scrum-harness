@@ -1,4 +1,4 @@
-import { talkOf } from './config.ts'
+import { agentCheckOf, talkOf } from './config.ts'
 import type { RuntimeDeps } from './handle.ts'
 import type { AgentMessageRequest, RuntimeError } from './types.ts'
 import { checkAgentMessage } from '../talk/agent-message.ts'
@@ -21,7 +21,7 @@ const EXPIRY_SLACK_MS = 1000
  */
 export function agentMessage(request: AgentMessageRequest, deps: RuntimeDeps): Answer<Record<string, never>> {
   const talk = talkOf(deps.config)
-  if (talk === null) return { error: refusal(404, 'this runtime takes no agent messages') }
+  if (talk === null || agentCheckOf(deps.config) === null) return { error: refusal(404, 'this runtime takes no agent messages') }
   if (request.org !== talk.org || request.team !== talk.team) return { error: refusal(404, 'this runtime is not that org and team') }
   const checked = checkAgentMessage(request.message)
   if (!checked.ok) return { error: refusal(400, checked.reason) }
