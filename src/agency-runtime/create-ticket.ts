@@ -17,13 +17,13 @@ export const MAKE_WAIT_MS = 15_000
 /** An envelope is valid for 7 days (and 5 minutes); an issue made for it is no older than that. The look for the mark reads back a little further. */
 const LOOK_BACK_MS = (7 * 24 * 60 + 15) * 60_000
 
-/** The line of an issue's body that marks it as made for an envelope. The board is the record of what was made: this is what the runtime looks for before it makes one. */
-export const markOf = (id: string): string => `agency-ticket: ${id}`
-const bodyOf = (id: string): string => `Created from the Agency app.\n\n<!-- ${markOf(id)} -->\n`
+/** The line of an issue's body that marks it as made for an envelope, whole and alone on its line. The board is the record of what was made: this is what the runtime looks for before it makes one. */
+export const markOf = (id: string): string => `<!-- agency-ticket: ${id} -->`
+const bodyOf = (id: string): string => `Created from the Agency app.\n\n${markOf(id)}\n`
 
 /**
  * The op `createTicket` (agency#1525): makes one ticket for an envelope `id`, however often the node asks. The promise that holds it:
- * 1. the issue is marked with the `id`, and the runtime looks for an issue with that mark (in the repository, as far back as an envelope can be) before it makes
+ * 1. the issue is marked with the `id`, and the runtime looks for an issue with that mark (made by its own account, in the repository, as far back as an envelope can be) before it makes
  *    one, so a runtime that lost its own files, or died between making the issue and writing it down, never makes a second;
  * 2. the calls for one `id` are serialised (a lock), so a retry that arrives while the first still works waits for it and answers what it made;
  * 3. what is left of a first call that died (the issue is made, the rest is not) is finished by the next call: every step is one that may already be done.

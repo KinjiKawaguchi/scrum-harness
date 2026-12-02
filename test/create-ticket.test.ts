@@ -108,7 +108,9 @@ describe('the createTicket op', () => {
     it('makes one issue in the configured repository with the title trimmed and the id marked in its body, places it on the board, and answers its reference', () => {
       assert.deepEqual(create({ title: '  Fix the sign-in link  ' }), { result: { ref: 'app#100' } })
       assert.deepEqual(tracker.issues.map((one) => [one.repo, one.title]), [[REPO, 'Fix the sign-in link']])
-      assert.ok(tracker.issues[0]?.body.includes(markOf(ID)))
+      // The mark is a line of its own, whole: the line the look for it matches (an HTML comment, which the issue does not show).
+      assert.ok(tracker.issues[0]?.body.split('\n').includes(`<!-- agency-ticket: ${ID} -->`))
+      assert.equal(markOf(ID), `<!-- agency-ticket: ${ID} -->`)
       assert.deepEqual(tracker.placed, [{ issue: { repo: REPO, number: 100 }, placement: {} }])
     })
 

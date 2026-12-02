@@ -5,16 +5,18 @@ import type { GhRun } from '../src/adapters/github/gh.ts'
 import { config } from './helpers.ts'
 
 const REPO = 'example-org/app'
-const MARK = 'agency-ticket: 00112233445566778899aabbccddeeff'
+const MARK = '<!-- agency-ticket: 00112233445566778899aabbccddeeff -->'
+const ME = 'runtime-bot'
 const SINCE = new Date('2026-11-25T00:00:00Z')
 
 /** A fake gh that answers by the path or the query, and records every call. */
-function fakeGh(answers: { listed?: (page: number) => unknown; parent?: unknown; created?: unknown; priority?: boolean } = {}): { run: GhRun; calls: string[][] } {
+function fakeGh(answers: { listed?: (page: number) => unknown; parent?: unknown; created?: unknown; priority?: boolean; login?: unknown } = {}): { run: GhRun; calls: string[][] } {
   const calls: string[][] = []
   const run: GhRun = (args) => {
     calls.push([...args])
     const path = args[1] ?? ''
     const query = args.find((one) => one.startsWith('query=')) ?? ''
+    if (args[0] === 'api' && path === 'user') return JSON.stringify(answers.login === undefined ? { login: ME } : answers.login)
     if (args[0] === 'api' && path.startsWith(`repos/${REPO}/issues?`)) return JSON.stringify(answers.listed?.(Number(/&page=(\d+)/.exec(path)?.[1])) ?? [])
     if (args[0] === 'api' && path === `repos/${REPO}/issues` && args.includes('POST')) return JSON.stringify(answers.created ?? { number: 321 })
     if (args[0] === 'api' && /\/parent$/.test(path)) {
@@ -32,14 +34,16 @@ function fakeGh(answers: { listed?: (page: number) => unknown; parent?: unknown;
   return { run, calls }
 }
 
-const page = (start: number, count: number, extra: (n: number) => object = () => ({})): object[] => Array.from({ length: count }, (_, i) => ({ number: start + i, body: `issue ${start + i}`, ...extra(start + i) }))
+const mine = { user: { login: ME } }
+const page = (start: number, count: number, extra: (n: number) => object = () => ({})): object[] => Array.from({ length: count }, (_, i) => ({ number: start + i, body: `issue ${start + i}`, user: { login: 'someone' }, ...extra(start + i) }))
 
 describe('looking for the mark of an envelope in the issues of a repository', () => {
   it('reads the listing (never the search) since the time given, newest first, and finds the issue whose body holds the mark', () => {
-    const { run, calls } = fakeGh({ listed: () => [{ number: 7, body: 'other' }, { number: 6, body: `Created.\n<!-- ${MARK} -->\n` }] })
+    const { run, calls } = fakeGh({ listed: () => [{ number: 7, body: 'other', ...mine }, { number: 6, body: `Created.\n\n${MARK}\n`, ...mine }] })
     assert.deepEqual(githubTicketMaker(config, run).findMarked(REPO, MARK, SINCE), { repo: REPO, number: 6 })
-    assert.equal(calls.length, 1)
-    assert.match(calls[0]?.[1] ?? '', /^repos\/example-org\/app\/issues\?state=all&sort=created&direction=desc&per_page=100&page=1&since=2026-11-25T00:00:00.000Z$/)
+    assert.equal(calls.length, 2)
+    assert.deepEqual(calls[0], ['api', 'user'])
+    assert.match(calls[1]?.[1] ?? '', /^repos\/example-org\/app\/issues\?state=all&sort=created&direction=desc&per_page=100&page=1&since=2026-11-25T00:00:00.000Z$/)
     assert.ok(!calls.flat().some((one) => /search/.test(one)))
   })
 
@@ -49,13 +53,13 @@ describe('looking for the mark of an envelope in the issues of a repository', ()
   })
 
   it('reads on to the next page while a page is full, and finds it there', () => {
-    const { run, calls } = fakeGh({ listed: (n) => (n === 1 ? page(1, 100) : n === 2 ? [...page(101, 5), { number: 300, body: MARK }] : []) })
+    const { run, calls } = fakeGh({ listed: (n) => (n === 1 ? page(1, 100) : n === 2 ? [...page(101, 5), { number: 300, body: MARK, ...mine }] : []) })
     assert.deepEqual(githubTicketMaker(config, run).findMarked(REPO, MARK, SINCE), { repo: REPO, number: 300 })
-    assert.equal(calls.length, 2)
+    assert.equal(calls.length, 3)
   })
 
   it('does not take a pull request for the issue, even one whose body holds the mark', () => {
-    const { run } = fakeGh({ listed: () => [{ number: 5, body: MARK, pull_request: { url: 'x' } }] })
+    const { run } = fakeGh({ listed: () => [{ number: 5, body: MARK, pull_request: { url: 'x' }, ...mine }] })
     assert.equal(githubTicketMaker(config, run).findMarked(REPO, MARK, SINCE), null)
   })
 
@@ -63,6 +67,31 @@ describe('looking for the mark of an envelope in the issues of a repository', ()
     assert.throws(() => githubTicketMaker(config, fakeGh({ listed: (n) => page(n * 100, 100) }).run).findMarked(REPO, MARK, SINCE), /too many to read/)
     assert.throws(() => githubTicketMaker(config, fakeGh({ listed: () => ({ message: 'rate limited' }) }).run).findMarked(REPO, MARK, SINCE), /could not be listed/)
     assert.throws(() => githubTicketMaker(config, () => { throw new Error('gh: HTTP 502') }).findMarked(REPO, MARK, SINCE), /502/)
+  })
+
+  it('ignores an issue that carries the mark but was made by another account: only the runtime\'s own issue is the ticket, so one planted by a leaked id is not taken', () => {
+    const planted = fakeGh({ listed: () => [{ number: 9, body: `Please look.\n${MARK}\n`, user: { login: 'outsider' } }, { number: 8, body: MARK, user: null }, { number: 7, body: MARK }] })
+    assert.equal(githubTicketMaker(config, planted.run).findMarked(REPO, MARK, SINCE), null)
+    const both = fakeGh({ listed: () => [{ number: 9, body: MARK, user: { login: 'outsider' } }, { number: 6, body: MARK, ...mine }] })
+    assert.deepEqual(githubTicketMaker(config, both.run).findMarked(REPO, MARK, SINCE), { repo: REPO, number: 6 })
+  })
+
+  it('matches the mark only as a line of its own, whole: not inside a line, not a longer or other id, not a different comment', () => {
+    for (const body of [`see ${MARK} for it`, `${MARK} `.replace(' ', 'x'), MARK.replace('00112233', '00112234'), '<!-- agency-ticket: 00112233445566778899aabbccddeeff', 'agency-ticket: 00112233445566778899aabbccddeeff', MARK.toUpperCase()]) {
+      assert.equal(githubTicketMaker(config, fakeGh({ listed: () => [{ number: 3, body, ...mine }] }).run).findMarked(REPO, MARK, SINCE), null, body)
+    }
+    for (const body of [MARK, `Created.\r\n\r\n${MARK}\r\n`, `${MARK}\ntail`]) {
+      assert.deepEqual(githubTicketMaker(config, fakeGh({ listed: () => [{ number: 3, body, ...mine }] }).run).findMarked(REPO, MARK, SINCE), { repo: REPO, number: 3 }, body)
+    }
+  })
+
+  it('throws when it cannot tell which account gh acts as, and asks once however many looks', () => {
+    for (const login of [{}, { login: '' }, { login: 5 }, null]) assert.throws(() => githubTicketMaker(config, fakeGh({ login }).run).findMarked(REPO, MARK, SINCE), /which account/)
+    const { run, calls } = fakeGh({ listed: () => [] })
+    const maker = githubTicketMaker(config, run)
+    maker.findMarked(REPO, MARK, SINCE)
+    maker.findMarked(REPO, MARK, SINCE)
+    assert.equal(calls.filter((call) => call[1] === 'user').length, 1)
   })
 
   it('refuses a repository that is not owner/name', () => {
