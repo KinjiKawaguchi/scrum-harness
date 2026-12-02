@@ -29,6 +29,13 @@ const isTitle = (value: string): boolean => {
   const title = value.trim()
   return title !== '' && [...title].length <= 200 && !/[\r\n]/.test(title) && !hasHiddenCharacter(title)
 }
+/** The idempotency key of a write (agency#1502): 16 to 64 characters of `a-z`, `0-9` and `-`. Null counts as absent. */
+const WRITE_ID = /^[a-z0-9-]{16,64}$/
+const writeIdOf = (raw: Obj): { readonly writeId?: string } | RuntimeError => {
+  const { writeId } = raw
+  if (writeId === undefined || writeId === null) return {}
+  return typeof writeId === 'string' && WRITE_ID.test(writeId) ? { writeId } : malformed('writeId must be 16 to 64 characters of a-z, 0-9 and "-"')
+}
 const isName = (value: unknown): value is string => typeof value === 'string' && value.trim() !== '' && value.length <= MAX_NAME_LENGTH
 /** The fields of an `ask` that the harness reads, as they came; an absent or null one is left out. The command's rules check them (requests/model.ts). */
 const ASK_FIELDS = ['to', 'kind', 'title', 'context', 'document', 'options', 'issue', 'blocks', 'explanation'] as const
@@ -119,19 +126,27 @@ export function parseRuntimeRequest(input: string): RuntimeInput | RuntimeError 
     const isLimit = typeof limit === 'number' && Number.isInteger(limit) && limit >= 1 && limit <= MAX_CONVERSATION_LIMIT
     return isLimit ? { ...base, op: 'conversation', limit, ...(after === undefined ? {} : { after }) } : malformed(`limit must be a whole number from 1 to ${MAX_CONVERSATION_LIMIT}`)
   }
-  if (raw.op === 'ask') return isName(raw.from) ? { ...base, op: 'ask', from: raw.from, draft: draftOf(raw) } : malformed('from must be the name of a participant')
+  if (raw.op === 'ask') {
+    const key = writeIdOf(raw)
+    if ('status' in key) return key
+    return isName(raw.from) ? { ...base, op: 'ask', from: raw.from, draft: draftOf(raw), ...key } : malformed('from must be the name of a participant')
+  }
   if (raw.op === 'reply') {
     const { request, from, text } = raw
     if (typeof request !== 'string' || !isRequestId(request)) return malformed('request must be a request id')
     if (!isName(from)) return malformed('from must be the name of a participant')
-    return typeof text === 'string' ? { ...base, op: 'reply', request, from, text } : malformed('text must be a string')
+    const key = writeIdOf(raw)
+    if ('status' in key) return key
+    return typeof text === 'string' ? { ...base, op: 'reply', request, from, text, ...key } : malformed('text must be a string')
   }
   if (raw.op === 'close') {
     const { request, from, note } = raw
     if (typeof request !== 'string' || !isRequestId(request)) return malformed('request must be a request id')
     if (!isName(from)) return malformed('from must be the name of a participant')
     if (note !== undefined && note !== null && typeof note !== 'string') return malformed('note must be a string')
-    return { ...base, op: 'close', request, from, ...(typeof note === 'string' ? { note } : {}) }
+    const key = writeIdOf(raw)
+    if ('status' in key) return key
+    return { ...base, op: 'close', request, from, ...(typeof note === 'string' ? { note } : {}), ...key }
   }
   if (raw.op === 'agentMessage') {
     // The node writes the message and its time at the top level, beside `op`.
@@ -144,7 +159,9 @@ export function parseRuntimeRequest(input: string): RuntimeInput | RuntimeError 
     const { inReplyTo, from, text } = raw
     if (!isMessageId(inReplyTo)) return malformed('inReplyTo must be the id of a message')
     if (!isName(from)) return malformed('from must be the name of a participant')
-    return typeof text === 'string' ? { ...base, op: 'talkReply', inReplyTo, from, text } : malformed('text must be a string')
+    const key = writeIdOf(raw)
+    if ('status' in key) return key
+    return typeof text === 'string' ? { ...base, op: 'talkReply', inReplyTo, from, text, ...key } : malformed('text must be a string')
   }
   if (raw.op !== 'decide') return malformed('op must be "describe", "view", "decide", "tokenUsage", "activity", "participantMetrics", "tickets", "prioritize", "message", "conversation", "talkSettings", "ask", "reply", "close", "talkReply", "agentMessage", or "createTicket"')
   const decision = parseDecision(raw.decision)

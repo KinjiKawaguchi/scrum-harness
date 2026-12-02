@@ -35,6 +35,10 @@ export type StoredMessage = {
   readonly sessionId?: string
   /** When the agent's reply to it was taken, or its turn passed without one. */
   readonly repliedAt?: string
+  /** How many of the answers to it were held (a text that looked like a secret); the next entry's id is made from it, so no two entries of a message share an id */
+  readonly heldCount?: number
+  /** True while the latest answer was held: the message counts as not answered, so the agent may write it again */
+  readonly lastHeld?: true
   /** Why a message was refused at delivery: one reason word, never the text. */
   readonly refusedBecause?: string
 }
@@ -148,9 +152,22 @@ export function settle(dir: string, message: StoredMessage, change: Partial<Stor
 
 /** The reply to a delivered message was taken (or its turn passed without one): it no longer waits for a `Stop`. The caller holds the lock. */
 export function markReplied(dir: string, message: StoredMessage, at: Date): void {
-  writeMessage(dir, { ...message, repliedAt: at.toISOString() })
+  const { lastHeld: _held, ...rest } = message
+  writeMessage(dir, { ...rest, repliedAt: at.toISOString() })
   rmSync(join(awaitingOf(dir, message.participant), message.id), { force: true })
 }
+
+/** The latest answer to a delivered message was held. Its turn is spent as with any answer, but it is not answered: the agent may write it again. The caller holds the lock. */
+export function markHeldAnswer(dir: string, message: StoredMessage, at: Date): void {
+  writeMessage(dir, { ...message, repliedAt: at.toISOString(), heldCount: (message.heldCount ?? 0) + 1, lastHeld: true })
+  rmSync(join(awaitingOf(dir, message.participant), message.id), { force: true })
+}
+
+/** Whether a message has an answer that stands: one that was taken and was not held, or a turn that passed without one. A held answer does not count. */
+export const isAnswered = (message: Pick<StoredMessage, 'repliedAt' | 'lastHeld'>): boolean => message.repliedAt !== undefined && message.lastHeld !== true
+
+/** The id of the feed entry for the next answer to a message: `r-<id>`, and `r-<id>-<n>` once earlier answers were held, so that no two entries of a message share an id. */
+export const answerEntryId = (message: Pick<StoredMessage, 'id' | 'heldCount'>): string => ((message.heldCount ?? 0) === 0 ? `r-${message.id}` : `r-${message.id}-${(message.heldCount ?? 0) + 1}`)
 
 /** The highest version of the org definition the harness has verified; a lower one is never accepted again. */
 export const readHighestVersion = (dir: string): number => {

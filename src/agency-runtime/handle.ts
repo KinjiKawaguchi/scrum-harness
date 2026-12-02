@@ -18,6 +18,7 @@ import { conversation, message, noteDefinition } from './talk.ts'
 import { agentMessage } from './agent-message.ts'
 import { createTicket } from './create-ticket.ts'
 import { talkReply } from './talk-reply.ts'
+import { writeOnce } from './write-id.ts'
 import { createTicketOf, talkOf } from './config.ts'
 import { talkSettings } from './talk-settings.ts'
 import { tickets } from './tickets.ts'
@@ -37,6 +38,8 @@ export type RuntimeDeps = {
   readonly spawnUsageIndex: () => void
   /** How long a `createTicket` waits for the call for the same envelope that is still making the ticket; 15 seconds when not given. */
   readonly makeWaitMs?: number
+  /** How long a write waits for the same write that is still running (`writeId`); 15 seconds when not given. */
+  readonly writeWaitMs?: number
 }
 
 const OPS = ['describe', 'view', 'decide', 'tokenUsage', 'activity', 'participantMetrics', 'tickets', 'talkSettings', 'ask', 'reply', 'close']
@@ -69,7 +72,7 @@ function view(request: RuntimeInput, deps: RuntimeDeps): RuntimeResponse<unknown
 function handle(request: RuntimeInput, deps: RuntimeDeps): RuntimeResponse<unknown> {
   if (request.op === 'describe') {
     const version = harnessRelease()
-    const description: Describe = { runtimes: [RUNTIME_VERSION], ops: opsOf(deps), label: labelOf(request, deps.config), ...(version === null ? {} : { version }) }
+    const description: Describe & { readonly features: readonly string[] } = { features: ['writeId'], runtimes: [RUNTIME_VERSION], ops: opsOf(deps), label: labelOf(request, deps.config), ...(version === null ? {} : { version }) }
     return { result: description }
   }
   if (request.op === 'view') {
@@ -84,10 +87,10 @@ function handle(request: RuntimeInput, deps: RuntimeDeps): RuntimeResponse<unkno
   if (request.op === 'prioritize') return prioritize(request, deps)
   if (request.op === 'message') return message(request, deps)
   if (request.op === 'conversation') return conversation(request, deps)
-  if (request.op === 'ask') return ask(request, deps)
-  if (request.op === 'reply') return reply(request, deps)
-  if (request.op === 'close') return close(request, deps)
-  if (request.op === 'talkReply') return talkReply(request, deps)
+  if (request.op === 'ask') return writeOnce(request, deps, (id) => ask(request, deps, id))
+  if (request.op === 'reply') return writeOnce(request, deps, () => reply(request, deps))
+  if (request.op === 'close') return writeOnce(request, deps, () => close(request, deps))
+  if (request.op === 'talkReply') return writeOnce(request, deps, () => talkReply(request, deps))
   if (request.op === 'agentMessage') return agentMessage(request, deps)
   if (request.op === 'createTicket') return createTicket(request, deps)
   const error = decide(deps, request.decision)

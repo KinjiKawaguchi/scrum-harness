@@ -31,8 +31,8 @@ function addresseeProblem(config: Config, to: unknown): RuntimeError | null {
   return teamNamesOf(config).includes(to.trim()) ? null : { status: 404, message: 'no such addressee in this team' }
 }
 
-/** `ask`: files a request for the owner, or for another participant, and answers its id. */
-export function ask(request: AskRequest, deps: RuntimeDeps): Answer<{ readonly id: string }> {
+/** `ask`: files a request for the owner, or for another participant, and answers its id: the one given (a write under a `writeId` chooses it first), else a fresh one. */
+export function ask(request: AskRequest, deps: RuntimeDeps, id?: string): Answer<{ readonly id: string }> {
   const actor = actorProblem(deps.config, request.from)
   if (actor !== null) return { error: actor }
   const addressee = addresseeProblem(deps.config, request.draft.to)
@@ -40,7 +40,7 @@ export function ask(request: AskRequest, deps: RuntimeDeps): Answer<{ readonly i
   if (holdsHidden(request.draft)) return refusal(400, 'a text holds a character that is not allowed (a control or invisible character)')
   const full = waitingLimitProblem(readRequests(deps.p), request.from)
   if (full !== null) return refusal(429, full)
-  const parsed = parseNewRequest(request.draft, request.from, deps.now, freshRequestId(deps.p, deps.now))
+  const parsed = parseNewRequest(request.draft, request.from, deps.now, id ?? freshRequestId(deps.p, deps.now))
   if (!parsed.ok) return refusal(400, parsed.message)
   writeRequest(deps.p, parsed.value)
   return { result: { id: parsed.value.id } }

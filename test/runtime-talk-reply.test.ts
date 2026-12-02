@@ -103,6 +103,41 @@ describe('the talkReply op', () => {
       assert.deepEqual([entry?.kind, entry?.text, entry?.inReplyTo, entry?.id], ['held', undefined, [ID], `r-${ID}`])
       assert.doesNotMatch(JSON.stringify(readFeed(talk())), /ghp_/)
       assert.equal(readMessage(talk(), ID)?.repliedAt, NOW.toISOString())
+      assert.equal(existsSync(join(awaitingOf(talk(), 'SWE1'), ID)), false)
+    })
+
+    it('does not count a held answer as an answer: the agent writes it again, and the rewrite is held by the same check', () => {
+      const secret = `my token is ghp_${'a1B2'.repeat(6)}`
+      assert.deepEqual(reply({ text: secret }), { result: { held: true } })
+      assert.deepEqual(reply({ text: `again: ${secret}` }), { result: { held: true } })
+      assert.deepEqual(reply({ text: 'g h p _ a1B2a1B2a1B2a1B2a1B2a1B2' }), { result: { held: true } })
+      assert.deepEqual(reply({ text: 'The sign-in page is done.' }), { result: {} })
+      assert.deepEqual(entries().map((entry) => [entry.id, entry.kind, entry.inReplyTo, entry.text]), [
+        [`r-${ID}`, 'held', [ID], undefined],
+        [`r-${ID}-2`, 'held', [ID], undefined],
+        [`r-${ID}-3`, 'held', [ID], undefined],
+        [`r-${ID}-4`, 'reply', [ID], 'The sign-in page is done.'],
+      ])
+      assert.doesNotMatch(JSON.stringify(readFeed(talk())), /ghp_|a1B2/)
+    })
+
+    it('is answered once an answer that was not held exists: then a second reply is a 409 and adds nothing', () => {
+      reply({ text: `my token is ghp_${'a1B2'.repeat(6)}` })
+      assert.deepEqual(reply(), { result: {} })
+      assert.equal(reply({ text: 'again' }).error?.status, 409)
+      assert.equal(entries().length, 2)
+    })
+
+    it('lets the agent write it again after `Stop` held its reply, which a message answered at `Stop` does not', () => {
+      assert.equal(captureReply(talk(), config, 'SWE1', 's1', NOW, () => `the token is ghp_${'a1B2'.repeat(6)}`), 'held')
+      assert.equal(existsSync(join(awaitingOf(talk(), 'SWE1'), ID)), false)
+      assert.deepEqual(reply({ text: 'No token here.' }), { result: {} })
+      assert.deepEqual(entries().map((entry) => [entry.id, entry.kind]), [[`r-${ID}`, 'held'], [`r-${ID}-2`, 'reply']])
+      assert.equal(reply({ text: 'again' }).error?.status, 409)
+    })
+
+    it('still refuses a message whose turn passed without an answer, and one answered at `Stop`', () => {
+      assert.equal(captureReply(talk(), config, 'SWE1', 's1', NOW, () => null), 'none')
       assert.equal(reply().error?.status, 409)
     })
 

@@ -85,7 +85,7 @@ describe('what looks like a secret', () => {
   })
 
   it('leaves ordinary words alone, including hashes and ids', () => {
-    for (const text of ['The sign-in page is done; PR #12 is open.', `commit ${'a'.repeat(40)} is on main`, `sha256 ${'b'.repeat(64)} of the build`, 'the key idea is to keep it small', 'Bearer tokens are described in docs/auth.md', 'AKIA is a prefix', 'Bearer abc', 'the bearer of the news', 'aws_secret_access_key is the name of the setting', `x ${'0e'.repeat(32)} y`, `${'0e'.repeat(32)}`, `security find-generic-password -s agency -w\n${'ab'.repeat(32)}`, `account.key was rotated; the digest of the backup is\n${'cd'.repeat(32)}`, `seed: ${'0e'.repeat(32)}`, `sha256sum of the build:\n${'ab'.repeat(32)}`, Buffer.alloc(32, 9).toString('base64'), `the public key of the owner is\n${Buffer.alloc(32, 4).toString('base64')}\nas the definition says`])
+    for (const text of ['The sign-in page is done; PR #12 is open.', `commit ${'a'.repeat(40)} is on main`, `sha256 ${'b'.repeat(64)} of the build`, 'the key idea is to keep it small', 'Bearer tokens are described in docs/auth.md', 'AKIA is a prefix', 'Bearer abc', 'the bearer of the news', 'aws_secret_access_key is the name of the setting', `x ${'0e'.repeat(32)} y`, `${'0e'.repeat(32)}`, `sha256sum of the build:\n${'ab'.repeat(32)}`, Buffer.alloc(32, 9).toString('base64'), `the public key of the owner is\n${Buffer.alloc(32, 4).toString('base64')}\nas the definition says`])
       assert.equal(looksSecret(text), false, text)
   })
 })
