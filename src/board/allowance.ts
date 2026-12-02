@@ -1,7 +1,23 @@
 import { makeFinding, type Finding } from '../findings/types.ts'
-import type { GraphqlAllowance } from '../ports/index.ts'
+import type { GraphqlAllowance, GraphqlCost } from '../ports/index.ts'
 import type { CostRecord } from './shared.ts'
 import type { UseSummary } from './graphql-use.ts'
+
+/**
+ * GitHub serves GraphQL from more than one counter, each with its own count and reset time, and `rate_limit` (REST) shows only one of them (seen on one login in
+ * one hour: 4973 against 4707, the answers of the same query alternating). So what is left is read from every place that says: `rate_limit`, and the `remaining`
+ * the harness's last board read was answered with. The smallest of those that are still of the hour that is going is taken, since the lower counter is the one
+ * that refuses first.
+ */
+export function lowestAllowance(readings: readonly (GraphqlAllowance | null | undefined)[], now: Date): GraphqlAllowance | null {
+  return readings
+    .flatMap((reading) => (reading === null || reading === undefined || reading.limit <= 0 || now.getTime() >= Date.parse(reading.resetAt) ? [] : [reading]))
+    .reduce<GraphqlAllowance | null>((lowest, reading) => (lowest === null || reading.remaining / reading.limit < lowest.remaining / lowest.limit ? reading : lowest), null)
+}
+
+/** What a board read's answer says is left, as an allowance (none when the answer did not say). */
+export const answerAsAllowance = (cost: GraphqlCost | undefined | null): GraphqlAllowance | null =>
+  cost === undefined || cost === null ? null : { remaining: cost.remaining, limit: cost.limit, resetAt: cost.resetAt }
 
 /** The lead is warned when what is left of the hour's GraphQL points is below this fraction of the limit. */
 export const LOW_FRACTION = 0.2
@@ -14,19 +30,22 @@ const clock = (iso: string): string => iso.slice(11, 16)
 /**
  * B-GRAPHQL-LOW: the board read says that less than a fifth of the hour's GraphQL points is left. Every harness, member, daemon, and tool that uses the owner's
  * login spends from the same allowance, and past it GitHub refuses reads and, before that, the creation of comments, issues, and pull requests. Medium, so
- * the lead hears of it once for the hour (the key has the time the allowance resets). It is not shown once that time has passed.
+ * the lead hears of it once for the hour (the key has the time the allowance resets). It is not shown once that time has passed. What is left is the lower of
+ * what the board read's answer said, the lowest answer the team has had this hour (`low`: a copy another team read replaces `cost`, and with it a low answer
+ * of the team's own), and what `rate_limit` said at the refresh (`rest`), since they can be two counters (see `lowestAllowance`).
  */
 export function lintGraphqlAllowance(record: CostRecord | null, now: Date): readonly Finding[] {
-  const cost = record?.cost
-  if (record === null || cost === undefined) return []
-  if (now.getTime() >= Date.parse(cost.resetAt) || now.getTime() - Date.parse(record.boardAt) > STALE_MS) return []
-  if (cost.remaining >= cost.limit * LOW_FRACTION) return []
+  if (record === null || now.getTime() - Date.parse(record.boardAt) > STALE_MS) return []
+  const answered = answerAsAllowance(record.cost)
+  const left = lowestAllowance([answered, record.low, record.rest], now)
+  if (left === null || left.remaining >= left.limit * LOW_FRACTION) return []
+  const cost = left
   return [
     makeFinding({
       rule: 'B-GRAPHQL-LOW',
       subject: 'github',
       severity: 'medium',
-      message: `Only ${cost.remaining} of ${cost.limit} GraphQL points are left this hour (they reset at ${clock(cost.resetAt)} UTC, as of the board read at ${clock(record.boardAt)} UTC). Every harness, member, and daemon that uses this login spends from them`,
+      message: `Only ${cost.remaining} of ${cost.limit} GraphQL points are left this hour (they reset at ${clock(cost.resetAt)} UTC, ${left === record.rest ? `from rate_limit, as of the refresh at ${clock(record.at)} UTC` : left === answered ? `as of the board read at ${clock(record.boardAt)} UTC` : 'the lowest answer of a board read this hour'}). Every harness, member, and daemon that uses this login spends from them`,
       fix: 'Hold back what reads GitHub in bulk (board refreshes, scans, full test runs that call it) until the reset; teams on one machine share one board read (SCRUM_SHARED_DIR), so check that sharing is on',
       keySuffix: cost.resetAt,
     }),
