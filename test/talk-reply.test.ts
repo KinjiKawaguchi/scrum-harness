@@ -414,11 +414,11 @@ describe('the Stop hook that takes the reply', () => {
     assert.equal(readMessage(p.talk, '00112233445566778899aabbccddeeff')?.state, 'delivered')
   })
 
-  it('prefers the last message the hook is given, and does not read the transcript then', () => {
+  it('prefers the last message the hook is given, and reads the transcript only for the one measurement of a member\'s first Stop (stop-measure.ts)', () => {
     handleHook('UserPromptSubmit', {}, deps('SWE1', undefined))
     handleHook('Stop', { last_assistant_message: 'From the payload.' }, deps('SWE1', () => 'from the transcript'))
     assert.deepEqual(feedReplies().map((entry) => entry.text), ['From the payload.'])
-    assert.equal(reads, 0)
+    assert.equal(reads, 1)
   })
 
   it('takes nothing at a Stop that no message started, while messages are off, and for a member that takes none', () => {
