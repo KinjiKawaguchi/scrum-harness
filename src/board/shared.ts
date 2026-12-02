@@ -39,6 +39,11 @@ export type CostRecord = {
   readonly cost?: GraphqlCost
   /** What `rate_limit` said at the refresh, when it was asked: GitHub may count GraphQL in two places, and it shows one (see `lowestAllowance`) */
   readonly rest?: GraphqlAllowance
+  /**
+   * The lowest of the board reads' answers this team has had in the hour that is going. `cost` is the answer of the copy this refresh used, which may be another
+   * team's, and replaces the one before it; a low answer of the team's own, from the other counter, would be lost with it.
+   */
+  readonly low?: GraphqlAllowance
 }
 
 export const readCostRecord = (path: string): CostRecord | null => {
@@ -90,7 +95,10 @@ export function obtainBoard(p: Paths, config: Config, now: Date, source: BoardSo
   // (the team's own, and the shared copy's): GitHub may count GraphQL in two places and `rate_limit` shows one (see `lowestAllowance`).
   let rest: GraphqlAllowance | null | undefined
   const restReading = (): GraphqlAllowance | null => (rest === undefined ? (rest = shared?.allowance?.() ?? null) : rest)
-  const left = (copy: Entry | null): GraphqlAllowance | null => lowestAllowance([restReading(), answerAsAllowance(copy?.board.cost), answerAsAllowance(readCostRecord(p.graphqlCost)?.cost)], now)
+  const left = (copy: Entry | null): GraphqlAllowance | null => {
+    const own = readCostRecord(p.graphqlCost)
+    return lowestAllowance([restReading(), answerAsAllowance(copy?.board.cost), answerAsAllowance(own?.cost), own?.low], now)
+  }
   const withRest = (obtained: Obtained): Obtained => (rest === undefined || rest === null ? obtained : { ...obtained, rest })
   // A read that would be made waits while the hour's points are low; the copy there is, however old, is used instead, and with none the refresh does nothing.
   const holdsRead = (copy: Entry | null): boolean => isReadHeld(left(copy), copy?.fetchedAt ?? null, config.refreshSeconds, now)
@@ -151,5 +159,7 @@ export function patchWholeCopy(source: BoardSource, change: (item: WholeBoard['i
 
 /** Keeps what the refresh did and what it cost. */
 export function recordCost(path: string, obtained: Obtained, now: Date): void {
-  writeJson(path, { at: now.toISOString(), via: obtained.via, boardAt: obtained.boardAt, ...(obtained.cost === undefined ? {} : { cost: obtained.cost }), ...(obtained.rest === undefined ? {} : { rest: obtained.rest }) } satisfies CostRecord)
+  const before = readCostRecord(path)
+  const low = lowestAllowance([answerAsAllowance(obtained.cost), before?.low, answerAsAllowance(before?.cost)], now)
+  writeJson(path, { at: now.toISOString(), via: obtained.via, boardAt: obtained.boardAt, ...(obtained.cost === undefined ? {} : { cost: obtained.cost }), ...(obtained.rest === undefined ? {} : { rest: obtained.rest }), ...(low === null ? {} : { low }) } satisfies CostRecord)
 }

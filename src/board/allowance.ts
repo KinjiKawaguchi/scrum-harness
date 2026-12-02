@@ -31,12 +31,13 @@ const clock = (iso: string): string => iso.slice(11, 16)
  * B-GRAPHQL-LOW: the board read says that less than a fifth of the hour's GraphQL points is left. Every harness, member, daemon, and tool that uses the owner's
  * login spends from the same allowance, and past it GitHub refuses reads and, before that, the creation of comments, issues, and pull requests. Medium, so
  * the lead hears of it once for the hour (the key has the time the allowance resets). It is not shown once that time has passed. What is left is the lower of
- * what the board read's answer said and what `rate_limit` said at the refresh (`rest`), since they can be two counters (see `lowestAllowance`).
+ * what the board read's answer said, the lowest answer the team has had this hour (`low`: a copy another team read replaces `cost`, and with it a low answer
+ * of the team's own), and what `rate_limit` said at the refresh (`rest`), since they can be two counters (see `lowestAllowance`).
  */
 export function lintGraphqlAllowance(record: CostRecord | null, now: Date): readonly Finding[] {
   if (record === null || now.getTime() - Date.parse(record.boardAt) > STALE_MS) return []
   const answered = answerAsAllowance(record.cost)
-  const left = lowestAllowance([answered, record.rest], now)
+  const left = lowestAllowance([answered, record.low, record.rest], now)
   if (left === null || left.remaining >= left.limit * LOW_FRACTION) return []
   const cost = left
   return [
@@ -44,7 +45,7 @@ export function lintGraphqlAllowance(record: CostRecord | null, now: Date): read
       rule: 'B-GRAPHQL-LOW',
       subject: 'github',
       severity: 'medium',
-      message: `Only ${cost.remaining} of ${cost.limit} GraphQL points are left this hour (they reset at ${clock(cost.resetAt)} UTC, ${left === answered ? `as of the board read at ${clock(record.boardAt)} UTC` : `from rate_limit, as of the refresh at ${clock(record.at)} UTC`}). Every harness, member, and daemon that uses this login spends from them`,
+      message: `Only ${cost.remaining} of ${cost.limit} GraphQL points are left this hour (they reset at ${clock(cost.resetAt)} UTC, ${left === record.rest ? `from rate_limit, as of the refresh at ${clock(record.at)} UTC` : left === answered ? `as of the board read at ${clock(record.boardAt)} UTC` : 'the lowest answer of a board read this hour'}). Every harness, member, and daemon that uses this login spends from them`,
       fix: 'Hold back what reads GitHub in bulk (board refreshes, scans, full test runs that call it) until the reset; teams on one machine share one board read (SCRUM_SHARED_DIR), so check that sharing is on',
       keySuffix: cost.resetAt,
     }),

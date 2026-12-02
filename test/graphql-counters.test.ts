@@ -103,6 +103,35 @@ describe('holding back a board read by the lower counter', () => {
     assert.deepEqual([reads.count, snapshot?.fetchedAt], [1, NOW.toISOString()])
   })
 
+  it('keeps the team\'s own low answer when it takes a copy another team read with a higher one, for the hold-back and for the finding', () => {
+    const { p, reads } = first(answer(900))
+    const other = paths(mkdtempSync(join(tmpdir(), 'scrum-counters-other-')))
+    // Past the stretched wait, another team reads, and the copy now holds a high answer (the other counter).
+    refreshSnapshot(other, base, at(base.refreshSeconds * 4 + 10), sourceOf(reading(4900), reads, answer(4900)))
+    assert.equal(reads.count, 2)
+    const taken = at(base.refreshSeconds * 4 + 20)
+    refreshSnapshot(p, base, taken, sourceOf(reading(4900), reads))
+    const record = readCostRecord(p.graphqlCost)
+    assert.deepEqual([record?.via, record?.cost?.remaining, record?.low?.remaining], ['shared', 4900, 900])
+    const [finding] = lintGraphqlAllowance(record, taken)
+    assert.equal(finding?.rule, 'B-GRAPHQL-LOW')
+    assert.match(finding?.message ?? '', /^Only 900 of 5000 GraphQL points are left this hour \(they reset at \d\d:\d\d UTC, the lowest answer of a board read this hour\)/)
+    // A second refresh on the same copy replaces `cost` again, and the low answer is still there.
+    refreshSnapshot(p, base, at(base.refreshSeconds * 4 + 30), sourceOf(reading(4900), reads))
+    assert.equal(readCostRecord(p.graphqlCost)?.low?.remaining, 900)
+    // The next refresh of that team is held back by it, as it would have been before it took the copy.
+    refreshSnapshot(p, base, at(base.refreshSeconds * 5 + 40), sourceOf(reading(4900), reads))
+    assert.equal(reads.count, 2)
+  })
+
+  it('forgets the low answer once its hour is over', () => {
+    const { p } = first(answer(900))
+    const record = readCostRecord(p.graphqlCost)
+    assert.equal(record?.low?.remaining, 900)
+    refreshSnapshot(p, base, at(1900), sourceOf(reading(4900), { count: 0 }, answer(4950, at(5400).toISOString())))
+    assert.equal(readCostRecord(p.graphqlCost)?.low?.remaining, 4950)
+  })
+
   it('does not hold for an answer of an hour that is over', () => {
     const { p, reads } = first(answer(100, at(60).toISOString()))
     refreshSnapshot(p, base, at(base.refreshSeconds + 70), sourceOf(reading(4800), reads, answer(4890)))
@@ -143,6 +172,12 @@ describe('the warning that the allowance is low, by the lower counter', () => {
     assert.equal(finding?.rule, 'B-GRAPHQL-LOW')
     assert.match(finding?.message ?? '', /^Only 640 of 5000 GraphQL points are left this hour \(they reset at \d\d:\d\d UTC, from rate_limit, as of the refresh at 06:00 UTC\)/)
     assert.equal(finding?.key, `B-GRAPHQL-LOW:github:${RESET_B}`)
+  })
+
+  it('is raised from the lowest answer of the hour when this one and `rate_limit` are high', () => {
+    const [finding] = lintGraphqlAllowance({ ...record(answer(4900), reading(4800)), low: reading(700, RESET_A) }, NOW)
+    assert.match(finding?.message ?? '', /^Only 700 of 5000 GraphQL points are left this hour \(they reset at \d\d:\d\d UTC, the lowest answer of a board read this hour\)/)
+    assert.equal(finding?.key, `B-GRAPHQL-LOW:github:${RESET_A}`)
   })
 
   it('is raised from `rate_limit` alone when the answer did not say, and not while both are above a fifth', () => {
