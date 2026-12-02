@@ -12,8 +12,9 @@ import { digestOf, dropRecord, ensureWrites, lockPathOf, pruneWrites, putRecord,
  * is 409 and changes nothing. A 503 is not an answer: its record is taken away and the write may be sent again. The write runs while the `writeId`'s lock is held,
  * so a second call that comes while the first still runs waits for it, up to 15 seconds, and answers what it answered, or 503 without running.
  *
- * A record is made before the write and finished after it. Where a run is gone with its record only started (the process died, or the write threw), the write
- * may or may not have been done: an `ask` is settled by looking for the request under the id chosen before the write (found: answered as the first call would
+ * A record is made before the write and finished after it. A write that throws is a 503, which is no answer: its record is taken away (an `ask` keeps its record, which
+ * names the request it would have filed, so the next call finds that request or files it under that id). Where a run is gone with its record only started (the process
+ * died), the write may or may not have been done: an `ask` is settled by looking for the request under the id chosen before the write (found: answered as the first call would
  * have; not found: it was not done, and it is run now), and any other write is 503 and not run, since nothing says whether it was done.
  */
 
@@ -57,7 +58,16 @@ function first(dir: string, writeId: string, digest: string, request: KeyedWrite
   const requestId = request.op === 'ask' ? (planned ?? freshRequestId(deps.p, deps.now)) : undefined
   const started: WriteRecord = { writeId, digest, at: deps.now.toISOString(), state: 'started', ...(requestId === undefined ? {} : { plan: { id: requestId } }) }
   putRecord(dir, started)
-  const answer = work(requestId)
+  const answer = ((): WriteAnswer => {
+    try {
+      return work(requestId)
+    } catch (error) {
+      // A write that threw ends in a 503 ("could not act"), which is no answer: the same write may be sent again. An `ask` keeps its started record, which names
+      // the request it would have filed, so the next call finds it or files it under that id and never files a second. For any other write the record is taken away.
+      if (request.op !== 'ask') dropRecord(dir, writeId)
+      throw error
+    }
+  })()
   if (isNotAnswered(answer)) dropRecord(dir, writeId)
   else putRecord(dir, { ...started, state: 'done', answer })
   return answer

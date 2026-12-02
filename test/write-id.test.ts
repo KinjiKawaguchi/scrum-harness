@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { runRuntime, type RuntimeDeps } from '../src/agency-runtime/handle.ts'
 import { parseRuntimeRequest } from '../src/agency-runtime/request.ts'
 import type { RuntimeInput } from '../src/agency-runtime/types.ts'
+import { writeOnce, type KeyedWrite } from '../src/agency-runtime/write-id.ts'
 import { digestOf, lockPathOf, putRecord, readRecord } from '../src/agency-runtime/write-store.ts'
 import type { Config } from '../src/config.ts'
 import { readRequest, readRequests, writeRequest } from '../src/requests/store.ts'
@@ -171,6 +172,37 @@ describe('writeId: a write sent again is answered the same and written once', ()
       rmSync(lock)
       assert.deepEqual(reply(id), { result: {} })
       assert.equal(readRecord(writes(), WID) !== null, true)
+    })
+  })
+
+  describe('a write that throws', () => {
+    const throwing = (raw: object): boolean => {
+      mkdirWrites()
+      try {
+        writeOnce(parseRuntimeRequest(JSON.stringify(raw)) as KeyedWrite, deps(), () => {
+          throw new Error('the store cannot be written')
+        })
+        return false
+      } catch {
+        return true
+      }
+    }
+
+    it('is no answer: a write that is not an ask leaves no record, so the same write is run again', () => {
+      assert.equal(throwing({ ...envelope, op: 'reply', request: 'r-20261101-000000-abcd', from: 'SWE1', text: 'x', writeId: WID }), true)
+      assert.equal(readRecord(writes(), WID), null)
+      const id = answered()
+      assert.deepEqual(reply(id), { result: {} })
+    })
+
+    it('an ask keeps its started record, which names the request, so a retry files one request under that id', () => {
+      assert.equal(throwing(ask()), true)
+      const record = readRecord(writes(), WID) as { state: string; plan?: { id: string } }
+      assert.equal(record.state, 'started')
+      assert.match(record.plan?.id ?? '', /^r-\d{8}-\d{6}-[a-z0-9]{4}$/)
+      assert.deepEqual(run(ask()), { result: { id: record.plan?.id } })
+      assert.deepEqual(readRequests(p).map((one) => one.id), [record.plan?.id])
+      assert.deepEqual(run(ask()), { result: { id: record.plan?.id } })
     })
   })
 
