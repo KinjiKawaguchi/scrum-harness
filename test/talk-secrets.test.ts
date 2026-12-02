@@ -66,7 +66,8 @@ describe('a long run of base64 or hex is held', () => {
       `commit ${'a'.repeat(40)} is on main`,
       `sha256 ${'b1'.repeat(32)} of the build`,
       `"integrity": "sha512-${sri}"`,
-      `integrity ${sri}`,
+      `"integrity": "sha384-${Buffer.alloc(48, 5).toString('base64')}"`,
+      `"integrity": "sha256-${Buffer.alloc(32, 6).toString('base64')}"`,
       'see https://github.com/acme/app-server/pull/259 and https://github.com/acme/app-server/blob/main/src/a/b/c.ts',
       'src/agency-runtime/write-store.ts and src/talk/agent-deliver.ts',
       'the branch feat-a-very-long-branch-name-that-goes-on-and-on-and-on-forever is open',
@@ -76,5 +77,59 @@ describe('a long run of base64 or hex is held', () => {
       'A1B2'.repeat(15),
       'src/Agency1/Runtime/Write2/Store/handle3/Talk4/reply5/more6/x7/done',
     ]) assert.equal(looksSecret(text), false, text)
+  })
+})
+
+describe('a secret across breaks, a label that is no exemption, and a key in hex', () => {
+  const secretBase64 = Buffer.from(Array.from({ length: 48 }, (_, i) => (i * 37 + 11) % 256)).toString('base64')
+  const varied = (length: number): string => Buffer.from(Array.from({ length }, (_, i) => (i * 37 + 11) % 256)).toString('base64')
+  const pieces = (text: string, size: number, joint: string): string => (text.match(new RegExp(`.{1,${size}}`, 'g')) ?? []).join(joint)
+
+  it('holds an encoded secret broken into lines, words or invisible characters, when the pieces are long', () => {
+    for (const joint of ['\n', ' ', '\t', '\u200b', ' \n ', '\u2060 ']) assert.equal(looksSecret(`value:\n${pieces(secretBase64, 16, joint)}\nthat is all`), true, JSON.stringify(joint))
+    assert.equal(looksSecret(pieces('ab12'.repeat(24), 24, '\n')), true)
+    assert.equal(looksSecret(pieces('ab12'.repeat(24), 24, ' ')), true)
+  })
+
+  it('does not join what is prose: short words, words with punctuation, a list of long words with no digit or capital in the run', () => {
+    for (const text of [
+      'The sign-in page is done and PR 12 is open and merged to main today by the team, with Alice and Bob reviewing',
+      'implementation configuration documentation requirements infrastructure authentication authorization',
+      'Implementation Configuration Documentation Requirements Infrastructure Authentication Authorization',
+      'see src/agency-runtime/write-store.ts, src/talk/agent-deliver.ts and test/write-id.test.ts for the rest',
+    ]) assert.equal(looksSecret(text), false, text)
+  })
+
+  it('a label next to a long run is no exemption: hash, checksum, digest, sha256 and integrity do not let it through', () => {
+    for (const label of ['hash', 'checksum', 'digest', 'sha256', 'integrity', 'the digest is', 'sha512', 'sha-512']) {
+      assert.equal(looksSecret(`${label}: ${secretBase64}`), true, label)
+      assert.equal(looksSecret(`${label} ${varied(64)}`), true, label)
+    }
+  })
+
+  it('lets through only an integrity string of exactly the form a lock file writes', () => {
+    const sha512 = varied(64)
+    assert.ok(/[0-9]/.test(sha512) && /[a-z]/.test(sha512) && /[A-Z]/.test(sha512))
+    assert.equal(looksSecret(`sha512-${sha512}`), false)
+    assert.equal(looksSecret(`sha384-${varied(48)}`), false)
+    assert.equal(looksSecret(`sha256-${varied(32)}`), false)
+    assert.equal(looksSecret(`sha512-${sha512.slice(0, -4)}==`), true)
+    assert.equal(looksSecret(`sha512-${sha512.slice(0, -2)}AAAA==`), true)
+    assert.equal(looksSecret(`sha384-${varied(48)}0`), true)
+    assert.equal(looksSecret(`sha256-${varied(32).slice(0, -1)}AAAA=`), true)
+  })
+
+  it('holds a key in hex (the 32 bytes of an Agency key) on the conditions of its base64 form: a word that names it, or a place it is kept', () => {
+    const hex = Buffer.alloc(32, 9).toString('hex')
+    for (const text of [`seed: ${hex}`, `the signing key is ${hex}`, `private key ${hex}`, `secret=${hex}`, `account.key holds ${hex}`, `cat ~/node/root-keys/acme.key\n${hex}`, `security find-generic-password -s agency -w\n${hex}`, `account.key was rotated; the digest of the backup is ${hex}`, `account.key:\n${pieces(hex, 16, '\n')}`]) {
+      assert.equal(looksSecret(text), true, text)
+    }
+  })
+
+  it('does not hold a 64-hex digest or id that names no key and no place', () => {
+    const hex = Buffer.alloc(32, 9).toString('hex')
+    for (const text of [hex, `sha256 ${hex} of the build`, `sha256sum of the build:\n${hex}`, `the secret integrity: sha256-${hex}`, `secret sauce hash ${hex}`, `the checksum is ${hex}`, `commit ${'a'.repeat(40)} is on main`]) {
+      assert.equal(looksSecret(text), false, text)
+    }
   })
 })
