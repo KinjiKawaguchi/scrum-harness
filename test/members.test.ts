@@ -8,7 +8,7 @@ import { codexLauncher } from '../src/adapters/codex/launch.ts'
 import { tmuxHost } from '../src/adapters/tmux/host.ts'
 import { parseConfig, type Config } from '../src/config.ts'
 import { memberCommand } from '../src/members/command.ts'
-import { parseLaunch } from '../src/members/config.ts'
+import { parseLaunch, readLaunch } from '../src/members/config.ts'
 import { formatReport, memberReport } from '../src/members/list.ts'
 import { planMember } from '../src/members/plan.ts'
 import type { LaunchPlan } from '../src/ports/index.ts'
@@ -37,10 +37,6 @@ describe('the launch section', () => {
   const refused: readonly (readonly [string, unknown])[] = [
     ['no section', undefined],
     ['a tmux session that is not a plain name (it would be a tmux target)', { ...LAUNCH, tmuxSession: 'a:b' }],
-    ['a relative directory', { ...LAUNCH, members: { SWE1: { dir: 'work/swe1' } } }],
-    ['a key that is not known (a misspelling would be ignored)', { ...LAUNCH, members: { SWE1: { directory: '/x' } } }],
-    ['a product that is not supported', { ...LAUNCH, members: { SWE1: { product: 'other' } } }],
-    ['permissions that are not ask or skip', { ...LAUNCH, members: { SWE1: { permissions: 'all' } } }],
     ['a model with a space', { ...LAUNCH, defaults: { model: 'model a' } }],
     ['a member name with a slash', { ...LAUNCH, members: { 'a/b': {} } }],
     ['ignoreWindows that is not a list of names', { ...LAUNCH, ignoreWindows: 'home' }],
@@ -48,6 +44,21 @@ describe('the launch section', () => {
   for (const [name, raw] of refused) {
     it(`ignores the section for ${name}, so the other features keep working`, () => {
       assert.equal(parseLaunch(raw), undefined)
+    })
+  }
+
+  const leavesOut: readonly (readonly [string, unknown])[] = [
+    ['a relative directory', { dir: 'work/swe1' }],
+    ['a key that is not known (a misspelling would be ignored)', { directory: '/x' }],
+    ['a product that is not supported', { product: 'other' }],
+    ['permissions that are not ask or skip', { permissions: 'all' }],
+  ]
+  for (const [name, entry] of leavesOut) {
+    it(`leaves out only the member whose entry has ${name}, and says so`, () => {
+      const read = readLaunch({ ...LAUNCH, members: { SWE1: entry, SWE2: { dir: '/x' } } })
+      assert.deepEqual(Object.keys(read.launch?.members ?? {}), ['SWE2'])
+      assert.deepEqual(read.problems.map((problem) => problem.member), ['SWE1'])
+      assert.match(read.problems[0]?.text ?? '', /^launch\.members\.SWE1\./)
     })
   }
 

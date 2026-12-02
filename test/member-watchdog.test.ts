@@ -37,7 +37,7 @@ describe('the startup watchdog\'s settings', () => {
   it('is read from the launch section, and refused outside 5 to 600 seconds or 0 to 5 retries', () => {
     assert.deepEqual(parseLaunch({ tmuxSession: 't', members: { A: { startupSeconds: 45, startupRetries: 1 } } })?.members.A, { startupSeconds: 45, startupRetries: 1 })
     for (const bad of [{ startupSeconds: 4 }, { startupSeconds: 601 }, { startupSeconds: 1.5 }, { startupRetries: 6 }, { startupRetries: -1 }, { startupRetries: '2' }]) {
-      assert.equal(parseLaunch({ tmuxSession: 't', members: { A: bad } }), undefined, JSON.stringify(bad))
+      assert.equal(parseLaunch({ tmuxSession: 't', members: { A: bad } })?.members.A, undefined, JSON.stringify(bad))
     }
   })
 })
@@ -195,7 +195,7 @@ describe('Codex\'s question about a directory', () => {
 
   it('reads trustDirectory as a switch', () => {
     assert.equal(parseLaunch({ tmuxSession: 't', members: { A: { trustDirectory: true } } })?.members.A?.trustDirectory, true)
-    assert.equal(parseLaunch({ tmuxSession: 't', members: { A: { trustDirectory: 'yes' } } }), undefined)
+    assert.equal(parseLaunch({ tmuxSession: 't', members: { A: { trustDirectory: 'yes' } } })?.members.A, undefined)
   })
 
   it('summarizes a screen as its last few lines, short, without blanks', () => {

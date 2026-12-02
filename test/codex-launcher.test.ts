@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
 import { codexLauncher } from '../src/adapters/codex/launch.ts'
 import { memberCommand } from '../src/members/command.ts'
-import { parseLaunch, type MemberSpec } from '../src/members/config.ts'
+import { parseLaunch, readLaunch, type MemberSpec } from '../src/members/config.ts'
 import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -68,9 +68,25 @@ describe('the Codex launcher', () => {
 })
 
 describe('a Codex member in the launch section', () => {
-  it('reads product codex and a sandbox, and refuses a sandbox that is not one', () => {
+  it('reads product codex and a sandbox, and leaves out the member whose sandbox is not one, saying which key and what it takes', () => {
     assert.equal(parseLaunch({ tmuxSession: 't', members: { A: { product: 'codex', sandbox: 'workspace-write' } } })?.members.A?.product, 'codex')
-    assert.equal(parseLaunch({ tmuxSession: 't', members: { A: { sandbox: 'everything' } } }), undefined)
+    const read = readLaunch({ tmuxSession: 't', members: { A: { sandbox: 'everything' }, B: { product: 'codex' } } })
+    assert.deepEqual(Object.keys(read.launch?.members ?? {}), ['B'])
+    assert.deepEqual(read.problems, [{ member: 'A', text: 'launch.members.A.sandbox must be one of read-only, workspace-write, danger-full-access (it is "everything")' }])
+  })
+
+  it('does not start the member that was left out on the defaults alone', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'scrum-codex-left-out-'))
+    const brief = join(dir, 'brief.txt')
+    writeFileSync(brief, 'You are CodexA.\n')
+    const raw = { tmuxSession: 'team', defaults: { dir, brief, product: 'codex' }, members: { CodexA: { sandbox: 'everything' }, CodexB: {} } }
+    const config: Config = { ...base, members: ['CodexA', 'CodexB'], launch: parseLaunch(raw), launchProblems: readLaunch(raw).problems }
+    const started: string[] = []
+    const ports = fakePorts({ members: { windows: () => ['home'], start: (_s: string, plan: { name: string }) => void started.push(plan.name), stop: () => undefined, screen: () => null, say: () => undefined, press: () => undefined }, launchers: { 'claude-code': claudeCodeLauncher, codex: codexLauncher } })
+    const text = memberCommand(config, ports, ['start', 'CodexA', 'CodexB'], {})
+    assert.match(text, /CodexA: not started: its launch entry is not valid:\n  - launch\.members\.CodexA\.sandbox must be one of read-only, workspace-write, danger-full-access/)
+    assert.match(text, /CodexB: started/)
+    assert.deepEqual(started, ['CodexB'])
   })
 
   it('is started by the launcher of its product, with the same environment as any member', () => {

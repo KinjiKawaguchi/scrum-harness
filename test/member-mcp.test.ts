@@ -34,9 +34,9 @@ describe('launch.mcp', () => {
     assert.equal(launchWith()?.mcp, undefined)
   })
 
-  it('refuses what does not fit, and then the whole section is ignored, as for the other settings of it', () => {
+  it('turns the node\'s MCP off for what does not fit, and keeps the rest of the section', () => {
     const bad: unknown[] = [{ org: 'acme' }, { team: 'app' }, { ...ON, org: 'Acme' }, { ...ON, team: 'a b' }, { ...ON, org: 'x'.repeat(41) }, { ...ON, org: '' }, { ...ON, command: 'two words' }, { ...ON, command: 'rel/agency' }, { ...ON, command: '' }, { ...ON, command: 5 }, { ...ON, extra: 1 }, 'acme', [], null]
-    for (const mcp of bad) assert.equal(launchWith(mcp), undefined, JSON.stringify(mcp))
+    for (const mcp of bad) assert.deepEqual([launchWith(mcp)?.tmuxSession, launchWith(mcp)?.mcp], ['team', undefined], JSON.stringify(mcp))
   })
 })
 
