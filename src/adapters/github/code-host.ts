@@ -4,7 +4,7 @@ import type { CodeHost } from '../../ports/index.ts'
 import { githubProbe } from './activity.ts'
 import { ghWithin, type GhRun } from './gh.ts'
 import { LINK_GH_TIMEOUT_MS, linkBranchWith } from './linked-branch.ts'
-import { fetchPrBody, listOpenPrs, referencedLabels } from './pull-requests.ts'
+import { checksOfPull, fetchPrBody, listOpenPrs, referencedLabels } from './pull-requests.ts'
 
 /** The PR body is read inside a hook, so it is cut off at 15 seconds to avoid making anything wait too long. */
 const PR_BODY_TIMEOUT_MS = 15_000
@@ -16,6 +16,7 @@ const PR_BODY_TIMEOUT_MS = 15_000
 export function githubCodeHost(run: GhRun, config: Config, within: (timeoutMs: number) => GhRun = ghWithin): CodeHost {
   return {
     openPullRequests: (repo) => listOpenPrs(run, repo),
+    checksFinished: (repo, number) => checksOfPull(run, repo, number),
     referencedIssues: (prLabel, repo) => {
       const body = fetchPrBody(within(PR_BODY_TIMEOUT_MS), prLabel, repo)
       return body === null ? null : referencedLabels(body, repo)

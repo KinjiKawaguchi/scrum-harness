@@ -39,6 +39,14 @@ export function typedInput(screen: string | null): string | null {
 /** Whether the window shows that the program is working (both print how to interrupt it). */
 export const looksBusy = (screen: string | null): boolean => tailOf(screen).some((line) => /esc to interrupt/i.test(line))
 
+/**
+ * What the programs print under the input box while a command or watcher they started still runs: Claude Code counts shells and monitors ("1 shell \u00b7 \u2193 to
+ * manage"), Codex counts background terminals. A member that waits on such a command (a poll of its pull request's checks) shows no change for a long time.
+ */
+const BACKGROUND_WORK = /\b\d+ (?:shells?|monitors?)\b.*(?:to manage|\u2193)|\b\d+ background terminals? running/i
+
+export const showsBackgroundWork = (screen: string | null): boolean => tailOf(screen).some((line) => BACKGROUND_WORK.test(line))
+
 /** A line the program prints when its working directory is gone. */
 const CWD_GONE = /invalid cwd|working directory .*(no longer exists|does not exist)|cannot (access|find) .*working directory/i
 
