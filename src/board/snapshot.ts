@@ -8,6 +8,7 @@ import { trimStateLog } from '../team/state-log.ts'
 import { recordCompletions } from '../sprint/completion.ts'
 import { FetchError, saveFailedFetch } from './fetch-log.ts'
 import { BoardReadHeld, obtainBoard, recordCost } from './shared.ts'
+import { clearRefreshFailure, failureOf, writeRefreshFailure } from './refresh-failure.ts'
 import { logError, readJson, releaseLock, tryLock, writeJson, type Paths } from '../store.ts'
 import { withAssignee } from '../compat.ts'
 import { pruneStandby } from '../members/standby.ts'
@@ -94,6 +95,7 @@ export function refreshSnapshot(p: Paths, config: Config, now: Date, source: Boa
     const snapshot = obtained.snapshot
     recordCost(p.graphqlCost, obtained, now)
     saveSnapshot(p, snapshot)
+    clearRefreshFailure(p.refreshFailure)
     noteActivity(p, previous, snapshot, config, now)
     pruneStandby(p.memberStandby, snapshot, config, now, latestAnswers(readRequests(p)))
     noteDone(p, previous, snapshot, config)
@@ -103,6 +105,7 @@ export function refreshSnapshot(p: Paths, config: Config, now: Date, source: Boa
     // Held back to leave the hour's points to others, with no copy to use: the board copy there is stays as it is, and that is no error.
     if (error instanceof BoardReadHeld) return loadSnapshot(p)
     logError(p, 'refresh', error)
+    writeRefreshFailure(p.refreshFailure, failureOf(error, now))
     if (error instanceof FetchError) saveFailedFetch(p, now, error.raw)
     return null
   } finally {

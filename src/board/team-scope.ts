@@ -11,6 +11,20 @@ export type TeamScope = {
   readonly adoptsUnassigned: boolean
 }
 
+/** The team's value is not an option of the board's team field (the options were renamed, or the value is misspelled). It carries the options so that the finding can name them. */
+export class TeamValueError extends Error {
+  readonly value: string
+  readonly field: string
+  readonly options: readonly string[]
+  constructor(value: string, field: string, options: readonly string[]) {
+    super(`"${value}" (team.value) is not an option of the board's "${field}" field (${options.join(', ')}), so the board copy is not rewritten`)
+    this.name = 'TeamValueError'
+    this.value = value
+    this.field = field
+    this.options = options
+  }
+}
+
 const isNonEmptyString = (value: unknown): value is string => typeof value === 'string' && value.trim() !== ''
 
 /** undefined when the section is absent, null when it is of the wrong shape. A wrong shape must not fall back to the whole board, which would show another team's items. */
