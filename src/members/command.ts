@@ -19,6 +19,7 @@ import { standbyCommand, viewStandby, readStandby } from './standby.ts'
 import { watchdogOf } from './watchdog.ts'
 import { mcpAddCommand } from './mcp.ts'
 import { problemLines, problemsOf } from './launch-check.ts'
+import { orgStartCheck } from './org-start.ts'
 import { answeredNote, answeredWaiting } from '../requests/answered.ts'
 import { readRequests } from '../requests/store.ts'
 
@@ -33,7 +34,7 @@ export const MEMBER_USAGE = `scrum member: the members of this team and where th
   scrum member continue [--dry-run]                  Type the continuation text of a Codex member into its window when it has been idle at its prompt for its afterMinutes (once for each stretch of idleness, not while an acknowledgement of its idleness is in force); scrum refresh does this too
   scrum member mcp <name>                            With launch.mcp: the one line a session that was not started by this command (a lead's) runs, in its own directory, to add the node's MCP server for <name> to itself. Members started by member start have it already
   scrum member stuck [--dry-run]                     Look at each member's window for a member that is stuck (an error that stopped its turn, text left in its input line, a folder that is gone, a busy window that does not change), act as each case says (tell it to go on once; press Enter once) and report what stays (the finding M-STUCK); scrum refresh does this too
-  scrum member start <name...> | --all [--dry-run] [--no-wait] [--resume]   Start members in the tmux session of the launch section, from their settings; one that already runs is left alone. --dry-run prints what would run. A member with a startup watchdog (a Codex member by default) is waited for, closed, and started again if it shows no sign of life; --no-wait skips that. --resume continues the member's latest recorded Claude Code conversation (claude --resume) with a short note instead of its brief`
+  scrum member start <name...> | --all [--dry-run] [--no-wait] [--resume] [--not-in-org "<reason>"]   Start members in the tmux session of the launch section, from their settings; one that already runs is left alone. --dry-run prints what would run. A member with a startup watchdog (a Codex member by default) is waited for, closed, and started again if it shows no sign of life; --no-wait skips that. --resume continues the member's latest recorded Claude Code conversation (claude --resume) with a short note instead of its brief. A member that is not an agent of the team's unit in the org definition (read from the definition the node last passed; M-ORG-MEMBER-MISSING) is not started; --not-in-org "<reason>" starts one named member anyway and acknowledges that finding for an hour`
 
 const shellWord = (word: string): string => (/^[A-Za-z0-9_@%+=:,./-]+$/.test(word) ? word : `'${word.replace(/'/g, `'\\''`)}'`)
 
@@ -98,7 +99,8 @@ function startCommand(config: Config, ports: Ports, positional: readonly string[
   if (unknown.length > 0) return `not in the configuration (the lead, the members, or the liaison): ${unknown.join(', ')}`
   // The login directories of the funding sources are kept for reading sessions and transcripts; a start is when a member may land on a new one.
   const dirsProblem = flags['dry-run'] === true || watchdogDeps?.fundingDirsPath === undefined ? null : refreshFundingDirs(ports, watchdogDeps.fundingDirsPath, watchdogDeps.now())
-  const lines = wanted.map((name) => (broken(name).length > 0 ? `${name}: not started: its launch entry is not valid:\n${broken(name).join('\n')}` : report.rows.find((row) => row.name === name)?.isRunning === true ? `${name}: already runs, left alone` : report.rows.find((row) => row.name === name)?.isWindowEmpty === true ? `${name}: a window of that name holds no session the harness started for it; close it first (scrum member stop ${name}), then start` : startOne(config, ports, name, launch.tmuxSession, flags, watchdogDeps)))
+  const orgCheck = orgStartCheck(config, flags, watchdogDeps)
+  const lines = wanted.map((name) => (broken(name).length > 0 ? `${name}: not started: its launch entry is not valid:\n${broken(name).join('\n')}` : report.rows.find((row) => row.name === name)?.isRunning === true ? `${name}: already runs, left alone` : report.rows.find((row) => row.name === name)?.isWindowEmpty === true ? `${name}: a window of that name holds no session the harness started for it; close it first (scrum member stop ${name}), then start` : (orgCheck(name) ?? startOne(config, ports, name, launch.tmuxSession, flags, watchdogDeps))))
   return [...lines, ...(dirsProblem === null ? [] : [`the funding sources could not be read, so their login directories are not updated: ${dirsProblem}`])].join('\n')
 }
 

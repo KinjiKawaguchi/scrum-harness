@@ -140,7 +140,7 @@ export const DEFAULT_DISPATCH: DispatchConfig = { enabled: false, baseBranch: 'm
 
 export type Config = ProjectConfig &
   Tuning &
-  Adapters & { readonly sprint?: SprintConfig; readonly dispatch?: DispatchConfig; readonly links?: LinksConfig; readonly alerts?: AlertsConfig; readonly runtime?: RuntimeConfig; readonly team?: TeamScope; readonly host?: string; readonly claudeConfigDirs?: readonly string[]; readonly offBoard?: OffBoardScope; readonly launch?: LaunchConfig; readonly launchProblems?: readonly LaunchProblem[]; readonly adapters?: AdaptersConfig; readonly hookTools?: readonly string[] }
+  Adapters & { readonly sprint?: SprintConfig; readonly dispatch?: DispatchConfig; readonly links?: LinksConfig; readonly alerts?: AlertsConfig; readonly runtime?: RuntimeConfig; readonly team?: TeamScope; readonly host?: string; /** The unit of the org definition this team is (`orgUnit`), when the unit's id is not the team's name in `runtime.talk.team` */ readonly orgUnit?: string; readonly claudeConfigDirs?: readonly string[]; readonly offBoard?: OffBoardScope; readonly launch?: LaunchConfig; readonly launchProblems?: readonly LaunchProblem[]; readonly adapters?: AdaptersConfig; readonly hookTools?: readonly string[] }
 
 /** The lead and the members, each name once (the lead may also be listed in `members`). */
 export const teamNamesOf = (config: Config): readonly string[] => [...new Set([config.techlead, ...config.members])]
@@ -238,6 +238,9 @@ const isValidWorkTypeField = (fields: unknown): boolean => {
 const HOST = /^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:\d{1,5})?$/
 
 /** The GitHub host name for gh (GH_HOST). Absent is fine; a value that is not a host name is not used, because a call would then go to another host. */
+/** A unit's id in the org definition: one word with no space in it. */
+export const isOrgUnitId = (value: unknown): value is string => typeof value === 'string' && /^\S{1,100}$/.test(value)
+
 export const isHostName = (value: unknown): value is string => typeof value === 'string' && HOST.test(value)
 
 /** The Claude Code configuration directories, when given, are a non-empty list of absolute paths (or `~/...`); a relative one would mean a different place in every process. */
@@ -256,7 +259,7 @@ export function parseConfig(raw: unknown): Config | null {
     REQUIRED_LISTS.every((key) => Array.isArray(record[key])) &&
     REQUIRED_OBJECTS.every((key) => typeof record[key] === 'object' && record[key] !== null) &&
     isValidWorkTypeField(record.fields)
-  if (!isValid || (record.host !== undefined && !isHostName(record.host)) || !isValidConfigDirs(record.claudeConfigDirs) || !isValidHookTools(record.hookTools)) return null
+  if (!isValid || (record.host !== undefined && !isHostName(record.host)) || (record.orgUnit !== undefined && !isOrgUnitId(record.orgUnit)) || !isValidConfigDirs(record.claudeConfigDirs) || !isValidHookTools(record.hookTools)) return null
   const { sprint: rawSprint, dispatch: rawDispatch, links: rawLinks, alerts: rawAlerts, runtime: rawRuntime, team: rawTeam, launch: rawLaunch, offBoard: rawOffBoard, adapters: rawAdapters, ...rest } = record
   const sprint = parseSprint(rawSprint)
   const dispatch = parseDispatch(rawDispatch)

@@ -8,7 +8,17 @@ import { isSignedBy, parsePublicKey } from './keys.ts'
 
 export type DeviceEntry = { readonly id: string; readonly publicKey: string; readonly custody: string | null }
 export type PersonEntry = { readonly id: string; readonly label: string; readonly account: string; readonly devices: readonly DeviceEntry[] }
-export type Definition = { readonly org: string; readonly version: number; readonly people: readonly PersonEntry[]; readonly revoked: ReadonlySet<string> }
+/** A unit of the org (`units`), and an agent of the org (`agents`) with the unit it is in, when it is in one. A definition written without units has neither. */
+export type UnitEntry = { readonly id: string }
+export type AgentEntry = { readonly id: string; readonly unit: string | null }
+export type Definition = {
+  readonly org: string
+  readonly version: number
+  readonly people: readonly PersonEntry[]
+  readonly revoked: ReadonlySet<string>
+  readonly units: readonly UnitEntry[]
+  readonly agents: readonly AgentEntry[]
+}
 
 /** The largest definition the harness reads, in characters of its JSON. */
 export const MAX_DEFINITION_CHARACTERS = 1024 * 1024
@@ -28,12 +38,23 @@ function personOf(value: unknown): PersonEntry | null {
   return { id: value.id, label: value.label, account: value.account, devices: devices.filter((device): device is DeviceEntry => device !== null) }
 }
 
+/** The units and agents a definition names. An entry that is not shaped as one is left out: the checks of a message read neither, so a bad one cannot refuse a message. */
+const entriesOf = <T>(value: unknown, read: (entry: Record<string, unknown>) => T | null): readonly T[] =>
+  Array.isArray(value) ? value.flatMap((entry) => (isRecord(entry) ? (read(entry) ?? []) : [])) : []
+
 function definitionOf(body: Record<string, unknown>): Definition | null {
   if (!isText(body.org) || typeof body.version !== 'number' || !Number.isSafeInteger(body.version) || body.version < 1) return null
   if (!Array.isArray(body.people) || !Array.isArray(body.revoked) || !body.revoked.every(isText)) return null
   const people = body.people.map(personOf)
   if (people.includes(null)) return null
-  return { org: body.org, version: body.version, people: people.filter((person): person is PersonEntry => person !== null), revoked: new Set(body.revoked) }
+  return {
+    org: body.org,
+    version: body.version,
+    people: people.filter((person): person is PersonEntry => person !== null),
+    revoked: new Set(body.revoked),
+    units: entriesOf(body.units, (entry) => (isText(entry.id) ? { id: entry.id } : null)),
+    agents: entriesOf(body.agents, (entry) => (isText(entry.id) ? { id: entry.id, unit: isText(entry.unit) ? entry.unit : null } : null)),
+  }
 }
 
 /**
