@@ -33,6 +33,12 @@ const ASKING: readonly (readonly [string, string])[] = [
   ['still waiting for the signal', '引き続き、再開の合図を待っています。'],
   ['should I', 'Should I start the second epic now?'],
   ['your call', 'It is your call whether we ship on Friday.'],
+  ['which of two ways, as a question', 'どちらにしますか。'],
+  ['asked to approve', '承認をお願いします。'],
+  ['should I merge it', 'Should I merge it?'],
+  ['a sentence that ends in waiting for an approval', 'いまは承認待ちです。'],
+  ['please tell me which', 'Both work. Please tell me which one you pick.'],
+  ['tell me which, after a sentence', 'Both options are ready.\nTell me which option you pick before I build.'],
 ]
 
 /** Messages that report, tell, or name a request that is filed already: none may be stopped. */
@@ -54,6 +60,13 @@ const PASSING: readonly (readonly [string, string])[] = [
   ['questions that the lead decided and answered itself', 'AgencyCore2 から問いが 2 つ来たので、私が決めて答えました。'],
   ['what the lead will do when a contract returns', '12/2 の夜 9 時にプランの 2 つ目の契約が戻ったら、メンバーを再開されます。'],
   ['an empty message', ''],
+  ['what a member checks, with an embedded whether', 'どれも漏れずに承認待ちに入るかを見てもらいます。'],
+  ['a result, with approval as a noun', 'アリスさんの承認を待つべき変更は、どれも承認待ちに入るか、断られます。'],
+  ['a weakness, with a state of the work', '承認待ちの変更を「知らせるだけ」に誤って分けても、気づきません。'],
+  ['a member who will tell the lead', 'The work comes after #143, and they will tell me which option they pick before building.'],
+  ['what was fixed, with a state of the work', '証明 2: 承認待ちの変更があるときにだけ断り、ないときは通すことを、両方向で確かめるようにしました。'],
+  ['a result after a colon', '承認待ちの変更を通してしまう関門: これも証明が落ちます。'],
+  ['a member who will let the lead know', 'They will let me know whether the check passes.'],
 ]
 
 describe('a lead message that asks the owner to decide, in chat', () => {
