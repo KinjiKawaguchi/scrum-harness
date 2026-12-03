@@ -31,7 +31,7 @@ export function readOrg(talkDir: string, config: Config): OrgReading {
 }
 
 /** A name the harness writes (`AliceBot`) and an id the definition writes (`alicebot`) are the same one. */
-const isSameName = (left: string, right: string): boolean => left.toLowerCase() === right.toLowerCase()
+export const isSameName = (left: string, right: string): boolean => left.toLowerCase() === right.toLowerCase()
 
 const hasUnit = (reading: Extract<OrgReading, { kind: 'read' }>): boolean => reading.definition.units.some((unit) => unit.id === reading.unit)
 

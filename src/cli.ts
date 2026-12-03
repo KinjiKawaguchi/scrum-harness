@@ -43,6 +43,7 @@ import { boardCommand } from './board/board-command.ts'
 import { collectSignals, graphqlUseOf } from './findings/lint.ts'
 import { memberCommand } from './members/command.ts'
 import { requestCli } from './requests/command.ts'
+import { addresseeCheckOf } from './requests/address.ts'
 import { askOwnerWhenOver } from './budget/ask.ts'
 import { currentBudget, readBudgetRecord, refreshBudget } from './budget/record.ts'
 import { refreshFundingDirs } from './members/funding-dirs.ts'
@@ -253,7 +254,7 @@ async function main(argv: readonly string[]): Promise<number> {
     case 'member':
       return needConfig((cfg, prt) => memberCommand(cfg, prt, positional, flags, { startFailuresPath: p.startFailures, memberSourcesPath: p.memberSources, fundingDirsPath: p.fundingDirs, budgetPath: p.budget, memberMovesPath: p.memberMoves, memberOverPath: p.memberOver, paths: p, now: () => new Date(), sleep: sleepSync, signals: () => collectSignals(p, cfg, new Date(), prt.sessions) }))
     case 'request':
-      return print(requestCli(p, positional, flags, positional[0] === 'add' ? await readStdin() : '', new Date()))
+      return print(requestCli(p, positional, flags, positional[0] === 'add' ? await readStdin() : '', new Date(), addresseeCheckOf(p, config)))
     case 'init': {
       const dir = typeof flags['state-dir'] === 'string' ? flags['state-dir'] : stateDir()
       const result = initCommand(dir, dir === DEFAULT_STATE_DIR, SCRUM_CLI, flags)

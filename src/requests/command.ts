@@ -2,7 +2,8 @@ import { readFileSync, statSync } from 'node:fs'
 import type { Flags } from '../cli-commands.ts'
 import type { Paths } from '../store.ts'
 import { quoteLine } from '../quote.ts'
-import { authorOf, close, isOpen, isReservedName, isRequestId, parseNewRequest, reply, waitingLimitProblem, LIMITS } from './model.ts'
+import { authorOf, close, isOpen, isReservedName, isRequestId, parseNewRequest, readdress, reply, waitingLimitProblem, LIMITS } from './model.ts'
+import type { AddresseeCheck } from './address.ts'
 import { EXPLANATION_POINTS, NO_EXPLANATION_NOTE } from './guidance.ts'
 import { freshRequestId, readRequest, readRequests, withRequestLock, writeRequest } from './store.ts'
 import type { OwnerRequest } from './types.ts'
@@ -13,7 +14,8 @@ export const REQUEST_USAGE = `scrum request: requests from the team to the owner
   scrum request list [--all]          Open requests (--all adds closed ones)
   scrum request show <id>             One request with its thread
   scrum request reply <id> --from <name> --text "<text>"   Reply for the team (the turn returns to the owner)
-  scrum request close <id> [--note "<what was done>"]      Close it once the team has acted on the answer (R-ANSWERED goes away)`
+  scrum request close <id> [--note "<what was done>"]      Close it once the team has acted on the answer (R-ANSWERED goes away)
+  scrum request address <id> --to <name> --from <name> --reason "<why>"   Address an open request to another member of the team (an agent of its unit, once the org definition is read), for a request whose addressee is gone (R-AGENT-REMOVED); the thread keeps who did it and why`
 
 function line(request: OwnerRequest): string {
   const turn = !isOpen(request) ? 'closed' : request.waiting === 'owner' ? 'waiting for the owner' : "the team's turn"
@@ -85,7 +87,21 @@ function updateRequest(p: Paths, id: string | undefined, run: (request: OwnerReq
   return locked === null ? BUSY_MESSAGE : locked.value
 }
 
-export function requestCommand(p: Paths, positional: readonly string[], flags: Flags, stdin: string, now: Date): string {
+/** `scrum request address`: the checks, and then the request addressed to the other name. A closed request, no reason, the owner and the names that stand for a person are refused. */
+function addressRequest(request: OwnerRequest, flags: Flags, now: Date, addressees: AddresseeCheck): OwnerRequest | string {
+  if (!isOpen(request)) return `already closed: ${line(request)}`
+  const from = nameFlag(flags)
+  const to = typeof flags.to === 'string' ? flags.to.trim() : ''
+  const reason = typeof flags.reason === 'string' ? flags.reason.trim() : ''
+  if (from === 'reserved') return RESERVED_MESSAGE
+  if (from === null || to === '' || reason === '' || reason.length > LIMITS.text) return `pass --to <name>, --from <name> and --reason "<why, up to ${LIMITS.text} characters>"`
+  if (isReservedName(to)) return `${to} is not a member of the team: a request for the owner is filed with \`scrum request add\`, not addressed to the owner`
+  if (to === request.to) return `already addressed to ${to}`
+  const problem = addressees(to)
+  return problem === null ? readdress(request, to, from, reason, now) : `not addressed: ${problem}`
+}
+
+export function requestCommand(p: Paths, positional: readonly string[], flags: Flags, stdin: string, now: Date, addressees: AddresseeCheck = () => null): string {
   const [sub, id] = positional
   switch (sub) {
     case 'add':
@@ -112,6 +128,8 @@ export function requestCommand(p: Paths, positional: readonly string[], flags: F
         const note = typeof flags.note === 'string' ? flags.note.trim().slice(0, LIMITS.text) : ''
         return close(request, note, now)
       })
+    case 'address':
+      return updateRequest(p, id, (request) => addressRequest(request, flags, now, addressees))
     default:
       return REQUEST_USAGE
   }
@@ -121,8 +139,8 @@ export function requestCommand(p: Paths, positional: readonly string[], flags: F
  * `scrum request` as a person or an agent runs it: the command, and after a request was filed without an explanation, one more line that tells how to write one.
  * The request is filed as it is. The line is not part of `requestCommand`'s answer, which other code reads the id from.
  */
-export function requestCli(p: Paths, positional: readonly string[], flags: Flags, stdin: string, now: Date): string {
-  const answer = requestCommand(p, positional, flags, stdin, now)
+export function requestCli(p: Paths, positional: readonly string[], flags: Flags, stdin: string, now: Date, addressees?: AddresseeCheck): string {
+  const answer = requestCommand(p, positional, flags, stdin, now, addressees)
   if (positional[0] !== 'add' || !answer.startsWith('added: ')) return answer
   return readRequest(p, answer.slice('added: '.length))?.explanation === undefined ? `${answer}\n${NO_EXPLANATION_NOTE}` : answer
 }

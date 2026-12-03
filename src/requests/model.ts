@@ -168,6 +168,15 @@ export function close(request: OwnerRequest, note: string, now: Date): OwnerRequ
   return { ...request, closedAt: now.toISOString(), ...(note === '' ? {} : { closeNote: note }) }
 }
 
+/**
+ * The request is addressed to another name, and the thread says so, with who did it and why. Only the addressee changes: the turn, the options and what the owner answered stay as they were.
+ * The thread is the record of where the request has been.
+ */
+export function readdress(request: OwnerRequest, to: string, from: string, reason: string, now: Date): OwnerRequest {
+  const text = `Addressed to ${to}, which was ${request.to ?? OWNER}: ${reason}`
+  return { ...request, to, messages: [...request.messages, { from, text, at: now.toISOString() }] }
+}
+
 export const isOpen = (request: OwnerRequest): boolean => request.closedAt === undefined
 
 /** How many open requests of `from` wait for an answer (the owner's, or the addressee's). An answered or a closed request does not count. */
