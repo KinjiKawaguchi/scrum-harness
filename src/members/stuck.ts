@@ -7,7 +7,7 @@ import { expandHome } from '../paths.ts'
 import { appendLine, readJson, writeJson, type Paths } from '../store.ts'
 import type { SessionSignal } from '../team/types.ts'
 import { baseName } from '../usage/attribution.ts'
-import { errorLine, fingerprintOf, looksBusy, showsMissingDirectory, typedInput } from './stuck-screen.ts'
+import { errorLine, fingerprintOf, looksBusy, showsBackgroundWork, showsMissingDirectory, typedInput } from './stuck-screen.ts'
 import type { WatchdogDeps } from './lifecycle.ts'
 import { memberReport } from './list.ts'
 
@@ -19,7 +19,8 @@ import { memberReport } from './list.ts'
  *   still the last thing and the member is not working.
  * - `unsent`: text is in the input line and stays there. Enter is pressed once; if the text is still there, it is reported.
  * - `directory`: the folder the member runs in is gone. Reported at once, with the path.
- * - `silent`: the member is busy and its window has not changed for `SILENT_MINUTES`. Reported.
+ * - `silent`: the member is busy and its window has not changed for `SILENT_MINUTES`, or for `SILENT_WITH_BACKGROUND_MINUTES` while the window shows a command it started
+ *   still running (a member that waits on its checks). Reported.
  */
 
 export type StuckKind = 'error' | 'unsent' | 'directory' | 'silent'
@@ -49,6 +50,8 @@ const RETRY_MS = 30_000
 const ENTER_MS = 5_000
 /** How long a busy member's window may stay as it is before it is reported. */
 export const SILENT_MINUTES = 30
+/** The same, while the window shows a background command still running: a wait on a pull request's checks takes 30 to 90 minutes. Not endless, so that a stuck member behind a hung command is still found. */
+export const SILENT_WITH_BACKGROUND_MINUTES = 120
 /** The most members told to go on in one run (each costs the waits above), so that a failure of the model that stops every member cannot hold a run for long. */
 const MAX_ACTED = 3
 const GO_ON = 'continue'
@@ -103,7 +106,8 @@ function lookAtSilence(context: Context, screen: string | null, signal: SessionS
   const since = before?.kind === 'silent' && before.fingerprint === fingerprint ? before.since : now.toISOString()
   const minutes = minutesBetween(since, now)
   const last = (screen ?? '').split('\n').map((line) => line.trim()).filter((line) => line !== '').at(-1) ?? ''
-  return { record: { kind: 'silent', since, seen: last.slice(0, 120), isReported: minutes >= SILENT_MINUTES, fingerprint } }
+  const limit = showsBackgroundWork(screen) ? SILENT_WITH_BACKGROUND_MINUTES : SILENT_MINUTES
+  return { record: { kind: 'silent', since, seen: last.slice(0, 120), isReported: minutes >= limit, fingerprint } }
 }
 
 /**

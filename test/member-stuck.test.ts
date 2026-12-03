@@ -7,7 +7,7 @@ import type { Config } from '../src/config.ts'
 import { lintAll } from '../src/findings/lint.ts'
 import { parseLaunch } from '../src/members/config.ts'
 import type { WatchdogDeps } from '../src/members/lifecycle.ts'
-import { checkStuck, lintStuck, readStuck, SILENT_MINUTES } from '../src/members/stuck.ts'
+import { checkStuck, lintStuck, readStuck, SILENT_MINUTES, SILENT_WITH_BACKGROUND_MINUTES } from '../src/members/stuck.ts'
 import { errorLine, fingerprintOf, looksBusy, showsMissingDirectory, typedInput } from '../src/members/stuck-screen.ts'
 import { paths, type Paths } from '../src/store.ts'
 import type { SessionSignal } from '../src/team/types.ts'
@@ -245,6 +245,33 @@ describe('a member that is stuck', () => {
       assert.deepEqual(findings(minutesAfter(NOW, 40)), [])
       run([ready()], { at: minutesAfter(NOW, 80), signals: [signal('CodexA', 'idle')] })
       assert.deepEqual(readStuck(p.memberStuck), {})
+    })
+
+    describe('while the window shows a command it started still running', () => {
+      const shell = (seconds: number): string => `${working(seconds)}  bypass permissions on \u00b7 1 shell \u00b7 \u2193 to manage\n`
+      const terminals = (seconds: number): string => `${working(seconds)}  2 background terminals running \u00b7 /ps to view \u00b7 /stop to close\n`
+      const reportedAt = (minutes: number, screen: (seconds: number) => string): number => {
+        run([screen(1)], { signals: busy })
+        run([screen(2)], { at: minutesAfter(NOW, minutes), signals: busy })
+        return findings(minutesAfter(NOW, minutes)).length
+      }
+
+      it('waits two hours, not more (a stuck member behind a hung command is still found)', () => {
+        assert.equal(SILENT_WITH_BACKGROUND_MINUTES, 120)
+      })
+
+      it('is not reported at the usual minutes, for a shell or a background terminal, but is at the longer limit', () => {
+        for (const screen of [shell, terminals]) {
+          assert.equal(reportedAt(SILENT_MINUTES, screen), 0)
+          assert.equal(reportedAt(SILENT_WITH_BACKGROUND_MINUTES - 1, screen), 0)
+          assert.equal(reportedAt(SILENT_WITH_BACKGROUND_MINUTES, screen), 1)
+        }
+      })
+
+      it('keeps the usual minutes when the window shows no such command, and for another count in the line', () => {
+        assert.equal(reportedAt(SILENT_MINUTES, working), 1)
+        assert.equal(reportedAt(SILENT_MINUTES, (seconds) => `${working(seconds)}  3 files changed \u00b7 1 test shell script\n`), 1)
+      })
     })
 
     it('is a busy member also when only the window says so', () => {

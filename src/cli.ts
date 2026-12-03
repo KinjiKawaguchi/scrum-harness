@@ -45,6 +45,7 @@ import { memberCommand } from './members/command.ts'
 import { requestCli } from './requests/command.ts'
 import { addresseeCheckOf } from './requests/address.ts'
 import { askOwnerWhenOver } from './budget/ask.ts'
+import { dropFinishedCiAcks } from './dispatch/ci-wait-drop.ts'
 import { currentBudget, readBudgetRecord, refreshBudget } from './budget/record.ts'
 import { refreshFundingDirs } from './members/funding-dirs.ts'
 import { continueIdle } from './members/continue.ts'
@@ -271,7 +272,7 @@ async function main(argv: readonly string[]): Promise<number> {
         const asked = askOwnerWhenOver(p, currentBudget(readBudgetRecord(p.budget), new Date()), new Date())
         const moved = snapshot === null ? null : autoMove(c, ports, { startFailuresPath: p.startFailures, memberSourcesPath: p.memberSources, memberMovesPath: p.memberMoves, memberOverPath: p.memberOver, now: () => new Date(), sleep: sleepSync, signals: () => collectSignals(p, c, new Date(), ports.sessions) })
         const watchdog = { startFailuresPath: p.startFailures, paths: p, now: () => new Date(), sleep: sleepSync, signals: () => collectSignals(p, c, new Date(), ports.sessions) }
-        const told = [...continueIdle(c, ports, watchdog), ...checkStuck(c, ports, watchdog)]
+        const told = [...dropFinishedCiAcks(p, ports, snapshot, new Date()), ...continueIdle(c, ports, watchdog), ...checkStuck(c, ports, watchdog)]
         const note = `${told.map((line) => `\n${line}`).join('')}${fundingProblem === null ? '' : ` (the funding sources could not be read: ${fundingProblem})`}${budgetProblem === null ? '' : ` (the weekly budget could not be read: ${budgetProblem})`}${moved === null ? '' : `\n${moved}`}${asked === null ? '' : `\n${asked}`}`
         const cost = snapshot === null ? '' : [describeCost(readCostRecord(p.graphqlCost), new Date()), describeUse(graphqlUseOf(new Date()))].filter((part) => part !== '').join('; ')
         return snapshot === null ? `Could not refresh (another process is refreshing, or an error; see ${p.errors})${note}` : `Refreshed ${snapshot.items.length} items${cost === '' ? '' : ` (${cost})`}${note}`

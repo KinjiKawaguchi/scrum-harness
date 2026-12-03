@@ -12,6 +12,26 @@ export function listOpenPrs(run: GhRun, repo: string): readonly OpenPr[] {
   )
 }
 
+/** The most check runs read for one head. A head with more is not judged (its checks are left to be read by a person). */
+const CHECK_RUNS_PAGE = 100
+
+/**
+ * Whether the checks of a pull request have finished, from two REST calls: the pull request (its state and head), then the check runs of the head. A closed pull request
+ * is finished. null when either call fails or the answer is not of the shape asked for.
+ */
+export function checksOfPull(run: GhRun, repo: string, number: number): 'finished' | 'running' | null {
+  try {
+    const [state, head] = run(['api', `repos/${repo}/pulls/${number}`, '--jq', '.state + " " + .head.sha']).trim().split(' ')
+    if (state === 'closed') return 'finished'
+    if (state !== 'open' || head === undefined || !/^[0-9a-f]{40}$/.test(head)) return null
+    const [total, unfinished] = run(['api', `repos/${repo}/commits/${head}/check-runs?per_page=${CHECK_RUNS_PAGE}`, '--jq', '[.total_count, ([.check_runs[] | select(.status != "completed")] | length)] | @tsv']).trim().split('\t').map(Number)
+    if (total === undefined || unfinished === undefined || Number.isNaN(total) || Number.isNaN(unfinished) || total > CHECK_RUNS_PAGE) return null
+    return total > 0 && unfinished === 0 ? 'finished' : 'running'
+  } catch {
+    return null
+  }
+}
+
 /** The PR body. null if it cannot be fetched. The label has the form "<repository name>#123", and repo is the full name. */
 export function fetchPrBody(run: GhRun, prLabel: string, repo: string): string | null {
   const number = prLabel.split('#')[1] ?? ''

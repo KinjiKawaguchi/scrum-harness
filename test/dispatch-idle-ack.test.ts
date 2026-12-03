@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { checkIdleAck, slotInstant } from '../src/dispatch/idle-ack.ts'
+import { checkIdleAck, isValidIdleAck, slotInstant } from '../src/dispatch/idle-ack.ts'
 import { config, NOW } from './helpers.ts'
 
 // NOW is 2026-10-08 15:00 JST
@@ -60,5 +60,37 @@ describe('slotInstant', () => {
   it('handles a negative offset too', () => {
     const now = new Date('2026-10-08T01:00:00.000Z') // 10-07 20:00 -05:00
     assert.equal(slotInstant(now, 20, 30, '-05:00').toISOString(), '2026-10-08T01:30:00.000Z')
+  })
+})
+
+describe('"Waiting on CI" for a member that watches its pull request\'s checks', () => {
+  const ci = (reason: string, durationMs = 3_600_000, repos: readonly string[] = config.repos) => checkIdleAck({ reason, durationMs, now: NOW, config: { ...config, repos } })
+
+  it('accepts a pull request by the repository\'s short or full name, up to 1 hour, and says which pull request it waits on', () => {
+    assert.deepEqual(ci('Waiting on CI app#12'), { ok: true, slotAt: null, waitsOn: 'example-org/app#12' })
+    assert.deepEqual(ci('Waiting on CI Example-Org/app-mobile#7', 1_800_000), { ok: true, slotAt: null, waitsOn: 'example-org/app-mobile#7' })
+  })
+
+  it('takes a bare number only when the configuration has one repository', () => {
+    assert.deepEqual(ci('Waiting on CI #12', 3_600_000, ['example-org/app']), { ok: true, slotAt: null, waitsOn: 'example-org/app#12' })
+    assert.equal(ci('Waiting on CI #12').ok, false)
+  })
+
+  it('refuses a repository that is not in the configuration, a malformed reference, more than 1 hour, and a trailing text', () => {
+    for (const reason of ['Waiting on CI other#12', 'Waiting on CI app#0', 'Waiting on CI app#', 'Waiting on CI app#12 please', 'waiting on ci app#12', 'Waiting on CI']) assert.equal(ci(reason).ok, false, reason)
+    const [tooLong] = [ci('Waiting on CI app#12', 3_600_001)]
+    assert.deepEqual(tooLong, { ok: false, message: 'A T-IDLE acknowledgement lasts at most 1 hour (up to --for 1h)' })
+  })
+
+  it('names it as a reason in the message when another reason is refused', () => {
+    const refused = ci('because')
+    assert.match(refused.ok ? '' : refused.message, /"Waiting on CI <repository>#<number>"/)
+  })
+
+  it('is a valid stored acknowledgement only with the pull request it waits on, and for at most 1 hour', () => {
+    const ack = { rule: 'T-IDLE', subject: 'AliceBot', reason: 'Waiting on CI app#12', at: NOW.toISOString(), until: new Date(NOW.getTime() + 3_600_000).toISOString() }
+    assert.equal(isValidIdleAck({ ...ack, waitsOn: 'example-org/app#12' }, config), true)
+    assert.equal(isValidIdleAck(ack, config), false)
+    assert.equal(isValidIdleAck({ ...ack, waitsOn: 'example-org/app#12', until: new Date(NOW.getTime() + 7_200_000).toISOString() }, config), false)
   })
 })

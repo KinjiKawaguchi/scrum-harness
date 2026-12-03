@@ -9,6 +9,8 @@ export type Ack = {
   readonly at: string
   /** The slot start (ISO 8601) of a "slot HH:MM" acknowledgement. Automatic hand-over stops from 15 minutes before this */
   readonly slotAt?: string
+  /** The pull request (`<owner>/<name>#<number>`) a "Waiting on CI" acknowledgement waits on. The harness drops the acknowledgement once that pull request's checks have finished */
+  readonly waitsOn?: string
   /** The basis of an S-POINTS-OVER acknowledgement (the content of the marker that decided how to handle the overrun, and the URL of its comment). If absent, that acknowledgement does not clear the finding */
   readonly basis?: string
 }

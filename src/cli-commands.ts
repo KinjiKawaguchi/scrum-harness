@@ -104,6 +104,7 @@ export function ackCommand(
   const idle = rule === 'T-IDLE' ? checkIdle(config, reason, until.getTime() - now.getTime(), now) : null
   if (idle !== null && !idle.ok) return idle.message
   const slotAt = idle?.ok === true ? idle.slotAt : null
+  const waitsOn = idle?.ok === true ? (idle.waitsOn ?? null) : null
   const overrun = rule === OVERRUN_RULE ? checkOverrunAck(p, subject, config, now, issues) : null
   if (overrun !== null && !overrun.ok) return overrun.message
   const basis = overrun?.ok === true ? overrun.basis : null
@@ -114,6 +115,7 @@ export function ackCommand(
     reason,
     at: now.toISOString(),
     ...(slotAt === null ? {} : { slotAt }),
+    ...(waitsOn === null ? {} : { waitsOn }),
     ...(basis === null ? {} : { basis }),
   }
   recordAck(p, ack, now)
