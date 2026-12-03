@@ -1,0 +1,106 @@
+import type { Config } from '../config.ts'
+import { teamNamesOf } from '../config.ts'
+import { runtimeOf, talkOf } from '../agency-runtime/config.ts'
+import { makeFinding, type Finding } from '../findings/types.ts'
+import { verifiedDefinition, type Definition } from '../talk/definition.ts'
+import { readLatestDefinition } from '../talk/store.ts'
+
+/**
+ * A team's members are written in two places: the configuration (who the harness runs) and the org definition (the agents of the team's unit, which the org chart,
+ * the evaluation screens and the spending per unit show). The harness has no way of its own to ask the node for the definition; it keeps the newest one the node passed
+ * on a `view` call and verified against the pinned root key (agency-runtime/talk.ts), and this reads that copy.
+ */
+export type OrgReading =
+  | { readonly kind: 'read'; readonly unit: string; readonly definition: Definition }
+  | { readonly kind: 'unread'; readonly why: string }
+
+/** The unit of the org definition this team is: `orgUnit` when the configuration says so, else the team's name in `runtime.talk`. */
+export const orgUnitOf = (config: Config): string | null => config.orgUnit ?? runtimeOf(config).talk?.team ?? null
+
+/** The newest verified definition the harness kept, with the unit this team is in it; why there is none when it cannot be read. */
+export function readOrg(talkDir: string, config: Config): OrgReading {
+  const talk = talkOf(config)
+  const unit = orgUnitOf(config)
+  if (talk === null) return { kind: 'unread', why: 'runtime.talk is not on, so the node passes no definition to keep' }
+  if (unit === null) return { kind: 'unread', why: 'the team has no unit: set `orgUnit`, or `runtime.talk.team`' }
+  const kept = readLatestDefinition(talkDir)
+  if (kept === null) return { kind: 'unread', why: 'no definition is kept yet: the node passes it on its next `view` call' }
+  const definition = verifiedDefinition(kept, talk.rootKey, 0)
+  if (definition === null || definition.org !== talk.org) return { kind: 'unread', why: 'the definition that is kept is not signed by the pinned root key for this org' }
+  return { kind: 'read', unit, definition }
+}
+
+/** A name the harness writes (`AliceBot`) and an id the definition writes (`alicebot`) are the same one. */
+const isSameName = (left: string, right: string): boolean => left.toLowerCase() === right.toLowerCase()
+
+const hasUnit = (reading: Extract<OrgReading, { kind: 'read' }>): boolean => reading.definition.units.some((unit) => unit.id === reading.unit)
+
+/** The agent entry that adds `name` to the unit: what goes into `agents` of the next definition version. */
+export const agentEntryFor = (name: string, unit: string): string => JSON.stringify({ id: name.toLowerCase(), label: name, unit })
+
+/**
+ * Why `name` is not an agent of this team's unit, or null when it is, or when nothing can be said (the definition is not read, or does not have the unit: that is a
+ * finding of its own, and it does not stop the start of a whole team).
+ */
+export function whyNotInOrg(reading: OrgReading, name: string): string | null {
+  if (reading.kind !== 'read' || !hasUnit(reading)) return null
+  const own = reading.definition.agents.find((agent) => isSameName(agent.id, name))
+  if (own?.unit === reading.unit) return null
+  const where = own === undefined ? 'is not an agent of the org' : own.unit === null ? 'is an agent in no unit' : `is an agent of the unit ${own.unit}`
+  return `${name} ${where}, not of the unit ${reading.unit} (definition version ${reading.definition.version}). The next definition version needs the agent ${agentEntryFor(name, reading.unit)}`
+}
+
+/**
+ * M-ORG-MEMBER-MISSING, M-ORG-AGENT-UNRUN and M-ORG-UNIT-MISSING: the members the harness runs and the agents of the team's unit in the org definition are not the
+ * same people. High: what the org chart and the spending per unit show is not what runs. M-ORG-UNREAD (low) says that nothing could be compared, so that no finding
+ * does not read as the two agreeing.
+ */
+export function lintOrg(reading: OrgReading, config: Config): readonly Finding[] {
+  if (reading.kind === 'unread') {
+    return [
+      makeFinding({
+        rule: 'M-ORG-UNREAD',
+        subject: 'org',
+        severity: 'low',
+        message: `The members of the team are not compared with the org definition: ${reading.why}`,
+        fix: 'The node passes its definition with each `view` call while `runtime.talk` is on and pinned; set `orgUnit` when the unit\'s id is not the team\'s name in `runtime.talk.team`',
+      }),
+    ]
+  }
+  const { unit, definition } = reading
+  if (!hasUnit(reading)) {
+    return [
+      makeFinding({
+        rule: 'M-ORG-UNIT-MISSING',
+        subject: unit,
+        severity: 'high',
+        message: `The harness runs this team as the unit ${unit}, which the org definition (version ${definition.version}) does not have`,
+        fix: `Add the unit ${unit} to the next definition version, or set \`orgUnit\` in the configuration to the id of the unit this team is`,
+      }),
+    ]
+  }
+  const members = teamNamesOf(config)
+  const agents = definition.agents.filter((agent) => agent.unit === unit)
+  const missing = members.filter((name) => !agents.some((agent) => isSameName(agent.id, name)))
+  const unrun = agents.filter((agent) => !members.some((name) => isSameName(agent.id, name)))
+  return [
+    ...missing.map((name) =>
+      makeFinding({
+        rule: 'M-ORG-MEMBER-MISSING',
+        subject: name,
+        severity: 'high',
+        message: `The harness runs ${name}, who is not an agent of the unit ${unit} in the org definition (version ${definition.version})`,
+        fix: `Add the agent ${agentEntryFor(name, unit)} to the next definition version (the owner signs it), or take ${name} out of the configuration`,
+      }),
+    ),
+    ...unrun.map((agent) =>
+      makeFinding({
+        rule: 'M-ORG-AGENT-UNRUN',
+        subject: agent.id,
+        severity: 'high',
+        message: `${agent.id} is an agent of the unit ${unit} in the org definition (version ${definition.version}) that the harness does not run`,
+        fix: `Remove ${agent.id} from the next definition version (the owner signs it) if it is retired, or add it to the members of the configuration and start it`,
+      }),
+    ),
+  ]
+}

@@ -37,6 +37,7 @@ import { lintContinued, lintOverThreshold, lintRefusedStarts, lintStartFailures 
 import { lintStandbyBusy, readStandby, viewStandby, type Standby } from '../members/standby.ts'
 import { readStartFailures, type StartFailure } from '../members/start-failures.ts'
 import { lintLaunchConfig } from '../members/launch-check.ts'
+import { lintOrg, readOrg, type OrgReading } from '../members/org-check.ts'
 import { lintStuck, readStuck, type Stuck } from '../members/stuck.ts'
 import { readRequests } from '../requests/store.ts'
 import type { OwnerRequest } from '../requests/types.ts'
@@ -82,6 +83,8 @@ export type LintContext = {
   readonly turnErrors?: readonly MemberTurnError[]
   /** Members whose window shows that they are stuck (M-STUCK) */
   readonly stuck?: Stuck
+  /** What the harness read of the org definition, to compare the team's members with it (M-ORG-MEMBER-MISSING, M-ORG-AGENT-UNRUN, M-ORG-UNIT-MISSING, M-ORG-UNREAD). If absent, nothing is compared */
+  readonly org?: OrgReading
 }
 
 export type LintResult = { readonly active: readonly Finding[]; readonly acked: readonly Finding[] }
@@ -131,6 +134,7 @@ export function lintAll(ctx: LintContext): LintResult {
     ...lintTurnErrors(ctx.turnErrors ?? []),
     ...lintStuck(ctx.stuck ?? {}, ctx.now),
     ...lintLaunchConfig(ctx.config),
+    ...(ctx.org === undefined ? [] : lintOrg(ctx.org, ctx.config)),
   ]
   // While the weekly budget is used the harness holds back new work on purpose, so an idle member is no finding.
   const isHeld = ctx.budget?.team.state === 'over'
@@ -189,5 +193,6 @@ export function loadContext(p: Paths, config: Config, now: Date, sessions: Sessi
     budget: currentBudget(readBudgetRecord(p.budget), now),
     turnErrors: findTurnErrors(signals, sessions, names, now),
     stuck: readStuck(p.memberStuck),
+    org: readOrg(p.talk, config),
   }
 }

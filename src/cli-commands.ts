@@ -12,12 +12,13 @@ import { loadCompletions } from './sprint/completion.ts'
 import { formatPoints } from './sprint/report.ts'
 import { loadCountingHistory } from './sprint/counting-history.ts'
 import type { Config } from './config.ts'
-import { addAck, OVERRUN_RULE, parseDuration, type Ack } from './findings/acks.ts'
+import { recordAck } from './findings/record-ack.ts'
+import { OVERRUN_RULE, parseDuration, type Ack } from './findings/acks.ts'
 import { formatFinding, formatStatusline } from './findings/format.ts'
 import { lintAll, loadContext } from './findings/lint.ts'
 import { ensureConfig, updateSettings, withHooks, withoutHooks } from './install.ts'
 import { formatReport, type MetricsEvent } from './metrics/events.ts'
-import { appendLine, readJson, readText, writeJson, type Paths } from './store.ts'
+import { readJson, readText, type Paths } from './store.ts'
 import { resolveIdentity, roleOf } from './team/identity.ts'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
@@ -115,8 +116,7 @@ export function ackCommand(
     ...(slotAt === null ? {} : { slotAt }),
     ...(basis === null ? {} : { basis }),
   }
-  writeJson(p.acks, addAck(readJson<readonly Ack[]>(p.acks, []), ack, now))
-  appendLine(p.events, JSON.stringify({ at: ack.at, type: 'acked', rule, subject, until: ack.until, reason }))
+  recordAck(p, ack, now)
   return `Acknowledged: ${rule} ${subject} (until ${ack.until}) ${reason}`
 }
 

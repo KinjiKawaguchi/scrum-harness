@@ -1,0 +1,164 @@
+import { describe, it } from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync, readFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { claudeCodeLauncher } from '../src/adapters/claude-code/launch.ts'
+import { codexLauncher } from '../src/adapters/codex/launch.ts'
+import { parseConfig, type Config } from '../src/config.ts'
+import { lintAll, loadContext } from '../src/findings/lint.ts'
+import { memberCommand, type WatchdogDeps } from '../src/members/command.ts'
+import { lintOrg, readOrg, whyNotInOrg } from '../src/members/org-check.ts'
+import type { LaunchPlan } from '../src/ports/index.ts'
+import { paths } from '../src/store.ts'
+import { writeDefinition } from '../src/talk/store.ts'
+import { fakePorts } from './fake-ports.ts'
+import { config as base, NOW } from './helpers.ts'
+import { ed25519Signer, talkConfig, world, type World } from './talk-fixture.ts'
+
+const dir = mkdtempSync(join(tmpdir(), 'scrum-org-work-'))
+const launch = { tmuxSession: 'team', defaults: { model: 'model-a' }, members: { Lead: { dir }, Alice: { dir }, Bob: { dir } } }
+const parsed = parseConfig({ ...base, techlead: 'Lead', members: ['Alice', 'Bob'], launch }) as Config
+
+/** The org `acme` with the unit `app` and the given agents (an agent is `[id, unit]`). */
+const definitionOf = (w: World, agents: readonly (readonly [string, string | null])[], units: readonly string[] = ['app', 'other']): Record<string, unknown> => ({
+  ...w.definition,
+  units: units.map((id) => ({ id, label: id })),
+  agents: agents.map(([id, unit]) => ({ id, label: id, ...(unit === null ? {} : { unit }) })),
+})
+const AGENTS = [['lead', 'app'], ['alice', 'app'], ['bob', 'app']] as const
+
+/** A state directory that holds the given definition, as the op would keep it, and the configuration that pins the world's root key. */
+function kept(agents: readonly (readonly [string, string | null])[], units?: readonly string[], extra: Partial<Config> = {}) {
+  const w = world()
+  const p = paths(mkdtempSync(join(tmpdir(), 'scrum-org-state-')))
+  writeDefinition(p.talk, 3, w.signedDefinition(definitionOf(w, agents, units)))
+  return { w, p, config: { ...talkConfig(parsed, w), ...extra } as Config }
+}
+const read = (state: ReturnType<typeof kept>) => readOrg(state.p.talk, state.config)
+const rules = (state: ReturnType<typeof kept>): readonly string[] => lintOrg(read(state), state.config).map((finding) => `${finding.rule} ${finding.severity} ${finding.subject}`)
+
+describe('the members the harness runs against the agents of the unit in the org definition', () => {
+  it('finds nothing when they are the same, whatever the case of the names', () => {
+    assert.deepEqual(rules(kept(AGENTS)), [])
+    assert.deepEqual(rules(kept([['LEAD', 'app'], ['aLiCe', 'app'], ['BOB', 'app']])), [])
+  })
+
+  it('names a member that is not an agent of the unit, high, with the agent entry that adds it', () => {
+    const state = kept([['lead', 'app'], ['alice', 'app']])
+    assert.deepEqual(rules(state), ['M-ORG-MEMBER-MISSING high Bob'])
+    const [finding] = lintOrg(read(state), state.config)
+    assert.match(finding?.message ?? '', /^The harness runs Bob, who is not an agent of the unit app in the org definition \(version 3\)$/)
+    assert.match(finding?.fix ?? '', /^Add the agent \{"id":"bob","label":"Bob","unit":"app"\} to the next definition version/)
+  })
+
+  it('names an agent of the unit that the harness does not run, and leaves the agents of other units alone', () => {
+    assert.deepEqual(rules(kept([...AGENTS, ['carol', 'app'], ['dave', 'other'], ['erin', null]])), ['M-ORG-AGENT-UNRUN high carol'])
+  })
+
+  it('says that a member is an agent of another unit, or in none, as such', () => {
+    const other = kept([['lead', 'app'], ['alice', 'app'], ['bob', 'other']])
+    assert.match(whyNotInOrg(read(other), 'Bob') ?? '', /^Bob is an agent of the unit other, not of the unit app/)
+    const none = kept([['lead', 'app'], ['alice', 'app'], ['bob', null]])
+    assert.match(whyNotInOrg(read(none), 'Bob') ?? '', /^Bob is an agent in no unit, not of the unit app/)
+    assert.match(whyNotInOrg(read(kept([['lead', 'app']])), 'Bob') ?? '', /^Bob is not an agent of the org, not of the unit app/)
+  })
+
+  it('says that the unit is missing, once, and compares nothing else, since there is nothing to compare with', () => {
+    const state = kept(AGENTS, ['other'])
+    assert.deepEqual(rules(state), ['M-ORG-UNIT-MISSING high app'])
+    assert.equal(whyNotInOrg(read(state), 'Bob'), null)
+  })
+
+  it('takes the unit from orgUnit before the name of the team', () => {
+    const state = kept([['lead', 'platform'], ['alice', 'platform'], ['bob', 'platform'], ['carol', 'app']], ['app', 'platform'], { orgUnit: 'platform' })
+    assert.deepEqual(rules(state), [])
+    assert.deepEqual(rules({ ...state, config: { ...state.config, orgUnit: undefined } as Config }).toSorted(), ['M-ORG-AGENT-UNRUN high carol', 'M-ORG-MEMBER-MISSING high Alice', 'M-ORG-MEMBER-MISSING high Bob', 'M-ORG-MEMBER-MISSING high Lead'])
+  })
+
+  it('says only that nothing could be compared, low, when the definition cannot be read', () => {
+    const state = kept(AGENTS)
+    const other = ed25519Signer()
+    const unsigned = world()
+    writeDefinition(state.p.talk, 4, unsigned.signedDefinition(definitionOf(unsigned, AGENTS), other))
+    for (const [name, one] of [
+      ['talk is off', { ...state, config: { ...parsed, orgUnit: 'app' } as Config }],
+      ['nothing is kept', { ...state, p: paths(mkdtempSync(join(tmpdir(), 'scrum-org-empty-'))) }],
+      ['not signed by the pinned key', state],
+      ['the team has no unit', { ...state, config: { ...state.config, runtime: { ...state.config.runtime, talk: undefined } } as Config }],
+    ] as const) {
+      const found = lintOrg(read(one), one.config)
+      assert.deepEqual(found.map((finding) => [finding.rule, finding.severity]), [['M-ORG-UNREAD', 'low']], name)
+    }
+  })
+
+  it('reaches the lead through lint, from the state directory', () => {
+    const state = kept([['lead', 'app'], ['alice', 'app']])
+    const result = lintAll(loadContext(state.p, state.config, NOW, fakePorts().sessions, null))
+    assert.deepEqual(result.active.filter((finding) => finding.rule.startsWith('M-ORG')).map((finding) => `${finding.rule} ${finding.subject}`), ['M-ORG-MEMBER-MISSING Bob'])
+  })
+})
+
+describe('scrum member start and a member that is not in the org definition', () => {
+  const LAUNCHERS = { 'claude-code': claudeCodeLauncher, codex: codexLauncher }
+  const portsOf = (started: LaunchPlan[]) => fakePorts({ members: { windows: () => ['home'], start: (_s: string, plan: LaunchPlan) => void started.push(plan), stop: () => undefined, screen: () => null, say: () => undefined, press: () => undefined }, launchers: LAUNCHERS })
+  const depsOf = (state: ReturnType<typeof kept>): WatchdogDeps => ({ startFailuresPath: state.p.startFailures, paths: state.p, now: () => NOW, sleep: () => undefined, signals: () => [] })
+  const start = (state: ReturnType<typeof kept>, args: readonly string[], flags: Record<string, string | true> = {}) => {
+    const started: LaunchPlan[] = []
+    const text = memberCommand(state.config, portsOf(started), ['start', ...args], flags, depsOf(state))
+    return { text, started: started.map((plan) => plan.name) }
+  }
+  const acksOf = (state: ReturnType<typeof kept>): readonly { rule: string; subject: string; until: string; reason: string }[] => {
+    try {
+      return JSON.parse(readFileSync(state.p.acks, 'utf8'))
+    } catch {
+      return []
+    }
+  }
+  const missingBob = (): ReturnType<typeof kept> => kept([['lead', 'app'], ['alice', 'app']])
+
+  it('does not start it, and names the agent the definition lacks and the way to start it anyway; the others start', () => {
+    const state = missingBob()
+    const { text, started } = start(state, ['Alice', 'Bob'])
+    assert.deepEqual(started, ['Alice'])
+    assert.match(text, /Bob: not started: Bob is not an agent of the org, not of the unit app \(definition version 3\)\. The next definition version needs the agent \{"id":"bob","label":"Bob","unit":"app"\}\. To start it anyway for an hour, with a reason: scrum member start Bob --not-in-org "<reason>"/)
+    assert.match(text, /Alice: started/)
+    assert.deepEqual(acksOf(state), [])
+  })
+
+  it('starts it with --not-in-org and a reason, and leaves an acknowledgement of its finding for an hour', () => {
+    const state = missingBob()
+    const { text, started } = start(state, ['Bob'], { 'not-in-org': 'the owner signs it tomorrow' })
+    assert.deepEqual(started, ['Bob'])
+    assert.match(text, /Bob: started/)
+    assert.deepEqual(acksOf(state).map((ack) => [ack.rule, ack.subject, ack.until, ack.reason]), [['M-ORG-MEMBER-MISSING', 'Bob', new Date(NOW.getTime() + 3_600_000).toISOString(), 'the owner signs it tomorrow']])
+    const active = lintAll(loadContext(state.p, state.config, NOW, fakePorts().sessions, null))
+    assert.equal(active.active.some((finding) => finding.rule === 'M-ORG-MEMBER-MISSING'), false)
+    assert.equal(active.acked.some((finding) => finding.rule === 'M-ORG-MEMBER-MISSING' && finding.subject === 'Bob'), true)
+  })
+
+  it('does not take --not-in-org without a reason, for --all, or for a member that is in the definition', () => {
+    const state = missingBob()
+    assert.match(start(state, ['Bob'], { 'not-in-org': true }).text, /Bob: not started: --not-in-org needs a reason/)
+    const all = start(state, [], { all: true, 'not-in-org': 'because' })
+    assert.deepEqual(all.started.toSorted(), ['Alice', 'Lead'])
+    assert.match(all.text, /Bob: not started: --not-in-org is for one named member, not for --all/)
+    assert.deepEqual(acksOf(state), [])
+    const listed = start(state, ['Alice'], { 'not-in-org': 'unneeded' })
+    assert.deepEqual(listed.started, ['Alice'])
+    assert.deepEqual(acksOf(state), [])
+  })
+
+  it('records nothing for --dry-run, and still says what it would not start', () => {
+    const state = missingBob()
+    assert.match(start(state, ['Bob'], { 'dry-run': true }).text, /Bob: not started: Bob is not an agent of the org/)
+    assert.equal(start(state, ['Bob'], { 'dry-run': true, 'not-in-org': 'because' }).started.length, 0)
+    assert.deepEqual(acksOf(state), [])
+  })
+
+  it('does not stop a start when the definition is not read or does not have the unit (those are findings)', () => {
+    assert.deepEqual(start({ ...missingBob(), p: paths(mkdtempSync(join(tmpdir(), 'scrum-org-empty-'))) }, ['Bob']).started, ['Bob'])
+    assert.deepEqual(start(kept(AGENTS, ['other']), ['Bob']).started, ['Bob'])
+    assert.deepEqual(start({ ...missingBob(), config: { ...parsed } as Config }, ['Bob']).started, ['Bob'])
+  })
+})
