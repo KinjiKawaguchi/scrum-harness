@@ -20,16 +20,18 @@ export const ASKS: readonly RegExp[] = [
   /(?:よければ|よろしければ|いただければ|くだされば|もらえれば|いただけたら|いただけますか|いただけませんか)/,
   // English
   /\b(?:please|pls)\s+(?:decide|approve|confirm|choose|pick|answer|reply|let me know|tell me|advise|sign off)/i,
-  /\b(?:let me know|tell me|say|signal me)\s+(?:if|when|whether|which|what|how)\b/i,
+  // Asked of the owner: the request opens the sentence or follows a word that asks ("tell me which"). A member who "will tell me which" is a report, not the ask.
+  /(?:^[\s#*>-]*|\b(?:please|pls|can you|could you|would you|will you|just|then|and|so)\s+)(?:let me know|tell me|say|signal me)\s+(?:if|when|whether|which|what|how)\b/i,
   /\b(?:your call|your decision|your approval|your go-?ahead|your signal|your sign-?off)\b/i,
   /\b(?:ok|okay|fine|good)\s+(?:to|if|with you)\b[^.?!]*\?/i,
   /\b(?:should i|shall i|do you want|would you like|do you prefer|which (?:do|would) you|can i have your)\b[^.?!]*\?/i,
 ]
 
-/** What a sentence says when it only states that the lead waits for the owner. After a request was filed it is the report of that request, so it counts only in a message that names none. */
+/** What a sentence says when it only states that the lead waits for the owner (it ends with it). After a request was filed it is the report of that request, so it counts only in a message that names none. */
 export const WAITS: readonly RegExp[] = [
   /お待ち(?:して|し)?(?:ています|ております|します|しております)/,
-  /(?:回答|返事|返信|判断|承認|許可|指示|決定|ご連絡)待ち/,
+  // "承認待ち" as the end of a sentence says the lead waits; as a noun in the middle of one ("承認待ちに入る", "承認待ちの変更") it names a state of the work.
+  /(?:回答|返事|返信|判断|承認|許可|指示|決定|ご連絡)待ち(?:です|でして|になっています|となっています|の状態です|中です)?[。.!！\s]*$/,
   /\b(?:waiting|wait(?:ing)? on|awaiting)\s+(?:for\s+)?(?:your|the owner'?s?)\b/i,
 ]
 
