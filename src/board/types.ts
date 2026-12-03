@@ -71,4 +71,6 @@ export type Snapshot = {
   readonly fetchedAt: string
   readonly items: readonly BoardItem[]
   readonly openIssues: readonly OpenIssue[]
+  /** The options of the board's team field when the copy was read, for a board that is narrowed to a team: what every team's `team.value` is checked against (B-TEAM-VALUE-UNKNOWN) */
+  readonly teamOptions?: readonly string[]
 }

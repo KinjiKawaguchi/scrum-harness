@@ -1,9 +1,9 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { assertTeamValue } from '../src/adapters/github/team-field.ts'
-import { fetchSnapshot, parseItemPages } from '../src/adapters/github/project-board.ts'
+import { fetchSnapshot, parseItemPages, projectBoardSource } from '../src/adapters/github/project-board.ts'
 import { itemNodeSelection } from '../src/adapters/github/item-node.ts'
-import { parseTeamScope, scopeToTeam, type TeamScope } from '../src/board/team-scope.ts'
+import { parseTeamScope, scopeToTeam, TeamValueError, type TeamScope } from '../src/board/team-scope.ts'
 import { parseConfig, type Config } from '../src/config.ts'
 import { config as base, issue, REPO } from './helpers.ts'
 
@@ -117,6 +117,21 @@ describe('fetchSnapshot with a team', () => {
     const snapshot = fetchSnapshot(run, { ...config, repos: [REPO] }, now)
     assert.deepEqual(snapshot.items.map((item) => [item.number, item.team]), [[1, 'node'], [4, 'node']])
     assert.deepEqual(snapshot.openIssues.map((one) => one.number), [1, 4])
+  })
+
+  it('keeps the options of the team field on the board copy, and none on a board that is not narrowed to a team', () => {
+    const run = fakeGh(teams, [1, 2, 3, 4])
+    assert.deepEqual(fetchSnapshot(run, { ...config, repos: [REPO] }, now).teamOptions, ['node', 'clients'])
+    const { team: _team, ...whole } = config
+    assert.equal('teamOptions' in fetchSnapshot(run, { ...whole, repos: [REPO] }, now), false)
+  })
+
+  it('keeps the options on the board copy that a shared read is narrowed to, and fails it with the options when the value is not one of them', () => {
+    const source = projectBoardSource(fakeGh(teams, [1]), { ...config, repos: [REPO] })
+    const whole = { items: [], openIssues: [] }
+    assert.deepEqual(source.shared?.scope(whole, now).teamOptions, ['node', 'clients'])
+    const misspelled = projectBoardSource(fakeGh(teams, [1]), { ...config, team: { ...config.team!, value: 'Node' }, repos: [REPO] })
+    assert.throws(() => misspelled.shared?.scope(whole, now), (error) => error instanceof TeamValueError && error.options.join() === 'node,clients')
   })
 
   it('shows the adopting team the unassigned items too', () => {

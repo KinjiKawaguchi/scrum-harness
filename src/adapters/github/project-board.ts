@@ -147,9 +147,12 @@ export function scopeWholeBoard(run: GhRun, config: Config, whole: WholeBoard, n
   return { fetchedAt: now.toISOString(), items: withStatusHistory(scoped.items, config, run), openIssues: scoped.openIssues }
 }
 
+/** The board copy with the options of the team field it was read with, when the board is narrowed to a team. */
+const withTeamOptions = (snapshot: Snapshot, options: readonly string[] | undefined): Snapshot => (options === undefined ? snapshot : { ...snapshot, teamOptions: options })
+
 export function fetchSnapshot(run: GhRun, config: Config, now: Date): Snapshot {
-  assertTeamValue(run, config)
-  return scopeWholeBoard(run, config, readWholeBoard(run, config, now), now)
+  const options = assertTeamValue(run, config)
+  return withTeamOptions(scopeWholeBoard(run, config, readWholeBoard(run, config, now), now), options)
 }
 
 /** What is left of the hour's GraphQL points, from `gh api rate_limit` (which costs none). Null when it cannot be read. */
@@ -179,7 +182,7 @@ export function projectBoardSource(run: GhRun, config: Config): BoardSource {
       key: shareKey(config),
       readWhole: (now, earlier) => readWholeBoard(run, config, now, earlier),
       allowance: () => readAllowance(run),
-      scope: (whole, now) => (assertTeamValue(run, config), scopeWholeBoard(run, config, whole, now)),
+      scope: (whole, now) => withTeamOptions(scopeWholeBoard(run, config, whole, now), assertTeamValue(run, config)),
     },
   }
 }

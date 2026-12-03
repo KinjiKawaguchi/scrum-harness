@@ -37,6 +37,8 @@ import { lintContinued, lintOverThreshold, lintRefusedStarts, lintStartFailures 
 import { lintStandbyBusy, readStandby, viewStandby, type Standby } from '../members/standby.ts'
 import { readStartFailures, type StartFailure } from '../members/start-failures.ts'
 import { lintLaunchConfig } from '../members/launch-check.ts'
+import { lintFreshness, lintTeamValue, lintTeamValues } from '../board/freshness.ts'
+import { readRefreshFailure, type RefreshFailure } from '../board/refresh-failure.ts'
 import { lintOrg, readOrg, type OrgReading } from '../members/org-check.ts'
 import { lintRemovedAgents } from '../requests/removed-agents.ts'
 import { lintStuck, readStuck, type Stuck } from '../members/stuck.ts'
@@ -84,6 +86,10 @@ export type LintContext = {
   readonly turnErrors?: readonly MemberTurnError[]
   /** Members whose window shows that they are stuck (M-STUCK) */
   readonly stuck?: Stuck
+  /** Why the last refresh of the board failed, until one works (B-SNAPSHOT-STALE, B-TEAM-VALUE) */
+  readonly refreshFailure?: RefreshFailure | null
+  /** The team values the teams of this machine have used the board with in the last two hours (B-TEAM-VALUE-UNKNOWN) */
+  readonly teamsInUse?: readonly string[]
   /** What the harness read of the org definition, to compare the team's members with it (M-ORG-MEMBER-MISSING, M-ORG-AGENT-UNRUN, M-ORG-UNIT-MISSING, M-ORG-UNREAD) and the requests held for an agent it does not have (R-AGENT-REMOVED). If absent, nothing is compared */
   readonly org?: OrgReading
 }
@@ -92,24 +98,6 @@ export type LintResult = { readonly active: readonly Finding[]; readonly acked: 
 
 const EMPTY: Snapshot = { fetchedAt: new Date(0).toISOString(), items: [], openIssues: [] }
 
-/** A board copy as stale as after 3 failed re-fetches in a row. Tells the TechLead that the findings are being shown at that staleness. */
-const STALE_FACTOR = 3
-
-function lintFreshness(snapshot: Snapshot | null, config: Config, now: Date): readonly Finding[] {
-  if (snapshot === null) return []
-  const minutes = Math.floor((now.getTime() - Date.parse(snapshot.fetchedAt)) / 60_000)
-  if (minutes * 60 <= config.refreshSeconds * STALE_FACTOR) return []
-  return [
-    makeFinding({
-      rule: 'B-SNAPSHOT-STALE',
-      subject: 'board',
-      severity: 'medium',
-      message: `The board copy is still from ${minutes} minutes ago. A failing refresh is suspected. The board findings are as of then`,
-      fix: 'See errors.log and fetch-failed-* in ~/.claude/scrum/log/',
-    }),
-  ]
-}
-
 export function lintAll(ctx: LintContext): LintResult {
   const snapshot = ctx.snapshot ?? EMPTY
   const subordinates = ctx.members.filter((member) => ctx.config.members.includes(member.name))
@@ -117,7 +105,9 @@ export function lintAll(ctx: LintContext): LintResult {
   const onStandby = viewStandby(ctx.standby ?? [], ctx.snapshot, ctx.config, ctx.now, latestAnswers(ctx.requests ?? [])).active
   const standbyNames = new Set(onStandby.map((one) => one.name))
   const findings = [
-    ...lintFreshness(ctx.snapshot, ctx.config, ctx.now),
+    ...lintFreshness(ctx.snapshot, ctx.refreshFailure ?? null, ctx.config, ctx.now),
+    ...lintTeamValue(ctx.refreshFailure ?? null),
+    ...lintTeamValues(ctx.snapshot ?? null, ctx.teamsInUse ?? [], ctx.config, ctx.now),
     ...lintBoard(snapshot, ctx.config, ctx.now),
     ...lintTeam(subordinates, snapshot, ctx.config, ctx.now),
     ...lintSprint(snapshot, ctx.history ?? EMPTY_HISTORY, ctx.config, ctx.now),
@@ -163,6 +153,12 @@ export function graphqlUseOf(now: Date, directory: string | null = sharedDir()):
   return summarizeUse(directory === null ? [] : readUse(directory), now)
 }
 
+/** The team values the teams of this machine have used the board with in the last two hours, from the ledger they share. */
+export function teamsInUseOf(now: Date, directory: string | null = sharedDir()): readonly string[] {
+  const since = now.getTime() - 2 * 60 * 60_000
+  return directory === null ? [] : readUse(directory).filter((entry) => Date.parse(entry.at) >= since).map((entry) => entry.team)
+}
+
 /** What the harness counted in the hour that ends at `resetAt`: the hour GitHub counts, which is not the last sixty minutes unless the read is at its boundary. */
 export function graphqlCountedBy(now: Date, directory: string | null = sharedDir()): (resetAt: string) => number {
   const entries = directory === null ? [] : readUse(directory)
@@ -195,5 +191,7 @@ export function loadContext(p: Paths, config: Config, now: Date, sessions: Sessi
     turnErrors: findTurnErrors(signals, sessions, names, now),
     stuck: readStuck(p.memberStuck),
     org: readOrg(p.talk, config),
+    refreshFailure: readRefreshFailure(p.refreshFailure),
+    teamsInUse: teamsInUseOf(now),
   }
 }
