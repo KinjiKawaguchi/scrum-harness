@@ -39,7 +39,13 @@ else
   owner=$(gh repo view --json owner --jq .owner.login)
   commit=$(gh api "repos/$owner/agency/commits/main" --jq .sha)
   gh api "repos/$owner/agency/tarball/$commit" > "$work/agency.tar.gz"
-  tar -xzf "$work/agency.tar.gz" -C "$src" --strip-components=1 --include='*/bindings/*' --include='*/testdata/teamview.sample.json' --include="*/$tools" $(printf -- "--include=*/testdata/%s " "${shared[@]}")
+  # Only the members the copy needs are extracted. They are named as patterns after the archive, which both bsdtar (macOS) and GNU tar (Linux) read, GNU tar once it is told to
+  # match wildcards; `--include` is bsdtar's alone.
+  wildcards=()
+  if tar --version 2>/dev/null | grep -q 'GNU tar'; then wildcards=(--wildcards); fi
+  patterns=('*/bindings/*' '*/testdata/teamview.sample.json' "*/$tools")
+  for f in "${shared[@]}"; do patterns+=("*/testdata/$f"); done
+  tar -xzf "$work/agency.tar.gz" -C "$src" --strip-components=1 ${wildcards[@]+"${wildcards[@]}"} "${patterns[@]}"
 fi
 
 hash() { shasum -a 256 | cut -d' ' -f1; }
