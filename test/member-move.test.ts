@@ -101,6 +101,12 @@ describe('moving a member to the account the node picks', () => {
     assert.match(text, /SWE1: moved from one to two[\s\S]*SWE2: moved from one to two[\s\S]*SWE3: moved from one to two/)
   })
 
+  it('moves a member to a source that sets no directory when the default login has the harness hooks', () => {
+    const { text, calls } = run({ pick: { state: 'ok', source: 'two', env: {} } })
+    assert.deepEqual(calls, ['SWE1:graceful', 'SWE2:graceful'])
+    assert.match(text, /SWE1: moved from one to two/)
+  })
+
   it('moves the ones it can and leaves the others, saying why: a member that is busy is left for the next call', () => {
     const { text, calls } = run({ members: { SWE1: {}, SWE2: {}, SWE3: {} }, signals: [signal('SWE1'), signal('SWE2', { state: 'busy' }), signal('SWE3')] })
     assert.deepEqual(calls, ['SWE1:graceful', 'SWE3:graceful'])
@@ -126,6 +132,7 @@ describe('moving a member to the account the node picks', () => {
     ['it went idle a moment ago', { signals: [signal('SWE1', { since: ago(20) }), signal('SWE2')] }, /not idle for 60 seconds \(idle\)/],
     ['its conversation is not visible under the new login', { hasTranscript: false }, /not visible under \/accounts\/two.*link that directory's projects/],
     ['the new login has no harness hooks', { hasHooks: false }, /no harness hooks.*scrum install --dir/],
+    ['the picked source sets no directory, so it is the default login, and that has no harness hooks', { pick: { state: 'ok', source: 'two', env: {} }, hasHooks: false }, /source two \(the default directory ~\/\.claude\) has no harness hooks.*`scrum install --dir ~\/\.claude`/],
   ]
   for (const [title, world, pattern] of stays) {
     it(`leaves it when ${title}`, () => {
