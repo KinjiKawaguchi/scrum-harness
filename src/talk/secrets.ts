@@ -4,7 +4,7 @@
  * the high-confidence ones, so that a reply is not held for nothing: private key blocks, tokens of GitHub, Anthropic, AWS and Slack, a JSON web token, a bearer
  * token, an AWS secret key next to its name, and an Agency key. Every private key of Agency on disk is one line, the 32-byte Ed25519 seed as padded standard
  * base64 (44 characters ending in `=`), and a public key has the same shape and is in every definition, so a bare line of that shape is held only when the
- * reply also names a place such a key is kept (`account.key`, `cli-device.key`, `root-keys/`, `sequencer-keys/`, a keychain read), or the word that names it
+ * reply also names a place such a key is kept (`account.key`, `cli-device.key`, `root-keys/`, `sequencer-keys/`, `agent-keys/`, a keychain read), or the word that names it
  * stands next to it. A 64-hex string is never an Agency key (it is a digest) and is never held. Every pattern is read again on the text with its whitespace and
  * invisible characters taken out, and a long run of base64 or hex is held (see `isLongToken`).
  */
@@ -20,6 +20,13 @@ const SECRET_PATTERNS: readonly RegExp[] = [
   /\baws_?secret_?access_?key\b\W{0,12}[A-Za-z0-9/+=]{40}\b/i,
 ]
 
+/**
+ * A basic authorization header: the word and 12 or more characters of base64, which is what a user and a password make. Like a bearer token it is held only when the characters
+ * are not a word: a digit or a base64 symbol in them, or a user and a password (a colon) in what they decode to, so "basic configuration" is a phrase and "Basic dXNlcjpwYXNz" is not.
+ */
+const BASIC = /\bbasic\s+([A-Za-z0-9+/]{12,}={0,2})/gi
+const isBasicCredential = (text: string): boolean => /[0-9+/=]/.test(text) || Buffer.from(text, 'base64').toString('latin1').includes(':')
+
 /** A bearer token: the word and a token of 20 or more characters of the set a token is written in. */
 const BEARER = /\bbearer\s+([A-Za-z0-9._~+/=-]{20,})/gi
 /**
@@ -28,21 +35,37 @@ const BEARER = /\bbearer\s+([A-Za-z0-9._~+/=-]{20,})/gi
  */
 const isTokenLike = (text: string): boolean => /[0-9._~+/=]/.test(text)
 
+/**
+ * The patterns that start with a marker of their own, as they read once what a person puts between the characters of a token is taken out: whitespace and invisible characters
+ * as above, and `.`, `,`, `;`, `:`, quotes, `|` and `-` (`PUNCTUATION`). The underscore stays, since it is in the markers `ghp_` and `github_pat_`, and a prose that is run
+ * together ("high priority") does not make one. The hyphens of `sk-ant-` and `xox?-` are gone from the text, so they are gone from the patterns. The value of an Anthropic key has a digit
+ * or a capital in it, as a word has not: "task antipattern review" is run together to the letters of the marker and no more.
+ */
+const PUNCTUATION = /[.,;:'"`|-]/g
+const MARKED_PATTERNS: readonly RegExp[] = [
+  /gh[pousr]_[A-Za-z0-9]{20,}/,
+  /github_pat_[A-Za-z0-9_]{20,}/,
+  /skant(?=[A-Za-z0-9_]*[0-9A-Z])[A-Za-z0-9_]{10,}/,
+  /(?:AKIA|ASIA)[0-9A-Z]{16}/,
+  /xox[abeprs][A-Za-z0-9]{10,}/,
+]
+
 /** An Agency key (32 bytes as 44 characters of base64) within 20 characters after the word that names it. */
 const NAMED_KEY = /\b(?:seed|secret|private[ _-]?key|signing[ _-]?key)\b([^\n]{0,20}?)[A-Za-z0-9+/]{43}=/gi
 /** What between the word and the string says that it is a digest (a hash of something, which `secret` was only near), not a key. */
 const DIGEST_WORD = /sha\d{3}|digest|hash|integrity|checksum/i
 
 /** The files and places where Agency keeps a private key. */
-const KEY_PLACES = /account\.key|cli-device\.key|root-keys\/|sequencer-keys\/|find-generic-password|keychain/i
+const KEY_PLACES = /account\.key|cli-device\.key|root-keys\/|sequencer-keys\/|agent-keys\/|find-generic-password|keychain/i
 /** A key of Agency's shape alone on a line, as a key file is. */
 const BARE_KEY_LINE = /^\s*[A-Za-z0-9+/]{43}=\s*$/m
 
 /**
- * The text with whitespace and the characters that show nothing (zero-width, joiners, bidirectional marks, soft hyphen) taken out, which is how a token split
- * over lines, spaced out or broken with invisible characters is read whole again.
+ * The text with whitespace and the characters that show nothing taken out, which is how a token split over lines, spaced out or broken with invisible characters is
+ * read whole again. What shows nothing is every character Unicode marks as ignorable by default (zero-width characters, joiners, variation selectors, tags, the fillers of
+ * Hangul), every format character (`Cf`: bidirectional marks, soft hyphen, the invisible operators) and the blank of Braille.
  */
-const INVISIBLE = /[\s\u00AD\u034F\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]/g
+const INVISIBLE = /[\s\p{Default_Ignorable_Code_Point}\p{Cf}\u2800]/gu
 export const withoutBreaks = (text: string): string => text.replace(INVISIBLE, '')
 
 /**
@@ -68,7 +91,7 @@ const KEY_SHAPE = /[A-Za-z0-9+/]{43}=/
 const LONG_RUN = /[A-Za-z0-9+/_-]{48,}={0,2}/g
 const INTEGRITY = /^(?:sha256-[A-Za-z0-9+/]{43}=|sha384-[A-Za-z0-9+/]{64}|sha512-[A-Za-z0-9+/]{86}==)$/
 const PIECE = /^[A-Za-z0-9+/_-]{8,}={0,2}$/
-const BREAKS = new RegExp(`${INVISIBLE.source}+`)
+const BREAKS = new RegExp(`${INVISIBLE.source}+`, 'u')
 const hasAllClasses = (run: string): boolean => /[0-9]/.test(run) && /[a-z]/.test(run) && /[A-Z]/.test(run) && (run.match(/\//g) ?? []).length <= 3
 const LONG_HEX = /[0-9a-fA-F]{96,}/
 
@@ -100,11 +123,29 @@ const isLongToken = (text: string): boolean =>
 const HEX_KEY = /[0-9a-fA-F]{64}/
 const NAMED_HEX_KEY = /\b(?:seed|secret|private[ _-]?key|signing[ _-]?key)\b([^\n]{0,20}?)\b[0-9a-fA-F]{64}\b/gi
 
-export const looksSecret = (text: string): boolean => {
+/** The text with each run of `%XX` read once as UTF-8: a token written as escapes is the token. A run that is not UTF-8 is left as it was written. */
+export const percentDecoded = (text: string): string =>
+  text.replace(/(?:%[0-9A-Fa-f]{2})+/g, (run) => {
+    try {
+      return decodeURIComponent(run)
+    } catch {
+      return run
+    }
+  })
+
+/**
+ * Whether a text looks as if it holds a secret, as it is written and as it reads once its escapes (`%XX`) are decoded, each in its compatibility form (NFKC), so that a
+ * token in full-width or mathematical letters is the token in plain ones.
+ */
+export const looksSecret = (text: string): boolean => [...new Set([text, percentDecoded(text)].map((one) => one.normalize('NFKC')))].some(holdsSecret)
+
+const holdsSecret = (text: string): boolean => {
   const bare = withoutBreaks(text)
   return (
     UNBROKEN_PATTERNS.some((pattern) => pattern.test(bare)) ||
+    MARKED_PATTERNS.some((pattern) => pattern.test(bare.replace(PUNCTUATION, ''))) ||
     [...text.matchAll(BEARER)].some((match) => isTokenLike(match[1] ?? '')) ||
+    [...text.matchAll(BASIC)].some((match) => isBasicCredential(match[1] ?? '')) ||
     [...text.matchAll(NAMED_KEY)].some((match) => !DIGEST_WORD.test(match[1] ?? '')) ||
     [...text.matchAll(NAMED_HEX_KEY)].some((match) => !DIGEST_WORD.test(match[1] ?? '')) ||
     ((BARE_KEY_LINE.test(text) || KEY_SHAPE.test(bare) || HEX_KEY.test(bare)) && KEY_PLACES.test(bare)) ||

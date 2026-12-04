@@ -46,6 +46,73 @@ describe('a secret that is split, spaced out or broken with invisible characters
   })
 })
 
+describe('a secret written in another form of the same characters is held', () => {
+  const fullwidth = (text: string): string => text.replace(/[!-~]/g, (one) => String.fromCodePoint(one.charCodeAt(0) + 0xfee0))
+  // Characters that show nothing, of the kinds the older list did not name: a format character of another plane, a tag, a variation selector, a filler of Hangul, the blank of Braille.
+  const SHOWN_AS_NOTHING = ['\u061C', '\uFFF9', '\u{E0001}', '\u{E0100}', '\u3164', '\u115F', '\uFFA0', '\u2800', '\u{1D173}', '\u2061']
+
+  for (const [name, secret] of [['a GitHub token', GITHUB], ['an Anthropic key', ANTHROPIC], ['an AWS key id', AWS], ['a Slack token', SLACK], ['a JSON web token', JWT]] as const) {
+    it(`${name}: a character that shows nothing, of any kind Unicode has, does not hide it`, () => {
+      for (const piece of SHOWN_AS_NOTHING) assert.equal(looksSecret(`here it is: ${broken(secret, piece)} done`), true, JSON.stringify(piece))
+    })
+
+    it(`${name}: written in full-width or mathematical letters it is held as the plain one`, () => {
+      assert.equal(looksSecret(fullwidth(secret)), true)
+      assert.equal(looksSecret(secret.replace(/[a-z]/g, (one) => String.fromCodePoint(0x1d41a + one.charCodeAt(0) - 97))), true)
+    })
+
+    it(`${name}: with its characters written as %XX it is held, once decoded`, () => {
+      assert.equal(looksSecret(secret.replace(/[_.-]/g, (one) => `%${one.charCodeAt(0).toString(16).toUpperCase()}`)), true)
+      assert.equal(looksSecret(secret.replace(/./g, (one) => `%${one.charCodeAt(0).toString(16)}`)), true)
+    })
+  }
+
+  it('does not hold prose for having a percent sign, a full-width letter or a character that shows nothing in it', () => {
+    for (const text of ['Growth was 12%25 higher, then 100%', 'The page \uFF21\uFF22\uFF23 is open and the \u4E2D\u6587 text is fine', `the key idea${'\u200B'}is to keep it small`, 'A value of 50%2 is not an escape and 100%zz is not either'])
+      assert.equal(looksSecret(text), false, text)
+  })
+
+  it('reads a run of %XX that is not UTF-8 as it is written', () => {
+    assert.equal(looksSecret('the bytes %FF%FE%FD are not text'), false)
+  })
+})
+
+describe('a token with its own marker is held when separators are put between its characters', () => {
+  /** The text with a separator put after every `every` characters: the underscore of a marker is not one. */
+  const separated = (text: string, separator: string, every = 3): string => text.replace(new RegExp(`(.{${every}})`, 'g'), `$1${separator}`)
+
+  for (const [name, secret] of [['a GitHub token', GITHUB], ['a fine-grained GitHub token', `github_pat_${'A1b2C3d4'.repeat(4)}`], ['an Anthropic key', ANTHROPIC], ['an AWS key id', AWS], ['a Slack token', SLACK]] as const) {
+    it(`${name}: dots, commas, semicolons, colons, quotes, pipes and hyphens between its characters do not hide it`, () => {
+      for (const separator of ['.', ',', ';', ':', "'", '"', '`', '|', '-', '. ', ' - ', '.-,']) assert.equal(looksSecret(`value ${separated(secret, separator)} end`), true, JSON.stringify(separator))
+    })
+  }
+
+  it('does not hold prose for the letters of a marker meeting across words', () => {
+    for (const text of [
+      'The high priority tickets are handled first, then the rest of the queue by age',
+      'Please task antipattern review for next sprint, it is on the board',
+      'The mask antennas of the old radio, and the as i a pairs of letters, are only prefixes',
+      'See AKIA, ASIA, and the other prefixes in the docs; none of them is a key by itself',
+    ]) assert.equal(looksSecret(text), false, text)
+  })
+})
+
+describe('a basic authorization header is held like a bearer token', () => {
+  it('holds the word and a base64 value of 12 or more characters, whatever the case', () => {
+    for (const text of ['Authorization: Basic dXNlcjpwYXNzd29yZA==', 'authorization: basic dXNlcjpwYXNz', 'curl -H "Authorization: BASIC YWxpY2U6c2VjcmV0MTIz" https://example.test', 'Basic dGVzdDp0ZXN0MTIzNDU2']) assert.equal(looksSecret(text), true, text)
+  })
+
+  it('holds a value with a digit or a base64 symbol that does not decode to a user and a password, as a bearer token is', () => {
+    assert.equal(looksSecret('Authorization: Basic abcdefghij0123456789'), true)
+    assert.equal(looksSecret('Authorization: Basic abcdefgh+ijklmnop'), true)
+  })
+
+  it('does not hold the word basic before words, short values, or a long word with no digit and no user and password in it', () => {
+    for (const text of ['The basic configuration of the plan is in the docs', 'Basic Documentation is on the wiki', 'basic dXNlcjpw is short', 'Basic authentication is described in the guide'])
+      assert.equal(looksSecret(text), false, text)
+  })
+})
+
 describe('a long run of base64 or hex is held', () => {
   const longBase64 = Buffer.from(Array.from({ length: 48 }, (_, i) => (i * 37 + 11) % 256)).toString('base64')
   const urlSafe = longBase64.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')

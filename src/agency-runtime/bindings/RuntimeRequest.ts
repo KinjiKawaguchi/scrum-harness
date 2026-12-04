@@ -15,7 +15,11 @@ export type RuntimeRequest = {
 /**
  * Always `agency-runtime/1` (`RUNTIME_VERSION`).
  */
-runtime: string, org: Id, team: Id, } & ({ "op": "describe" } | { "op": "view", teamTurn?: boolean, } | { "op": "decide", decision: RuntimeDecision, } | { "op": "tokenUsage", days: number, } | { "op": "activity", since: Timestamp, limit: number, } | { "op": "participantMetrics", days: number, utcOffsetMinutes?: number, } | { "op": "tickets" } | { "op": "talkSettings" } | { "op": "prioritize", target: string, priority: PriorityChoice, by: Id, byParticipant?: string, } | { "op": "createTicket" } & NewTicket | { "op": "message" } & RuntimeMessage | { "op": "conversation", after?: string, limit: number, waitSeconds?: number, } | { "op": "ask", from: string, to?: string, kind: AskKind, title: string, context: string, document?: string, options: Array<AskOption>, 
+runtime: string, org: Id, team: Id, } & ({ "op": "describe" } | { "op": "view", teamTurn?: boolean, } | { "op": "decide", decision: RuntimeDecision, } | { "op": "tokenUsage", days: number, } | { "op": "activity", since: Timestamp, limit: number, } | { "op": "participantMetrics", days: number, utcOffsetMinutes?: number, } | { "op": "tickets" } | { "op": "talkSettings" } | { "op": "prioritize", target: string, priority: PriorityChoice, by: Id, byParticipant?: string, } | { "op": "createTicket" } & NewTicket | { "op": "message" } & RuntimeMessage | { "op": "conversation", after?: string, limit: number, waitSeconds?: number, } | { "op": "ask", from: string, 
+/**
+ * The idempotency key of the write (see `is_write_id`): sent only to a runtime that lists `writeId` in `features`.
+ */
+writeId?: string, to?: string, kind: AskKind, title: string, context: string, document?: string, options: Array<AskOption>, 
 /**
  * The work item the request is about, as `<repo>#<number>` (`is_issue_label`).
  */
@@ -29,4 +33,4 @@ blocks: Array<string>,
  * It is kept as written here and read strictly by `Ask::explanation`: a lenient read would drop a part of a type
  * this release does not know, and an agent that wrote one must be told.
  */
-explanation?: Explanation, } | { "op": "reply", request: string, from: string, text: string, } | { "op": "close", request: string, from: string, note?: string, } | { "op": "agentMessage" } & RuntimeMessageFromAgent | { "op": "talkReply", inReplyTo: EnvelopeId, from: string, text: string, });
+explanation?: Explanation, } | { "op": "reply", request: string, from: string, text: string, writeId?: string, } | { "op": "close", request: string, from: string, note?: string, writeId?: string, } | { "op": "agentMessage" } & RuntimeMessageFromAgent | { "op": "talkReply", inReplyTo: EnvelopeId, from: string, text: string, writeId?: string, });

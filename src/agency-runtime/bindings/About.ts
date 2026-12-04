@@ -25,4 +25,10 @@ oldestApp?: { [key in string]: string },
  * The commit the node was built from. Only the Client API's answer carries it, and only when the build knew it;
  * the federation answer never does, so a peer learns the release and not the exact commit.
  */
-build?: Build, };
+build?: Build, 
+/**
+ * Where a person signs out of the node's host name: a path of that host (Cloudflare Access's
+ * `/cdn-cgi/access/logout`) or an `https` address. Only the Client API's answer carries it, and only when the node
+ * has a sign-out: a node that lists `signOut` and leaves it out has none. The federation answer never does.
+ */
+signOut?: string, };

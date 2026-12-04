@@ -13,4 +13,8 @@ ops: Array<string>, label: string,
  * The harness release that runs the team, as a short text. Optional: a runtime without it is read as
  * before. Read it through `release`, which leaves out a value beyond `MOST_RELEASE_CHARS`.
  */
-version?: string, };
+version?: string, 
+/**
+ * What the runtime does beyond its ops, by name (`WRITE_ID_FEATURE`). Optional, and unknown names are ignored.
+ */
+features?: Array<string>, };
