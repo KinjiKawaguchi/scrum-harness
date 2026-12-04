@@ -5,6 +5,6 @@ import type { Timestamp } from "./Timestamp.js";
 export type LastEntry = { at: Timestamp, kind: LastEntryKind, 
 /**
  * The entry's words as one short line, cut by the node (at most 160 characters, `…` last when it was cut). Left out
- * for a reply held back, whose words were never kept, and for an entry with nothing on any line.
+ * for a reply held back (`held`), whose words were never kept, and for an entry with nothing on any line.
  */
 text?: string, };

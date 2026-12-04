@@ -6,7 +6,7 @@
 #
 # Agency's generated TypeScript types (bindings/*.ts) are copied unchanged to src/agency-runtime/bindings/, and
 # the shared sample (testdata/teamview.sample.json) to test/fixtures/agency/teamview.sample.json. The test data the
-# harness checks its own readers against (the signature vectors and the hidden-character sample) is copied to
+# harness checks its own readers against (the signature vectors, the hidden-character sample and the texts that hold a secret) is copied to
 # test/fixtures/agency/ too. So is the passage of the ask_owner tool's description (crates/agency-node/src/mcp/tools.rs) that says how to write a decision
 # explanation, which `scrum request` quotes: it is cut out of the Rust source between two phrases and written to explanation-points.txt, and the script stops if it cannot find it. The lock records the Agency commit and the hash of each. A test checks the copies against the lock without the network; `check`
 # compares Agency's main against the lock. After an update, fix whatever no longer type-checks.
@@ -22,7 +22,7 @@ fixture="$root/test/fixtures/agency/teamview.sample.json"
 bindings_dir="$root/src/agency-runtime/bindings"
 fixtures_dir="$root/test/fixtures/agency"
 # Agency's test data that the harness reads, besides the TeamView sample. A name Agency does not have yet is left out of the copy and of the hash.
-shared=(vectors.json label-hidden-chars.json)
+shared=(vectors.json label-hidden-chars.json secret-texts.json)
 # The source of the ask_owner tool's description, and where the passage cut out of it is kept.
 tools=crates/agency-node/src/mcp/tools.rs
 points="$fixtures_dir/explanation-points.txt"

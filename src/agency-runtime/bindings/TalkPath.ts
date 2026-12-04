@@ -6,6 +6,7 @@ import type { TalkPathKind } from "./TalkPathKind.js";
  */
 export type TalkPath = { 
 /**
- * What it is, in the runtime's words (`talk`, `socket`, `state`).
+ * What it is, in the runtime's words (`state`, `talk`, `config`, `socket`, `socketDir`, and `writes`: where it keeps the
+ * record of each `writeId`, a directory kept at 0700 that a harness before `writeId` does not report).
  */
 what: string, path: string, kind: TalkPathKind, };

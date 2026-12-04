@@ -1,4 +1,19 @@
 {
+  "agentCall": {
+    "fingerprint": "fdf72a088f18f7399e8c52bce4484415",
+    "publicKey": "Zr5+Myx6RTMyvZ0Kf32wVfXF7xoGraZtmLOftoEMRzo=",
+    "read": {
+      "body": "",
+      "canonical": "{\"audience\":\"02ae509c6b20999646d3c600687ee1bf\",\"bodySha256\":\"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\",\"date\":\"2026-11-24T12:00:00.123Z\",\"method\":\"GET\",\"target\":\"/fed/v1/teams/acme/app/agents/dev/agent-messages?limit=5\"}",
+      "signature": "/gfjHl5ocFU3FiIzoECJMWyGjwCPkpv0zhsVpNZFCxTCF19KG66TIoPg8UHzmdsm8zN3tYkYQtBZlG91Vk6cBw=="
+    },
+    "seed": "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b",
+    "write": {
+      "body": "{\"inReplyTo\":[\"a0b1c2d3e4f5061728394a5b6c7d8e9f\"],\"text\":\"Done: the sign-in page is up. 🚀\"}",
+      "canonical": "{\"audience\":\"02ae509c6b20999646d3c600687ee1bf\",\"bodySha256\":\"92e8c01bebe51d65831ebcf5de85fbbb600ad5e984de4a316dbfa9732c478e18\",\"date\":\"2026-11-24T12:00:00.123Z\",\"method\":\"POST\",\"target\":\"/fed/v1/teams/acme/app/agents/dev/talk-reply\"}",
+      "signature": "ypXPxsjhgnVIu0wsQq3MYH8R3kRsFR5YlH3bXrl3Gyhse/3B+Mmx9ar3xTdp26Y92tiQM7IOqLJzch6XbrEDCg=="
+    }
+  },
   "canonical": [
     {
       "canonical": "{\"text\":\"リリースは来週に 🚀 Ünïcødé\"}",
@@ -119,7 +134,7 @@
   "deviceChangeP256": {
     "add": {
       "canonical": "{\"account\":\"alice\",\"at\":\"2026-11-24T12:00:00Z\",\"device\":{\"addedAt\":\"2026-11-24T12:00:00Z\",\"id\":\"tablet\",\"label\":\"Tablet\",\"publicKey\":\"p256:BEKtlx0DfRqyvt/OPxf5fbrRIF6nzHWgT/WC3cpWoL84H9ul5SQtUc52DyfAPhI3nYNy2cHJz5uqsdVYsRfHuQE=\"},\"op\":\"add\",\"org\":\"acme\"}",
-      "signature": "jIvqZ1EHXEebl2p/+1L/fmM6LSyggKgyeQeffLkyBA6Mt/Qy8WCBC9j9BS8uEdteHTJDQg5QFpX8h5JQnxjoeQ==",
+      "signature": "jIvqZ1EHXEebl2p/+1L/fmM6LSyggKgyeQeffLkyBA5zSAvMDp9+9ScC+tDR7iShn7S3a5jHh+73MjhyXUo82A==",
       "signedText": "agency/v1/device\n{\"account\":\"alice\",\"at\":\"2026-11-24T12:00:00Z\",\"device\":{\"addedAt\":\"2026-11-24T12:00:00Z\",\"id\":\"tablet\",\"label\":\"Tablet\",\"publicKey\":\"p256:BEKtlx0DfRqyvt/OPxf5fbrRIF6nzHWgT/WC3cpWoL84H9ul5SQtUc52DyfAPhI3nYNy2cHJz5uqsdVYsRfHuQE=\"},\"op\":\"add\",\"org\":\"acme\"}",
       "signer": "d-a652124afda7"
     },
@@ -153,7 +168,7 @@
   "messageP256": {
     "canonical": "{\"account\":\"alice\",\"at\":\"2026-11-24T12:00:00Z\",\"id\":\"a0b1c2d3e4f5061728394a5b6c7d8e9f\",\"org\":\"acme\",\"team\":\"app\",\"text\":\"サインインの画面はどこまで進みましたか 🙏\\n\\\"急ぎ\\\"ではありません\",\"to\":\"lead\"}",
     "publicKey": "p256:BCCcMXtjeTXdPaHFT2NJXfsx+X0pPfCFcQMgWVyarLg/3eTGn8F6DHTCDMaSZi8EmJK6N6S6R9LHDNipmYY5H5s=",
-    "signature": "NqVjq1Jv6jT8W4g+80ZZ6SStCOviAfffaFUVc3KW0e7XwD8Su9+rFXMpYdG8Xp4UmXRozKoPQgJYK3f/irVzEg==",
+    "signature": "NqVjq1Jv6jT8W4g+80ZZ6SStCOviAfffaFUVc3KW0e4oP8DsRCBU64zWni5DoWHrI3KR4P0IXIKbjlLDca2yPw==",
     "signer": "d-a652124afda7"
   },
   "messageWithReply": {
@@ -260,12 +275,185 @@
     "signature": "cXGjxSthzDKFePYcFhoABWg847V3sAM8EY8ig+HkHhrhwetbH+ZUuTHtFCYtMF/MsNEkmN9ccVtbVTq0cbTuCw=="
   },
   "p256Device": {
-    "commentSignature": "SMoU0WHlWHXyP/vft+7CVpvBD1y9qj2dU8ygGkvrrie/DEQc4k4+XpevDimTxs4Itj9qt8RDHaluV0WBPO/6Gw==",
+    "commentSignature": "SMoU0WHlWHXyP/vft+7CVpvBD1y9qj2dU8ygGkvrridA87viHbHBomhQ8dZsOTH3BqeP9eLUgNuFYoVBv3MrNg==",
     "deviceId": "d-a652124afda7",
     "fingerprint": "a652124afda7253fc85b3d3209972d18",
     "pairingCode": "a652-124a-fda7",
     "privateKey": "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b",
     "publicKey": "p256:BCCcMXtjeTXdPaHFT2NJXfsx+X0pPfCFcQMgWVyarLg/3eTGn8F6DHTCDMaSZi8EmJK6N6S6R9LHDNipmYY5H5s="
+  },
+  "p256HighS": {
+    "highS": "SMoU0WHlWHXyP/vft+7CVpvBD1y9qj2dU8ygGkvrrie/DEQc4k4+XpevDimTxs4Itj9qt8RDHaluV0WBPO/6Gw==",
+    "lowS": "SMoU0WHlWHXyP/vft+7CVpvBD1y9qj2dU8ygGkvrridA87viHbHBomhQ8dZsOTH3BqeP9eLUgNuFYoVBv3MrNg==",
+    "publicKey": "p256:BCCcMXtjeTXdPaHFT2NJXfsx+X0pPfCFcQMgWVyarLg/3eTGn8F6DHTCDMaSZi8EmJK6N6S6R9LHDNipmYY5H5s=",
+    "signedText": "agency/v1/envelope\n{\"account\":\"alice\",\"at\":\"2026-11-24T12:00:00Z\",\"id\":\"ffeeddccbbaa99887766554433221100\",\"kind\":\"answer\",\"org\":\"acme\",\"payload\":{\"text\":\"来週にしてください 🙏\\n\\\"理由\\\"は別途\"},\"target\":\"r-20260101-000000-abcd\",\"team\":\"app\"}"
+  },
+  "pluginKeptKey": {
+    "answer": "{\"parts\":[{\"type\":\"source\",\"text\":\"see abcd\\tefgh\"}],\"measures\":[]}",
+    "key": "abcd?efgh",
+    "result": {
+      "bad": "keyInAnswer"
+    }
+  },
+  "plugins": {
+    "answers": [
+      {
+        "answer": "{\"parts\":[{\"type\":\"text\",\"title\":\"Ap\\u202ep\",\"text\":\"one\\ntwo\"},{\"type\":\"gauge\",\"value\":3},{\"type\":\"delta\",\"rows\":[{\"label\":\"High\",\"from\":\"2\",\"to\":\"1\",\"effect\":\"better\"}]}],\"measures\":[{\"id\":\"high\",\"value\":\"1\"},{\"id\":\"coverage\",\"value\":\"87.5\"}],\"later\":true}",
+        "result": {
+          "read": {
+            "measures": [
+              {
+                "id": "high",
+                "value": "1"
+              },
+              {
+                "id": "coverage",
+                "value": "87.5"
+              }
+            ],
+            "parts": [
+              {
+                "text": "one\ntwo",
+                "title": "Ap?p",
+                "type": "text"
+              },
+              {
+                "rows": [
+                  {
+                    "effect": "better",
+                    "from": "2",
+                    "label": "High",
+                    "to": "1"
+                  }
+                ],
+                "type": "delta"
+              }
+            ]
+          }
+        },
+        "what": "parts, a part of a type the node does not know, hidden characters, and measures"
+      },
+      {
+        "answer": "{\"parts\":[{\"type\":\"mock\",\"title\":\"t\",\"html\":\"<p>\",\"fallback\":\"f\"}],\"measures\":[]}",
+        "result": {
+          "bad": "mock"
+        },
+        "what": "a mock part"
+      },
+      {
+        "answer": "{\"parts\":[{\"type\":\"source\",\"text\":\"\\u0067hp_0123456789abcdef\"}],\"measures\":[]}",
+        "result": {
+          "bad": "keyInAnswer"
+        },
+        "what": "a key, escaped"
+      },
+      {
+        "answer": "{\"parts\":[],\"measures\":[],\"ghp_0123456789abcdef\":1}",
+        "result": {
+          "bad": "keyInAnswer"
+        },
+        "what": "a key in a member name"
+      },
+      {
+        "answer": "{\"parts\":[],\"measures\":[{\"id\":\"high\",\"value\":1}]}",
+        "result": {
+          "bad": "malformed"
+        },
+        "what": "a measure as a JSON number"
+      },
+      {
+        "answer": "{\"parts\":[{\"type\":\"text\",\"title\":\"0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789x\",\"text\":\"a\"}],\"measures\":[]}",
+        "result": {
+          "bad": "overLimit"
+        },
+        "what": "a title over its limit"
+      },
+      {
+        "answer": "{\"parts\":[{\"text\":\"a\"}],\"measures\":[]}",
+        "result": {
+          "bad": "malformed"
+        },
+        "what": "a part with no type"
+      },
+      {
+        "answer": "{\"parts\":[{\"type\":\"text\",\"title\":\"t\\nu\",\"text\":\"a\\r\\nb\\tc\"},{\"type\":\"caution\",\"text\":\"x\\ny\"},{\"type\":\"source\",\"text\":\"s\\nt\"}],\"measures\":[]}",
+        "result": {
+          "read": {
+            "measures": [],
+            "parts": [
+              {
+                "text": "a\nb?c",
+                "title": "t?u",
+                "type": "text"
+              },
+              {
+                "text": "x\ny",
+                "type": "caution"
+              },
+              {
+                "text": "s?t",
+                "type": "source"
+              }
+            ]
+          }
+        },
+        "what": "paragraphs: a text and a caution keep their line breaks, a title and a source are one line"
+      },
+      {
+        "answer": "{\"parts\":[{\"type\":\"gauge\",\"ghp_0123456789abcdef\":1}],\"measures\":[]}",
+        "result": {
+          "bad": "keyInAnswer"
+        },
+        "what": "a key as a member name in a part left out"
+      }
+    ],
+    "describeRequest": "{\"op\":\"describe\",\"plugin\":\"agency-plugin/1\"}",
+    "key": "ghp_0123456789abcdef",
+    "readRequest": "{\"now\":\"2026-11-24T12:00:00Z\",\"op\":\"read\",\"org\":\"acme\",\"plugin\":\"agency-plugin/1\",\"settings\":{\"repos\":[\"acme/app\"],\"tries\":3},\"unit\":\"app\"}",
+    "rules": [
+      {
+        "kind": "atMost",
+        "limit": "0",
+        "measure": "0",
+        "state": "ok"
+      },
+      {
+        "kind": "atMost",
+        "limit": "0.09",
+        "measure": "0.1",
+        "state": "broken"
+      },
+      {
+        "kind": "atLeast",
+        "limit": "99.9",
+        "measure": "99.89",
+        "state": "broken"
+      },
+      {
+        "kind": "atLeast",
+        "limit": "-0.5",
+        "measure": "-0.25",
+        "state": "ok"
+      },
+      {
+        "kind": "atMost",
+        "limit": "900000000000000",
+        "measure": "900000000000000.000001",
+        "state": "broken"
+      },
+      {
+        "kind": "atMost",
+        "limit": null,
+        "measure": "1",
+        "state": "off"
+      },
+      {
+        "kind": "atLeast",
+        "limit": "1",
+        "measure": null,
+        "state": "unknown"
+      }
+    ]
   },
   "prioritizeEnvelope": {
     "canonical": "{\"account\":\"alice\",\"at\":\"2026-11-24T12:00:00Z\",\"id\":\"0f1e2d3c4b5a69788796a5b4c3d2e1f0\",\"kind\":\"prioritize\",\"org\":\"acme\",\"payload\":{\"choice\":\"high\",\"text\":\"\"},\"target\":\"app#12\",\"team\":\"app\"}",
@@ -671,6 +859,261 @@
       "viewer": "owner"
     },
     "tag": "e4594050810252da66999bb394c0f83ef5453abe410a7ceb4e7ddd3c7c72cfcb"
+  },
+  "viewTagWithVia": {
+    "answer": {
+      "view": {
+        "epics": [
+          {
+            "basis": "Recent throughput of 1.5 points per day; blocked children left out",
+            "blocked": [
+              {
+                "count": 1,
+                "reason": "needsDecision"
+              },
+              {
+                "count": 1,
+                "reason": "waitingOnPrevious"
+              }
+            ],
+            "doing": 1,
+            "done": 1,
+            "forecast": {
+              "at": "2026-11-27T12:00:00Z",
+              "days": 3
+            },
+            "ref": "app#10",
+            "remainingPoints": 5,
+            "title": "Persistent sessions",
+            "total": 4
+          },
+          {
+            "basis": "No recent throughput to forecast from",
+            "blocked": [],
+            "doing": 0,
+            "done": 0,
+            "ref": "app#20",
+            "remainingPoints": 0,
+            "title": "Mobile layout",
+            "total": 0
+          }
+        ],
+        "generatedAt": "2026-11-24T12:00:00Z",
+        "label": "App",
+        "org": "acme",
+        "people": [
+          {
+            "holding": [],
+            "id": "lead",
+            "kind": "agent",
+            "label": "Lead",
+            "role": "lead",
+            "since": "2026-11-24T11:40:00Z",
+            "state": "working",
+            "status": "Reviewing app#12"
+          },
+          {
+            "holding": [
+              "app#12"
+            ],
+            "id": "backend",
+            "kind": "agent",
+            "label": "Backend",
+            "role": "member",
+            "since": "2026-11-24T11:52:00Z",
+            "state": "working",
+            "status": "Permission prompt: run the database migration",
+            "waitingOn": {
+              "kind": "person",
+              "person": "owner"
+            }
+          },
+          {
+            "holding": [],
+            "id": "frontend",
+            "kind": "agent",
+            "label": "Frontend",
+            "role": "member",
+            "since": "2026-11-24T11:30:00Z",
+            "state": "idle",
+            "status": "Idle for 30 minutes; nothing in Next",
+            "waitingOn": {
+              "kind": "lead"
+            }
+          },
+          {
+            "holding": [
+              "app#15"
+            ],
+            "id": "docs",
+            "kind": "agent",
+            "label": "Docs",
+            "role": "member",
+            "state": "away",
+            "status": "Session ended"
+          },
+          {
+            "holding": [],
+            "id": "owner",
+            "kind": "human",
+            "label": "Alice",
+            "role": "member",
+            "state": "unknown",
+            "status": "Three requests are waiting for an answer"
+          }
+        ],
+        "requests": [
+          {
+            "answerWith": {
+              "kind": "answer",
+              "target": "r-20261124-110000-a1b2"
+            },
+            "blocks": [
+              "backend",
+              "app#12"
+            ],
+            "context": "Both pass the load test. SQLite needs no extra service; PostgreSQL scales past one machine.",
+            "createdAt": "2026-11-24T11:00:00Z",
+            "from": "backend",
+            "id": "r-20261124-110000-a1b2",
+            "issue": "app#12",
+            "kind": "question",
+            "options": [
+              {
+                "isRecommended": true,
+                "key": "a",
+                "text": "SQLite"
+              },
+              {
+                "isRecommended": false,
+                "key": "b",
+                "text": "PostgreSQL"
+              }
+            ],
+            "thread": [
+              {
+                "at": "2026-11-24T11:10:00Z",
+                "by": "owner",
+                "from": "owner",
+                "text": "What does the load test cover?"
+              },
+              {
+                "at": "2026-11-24T11:20:00Z",
+                "from": "backend",
+                "text": "Ten times the current peak traffic for one hour."
+              }
+            ],
+            "title": "Which database should the app use in production?",
+            "via": "agent-key"
+          },
+          {
+            "answerWith": {
+              "kind": "answer",
+              "target": "r-20261124-113000-c3d4"
+            },
+            "blocks": [],
+            "context": "The web client epic is behind its forecast by four days.",
+            "createdAt": "2026-11-24T11:30:00Z",
+            "document": "## Proposal\n\nAdd one frontend agent for two weeks.\n\n## Cost\n\nAbout 15% more of the weekly usage limit.",
+            "from": "lead",
+            "id": "r-20261124-113000-c3d4",
+            "kind": "proposal",
+            "options": [
+              {
+                "detail": "Two weeks, then review",
+                "isRecommended": true,
+                "key": "approve",
+                "text": "Approve"
+              },
+              {
+                "detail": "The epic finishes about four days later",
+                "isRecommended": false,
+                "key": "reject",
+                "text": "Reject"
+              }
+            ],
+            "title": "Add a second frontend agent",
+            "to": "owner"
+          },
+          {
+            "answerWith": {
+              "kind": "judge",
+              "target": "app#14"
+            },
+            "blocks": [
+              "app#14"
+            ],
+            "context": "Blocked on a decision since 2026-11-23.",
+            "createdAt": "2026-11-23T09:00:00Z",
+            "from": "board",
+            "id": "app#14",
+            "issue": "app#14",
+            "kind": "pendingDecision",
+            "options": [],
+            "title": "Drop support for the old export format?"
+          }
+        ],
+        "team": "app",
+        "work": [
+          {
+            "assignee": "backend",
+            "epic": "app#10",
+            "eta": {
+              "basis": "8 finished items with 3 points",
+              "isOverBudget": false,
+              "p50": "2026-11-25T03:00:00Z",
+              "p80": "2026-11-25T09:00:00Z"
+            },
+            "points": 3,
+            "ref": "app#12",
+            "status": "inProgress",
+            "title": "Store sessions in the database",
+            "workType": "newFeature"
+          },
+          {
+            "blocked": {
+              "reason": "needsDecision",
+              "since": "2026-11-23"
+            },
+            "epic": "app#10",
+            "points": 2,
+            "ref": "app#14",
+            "status": "next",
+            "title": "Remove the old export format",
+            "workType": "debt"
+          },
+          {
+            "assignee": "docs",
+            "blocked": {
+              "reason": "waitingOnPrevious",
+              "since": "2026-11-24"
+            },
+            "epic": "app#10",
+            "ref": "app#15",
+            "status": "backlog",
+            "title": "Document the session store",
+            "workType": "maintenance"
+          },
+          {
+            "assignee": "backend",
+            "points": 1,
+            "ref": "app#11",
+            "status": "release",
+            "title": "Add a health check endpoint",
+            "workType": "improvement"
+          },
+          {
+            "doneAt": "2026-11-20T15:00:00Z",
+            "points": 1,
+            "ref": "app#9",
+            "status": "done",
+            "title": "Set up the project"
+          }
+        ]
+      },
+      "viewer": "owner"
+    },
+    "tag": "4c879498ddcd7d275edb804f9d74315f02c9e4bda2a3a9328a679c50ea47bc15"
   },
   "weakKeys": {
     "keys": [

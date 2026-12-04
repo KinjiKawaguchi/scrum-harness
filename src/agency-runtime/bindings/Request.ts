@@ -53,4 +53,11 @@ answerWith: AnswerWith,
  * Whose turn it is (see "Whose turn" in protocol.md): absent for the addressee's, as every view of a runtime that
  * does not say so is read. A runtime lists the team's turn only when the node asks with `teamTurn`.
  */
-waiting?: RequestTurn, };
+waiting?: RequestTurn, 
+/**
+ * How the request reached the team's node, when it says so: `agent-key` (`VIA_AGENT_KEY`) for one an agent filed
+ * with an agent key, `revoked-agent-key` (`VIA_REVOKED_AGENT_KEY`) once that key is revoked. The node that runs the
+ * team sets it from its own record, never from the runtime. A reader shows a value it does not know as the plain
+ * mark of `agent-key`.
+ */
+via?: string, };

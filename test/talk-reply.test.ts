@@ -55,6 +55,7 @@ describe('what looks like a secret', () => {
       `AWS_SECRET_ACCESS_KEY=${'A'.repeat(40)}`,
       `account.key holds:\n${Buffer.alloc(32, 9).toString('base64')}\nthat is all`,
       `cat ~/node/root-keys/acme.key\n${Buffer.alloc(32, 3).toString('base64')}`,
+      `cat ~/node/agent-keys/alice.key\n${Buffer.alloc(32, 4).toString('base64')}`,
       `security find-generic-password -s agency -w\n${Buffer.alloc(32, 5).toString('base64')}`,
     ])
       assert.equal(looksSecret(text), true, text)

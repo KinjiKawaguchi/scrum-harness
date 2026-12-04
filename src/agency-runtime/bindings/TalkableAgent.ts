@@ -3,6 +3,7 @@ import type { Custody } from "./Custody.js";
 import type { Id } from "./Id.js";
 import type { LastEntry } from "./LastEntry.js";
 import type { PersonState } from "./PersonState.js";
+import type { SearchHit } from "./SearchHit.js";
 
 /**
  * An agent of a team that its runtime offers (`talkWith`) and that the account may write to (the team's owner).
@@ -28,6 +29,16 @@ last?: LastEntry,
  * A message of the account's was delivered, or waits, and no reply has come after it.
  */
 isAwaitingReply: boolean, 
+/**
+ * How many of the agent's replies (those held back included) the account has not read: the replies after the
+ * conversation's read mark. Left out by a node that keeps no read marks, so a missing `unread` never means 0.
+ */
+unread?: number, 
+/**
+ * In the answer of a search only: the newest entry of the conversation that holds the text searched for. Left out
+ * when the agent matched by its name or its team alone, and always in the list.
+ */
+hit?: SearchHit, 
 /**
  * The key custodies a device must have for the team's node to take its messages (the team's `talk.custody`), so
  * that a client says before anyone writes whether this device can. Left out while the team takes none: its

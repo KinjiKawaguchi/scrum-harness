@@ -322,7 +322,7 @@ A command is judged where it starts, never by the words in its text. It is read 
 
 ## Keeping in step with Agency
 
-Agency's generated TypeScript types are copied unchanged to `src/agency-runtime/bindings/`, and `src/agency-runtime/types.ts` re-exports them. `test/fixtures/agency/teamview.sample.json` is Agency's shared sample, and `vectors.json` (signatures and canonical JSON) and `label-hidden-chars.json` (the characters a text may not hold) beside it are the test data the harness checks its own readers against. `contract/agency.lock` records the Agency commit and the hash of the types, of the sample and of that test data.
+Agency's generated TypeScript types are copied unchanged to `src/agency-runtime/bindings/`, and `src/agency-runtime/types.ts` re-exports them. `test/fixtures/agency/teamview.sample.json` is Agency's shared sample, and `vectors.json` (signatures and canonical JSON), `label-hidden-chars.json` (the characters a text may not hold) and `secret-texts.json` (texts, and whether each looks as if it holds a secret) beside it are the test data the harness checks its own readers against. `contract/agency.lock` records the Agency commit and the hash of the types, of the sample and of that test data.
 
 - `pnpm test` checks, without the network, that the copies are the ones the lock records.
 - `pnpm run check:agency` compares them with Agency's `main` (it needs `gh` and the network, so it is not part of CI) and fails when they differ. When it does, run `scripts/agency-contract.sh update` to copy the new files and the new lock, and fix whatever no longer type-checks.
