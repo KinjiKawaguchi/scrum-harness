@@ -1,0 +1,22 @@
+name: agency-contract
+
+# Agency is the other side of agency-runtime/1. Its generated types and its shared test data are copied into this repository and recorded in contract/agency.lock;
+# this fails on the day Agency's main differs from the lock, so that a change on Agency's side (a new case in its shared secret texts, a new field in a type) is seen here
+# and not at the next change someone makes by hand. When it fails, run scripts/agency-contract.sh update and fix what no longer passes (docs/agency-runtime.md).
+on:
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: check:agency
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: scripts/agency-contract.sh check
+        env:
+          GH_TOKEN: ${{ github.token }}
