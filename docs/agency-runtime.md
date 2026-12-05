@@ -12,16 +12,17 @@ The node runs `scrum runtime` with no further arguments and `SCRUM_STATE_DIR` se
 → {"error":{"status":503,"message":"..."}}                exit code 1
 ```
 
-The op (`describe`, `view`, `decide`, or the optional `tokenUsage`, `activity`, `participantMetrics`, `tickets`, `talkSettings`, `prioritize`, `ask`, `reply`, `close`, `talkReply`, and `createTicket`) is in the request. Fields the harness does not know are ignored.
+The op (`describe`, `view`, `decide`, or the optional `tokenUsage`, `activity`, `participantMetrics`, `members`, `tickets`, `talkSettings`, `prioritize`, `ask`, `reply`, `close`, `talkReply`, and `createTicket`) is in the request. Fields the harness does not know are ignored.
 
 | op | result |
 |---|---|
-| `describe` | `{"runtimes":["agency-runtime/1"],"ops":["describe","view","decide","tokenUsage","activity","participantMetrics","tickets","talkSettings","ask","reply","close","prioritize"],"label":"<team label>","version":"<harness release>"}` |
+| `describe` | `{"runtimes":["agency-runtime/1"],"ops":["describe","view","decide","tokenUsage","activity","participantMetrics","members","tickets","talkSettings","ask","reply","close","prioritize"],"label":"<team label>","version":"<harness release>"}` |
 | `view` | a TeamView |
 | `decide` | `{}` |
 | `tokenUsage` | a TokenUsage (below) |
 | `activity` | an Activity (below) |
 | `participantMetrics` | a ParticipantMetrics (below) |
+| `members` | `{"members":[{"name","running","source","standby"}]}` (see `members` below) |
 | `tickets` | a Tickets (below) |
 | `prioritize` | `{}` (see `prioritize` below) |
 | `ask` | `{ "id": "<request id>" }` (see `ask` and `reply` below) |
@@ -163,6 +164,16 @@ The shape is the one the node team published (`participantmetrics.sample.json` a
 - **Pull requests** are listed only when the hooks saw a session of the team open them: `gh pr create` in a Bash command, or an MCP server's `create_pull_request` (`<state dir>/log/pr-authors.jsonl`, kept 90 days; see `src/team/pr-authors.ts`). The repository (`owner/name`) and number are the ones in the pull request's own URL, which the tool printed; a record written before they were kept holds only the short reference (`app#42`), and gets them from the configured repositories when exactly one has that short name, else from the board. A pull request opened any other way is not listed; nothing is guessed from a title or a branch. `by` is the member's name.
 - To try the op from a node without a real team, `node test/fixtures/metrics-state.ts --dir <dir> --repo owner/name --pr <number>:SWE1` writes a state directory with two members' shifts, their tokens, and the pull requests you name; point `SCRUM_STATE_DIR` at it when the node runs `scrum runtime` (see the comment at the head of that file). Nothing in it is read from a real session.
 - `scrum metrics [--days N] [--utc-offset +09:00] [--json]` prints the same report for people (`--json` prints the op's answer). It cuts days in the `--utc-offset` given, else the team's own setting (`runtime.utcOffset`, then the sprint's), else this machine's time zone.
+
+## `members`: whether each member runs, on which funding source, and whether it waits
+
+For the node's funding forecast (agency#2173), which counts the sessions on each source of the node and has no record of which member runs on which. The answer is the four facts of `scrum member list --json` that the node reads, for each member of the team's configuration, in the order of the list, and nothing else: names and times, never the content of a session.
+
+- `name` is the member's name as `scrum member list` has it.
+- `running` is whether its session runs now.
+- `source` is the funding source of the node that the member started on, as the harness recorded it. It is `null` unless the member runs; it is `null` too for a member that was refused a start and for one that runs on its own login.
+- `standby` is `{ "reason", "since" }` while the lead keeps the member on standby, and `null` otherwise (an expired mark is `null`).
+- The op takes no input and writes nothing. A team whose runtime does not list it gives the node no count, never 0.
 
 ## `tickets`: every epic and ticket the team answers for, in the order of the work
 
