@@ -1,5 +1,6 @@
 import type { Config } from '../config.ts'
 import type { Ports, PullRequestRead, TicketRead } from '../ports/index.ts'
+import { daemonWords } from './daemon-words.ts'
 import { endReason, type EndReason, type HandoffRule, type PullRequestState } from './end.ts'
 import { launchSession, type TicketDeps } from './launch.ts'
 import { labelOf } from './ref.ts'
@@ -91,9 +92,8 @@ function restart(config: Config, ports: Ports, deps: TicketDeps, session: Ticket
   if (ticket === undefined) return null
   const running = readTicketSessions(path).filter((one) => one.isHandedOver !== true).length
   if (running >= ticket.maxSessions) return `${session.name}: ${labelOf(session.ticket)} was given back by the merge daemon, and waits for a free session (${running} run, launch.ticket.maxSessions is ${ticket.maxSessions})`
-  const words = reading.pr === 'none' ? undefined : reading.pr.latestComment
-  const returnedWith = words === undefined || words.trim() === '' ? '(the daemon took the label off without a comment)' : words
-  const text = launchSession(config, ports, deps, { found, branch: session.branch, read: reading.read, base: session.base, from: session.branch, returnedWith, isDryRun: false })
+  const words = reading.pr === 'none' ? undefined : daemonWords(reading.pr.comments ?? [], ticket.daemonLogins)
+  const text = launchSession(config, ports, deps, { found, branch: session.branch, read: reading.read, base: session.base, from: session.branch, returned: words === undefined ? {} : { words }, isDryRun: false })
   return `${session.name}: ${labelOf(session.ticket)} was given back by the merge daemon\n${text}`
 }
 

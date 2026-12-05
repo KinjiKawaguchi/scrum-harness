@@ -17,9 +17,12 @@ export type PullRequestRead = {
   readonly state: 'open' | 'merged' | 'closed'
   readonly labels: readonly string[]
   readonly checks: Readonly<Record<string, 'success' | 'failure' | 'pending'>>
-  /** The newest comment on it: where the merge daemon says why it gave the pull request back */
-  readonly latestComment?: string
+  /** Its comments, oldest first, with their authors: where the merge daemon says why it gave the pull request back */
+  readonly comments?: readonly PullRequestComment[]
 }
+
+/** A comment on a pull request, and who wrote it (a login). On a public repository anyone can write one. */
+export type PullRequestComment = { readonly author: string; readonly body: string }
 
 /** Tickets and the pull requests made for them. `repo` is the full name (`owner/name`). */
 export type TicketSource = {

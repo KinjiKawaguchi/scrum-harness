@@ -28,7 +28,7 @@ export type SessionRequest = {
   /** What a new worktree starts from when the branch does not exist: the base, or the branch itself when it is taken back (the remote's copy of it) */
   readonly from: string
   /** The words of the merge daemon that took the pull request back; the session goes on with the branch as it is */
-  readonly returnedWith?: string
+  readonly returned?: { readonly words?: string }
   readonly isDryRun: boolean
 }
 
@@ -41,7 +41,7 @@ const handoffOf = (ticket: TicketConfig): PromptFacts['handoff'] => (ticket.hand
 export function launchSession(config: Config, ports: Ports, deps: TicketDeps, request: SessionRequest): string {
   const ticket = config.launch?.ticket
   if (ticket === undefined || deps.paths === undefined) return 'the team has no launch.ticket in its configuration, so it makes no ticket sessions'
-  const { found, branch, read, base, from, returnedWith, isDryRun } = request
+  const { found, branch, read, base, from, returned, isDryRun } = request
   const { ref, name } = found
   const gate = budgetGate(config, ports, specOf(config, name), deps.budgetPath, deps.now())
   if (gate.refusal !== undefined) return `${name}: not started: ${gate.refusal}`
@@ -52,7 +52,7 @@ export function launchSession(config: Config, ports: Ports, deps: TicketDeps, re
   const makePlan = () => planMember(config, name, stateDir(), process.env.PATH, ports.launchers, {
     pickedEnv: outcome.kind === 'picked' ? outcome.pick.env : {},
     ...(gate.model === undefined ? {} : { model: gate.model }),
-    ticket: { dir, agent: ticket.agent, message: firstPrompt({ ticket: { ref, title: read.title, body: read.body, comments: read.comments }, branch, base, handoff: handoffOf(ticket), ...(returnedWith === undefined ? {} : { returnedWith }) }) },
+    ticket: { dir, agent: ticket.agent, message: firstPrompt({ ticket: { ref, title: read.title, body: read.body, comments: read.comments }, branch, base, handoff: handoffOf(ticket), ...(returned === undefined ? {} : { returned }) }) },
   })
   const account = outcome.kind === 'picked' ? `\n${name}: ${describePick(outcome.pick)}` : outcome.kind === 'failed' ? `\n${name}: the account could not be picked (${outcome.reason}); it starts on its own settings` : ''
   if (isDryRun) return `${name}: would start in ${dir} on ${branch} from ${from}${account}`

@@ -75,9 +75,15 @@ describe('the first message of a ticket session', () => {
   })
 
   it('carries the daemon\'s words when the pull request was given back', () => {
-    const text = firstPrompt({ ticket: { ref, title: 't', body: 'b', comments: [] }, branch: 'b', base: 'main', returnedWith: 'conflict in a.ts\nrebase it' })
+    const text = firstPrompt({ ticket: { ref, title: 't', body: 'b', comments: [] }, branch: 'b', base: 'main', returned: { words: 'conflict in a.ts\nrebase it' } })
     assert.match(text, /handed over and then given back[\s\S]*> conflict in a\.ts\n> rebase it/)
     assert.ok(!firstPrompt({ ticket: { ref, title: 't', body: 'b', comments: [] }, branch: 'b', base: 'main' }).includes('given back'))
+  })
+
+  it('says only that the pull request came back, and to read it itself, when no words of the daemon could be taken', () => {
+    const text = firstPrompt({ ticket: { ref, title: 't', body: 'b', comments: [] }, branch: 'b', base: 'main', returned: {} })
+    assert.match(text, /given back, and no words of the merge daemon could be taken from it\. Read the pull request yourself/)
+    assert.ok(!text.includes('with these words'))
   })
 })
 
