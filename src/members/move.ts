@@ -1,7 +1,7 @@
 import type { Flags } from '../cli-commands.ts'
 import type { Config } from '../config.ts'
 import { stateDir } from '../config.ts'
-import { expandHome } from '../paths.ts'
+import { DEFAULT_CLAUDE_CONFIG_DIR, expandHome } from '../paths.ts'
 import type { FundingPick, FundingSource, Ports } from '../ports/index.ts'
 import type { SessionSignal } from '../team/types.ts'
 import { baseName } from '../usage/attribution.ts'
@@ -73,7 +73,7 @@ function judge(facts: Facts, row: MemberRow | undefined, name: string): Judgemen
   const signal = liveSignal(facts.signals, name)
   if (signal === undefined) return stayOver('has no live session record')
   if (!facts.refused.has(name) && !isIdleLongEnough(signal, facts.now)) return stayOver(`not idle for ${IDLE_SECONDS} seconds (${signal.state}); left for the next call`)
-  const target = expandHome(facts.pick.env.CLAUDE_CONFIG_DIR ?? '~/.claude')
+  const target = expandHome(facts.pick.env.CLAUDE_CONFIG_DIR ?? DEFAULT_CLAUDE_CONFIG_DIR)
   if (!facts.ports.hasTranscriptIn(target, signal.sessionId)) return stayOver(`its conversation is not visible under ${target}; link that directory's projects to the first login's, so --resume finds it`)
   const why = facts.refused.has(name) ? `${from.source} refused it (usage limit)` : `${from.source} is past its threshold`
   return { name, reason: `${why}; ${facts.pick.source ?? 'the picked source'} is not`, over: from.source, move: { sessionId: signal.sessionId, from, to: facts.pick } }

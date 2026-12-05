@@ -41,6 +41,19 @@ export function tmuxHost(run: Run = realRun, sleep: (milliseconds: number) => vo
     const pane = result.stdout.split('\n').map((line) => line.split('\t')).find(([, dead = '', command = '']) => dead === '0' && named.test(command))?.[0]
     return pane === undefined || pane === '' ? null : pane
   }
+  /**
+   * The pane whose text stands for the member: its own pane, or the window's only pane when the window was not started by the harness (no name in its command).
+   * Not the pane that has the focus: a window can hold a sidebar next to the member, and a capture of the window by its id is a capture of whichever has the focus,
+   * which stays the same however much the member does. Null when the panes cannot be read, or the window holds several and none is the member's.
+   */
+  const readablePane = (id: string, name: string): string | null => {
+    const own = paneOf(id, name)
+    if (own !== undefined && own !== null) return own
+    const result = run('tmux', ['list-panes', '-t', id, '-F', '#{pane_id}\t#{pane_dead}'])
+    if (result.status !== 0) return null
+    const panes = result.stdout.split('\n').map((line) => line.split('\t')).filter(([pane = '']) => pane !== '')
+    return panes.length === 1 && panes[0]?.[1] === '0' ? (panes[0][0] ?? null) : null
+  }
   const memberPane = (id: string, session: string, name: string): string => {
     const pane = paneOf(id, name)
     if (pane === undefined) throw new Error(`the panes of the window ${name} in the tmux session ${session} could not be read, so nothing was typed into it`)
@@ -70,7 +83,9 @@ export function tmuxHost(run: Run = realRun, sleep: (milliseconds: number) => vo
     screen: (session, name) => {
       const id = windowId(session, name)
       if (id === null) return null
-      const result = run('tmux', ['capture-pane', '-p', '-t', id])
+      const pane = readablePane(id, name)
+      if (pane === null) return null
+      const result = run('tmux', ['capture-pane', '-p', '-t', pane])
       return result.status === 0 ? result.stdout : null
     },
     press: (session, name, key) => {
