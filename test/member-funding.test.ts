@@ -1,7 +1,7 @@
 import { beforeEach, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { agencyFundingLister, agencyFundingPicker } from '../src/adapters/agency/funding.ts'
@@ -11,9 +11,9 @@ import { codexLauncher } from '../src/adapters/codex/launch.ts'
 import type { Config } from '../src/config.ts'
 import { lintAll } from '../src/findings/lint.ts'
 import { memberCommand, type WatchdogDeps } from '../src/members/command.ts'
-import { parseLaunch } from '../src/members/config.ts'
+import { parseLaunch, type MemberSpec } from '../src/members/config.ts'
 import { readFundingDirs, refreshFundingDirs } from '../src/members/funding-dirs.ts'
-import { readMemberSources } from '../src/members/funding.ts'
+import { missingHooksReason, readMemberSources } from '../src/members/funding.ts'
 import type { FundingPick, FundingTool, LaunchPlan } from '../src/ports/index.ts'
 import { paths, type Paths } from '../src/store.ts'
 import { settingsTargets } from '../src/wiring.ts'
@@ -193,6 +193,21 @@ describe('a member starts on the account the node picked', () => {
     const { text, started } = run({ SWE1: {} }, picked(), ['start', 'SWE1'], { hasHooks: false })
     assert.equal(started.length, 0)
     assert.match(text, /SWE1: not started: source personal-2 \(\/accounts\/personal-2\) has no harness hooks.*unguarded and unwatched.*`scrum install --dir \/accounts\/personal-2`/)
+  })
+
+  it('does not start a Claude Code member under a source that sets no directory when the default login has no harness hooks', () => {
+    const { text, started } = run({ SWE1: {} }, picked({ env: {} }), ['start', 'SWE1'], { hasHooks: false })
+    assert.equal(started.length, 0)
+    assert.match(text, /SWE1: not started: source personal-2 \(the default directory ~\/\.claude\) has no harness hooks.*`scrum install --dir ~\/\.claude`/)
+  })
+
+  it('starts it under a source that sets no directory when the default login has the hooks, and looks for them in ~/.claude', () => {
+    assert.equal(run({ SWE1: {} }, picked({ env: {} }), ['start', 'SWE1']).started.length, 1)
+    const looked: string[] = []
+    const ports = fakePorts({ hasHooksIn: (dir: string) => (looked.push(dir), false) })
+    const reason = missingHooksReason(ports, {} as MemberSpec, { state: 'ok', source: 'max', env: {} })
+    assert.deepEqual(looked, [join(homedir(), '.claude')])
+    assert.match(reason ?? '', /source max \(the default directory ~\/\.claude\)/)
   })
 
   it('does not look for hooks for a Codex member (its hooks are passed at the start)', () => {

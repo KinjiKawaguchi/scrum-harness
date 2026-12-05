@@ -327,10 +327,10 @@ describe('the tmux host shows a window and presses a key in it', () => {
   const host = (screen = 'one\n\ntwo\n') =>
     tmuxHost((command, args) => (calls.push([command, ...args]), { status: 0, stdout: args[0] === 'list-windows' ? listing : args[0] === 'capture-pane' ? screen : args[0] === 'list-panes' ? '%4\t0\tenv SCRUM_NAME=CodexA codex' : '', stderr: '' }))
 
-  it('captures the screen of the window by its id', () => {
+  it('captures the screen of the member\'s pane in the window', () => {
     calls.length = 0
     assert.equal(host().screen('team', 'CodexA'), 'one\n\ntwo\n')
-    assert.deepEqual(calls.at(-1), ['tmux', 'capture-pane', '-p', '-t', '@4'])
+    assert.deepEqual(calls.at(-1), ['tmux', 'capture-pane', '-p', '-t', '%4'])
   })
 
   it('has no screen for a window that is not there, or when tmux refuses', () => {

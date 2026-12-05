@@ -28,6 +28,35 @@ const host = (windows: readonly FakeWindow[]) => {
 const keysSent = (sent: readonly string[][]): string[][] => sent.filter((args) => args[0] === 'send-keys')
 const windowOf = (name: string, ...panes: FakePane[]): FakeWindow => ({ id: '@1', name, panes })
 
+describe('the harness reads the pane of the member, and not whichever pane has the focus', () => {
+  const member: FakePane = { id: '%1', command: 'env SCRUM_NAME=SWE1 claude' }
+  const sidebar: FakePane = { id: '%2', command: 'tmux-agent-sidebar' }
+  /** A tmux whose panes show their own text; a capture of the window itself (by its id) is the pane that has the focus, the sidebar here. */
+  const shows = (panes: readonly FakePane[], isReadable = true) => {
+    const texts: Record<string, string> = { '%1': 'the member works', '%2': 'the sidebar', '@1': 'the sidebar' }
+    const run: Run = (_command, args) => {
+      if (args[0] === 'list-windows') return { status: 0, stdout: '@1 SWE1', stderr: '' }
+      if (args[0] === 'list-panes') return isReadable ? { status: 0, stdout: panes.map((pane) => `${pane.id}\t0\t${pane.command}`).join('\n'), stderr: '' } : { status: 1, stdout: '', stderr: 'refused' }
+      return { status: 0, stdout: texts[args[args.indexOf('-t') + 1] ?? ''] ?? '', stderr: '' }
+    }
+    return tmuxHost(run, () => undefined)
+  }
+
+  it('shows the member\'s pane when the window holds a sidebar next to it, whichever has the focus', () => {
+    assert.equal(shows([sidebar, member]).screen('s', 'SWE1'), 'the member works')
+    assert.equal(shows([member, sidebar]).screen('s', 'SWE1'), 'the member works')
+  })
+
+  it('shows the only pane of a window the harness did not start, and nothing when it holds several and none is the member\'s', () => {
+    assert.equal(shows([{ id: '%1', command: 'claude' }]).screen('s', 'SWE1'), 'the member works')
+    assert.equal(shows([{ id: '%1', command: 'claude' }, sidebar]).screen('s', 'SWE1'), null)
+  })
+
+  it('shows nothing when the panes cannot be read', () => {
+    assert.equal(shows([member, sidebar], false).screen('s', 'SWE1'), null)
+  })
+})
+
 describe('the harness types only into a pane it started for the member', () => {
   const member: FakePane = { id: '%1', command: 'env SCRUM_NAME=SWE1 SCRUM_STATE_DIR=/s claude --model x' }
 
