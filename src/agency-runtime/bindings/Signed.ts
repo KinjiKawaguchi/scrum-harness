@@ -8,4 +8,9 @@ import type { Sequence } from "./Sequence.js";
  * delegation signed it, and the root's node's mark of its place in the chain. Both are left out otherwise, so every
  * other signed document keeps its bytes, and `verify` refuses a document that carries either.
  */
-export type Signed<T> = { body: T, signer: Id, signature: string, unit?: Id, sequence?: Sequence, };
+export type Signed<T> = { body: T, signer: Id, signature: string, unit?: Id, sequence?: Sequence, 
+/**
+ * Set only on a version signed by an agent's unit key: where the agent says who asked for the change. The key
+ * signs it (`Signed::sign_agent_unit`); it decides nothing.
+ */
+note?: string, };

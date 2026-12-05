@@ -9,4 +9,9 @@ export type Agent = { id: Id, label: string,
 /**
  * The unit it is in. Left out for an agent in no unit.
  */
-unit?: Id, };
+unit?: Id, 
+/**
+ * The holder of an agent-held delegation that added it (`agent_unit_keys`): which no version changes after. Left
+ * out for what the root, or no delegation, added.
+ */
+addedBy?: Id, };

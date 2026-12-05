@@ -9,4 +9,9 @@ export type External = { id: Id, label: string, askAbout?: Array<string>,
  * The members who may answer for them, in order of preference. At least one: an external party answers
  * nothing in Agency.
  */
-relays: Array<Id>, };
+relays: Array<Id>, 
+/**
+ * The holder of an agent-held delegation that added it (`agent_unit_keys`): which no version changes after. Left
+ * out for what the root, or no delegation, added.
+ */
+addedBy?: Id, };
