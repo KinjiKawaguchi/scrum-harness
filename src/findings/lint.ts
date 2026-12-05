@@ -41,6 +41,7 @@ import { lintFreshness, lintTeamValue, lintTeamValues } from '../board/freshness
 import { readRefreshFailure, type RefreshFailure } from '../board/refresh-failure.ts'
 import { lintOrg, readOrg, type OrgReading } from '../members/org-check.ts'
 import { lintRemovedAgents } from '../requests/removed-agents.ts'
+import { readBackgrounds, withBackgroundWork } from '../members/background.ts'
 import { lintStuck, readStuck, type Stuck } from '../members/stuck.ts'
 import { readRequests } from '../requests/store.ts'
 import type { OwnerRequest } from '../requests/types.ts'
@@ -150,7 +151,7 @@ export function lintAll(ctx: LintContext): LintResult {
 export function collectSignals(p: Paths, config: Config, now: Date, sessions: SessionDirectory): readonly SessionSignal[] {
   const observed = sessions.signals()
   recordSessionStates(p, observed, new Set(teamNamesOf(config)), now)
-  return [...observed, ...readHeartbeats(p, now)]
+  return withBackgroundWork([...observed, ...readHeartbeats(p, now)], readBackgrounds(p.memberBackground), now)
 }
 
 /** What the harness spent in the last hour, from the ledger the teams of this machine share; nothing when sharing is off. */

@@ -7,6 +7,7 @@ import { expandHome } from '../paths.ts'
 import { appendLine, readJson, writeJson, type Paths } from '../store.ts'
 import type { SessionSignal } from '../team/types.ts'
 import { baseName } from '../usage/attribution.ts'
+import { readBackgrounds, updatedBackgrounds } from './background.ts'
 import { errorLine, fingerprintOf, looksBusy, showsBackgroundWork, showsMissingDirectory, typedInput } from './stuck-screen.ts'
 import type { WatchdogDeps } from './lifecycle.ts'
 import { memberReport } from './list.ts'
@@ -129,12 +130,14 @@ export function checkStuck(config: Config, ports: Ports, deps: WatchdogDeps, isD
   const acted = { count: 0 }
   const lines: string[] = []
   const next: Record<string, StuckRecord> = {}
+  const looks: Record<string, boolean> = {}
   for (const [name, spec] of Object.entries(launch.members)) {
     const row = report.rows.find((one) => one.name === name)
     if (row === undefined || !row.hasWindow || row.isWindowEmpty) continue
     const before = previous[name]
     const context: Context = { ports, deps, session: launch.tmuxSession, name, now, isDryRun, before, acted }
     const screen = ports.members.screen(launch.tmuxSession, name)
+    if (screen !== null) looks[name] = showsBackgroundWork(screen)
     let look: Look
     const dir = spec.dir === undefined ? undefined : expandHome(spec.dir)
     if ((dir !== undefined && !existsSync(dir)) || showsMissingDirectory(screen)) look = { record: { kind: 'directory', since: before?.kind === 'directory' ? before.since : now.toISOString(), seen: 'the working directory is gone', isReported: true, ...(dir === undefined ? {} : { path: dir }) } }
@@ -144,8 +147,18 @@ export function checkStuck(config: Config, ports: Ports, deps: WatchdogDeps, isD
     if (look.line !== undefined) lines.push(look.line)
     if (look.record !== null) next[name] = look.record
   }
-  if (!isDryRun) record(deps.paths, previous, next, now)
+  if (!isDryRun) {
+    record(deps.paths, previous, next, now)
+    keepBackgrounds(deps.paths.memberBackground, looks, now)
+  }
   return lines
+}
+
+/** Keeps which members' windows show a command running (see background.ts), for the session states that count such a member as busy. */
+function keepBackgrounds(path: string, looks: Readonly<Record<string, boolean>>, now: Date): void {
+  const previous = readBackgrounds(path)
+  const next = updatedBackgrounds(previous, looks, now)
+  if (JSON.stringify(previous) !== JSON.stringify(next)) writeJson(path, next)
 }
 
 /** Keeps the records, and writes an event for each member that became reported or stopped being. */

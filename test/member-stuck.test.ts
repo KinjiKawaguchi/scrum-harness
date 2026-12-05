@@ -7,6 +7,7 @@ import type { Config } from '../src/config.ts'
 import { lintAll } from '../src/findings/lint.ts'
 import { parseLaunch } from '../src/members/config.ts'
 import type { WatchdogDeps } from '../src/members/lifecycle.ts'
+import { readBackgrounds } from '../src/members/background.ts'
 import { checkStuck, lintStuck, readStuck, SILENT_MINUTES, SILENT_WITH_BACKGROUND_MINUTES } from '../src/members/stuck.ts'
 import { errorLine, fingerprintOf, looksBusy, showsMissingDirectory, typedInput } from '../src/members/stuck-screen.ts'
 import { paths, type Paths } from '../src/store.ts'
@@ -219,6 +220,29 @@ describe('a member that is stuck', () => {
       mkdirSync(join(work, 'wt'))
       run([ready()], { dir: join(work, 'wt') })
       assert.deepEqual(findings(), [])
+    })
+  })
+
+  describe('waiting on a command it started', () => {
+    const waiting = `${ready()}  2 background terminals running \u00b7 /ps to view \u00b7 /stop to close\n`
+    const idle = [signal('CodexA', 'idle')]
+
+    it('keeps that its window shows one, from the first look, and drops it when the window shows none', () => {
+      run([waiting], { signals: idle })
+      assert.deepEqual(readBackgrounds(p.memberBackground), { CodexA: { since: NOW.toISOString(), seenAt: NOW.toISOString() } })
+      run([waiting], { at: minutesAfter(NOW, 10), signals: idle })
+      assert.deepEqual(readBackgrounds(p.memberBackground), { CodexA: { since: NOW.toISOString(), seenAt: minutesAfter(NOW, 10).toISOString() } })
+      run([ready()], { at: minutesAfter(NOW, 20), signals: idle })
+      assert.deepEqual(readBackgrounds(p.memberBackground), {})
+    })
+
+    it('keeps what it knew when the window could not be read, and writes nothing on --dry-run', () => {
+      run([waiting], { signals: idle })
+      run([], { at: minutesAfter(NOW, 10), signals: idle })
+      assert.equal(readBackgrounds(p.memberBackground).CodexA?.since, NOW.toISOString())
+      run([], { at: minutesAfter(NOW, 12), signals: idle, isDryRun: true })
+      run([ready()], { at: minutesAfter(NOW, 13), signals: idle, isDryRun: true })
+      assert.equal(readBackgrounds(p.memberBackground).CodexA?.seenAt, NOW.toISOString())
     })
   })
 
