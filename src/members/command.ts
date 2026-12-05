@@ -137,7 +137,7 @@ function stopCommand(config: Config, ports: Ports, positional: readonly string[]
 }
 
 /** The report of what is configured against what runs: it asks the host, so it is made only for the commands that need it. */
-function reportOf(config: Config, ports: Ports, deps?: WatchdogDeps): MemberReport {
+export function reportOf(config: Config, ports: Pick<Ports, 'members' | 'sessions'>, deps?: WatchdogDeps): MemberReport {
   const windows = config.launch === undefined ? null : ports.members.windows(config.launch.tmuxSession)
   const holds = ports.members.holdsMember
   const session = config.launch?.tmuxSession
