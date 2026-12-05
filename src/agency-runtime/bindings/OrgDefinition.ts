@@ -44,4 +44,9 @@ units?: Array<OrgUnit>,
 /**
  * The org's agents, in a definition written in units: no key, no account, never members. Left out when empty.
  */
-agents?: Array<Agent>, at: string, };
+agents?: Array<Agent>, 
+/**
+ * The ids of agents that a version of an agent-held delegation removed: no such version adds one back
+ * (`agent_unit_keys`). Only the root's version takes an id out. Left out when empty.
+ */
+retiredAgents?: Array<Id>, at: string, };

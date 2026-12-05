@@ -33,4 +33,9 @@ weeklyBudgetUsd?: number,
  * Where the org says KPIs should be, by when (`unitTargets`). Left out when empty, so a version signed before
  * keeps its bytes.
  */
-targets?: Array<Target>, };
+targets?: Array<Target>, 
+/**
+ * The holder of an agent-held delegation that added it (`agent_unit_keys`): which no version changes after. Left
+ * out for what the root, or no delegation, added.
+ */
+addedBy?: Id, };

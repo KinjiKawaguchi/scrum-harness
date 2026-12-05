@@ -1,3 +1,7 @@
+import { escapesDecoded } from './secret-escapes.ts'
+import { shown } from './secret-lookalikes.ts'
+import { hasLooseToken, hasUrlCredentials } from './secret-loose.ts'
+
 /**
  * Whether a reply looks as if it holds a secret. The frame tells the agent that its reply leaves the machine and holds none; this is the second line behind that
  * rule, for the moment the agent forgets it: a reply that matches is held back, and the owner is told that it was, with no part of its text. The patterns are
@@ -6,7 +10,9 @@
  * base64 (44 characters ending in `=`), and a public key has the same shape and is in every definition, so a bare line of that shape is held only when the
  * reply also names a place such a key is kept (`account.key`, `cli-device.key`, `root-keys/`, `sequencer-keys/`, `agent-keys/`, a keychain read), or the word that names it
  * stands next to it. A 64-hex string is never an Agency key (it is a digest) and is never held. Every pattern is read again on the text with its whitespace and
- * invisible characters taken out, and a long run of base64 or hex is held (see `isLongToken`).
+ * invisible characters taken out, and a long run of base64 or hex is held (see `isLongToken`). A text is read as it was written and with its escapes undone (`%XX` up to three
+ * times, then JSON and hex escapes and HTML character references), and each of these in NFKC and with the letters that look Latin read as Latin (`secret-lookalikes.ts`). A token's
+ * start is also read with up to 3 signs between the groups of its value (`secret-loose.ts`), and a URL with a user and a password is held.
  */
 const SECRET_PATTERNS: readonly RegExp[] = [
   /-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----/,
@@ -137,13 +143,21 @@ export const percentDecoded = (text: string): string =>
  * Whether a text looks as if it holds a secret, as it is written and as it reads once its escapes (`%XX`) are decoded, each in its compatibility form (NFKC), so that a
  * token in full-width or mathematical letters is the token in plain ones.
  */
-export const looksSecret = (text: string): boolean => [...new Set([text, percentDecoded(text)].map((one) => one.normalize('NFKC')))].some(holdsSecret)
+export const looksSecret = (text: string): boolean => {
+  const written = [text, unescaped(text)]
+  return [...new Set([...written, ...written.map((one) => one.normalize('NFKC')), ...written.map(shown)])].some(holdsSecret)
+}
+
+/** The text with its escapes undone: `%XX` until the text no longer changes (at most three rounds, so `%255F` is `_`), then `\uXXXX`, `\xXX` and an HTML character reference. */
+const unescaped = (text: string): string => escapesDecoded([0, 1, 2].reduce((one) => percentDecoded(one), text))
 
 const holdsSecret = (text: string): boolean => {
   const bare = withoutBreaks(text)
   return (
     UNBROKEN_PATTERNS.some((pattern) => pattern.test(bare)) ||
     MARKED_PATTERNS.some((pattern) => pattern.test(bare.replace(PUNCTUATION, ''))) ||
+    hasLooseToken(text) ||
+    hasUrlCredentials(text) ||
     [...text.matchAll(BEARER)].some((match) => isTokenLike(match[1] ?? '')) ||
     [...text.matchAll(BASIC)].some((match) => isBasicCredential(match[1] ?? '')) ||
     [...text.matchAll(NAMED_KEY)].some((match) => !DIGEST_WORD.test(match[1] ?? '')) ||
