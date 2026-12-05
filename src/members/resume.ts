@@ -1,4 +1,4 @@
-import { expandHome } from '../paths.ts'
+import { DEFAULT_CLAUDE_CONFIG_DIR, expandHome } from '../paths.ts'
 import type { Ports } from '../ports/index.ts'
 import type { SessionSignal } from '../team/types.ts'
 import { baseName } from '../usage/attribution.ts'
@@ -30,7 +30,7 @@ export function resumeSession(ports: Ports, spec: MemberSpec, name: string, env:
   if (spec.product === 'codex') return { problem: '--resume continues a Claude Code conversation; a Codex member is not resumed' }
   const sessionId = latestSession(facts.signals, name)?.sessionId ?? facts.recordedSessionId
   if (sessionId === undefined) return { problem: `${name} has no recorded session to continue; start it without --resume` }
-  const dir = expandHome(env.CLAUDE_CONFIG_DIR ?? spec.configDir ?? '~/.claude')
+  const dir = expandHome(env.CLAUDE_CONFIG_DIR ?? spec.configDir ?? DEFAULT_CLAUDE_CONFIG_DIR)
   if (!ports.hasTranscriptIn(dir, sessionId)) return { problem: `its last conversation is not visible under ${dir}; link that directory's projects to the login it ran on, so --resume finds it, or start it without --resume` }
   return { sessionId }
 }

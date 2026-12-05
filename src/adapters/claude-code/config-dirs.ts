@@ -1,12 +1,9 @@
 import { join } from 'node:path'
-import { expandHome } from '../../paths.ts'
-
-/** Where Claude Code keeps its files when no configuration directory is set. */
-const DEFAULT_DIR = '~/.claude'
+import { DEFAULT_CLAUDE_CONFIG_DIR, expandHome } from '../../paths.ts'
 
 /** The Claude Code configuration directories (each `CLAUDE_CONFIG_DIR` a team's sessions may run under). `~/.claude` when none is configured. */
 export function claudeConfigDirs(configured: readonly string[] | undefined): readonly string[] {
-  return [...new Set((configured ?? [DEFAULT_DIR]).map(expandHome))]
+  return [...new Set((configured ?? [DEFAULT_CLAUDE_CONFIG_DIR]).map(expandHome))]
 }
 
 type Env = Readonly<Record<string, string | undefined>>
