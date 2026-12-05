@@ -1,7 +1,7 @@
 import type { PullRequestRead, TicketRead, TicketSource } from '../../ports/index.ts'
 import type { GhRun } from './gh.ts'
 
-type RawComment = { readonly body?: unknown; readonly createdAt?: unknown; readonly url?: unknown }
+type RawComment = { readonly body?: unknown; readonly createdAt?: unknown; readonly url?: unknown; readonly author?: { readonly login?: unknown } | null }
 type RawCheck = { readonly name?: unknown; readonly context?: unknown; readonly status?: unknown; readonly conclusion?: unknown; readonly state?: unknown }
 
 /** One check of a pull request's rollup as its result: a check run (status, conclusion) or a commit status (state). */
@@ -43,8 +43,10 @@ export function githubTicketSource(run: GhRun): TicketSource {
         const state = found.state === 'MERGED' ? 'merged' : found.state === 'CLOSED' ? 'closed' : found.state === 'OPEN' ? 'open' : null
         if (typeof found.number !== 'number' || state === null) return null
         const labels = (Array.isArray(found.labels) ? (found.labels as readonly { name?: unknown }[]) : []).flatMap((label) => (typeof label.name === 'string' ? [label.name] : []))
-        const newest = (Array.isArray(found.comments) ? (found.comments as readonly RawComment[]) : []).at(-1)?.body
-        return { number: found.number, state, labels, checks: checksOf(found.statusCheckRollup), ...(typeof newest === 'string' ? { latestComment: newest } : {}) }
+        const comments = (Array.isArray(found.comments) ? (found.comments as readonly RawComment[]) : []).flatMap((comment) =>
+          typeof comment.body === 'string' ? [{ author: typeof comment.author?.login === 'string' ? comment.author.login : '', body: comment.body }] : [],
+        )
+        return { number: found.number, state, labels, checks: checksOf(found.statusCheckRollup), comments }
       } catch {
         return null
       }

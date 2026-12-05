@@ -32,9 +32,9 @@ describe('tickets through gh', () => {
     const list = JSON.stringify([{ number: 9, state: 'OPEN', labels: [{ name: 'merge-ready' }, { name: 'x' }], statusCheckRollup: [
       { name: 'pr-result', status: 'COMPLETED', conclusion: 'SUCCESS' }, { name: 'lint', status: 'IN_PROGRESS', conclusion: '' }, { name: 'rust', status: 'COMPLETED', conclusion: 'FAILURE' }, { context: 'legacy', state: 'PENDING' },
     ] }])
-    assert.deepEqual(githubTicketSource(gh({ 'pr list': list })).pullRequestOf('acme/app', 'app-42'), { number: 9, state: 'open', labels: ['merge-ready', 'x'], checks: { 'pr-result': 'success', lint: 'pending', rust: 'failure', legacy: 'pending' } })
-    const withComments = JSON.stringify([{ number: 9, state: 'OPEN', labels: [], comments: [{ body: 'first' }, { body: 'The branch conflicts.' }] }])
-    assert.equal((githubTicketSource(gh({ 'pr list': withComments })).pullRequestOf('acme/app', 'app-42') as PullRequestRead).latestComment, 'The branch conflicts.')
+    assert.deepEqual(githubTicketSource(gh({ 'pr list': list })).pullRequestOf('acme/app', 'app-42'), { number: 9, state: 'open', labels: ['merge-ready', 'x'], checks: { 'pr-result': 'success', lint: 'pending', rust: 'failure', legacy: 'pending' }, comments: [] })
+    const withComments = JSON.stringify([{ number: 9, state: 'OPEN', labels: [], comments: [{ body: 'first', author: { login: 'alice' } }, { body: 'The branch conflicts.', author: { login: 'merge-daemon' } }, { body: 'no author' }, { author: { login: 'x' } }] }])
+    assert.deepEqual((githubTicketSource(gh({ 'pr list': withComments })).pullRequestOf('acme/app', 'app-42') as PullRequestRead).comments, [{ author: 'alice', body: 'first' }, { author: 'merge-daemon', body: 'The branch conflicts.' }, { author: '', body: 'no author' }])
     for (const [raw, state] of [['MERGED', 'merged'], ['CLOSED', 'closed']] as const) assert.equal((githubTicketSource(gh({ 'pr list': JSON.stringify([{ number: 1, state: raw }]) })).pullRequestOf('a/b', 'x') as { state: string }).state, state)
   })
 

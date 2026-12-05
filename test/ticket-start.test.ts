@@ -18,7 +18,7 @@ import { config as base, NOW } from './helpers.ts'
 
 const dir = mkdtempSync(join(tmpdir(), 'scrum-ticket-work-'))
 const worktrees = join(dir, 'tickets')
-const ticket = { worktrees, repos: { 'example-org/app': join(dir, 'app') }, agent: 'AppWorker', branchPrefix: 'ticket/', maxSessions: 2, handoffLabel: 'merge-ready', requiredChecks: ['pr-result'] }
+const ticket = { worktrees, repos: { 'example-org/app': join(dir, 'app') }, agent: 'AppWorker', branchPrefix: 'ticket/', daemonLogins: [], maxSessions: 2, handoffLabel: 'merge-ready', requiredChecks: ['pr-result'] }
 const launch = { tmuxSession: 'team', defaults: { model: 'model-a' }, members: { Lead: { dir }, Alice: { dir } }, mcp: { command: '/bin/agency', org: 'acme', team: 'app' }, ticket }
 const config = parseConfig({ ...base, techlead: 'Lead', members: ['Alice'], launch }) as Config
 const LAUNCHERS = { 'claude-code': claudeCodeLauncher, codex: codexLauncher }
