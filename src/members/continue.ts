@@ -9,6 +9,7 @@ import { baseName } from '../usage/attribution.ts'
 import { continuedNotice, readContinued, type ContinuedRecord } from './continued.ts'
 import type { Continuation } from './config.ts'
 import { memberReport } from './list.ts'
+import { activeFreeze, readFreeze } from '../freeze/freeze.ts'
 import { isOnStandby, readStandby } from './standby.ts'
 import type { WatchdogDeps } from './lifecycle.ts'
 
@@ -60,6 +61,8 @@ function typeContinuation(ports: Ports, deps: WatchdogDeps, session: string, nam
 export function continueIdle(config: Config, ports: Ports, deps: WatchdogDeps, isDryRun = false): readonly string[] {
   const launch = config.launch
   if (launch === undefined || deps.paths === undefined) return []
+  // While the lead has frozen new work, an idle member is not told to go on.
+  if (activeFreeze(readFreeze(deps.paths.freeze), deps.now()) !== null) return []
   const configured = Object.entries(launch.members).flatMap(([name, spec]) => (spec.continuation === undefined || spec.product !== 'codex' ? [] : [{ name, continuation: spec.continuation }]))
   if (configured.length === 0) return []
   const signals = deps.signals()

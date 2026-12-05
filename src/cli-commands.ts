@@ -4,6 +4,7 @@ import { formatHour, hourOf } from './board/graphql-hour.ts'
 import { readUse } from './board/graphql-use.ts'
 import { sharedDir } from './board/shared.ts'
 import { loadSnapshot, refreshSnapshot } from './board/snapshot.ts'
+import { activeFreeze, freezeLine, readFreeze } from './freeze/freeze.ts'
 import { answeredWaiting, waitedText } from './requests/answered.ts'
 import { readRequests } from './requests/store.ts'
 import { runCheckpoint } from './sprint/checkpoint-run.ts'
@@ -65,7 +66,8 @@ export function lintCommand(p: Paths, config: Config, flags: Flags, ports: Pick<
   if (flags.json === true) return JSON.stringify({ active, acked }, null, 2)
   const fetchedAt = readJson<{ fetchedAt?: string }>(p.snapshot, {}).fetchedAt ?? 'not fetched'
   const lines = active.length === 0 ? ['No findings'] : active.map(formatFinding)
-  return [`Board copy: ${fetchedAt}`, ...lines, `${acked.length} acknowledged (scrum acks)`].join('\n')
+  const frozen = activeFreeze(readFreeze(p.freeze), now)
+  return [`Board copy: ${fetchedAt}`, ...(frozen === null ? [] : [freezeLine(frozen)]), ...lines, `${acked.length} acknowledged (scrum acks)`].join('\n')
 }
 
 export function teamCommand(p: Paths, config: Config, sessions: SessionDirectory): string {
@@ -79,7 +81,8 @@ export function teamCommand(p: Paths, config: Config, sessions: SessionDirectory
   const waiting = lintAll(context).active.filter((finding) => finding.rule === 'T-READY-WAITS').map((finding) => finding.message)
   // An answered request waits for the member that filed it; it is named with how long the answer has waited, so that a silent member is not taken for a slow one.
   const answered = answeredWaiting(readRequests(p)).filter((wait) => context.members.some((member) => member.name === wait.member)).map((wait) => `${wait.member}: the owner answered ${wait.id} "${wait.title}" ${waitedText(wait.answeredAt, now)} ago; it waits for ${wait.member}`)
-  return [...rows, ...waiting, ...answered, ...ticketLines(readTicketSessions(p.ticketSessions), now)].join('\n')
+  const frozen = activeFreeze(readFreeze(p.freeze), now)
+  return [...(frozen === null ? [] : [freezeLine(frozen)]), ...rows, ...waiting, ...answered, ...ticketLines(readTicketSessions(p.ticketSessions), now)].join('\n')
 }
 
 /** The check of a T-IDLE acknowledgement. If there is no config, the reason cannot be checked, so nothing is recorded. */

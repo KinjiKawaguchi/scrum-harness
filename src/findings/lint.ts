@@ -34,6 +34,7 @@ import { readCostRecord, type CostRecord } from '../board/shared.ts'
 import { readContinued, type Continued } from '../members/continued.ts'
 import { readOver, type OverRecord } from '../members/over-threshold.ts'
 import { lintContinued, lintOverThreshold, lintRefusedStarts, lintStartFailures } from '../members/rules.ts'
+import { activeFreeze, readFreeze, type Freeze } from '../freeze/freeze.ts'
 import { lintStandbyBusy, readStandby, viewStandby, type Standby } from '../members/standby.ts'
 import { readStartFailures, type StartFailure } from '../members/start-failures.ts'
 import { lintLaunchConfig } from '../members/launch-check.ts'
@@ -77,6 +78,8 @@ export type LintContext = {
   readonly graphqlCounted?: (resetAt: string) => number
   /** The members the lead keeps idle on purpose */
   readonly standby?: readonly Standby[]
+  /** The lead's stop on new work for the whole team */
+  readonly freeze?: Freeze | null
   /** The members left on a source past its threshold */
   readonly overThreshold?: readonly OverRecord[]
   /** The Codex members that were told to go on, by name */
@@ -134,7 +137,8 @@ export function lintAll(ctx: LintContext): LintResult {
     ...(ctx.org === undefined ? [] : [...lintOrg(ctx.org, ctx.config), ...lintRemovedAgents(ctx.requests ?? [], ctx.org)]),
   ]
   // While the weekly budget is used the harness holds back new work on purpose, so an idle member is no finding.
-  const isHeld = ctx.budget?.team.state === 'over'
+  // The lead's freeze of new work holds work back in the same way: members that are idle under it are idle on purpose.
+  const isHeld = ctx.budget?.team.state === 'over' || activeFreeze(ctx.freeze, ctx.now) !== null
   const stuck = new Set([...(ctx.turnErrors ?? []).map((error) => error.name), ...Object.entries(ctx.stuck ?? {}).filter(([, one]) => one.isReported).map(([name]) => name)])
   // A member stuck on an API error, or in a window that shows it is stuck, is reported as that, not as idle (assigning it work would not help).
   const reported = findings.filter((finding) => !((finding.rule === 'T-IDLE' && (isHeld || stuck.has(finding.subject) || standbyNames.has(finding.subject))) || (finding.rule === 'T-BUSY-UNTRACKED' && standbyNames.has(finding.subject))))
@@ -191,6 +195,7 @@ export function loadContext(p: Paths, config: Config, now: Date, sessions: Sessi
     graphqlUse: graphqlUseOf(now),
     graphqlCounted: graphqlCountedBy(now),
     standby: readStandby(p.memberStandby),
+    freeze: readFreeze(p.freeze),
     overThreshold: readOver(p.memberOver),
     memberSources: readMemberSources(p.memberSources),
     ticketSessions: readTicketSessions(p.ticketSessions),
