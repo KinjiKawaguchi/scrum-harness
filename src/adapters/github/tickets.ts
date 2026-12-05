@@ -1,7 +1,7 @@
 import type { PullRequestRead, TicketRead, TicketSource } from '../../ports/index.ts'
 import type { GhRun } from './gh.ts'
 
-type RawComment = { readonly body?: unknown; readonly createdAt?: unknown; readonly url?: unknown; readonly author?: { readonly login?: unknown } | null }
+type RawComment = { readonly body?: unknown; readonly createdAt?: unknown; readonly url?: unknown; readonly authorAssociation?: unknown; readonly author?: { readonly login?: unknown } | null }
 type RawCheck = { readonly name?: unknown; readonly context?: unknown; readonly status?: unknown; readonly conclusion?: unknown; readonly state?: unknown }
 
 /** One check of a pull request's rollup as its result: a check run (status, conclusion) or a commit status (state). */
@@ -23,12 +23,14 @@ export function githubTicketSource(run: GhRun): TicketSource {
     read: (repo, number): TicketRead | null => {
       try {
         const issue = JSON.parse(run(['issue', 'view', String(number), '-R', repo, '--json', 'title,body,state,comments'])) as { title?: unknown; body?: unknown; state?: unknown; comments?: unknown }
+        // `gh issue view` has no field for the issue's own author association (its comments have one); the REST API names it.
+        const association = run(['api', `repos/${repo}/issues/${number}`, '--jq', '.author_association']).trim()
         const defaultBranch = run(['repo', 'view', repo, '--json', 'defaultBranchRef', '--jq', '.defaultBranchRef.name']).trim()
         if (typeof issue.title !== 'string' || defaultBranch === '') return null
         const comments = (Array.isArray(issue.comments) ? (issue.comments as readonly RawComment[]) : []).flatMap((comment) =>
-          typeof comment.body === 'string' && typeof comment.createdAt === 'string' ? [{ body: comment.body, createdAt: comment.createdAt, ...(typeof comment.url === 'string' ? { url: comment.url } : {}) }] : [],
+          typeof comment.body === 'string' && typeof comment.createdAt === 'string' ? [{ body: comment.body, createdAt: comment.createdAt, authorAssociation: typeof comment.authorAssociation === 'string' ? comment.authorAssociation : '', ...(typeof comment.url === 'string' ? { url: comment.url } : {}) }] : [],
         )
-        return { title: issue.title, body: typeof issue.body === 'string' ? issue.body : '', isOpen: issue.state === 'OPEN', comments, defaultBranch }
+        return { title: issue.title, body: typeof issue.body === 'string' ? issue.body : '', isOpen: issue.state === 'OPEN', authorAssociation: association, comments, defaultBranch }
       } catch {
         return null
       }

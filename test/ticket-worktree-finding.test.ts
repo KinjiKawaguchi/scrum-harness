@@ -23,7 +23,7 @@ function refresh(p: ReturnType<typeof paths>, worktree: WorktreeState | null) {
   const removed: string[] = []
   const ports = fakePorts({
     members: { windows: () => [], start: () => undefined, stop: () => undefined, screen: () => null, say: () => undefined, press: () => undefined },
-    tickets: { read: () => ({ title: 't', body: '', isOpen: false, comments: [], defaultBranch: 'main' }), pullRequestOf: () => ({ number: 9, state: 'merged', labels: [], checks: {} }) },
+    tickets: { read: () => ({ title: 't', body: '', isOpen: false, authorAssociation: 'OWNER', comments: [], defaultBranch: 'main' }), pullRequestOf: () => ({ number: 9, state: 'merged', labels: [], checks: {} }) },
     worktrees: { add: () => undefined, remove: (_r: string, d: string) => void removed.push(d), state: () => worktree },
   })
   const deps: TicketDeps = { startFailuresPath: p.startFailures, paths: p, now: () => NOW, sleep: () => undefined, signals: () => [], machine: 'box' }
@@ -66,7 +66,7 @@ describe('M-TICKET-WORKTREE', () => {
     saveTicketSessions(p.ticketSessions, [{ ...record, isHandedOver: true, keptWorktreeSince: NOW.toISOString() }])
     const ports = fakePorts({
       members: { windows: () => [], start: () => undefined, stop: () => undefined, screen: () => null, say: () => undefined, press: () => undefined },
-      tickets: { read: () => ({ title: 't', body: '', isOpen: true, comments: [], defaultBranch: 'main' }), pullRequestOf: () => ({ number: 9, state: 'open', labels: ['merge-ready'], checks: {} }) },
+      tickets: { read: () => ({ title: 't', body: '', isOpen: true, authorAssociation: 'OWNER', comments: [], defaultBranch: 'main' }), pullRequestOf: () => ({ number: 9, state: 'open', labels: ['merge-ready'], checks: {} }) },
       worktrees: { add: () => undefined, remove: () => undefined, state: () => 'clean' },
     })
     const deps: TicketDeps = { startFailuresPath: p.startFailures, paths: p, now: () => NOW, sleep: () => undefined, signals: () => [], machine: 'box' }
