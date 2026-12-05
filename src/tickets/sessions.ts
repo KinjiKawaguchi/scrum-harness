@@ -16,6 +16,8 @@ export type TicketSession = {
   readonly startedAt: string
   /** Its pull request was handed over to the merge daemon and the session was asked to exit: the record stays to take the pull request back if the daemon gives it back */
   readonly isHandedOver?: boolean
+  /** When a refresh first found the worktree of this ended session holding work that is not committed and pushed: the finding M-TICKET-WORKTREE stands while it is set */
+  readonly keptWorktreeSince?: string
 }
 
 export const readTicketSessions = (path: string): readonly TicketSession[] => readJson<readonly TicketSession[]>(path, [])
