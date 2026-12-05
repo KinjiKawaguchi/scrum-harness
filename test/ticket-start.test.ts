@@ -11,7 +11,8 @@ import { paths } from '../src/store.ts'
 import { endTicketSessions } from '../src/tickets/refresh.ts'
 import { resolveTicket } from '../src/tickets/resolve.ts'
 import { readTicketSessions, saveTicketSessions, type TicketSession } from '../src/tickets/sessions.ts'
-import { startTicket, type TicketDeps } from '../src/tickets/start.ts'
+import type { TicketDeps } from '../src/tickets/launch.ts'
+import { startTicket } from '../src/tickets/start.ts'
 import { fakePorts } from './fake-ports.ts'
 import { config as base, NOW } from './helpers.ts'
 
@@ -34,11 +35,12 @@ function depsOf(p: ReturnType<typeof state>, isAlive = true): TicketDeps {
 function world(read: TicketRead | null = open, windows: readonly string[] = ['home']) {
   const started: LaunchPlan[] = []
   const added: { dir: string; branch: string; base: string }[] = []
+  const made = new Set<string>()
   const ports = fakePorts({
     launchers: LAUNCHERS,
     members: { windows: () => windows, start: (_s: string, plan: LaunchPlan) => void started.push(plan), stop: () => undefined, screen: () => null, say: () => undefined, press: () => undefined },
     tickets: { read: () => read, pullRequestOf: () => 'none' },
-    worktrees: { add: (request) => { mkdirSync(request.dir, { recursive: true }); added.push(request) }, remove: () => undefined, state: () => 'clean' },
+    worktrees: { add: (request) => { mkdirSync(request.dir, { recursive: true }); made.add(request.dir); added.push(request) }, remove: () => undefined, state: (d) => (made.has(d) ? 'clean' : null) },
   })
   return { started, added, ports }
 }
@@ -124,7 +126,7 @@ describe('the end of a ticket session at a refresh', () => {
       tickets: { read: () => read, pullRequestOf: () => pr },
       worktrees: { add: () => undefined, remove: (_r: string, d: string) => void removed.push(d), state: () => worktreeState },
     })
-    return { p, stopped, removed, lines: () => endTicketSessions(config, ports, p.ticketSessions) }
+    return { p, stopped, removed, lines: () => endTicketSessions(config, ports, depsOf(p)) }
   }
 
   it('asks a session to exit when its pull request is merged, and keeps the record until its window is gone', () => {

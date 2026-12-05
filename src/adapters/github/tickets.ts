@@ -35,15 +35,16 @@ export function githubTicketSource(run: GhRun): TicketSource {
     },
     pullRequestOf: (repo, branch) => {
       try {
-        const list = JSON.parse(run(['pr', 'list', '-R', repo, '--head', branch, '--state', 'all', '--limit', '1', '--json', 'number,state,labels,statusCheckRollup'])) as readonly {
-          number?: unknown; state?: unknown; labels?: unknown; statusCheckRollup?: unknown
+        const list = JSON.parse(run(['pr', 'list', '-R', repo, '--head', branch, '--state', 'all', '--limit', '1', '--json', 'number,state,labels,statusCheckRollup,comments'])) as readonly {
+          number?: unknown; state?: unknown; labels?: unknown; statusCheckRollup?: unknown; comments?: unknown
         }[]
         const found = list[0]
         if (found === undefined) return 'none'
         const state = found.state === 'MERGED' ? 'merged' : found.state === 'CLOSED' ? 'closed' : found.state === 'OPEN' ? 'open' : null
         if (typeof found.number !== 'number' || state === null) return null
         const labels = (Array.isArray(found.labels) ? (found.labels as readonly { name?: unknown }[]) : []).flatMap((label) => (typeof label.name === 'string' ? [label.name] : []))
-        return { number: found.number, state, labels, checks: checksOf(found.statusCheckRollup) }
+        const newest = (Array.isArray(found.comments) ? (found.comments as readonly RawComment[]) : []).at(-1)?.body
+        return { number: found.number, state, labels, checks: checksOf(found.statusCheckRollup), ...(typeof newest === 'string' ? { latestComment: newest } : {}) }
       } catch {
         return null
       }

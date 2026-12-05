@@ -1,0 +1,109 @@
+import { join } from 'node:path'
+import { budgetGate } from '../budget/gate.ts'
+import type { Config } from '../config.ts'
+import { stateDir } from '../config.ts'
+import { describePick, pickFor } from '../members/funding.ts'
+import { startWatched, type WatchdogDeps } from '../members/lifecycle.ts'
+import { planMember } from '../members/plan.ts'
+import { specOf } from '../members/plan.ts'
+import { watchdogOf } from '../members/watchdog.ts'
+import { expandHome } from '../paths.ts'
+import type { Ports, TicketRead } from '../ports/index.ts'
+import { firstPrompt } from './first-prompt.ts'
+import type { Resolved } from './resolve.ts'
+import { readTicketSessions, saveTicketSessions, withSession } from './sessions.ts'
+
+/** What a start needs besides the team's own: the machine it runs on (the name a ticket's `Runs on:` line is compared with). */
+export type TicketDeps = WatchdogDeps & { readonly machine: string }
+
+/** One session to start for a ticket that was read and found fit: where its work builds on, and what it was given back with, if it was. */
+export type SessionRequest = {
+  readonly found: Resolved
+  readonly read: TicketRead
+  /** The base the ticket names; kept in the record, and what the first message says the branch was made from */
+  readonly base: string
+  /** What a new worktree starts from when the branch does not exist: the base, or the branch itself when it is taken back (the remote's copy of it) */
+  readonly from: string
+  /** The words of the merge daemon that took the pull request back; the session goes on with the branch as it is */
+  readonly returnedWith?: string
+  readonly isDryRun: boolean
+}
+
+const message = (error: unknown): string => (error instanceof Error ? error.message : String(error)).slice(0, 200)
+
+/** Starts the session: the funding pick and the budget gate as for a member, the worktree (kept as it is when it is already there), the window, and the record. */
+export function launchSession(config: Config, ports: Ports, deps: TicketDeps, request: SessionRequest): string {
+  const ticket = config.launch?.ticket
+  if (ticket === undefined || deps.paths === undefined) return 'the team has no launch.ticket in its configuration, so it makes no ticket sessions'
+  const { found, read, base, from, returnedWith, isDryRun } = request
+  const { ref, name } = found
+  const gate = budgetGate(config, ports, specOf(config, name), deps.budgetPath, deps.now())
+  if (gate.refusal !== undefined) return `${name}: not started: ${gate.refusal}`
+  const outcome = pickFor(ports, specOf(config, name))
+  if (outcome.kind === 'none' || outcome.kind === 'unguarded') return `${name}: not started: ${outcome.reason}`
+  const dir = join(expandHome(ticket.worktrees), name)
+  // The plan names the worktree's folder and checks that it is there, so it is made once the worktree is.
+  const makePlan = () => planMember(config, name, stateDir(), process.env.PATH, ports.launchers, {
+    pickedEnv: outcome.kind === 'picked' ? outcome.pick.env : {},
+    ...(gate.model === undefined ? {} : { model: gate.model }),
+    ticket: { dir, agent: ticket.agent, message: firstPrompt({ ticket: { ref, title: read.title, body: read.body, comments: read.comments }, branch: name, base, ...(returnedWith === undefined ? {} : { returnedWith }) }) },
+  })
+  const account = outcome.kind === 'picked' ? `\n${name}: ${describePick(outcome.pick)}` : outcome.kind === 'failed' ? `\n${name}: the account could not be picked (${outcome.reason}); it starts on its own settings` : ''
+  if (isDryRun) return `${name}: would start in ${dir} on ${name} from ${from}${account}`
+  const record = { name, ticket: ref, branch: name, base, worktree: dir, ...(outcome.kind === 'picked' && outcome.pick.source !== undefined ? { source: outcome.pick.source } : {}), startedAt: deps.now().toISOString() }
+  return begin({ config, ports, deps, repoPath: found.repoPath, dir, from, account, record }, makePlan)
+}
+
+type Begun = {
+  readonly config: Config
+  readonly ports: Ports
+  readonly deps: TicketDeps
+  readonly repoPath: string
+  readonly dir: string
+  readonly from: string
+  readonly account: string
+  readonly record: Parameters<typeof withSession>[1]
+}
+
+/** Makes the worktree unless it is there, starts the window, and keeps the record; a worktree made here is removed again when the window cannot be started. */
+function begin(started: Begun, makePlan: () => ReturnType<typeof planMember>): string {
+  const { ports, deps, repoPath, dir, from, account, config, record } = started
+  const { name, branch } = record
+  const session = config.launch?.tmuxSession ?? ''
+  const isThere = ports.worktrees.state(dir) !== null
+  if (!isThere) {
+    try {
+      ports.worktrees.add({ repoPath, dir, branch, base: from })
+    } catch (error) {
+      return `${name}: not started: the worktree could not be made: ${message(error)}`
+    }
+  }
+  const undo = (): void => (isThere ? undefined : removeQuietly(ports, repoPath, dir))
+  const planned = makePlan()
+  if ('problem' in planned) {
+    undo()
+    return `${name}: ${planned.problem}`
+  }
+  try {
+    const watchdog = watchdogOf(planned.spec)
+    const result = watchdog === null ? (ports.members.start(session, planned.plan), { isStarted: true, text: `${name}: started in ${dir}` }) : startWatched(ports, session, planned.plan, planned.spec, watchdog, deps)
+    if (!result.isStarted) {
+      undo()
+      return result.text
+    }
+    const path = deps.paths?.ticketSessions ?? ''
+    saveTicketSessions(path, withSession(readTicketSessions(path), record))
+    return `${result.text}${account}`
+  } catch (error) {
+    undo()
+    return `${name}: could not start: ${message(error)}`
+  }
+}
+
+function removeQuietly(ports: Ports, repoPath: string, dir: string): void {
+  try {
+    ports.worktrees.remove(repoPath, dir)
+  } catch {
+    // A worktree that holds changes stays; the record does not name it, and the next start for the ticket finds it there.
+  }
+}

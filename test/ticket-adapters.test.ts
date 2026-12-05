@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { gitWorktrees } from '../src/adapters/git/worktrees.ts'
 import { checksOf, githubTicketSource } from '../src/adapters/github/tickets.ts'
 import { realRun } from '../src/adapters/run.ts'
+import type { PullRequestRead } from '../src/ports/index.ts'
 
 describe('tickets through gh', () => {
   const issue = JSON.stringify({ title: 'Speed up the list', body: 'It is slow.', state: 'OPEN', comments: [{ body: 'Try the cache.', createdAt: '2026-12-01T00:00:00Z', url: 'https://x/1' }, { body: 3 }] })
@@ -32,6 +33,8 @@ describe('tickets through gh', () => {
       { name: 'pr-result', status: 'COMPLETED', conclusion: 'SUCCESS' }, { name: 'lint', status: 'IN_PROGRESS', conclusion: '' }, { name: 'rust', status: 'COMPLETED', conclusion: 'FAILURE' }, { context: 'legacy', state: 'PENDING' },
     ] }])
     assert.deepEqual(githubTicketSource(gh({ 'pr list': list })).pullRequestOf('acme/app', 'app-42'), { number: 9, state: 'open', labels: ['merge-ready', 'x'], checks: { 'pr-result': 'success', lint: 'pending', rust: 'failure', legacy: 'pending' } })
+    const withComments = JSON.stringify([{ number: 9, state: 'OPEN', labels: [], comments: [{ body: 'first' }, { body: 'The branch conflicts.' }] }])
+    assert.equal((githubTicketSource(gh({ 'pr list': withComments })).pullRequestOf('acme/app', 'app-42') as PullRequestRead).latestComment, 'The branch conflicts.')
     for (const [raw, state] of [['MERGED', 'merged'], ['CLOSED', 'closed']] as const) assert.equal((githubTicketSource(gh({ 'pr list': JSON.stringify([{ number: 1, state: raw }]) })).pullRequestOf('a/b', 'x') as { state: string }).state, state)
   })
 
