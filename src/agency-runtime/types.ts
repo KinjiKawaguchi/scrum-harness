@@ -121,6 +121,12 @@ export type ParticipantMetrics = {
   readonly pullRequests: readonly PullRequestAuthor[]
 }
 
+/** The optional op `members` (agency#2173): what the harness knows of each configured member, for the node's count of sessions per funding source. */
+export type MembersRequest = { readonly runtime: string; readonly org: string; readonly team: string; readonly op: 'members' }
+
+/** One member of the answer of `members`: only these four fields, names and times and never the content of a session. */
+export type MemberFact = { readonly name: string; readonly running: boolean; readonly source: string | null; readonly standby: { readonly reason: string; readonly since: string } | null }
+
 export type TicketsRequest = { readonly runtime: string; readonly org: string; readonly team: string; readonly op: 'tickets' }
 
 export type PrioritizeRequest = {
@@ -226,4 +232,4 @@ export type AgentMessageRequest = { readonly runtime: string; readonly org: stri
  */
 export type CreateTicketRequest = { readonly runtime: string; readonly org: string; readonly team: string; readonly op: 'createTicket'; readonly id: string; readonly target: string; readonly title: string; readonly priority?: string; readonly by: string; readonly byParticipant?: string }
 
-export type RuntimeInput = Exclude<RuntimeRequest, { readonly op: 'ask' } | { readonly op: 'agentMessage' }> | AgentMessageRequest | CreateTicketRequest | AskRequest | CloseRequest | TokenUsageRequest | ActivityRequest | ParticipantMetricsRequest | TicketsRequest | PrioritizeRequest | MessageRequest | ConversationRequest | ViewRequest | TalkSettingsRequest
+export type RuntimeInput = Exclude<RuntimeRequest, { readonly op: 'ask' } | { readonly op: 'agentMessage' }> | AgentMessageRequest | CreateTicketRequest | AskRequest | CloseRequest | TokenUsageRequest | ActivityRequest | ParticipantMetricsRequest | MembersRequest | TicketsRequest | PrioritizeRequest | MessageRequest | ConversationRequest | ViewRequest | TalkSettingsRequest

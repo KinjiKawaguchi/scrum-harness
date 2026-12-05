@@ -98,14 +98,17 @@ function lookAtInput(context: Context, text: string): Look {
   return typedInput(after) === text ? { record: record(), line: `${name}: the text is still in the input line after Enter (${seen})` } : { record: null, line: `${name}: had text in its input line that was not sent; Enter sent it` }
 }
 
-/** The silent case: a busy window with one fingerprint for long enough. Not acted on; looked at again at each run. */
+/**
+ * The silent case: a busy window with one fingerprint for long enough. Not acted on; looked at again at each run. A window that could not be read has no
+ * fingerprint to compare, so nothing is said of it: an empty reading is not a window that stays the same.
+ */
 function lookAtSilence(context: Context, screen: string | null, signal: SessionSignal | undefined): Look {
   const { now, before } = context
-  if (!(signal?.state === 'busy' || looksBusy(screen))) return { record: null }
+  if (screen === null || !(signal?.state === 'busy' || looksBusy(screen))) return { record: null }
   const fingerprint = fingerprintOf(screen)
   const since = before?.kind === 'silent' && before.fingerprint === fingerprint ? before.since : now.toISOString()
   const minutes = minutesBetween(since, now)
-  const last = (screen ?? '').split('\n').map((line) => line.trim()).filter((line) => line !== '').at(-1) ?? ''
+  const last = screen.split('\n').map((line) => line.trim()).filter((line) => line !== '').at(-1) ?? ''
   const limit = showsBackgroundWork(screen) ? SILENT_WITH_BACKGROUND_MINUTES : SILENT_MINUTES
   return { record: { kind: 'silent', since, seen: last.slice(0, 120), isReported: minutes >= limit, fingerprint } }
 }
