@@ -46,18 +46,30 @@ function endRunning(config: Config, ports: Ports, session: TicketSession, found:
 }
 
 /** The worktree of a session that is over: removed when it holds nothing that would be lost, else kept and named. The record goes with it unless `keepRecord`. */
-function clearWorktree(ports: Ports, repoPath: string, session: TicketSession, path: string, keepRecord: boolean): string | null {
+function clearWorktree(ports: Ports, deps: TicketDeps, repoPath: string, session: TicketSession, path: string, keepRecord: boolean): string | null {
   const state = ports.worktrees.state(session.worktree)
-  if (state === 'unfinished') return `${session.name}: the session has ended, and ${session.worktree} holds work that is not committed and pushed: it is kept`
+  if (state === 'unfinished') return keepUnfinished(deps, session, path)
   try {
     if (state === 'clean') ports.worktrees.remove(repoPath, session.worktree)
   } catch (error) {
     return `${session.name}: the worktree ${session.worktree} could not be removed: ${message(error)}`
   }
-  if (keepRecord) return null
+  if (keepRecord) {
+    if (session.keptWorktreeSince !== undefined) saveTicketSessions(path, withSession(readTicketSessions(path), withoutKept(session)))
+    return null
+  }
   saveTicketSessions(path, withoutSession(readTicketSessions(path), session.name))
   return `${session.name}: the session has ended; ${state === 'clean' ? 'its worktree is removed' : 'its worktree is already gone'}`
 }
+
+/** The worktree of an ended session holds work that is not committed and pushed: it is kept, with the record, and the finding M-TICKET-WORKTREE stands. Told once, when it is first found. */
+function keepUnfinished(deps: TicketDeps, session: TicketSession, path: string): string | null {
+  if (session.keptWorktreeSince !== undefined) return null
+  saveTicketSessions(path, withSession(readTicketSessions(path), { ...session, keptWorktreeSince: deps.now().toISOString() }))
+  return `${session.name}: the session has ended, and ${session.worktree} holds work that is not committed and pushed: it is kept`
+}
+
+const withoutKept = ({ keptWorktreeSince: _kept, ...rest }: TicketSession): TicketSession => rest
 
 /**
  * A session that was handed over and whose window is gone: forgotten once its pull request is merged or closed or its ticket is closed; started again, on
@@ -68,9 +80,9 @@ function followHandOver(config: Config, ports: Ports, deps: TicketDeps, session:
   const reading = readingOf(ports, found, session)
   if (reading === null) return null
   const reason = reasonOf(reading, rule)
-  if (reason === 'merged' || reason === 'closed' || reason === 'ticket closed') return clearWorktree(ports, found.repoPath, session, path, false)
+  if (reason === 'merged' || reason === 'closed' || reason === 'ticket closed') return clearWorktree(ports, deps, found.repoPath, session, path, false)
   if (rule !== null && reading.pr !== 'none' && reading.pr.state === 'open' && !reading.pr.labels.includes(rule.handoffLabel)) return restart(config, ports, deps, session, found, reading, path)
-  return clearWorktree(ports, found.repoPath, session, path, true)
+  return clearWorktree(ports, deps, found.repoPath, session, path, true)
 }
 
 /** Starts a handed-over session again, for the pull request the daemon gave back; held back while the most sessions run. */
@@ -93,7 +105,7 @@ function endOne(config: Config, ports: Ports, deps: TicketDeps, session: TicketS
   const found = resolveTicket(config, ticket, labelOf(session.ticket))
   if ('problem' in found) return null
   if (ports.members.windows(launch.tmuxSession)?.includes(session.name) === true) return endRunning(config, ports, session, found, path, rule)
-  return session.isHandedOver === true ? followHandOver(config, ports, deps, session, found, path, rule) : clearWorktree(ports, found.repoPath, session, path, false)
+  return session.isHandedOver === true ? followHandOver(config, ports, deps, session, found, path, rule) : clearWorktree(ports, deps, found.repoPath, session, path, false)
 }
 
 /** The ticket sessions that are over, ended at a refresh, and the ones the daemon gave back, started again. The lines to tell; none when every session goes on. */
