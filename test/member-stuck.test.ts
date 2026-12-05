@@ -247,6 +247,20 @@ describe('a member that is stuck', () => {
       assert.deepEqual(readStuck(p.memberStuck), {})
     })
 
+    it('says nothing of a window that could not be read: an empty reading is not a window that stays the same', () => {
+      run([working(12)], { signals: busy })
+      run([], { at: minutesAfter(NOW, SILENT_MINUTES * 10), signals: busy })
+      assert.deepEqual(findings(minutesAfter(NOW, SILENT_MINUTES * 10)), [])
+      assert.deepEqual(readStuck(p.memberStuck), {})
+    })
+
+    it('does not count the time before a look that could not read the window, since the same words after it are not known to be the same as before', () => {
+      run([working(12)], { signals: busy })
+      run([], { at: minutesAfter(NOW, SILENT_MINUTES), signals: busy })
+      run([working(900)], { at: minutesAfter(NOW, SILENT_MINUTES * 2), signals: busy })
+      assert.deepEqual(findings(minutesAfter(NOW, SILENT_MINUTES * 2)), [])
+    })
+
     describe('while the window shows a command it started still running', () => {
       const shell = (seconds: number): string => `${working(seconds)}  bypass permissions on \u00b7 1 shell \u00b7 \u2193 to manage\n`
       const terminals = (seconds: number): string => `${working(seconds)}  2 background terminals running \u00b7 /ps to view \u00b7 /stop to close\n`
