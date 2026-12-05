@@ -1,4 +1,4 @@
-import { homedir } from 'node:os'
+import { homedir, hostname } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describeCost, describeUse } from './board/allowance.ts'
@@ -50,6 +50,8 @@ import { currentBudget, readBudgetRecord, refreshBudget } from './budget/record.
 import { refreshFundingDirs } from './members/funding-dirs.ts'
 import { continueIdle } from './members/continue.ts'
 import { checkStuck } from './members/stuck.ts'
+import { endTicketSessions } from './tickets/refresh.ts'
+import { localMachine, startTicket } from './tickets/start.ts'
 import { autoMove } from './members/move.ts'
 import { buildPorts, buildScheduler, checkBoardModule, settingsTargets } from './wiring.ts'
 import { runRuntime } from './agency-runtime/handle.ts'
@@ -73,6 +75,7 @@ const USAGE = `scrum: check the GitHub Project board and member activity
   scrum dispatch --once [<name>...] for idle members, pick the next work once, write it to the board, and print the text to send (for members already idle right after enabling dispatch)
   scrum checkpoint                  record the last checkpoint not yet recorded (the watch also records it)
   scrum board <add|move>              Add an issue to the board, or hand an item to another team (when the board is shared). Run it with no arguments for the shape
+  scrum ticket start <repo>#<n>     a session for one ticket, in its own worktree on its own branch (the launch.ticket section); --dry-run shows what would start
   scrum member list|start|stop      the configured members, whether each runs, and what runs but is not listed; start or stop them from the launch section
   scrum request <add|list|show|reply|close>  Requests to the owner: a question or a proposal. Run it with no arguments for the shape. An answer reaches the lead as R-ANSWERED
   scrum metrics [--days N] [--utc-offset +09:00] [--json]  each participant's busy, waiting, and idle time, cost, and tokens by day, and the pull requests whose author is known (what the op participantMetrics answers)
@@ -254,6 +257,12 @@ async function main(argv: readonly string[]): Promise<number> {
       return needConfig((cfg, prt) => boardCommand(p, cfg, prt, positional, flags))
     case 'member':
       return needConfig((cfg, prt) => memberCommand(cfg, prt, positional, flags, { startFailuresPath: p.startFailures, memberSourcesPath: p.memberSources, fundingDirsPath: p.fundingDirs, budgetPath: p.budget, memberMovesPath: p.memberMoves, memberOverPath: p.memberOver, paths: p, now: () => new Date(), sleep: sleepSync, signals: () => collectSignals(p, cfg, new Date(), prt.sessions) }))
+    case 'ticket':
+      return needConfig((cfg, prt) =>
+        positional[0] === 'start' && positional[1] !== undefined
+          ? startTicket(cfg, prt, { startFailuresPath: p.startFailures, memberSourcesPath: p.memberSources, fundingDirsPath: p.fundingDirs, budgetPath: p.budget, paths: p, now: () => new Date(), sleep: sleepSync, signals: () => collectSignals(p, cfg, new Date(), prt.sessions), machine: localMachine() }, positional[1], flags['dry-run'] === true)
+          : 'usage: scrum ticket start <repo>#<n> [--dry-run]',
+      )
     case 'request':
       return print(requestCli(p, positional, flags, positional[0] === 'add' ? await readStdin() : '', new Date(), addresseeCheckOf(p, config)))
     case 'init': {
@@ -272,7 +281,7 @@ async function main(argv: readonly string[]): Promise<number> {
         const asked = askOwnerWhenOver(p, currentBudget(readBudgetRecord(p.budget), new Date()), new Date())
         const moved = snapshot === null ? null : autoMove(c, ports, { startFailuresPath: p.startFailures, memberSourcesPath: p.memberSources, memberMovesPath: p.memberMoves, memberOverPath: p.memberOver, now: () => new Date(), sleep: sleepSync, signals: () => collectSignals(p, c, new Date(), ports.sessions) })
         const watchdog = { startFailuresPath: p.startFailures, paths: p, now: () => new Date(), sleep: sleepSync, signals: () => collectSignals(p, c, new Date(), ports.sessions) }
-        const told = [...dropFinishedCiAcks(p, ports, snapshot, new Date()), ...continueIdle(c, ports, watchdog), ...checkStuck(c, ports, watchdog)]
+        const told = [...dropFinishedCiAcks(p, ports, snapshot, new Date()), ...continueIdle(c, ports, watchdog), ...checkStuck(c, ports, watchdog), ...endTicketSessions(c, ports, { ...watchdog, machine: localMachine() })]
         const note = `${told.map((line) => `\n${line}`).join('')}${fundingProblem === null ? '' : ` (the funding sources could not be read: ${fundingProblem})`}${budgetProblem === null ? '' : ` (the weekly budget could not be read: ${budgetProblem})`}${moved === null ? '' : `\n${moved}`}${asked === null ? '' : `\n${asked}`}`
         const cost = snapshot === null ? '' : [describeCost(readCostRecord(p.graphqlCost), new Date()), describeUse(graphqlUseOf(new Date()))].filter((part) => part !== '').join('; ')
         return snapshot === null ? `Could not refresh (another process is refreshing, or an error; see ${p.errors})${note}` : `Refreshed ${snapshot.items.length} items${cost === '' ? '' : ` (${cost})`}${note}`

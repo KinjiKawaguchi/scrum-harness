@@ -44,6 +44,7 @@ export function paths(dir: string = stateDir()) {
     /** The members whose window shows that they are stuck, and the windows being watched for it (see members/stuck.ts) */
     memberStuck: join(dir, 'cache', 'member-stuck.json'),
     memberBackground: join(dir, 'cache', 'member-background.json'),
+    ticketSessions: join(dir, 'cache', 'ticket-sessions.json'),
     /** The members the lead keeps idle on purpose (see members/standby.ts) */
     memberStandby: join(dir, 'cache', 'member-standby.json'),
     requestsTold: join(dir, 'cache', 'requests-told.json'),

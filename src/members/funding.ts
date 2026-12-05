@@ -1,5 +1,5 @@
 import type { Config } from '../config.ts'
-import { expandHome } from '../paths.ts'
+import { DEFAULT_CLAUDE_CONFIG_DIR, expandHome } from '../paths.ts'
 import type { FundingPick, FundingTool, Ports } from '../ports/index.ts'
 import { readJson, writeJson } from '../store.ts'
 import type { MemberSpec } from './config.ts'
@@ -61,13 +61,17 @@ export function pickFor(ports: Ports, spec: MemberSpec): FundingOutcome {
 }
 
 /**
- * Why a Claude Code member must not start under the picked login, or null. A session under the login runs only the hooks of that directory's settings. Without the harness's hooks the write guard and the watchdog
- * do not see the member, so it is not started; the harness does not install them, since that edits another account's settings.
+ * Why a Claude Code member must not start under the picked login, or null. A session under the login runs only the hooks of that directory's settings, and a login the
+ * node names with no `CLAUDE_CONFIG_DIR` is the default one (`~/.claude`), whose settings count the same. Without the harness's hooks the write guard and the heartbeat
+ * do not see the member: it is not started, and a member moved there would show no sign of life and be started again where it was. The harness does not install the
+ * hooks, since that edits another account's settings.
  */
 export function missingHooksReason(ports: Ports, spec: MemberSpec, pick: FundingPick): string | null {
-  const dir = pick.env.CLAUDE_CONFIG_DIR
-  if (spec.product === 'codex' || dir === undefined || ports.hasHooksIn(expandHome(dir))) return null
-  return `source ${pick.source ?? 'picked'} (${dir}) has no harness hooks, so a member there would run unguarded and unwatched; run \`scrum install --dir ${dir}\` and start it again`
+  if (spec.product === 'codex') return null
+  const dir = pick.env.CLAUDE_CONFIG_DIR ?? DEFAULT_CLAUDE_CONFIG_DIR
+  if (ports.hasHooksIn(expandHome(dir))) return null
+  const place = pick.env.CLAUDE_CONFIG_DIR === undefined ? `the default directory ${dir}` : dir
+  return `source ${pick.source ?? 'picked'} (${place}) has no harness hooks, so a member there would run unguarded and unwatched; run \`scrum install --dir ${dir}\` and start it again`
 }
 
 /** The words that say which source a member runs on, for the line a start prints. */

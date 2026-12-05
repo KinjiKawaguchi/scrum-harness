@@ -64,6 +64,23 @@ describe('the members the harness runs against the agents of the unit in the org
     assert.match(whyNotInOrg(read(kept([['lead', 'app']])), 'Bob') ?? '', /^Bob is not an agent of the org, not of the unit app/)
   })
 
+  describe('with sessions made for tickets', () => {
+    const ticket = { worktrees: '/work/tickets', repos: { app: '/work/app' }, agent: 'AppWorker', branchPrefix: 'ticket/', daemonLogins: [], maxSessions: 6, requiredChecks: [] }
+    const withWorker = (state: ReturnType<typeof kept>): ReturnType<typeof kept> => ({ ...state, config: { ...state.config, launch: { ...(state.config.launch ?? launch), ticket } } as Config })
+
+    it('counts the unit\'s worker identity as run by the harness, so it is not an agent the harness does not run', () => {
+      assert.deepEqual(rules(withWorker(kept([...AGENTS, ['appworker', 'app']]))), [])
+      assert.deepEqual(rules(kept([...AGENTS, ['appworker', 'app']])), ['M-ORG-AGENT-UNRUN high appworker'])
+    })
+
+    it('names the worker identity as missing from the unit when the definition lacks it, with the agent entry that adds it', () => {
+      const [finding, ...rest] = lintOrg(read(withWorker(kept(AGENTS))), withWorker(kept(AGENTS)).config)
+      assert.equal(rest.length, 0)
+      assert.deepEqual([finding?.rule, finding?.severity, finding?.subject], ['M-ORG-MEMBER-MISSING', 'high', 'AppWorker'])
+      assert.match(finding?.fix ?? '', /"id":"appworker","label":"AppWorker","unit":"app"/)
+    })
+  })
+
   it('says that the unit is missing, once, and compares nothing else, since there is nothing to compare with', () => {
     const state = kept(AGENTS, ['other'])
     assert.deepEqual(rules(state), ['M-ORG-UNIT-MISSING high app'])

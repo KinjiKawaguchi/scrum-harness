@@ -21,6 +21,7 @@ import { talkReply } from './talk-reply.ts'
 import { writeOnce } from './write-id.ts'
 import { agentCheckOf, createTicketOf, talkOf } from './config.ts'
 import { talkSettings } from './talk-settings.ts'
+import { members } from './members.ts'
 import { tickets } from './tickets.ts'
 import { tokenUsage } from './token-usage.ts'
 import { RUNTIME_VERSION, type Describe, type RuntimeError, type RuntimeInput, type RuntimeResponse } from './types.ts'
@@ -31,7 +32,7 @@ export type RuntimeDeps = {
   readonly p: Paths
   readonly config: Config
   readonly now: Date
-  readonly ports: Pick<Ports, 'board' | 'writer' | 'issues' | 'sessions' | 'transcripts' | 'ticketMaker'>
+  readonly ports: Pick<Ports, 'board' | 'writer' | 'issues' | 'sessions' | 'transcripts' | 'ticketMaker' | 'members'>
   /** Starts a board refresh in the background, so a call never waits for the board. */
   readonly spawnRefresh: () => void
   /** Starts reading the agents' transcripts in the background, for the same reason. */
@@ -42,7 +43,7 @@ export type RuntimeDeps = {
   readonly writeWaitMs?: number
 }
 
-const OPS = ['describe', 'view', 'decide', 'tokenUsage', 'activity', 'participantMetrics', 'tickets', 'talkSettings', 'ask', 'reply', 'close']
+const OPS = ['describe', 'view', 'decide', 'tokenUsage', 'activity', 'participantMetrics', 'members', 'tickets', 'talkSettings', 'ask', 'reply', 'close']
 /**
  * The ops this harness offers: `prioritize` only when the board can take a priority, `message`, `conversation` and `talkReply` only when messages are on and
  * pinned, and `agentMessage` only when `runtime.talk.agentMessageCheck` is set too: without the node to check a message against, nothing tells one the node handed
@@ -88,6 +89,7 @@ function handle(request: RuntimeInput, deps: RuntimeDeps): RuntimeResponse<unkno
   if (request.op === 'activity') return activity(request, deps)
   if (request.op === 'participantMetrics') return participantMetrics(request, deps)
   if (request.op === 'tickets') return tickets(request, deps)
+  if (request.op === 'members') return members(deps)
   if (request.op === 'talkSettings') return { result: talkSettings(deps) }
   if (request.op === 'prioritize') return prioritize(request, deps)
   if (request.op === 'message') return message(request, deps)

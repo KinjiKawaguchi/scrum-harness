@@ -72,7 +72,7 @@ export function parseRuntimeRequest(input: string): RuntimeInput | RuntimeError 
     if (raw.teamTurn !== undefined && typeof raw.teamTurn !== 'boolean') return malformed('teamTurn must be true or false')
     return { ...base, op: 'view', ...(raw.definition === undefined ? {} : { definition: raw.definition }), ...(raw.teamTurn === true ? { teamTurn: true } : {}) }
   }
-  if (raw.op === 'describe' || raw.op === 'tickets' || raw.op === 'talkSettings') return { ...base, op: raw.op }
+  if (raw.op === 'describe' || raw.op === 'tickets' || raw.op === 'members' || raw.op === 'talkSettings') return { ...base, op: raw.op }
   if (raw.op === 'tokenUsage') {
     const days = raw.days
     const isDays = typeof days === 'number' && Number.isInteger(days) && days >= 1 && days <= MAX_USAGE_DAYS

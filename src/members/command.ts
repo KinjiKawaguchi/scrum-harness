@@ -4,6 +4,7 @@ import { stateDir } from '../config.ts'
 import { memberEntries } from './list-json.ts'
 import { formatReport, memberReport, runningMcp, runningVersions, waitingQuestions, type MemberReport } from './list.ts'
 import { planMember, specOf } from './plan.ts'
+import { readTicketSessions } from '../tickets/sessions.ts'
 import type { Flags } from '../cli-commands.ts'
 import { refreshFundingDirs } from './funding-dirs.ts'
 import { describePick, forgetMemberSource, pickFor, readMemberSources, recordMemberSource, type MemberSource } from './funding.ts'
@@ -136,11 +137,11 @@ function stopCommand(config: Config, ports: Ports, positional: readonly string[]
 }
 
 /** The report of what is configured against what runs: it asks the host, so it is made only for the commands that need it. */
-function reportOf(config: Config, ports: Ports): MemberReport {
+export function reportOf(config: Config, ports: Pick<Ports, 'members' | 'sessions'>, deps?: WatchdogDeps): MemberReport {
   const windows = config.launch === undefined ? null : ports.members.windows(config.launch.tmuxSession)
   const holds = ports.members.holdsMember
   const session = config.launch?.tmuxSession
-  return memberReport(config, windows, ports.sessions.signals(), holds === undefined || session === undefined ? undefined : (name) => holds(session, name))
+  return memberReport(config, windows, ports.sessions.signals(), holds === undefined || session === undefined ? undefined : (name) => holds(session, name), deps?.paths === undefined ? [] : readTicketSessions(deps.paths.ticketSessions).map((one) => one.name))
 }
 
 /** For each member, the note of the answered requests that wait for it (empty without a state directory to read them from). */
@@ -153,7 +154,7 @@ function answeredNotes(deps: WatchdogDeps | undefined): ReadonlyMap<string, stri
 
 /** `scrum member list [--json]`: what is configured against what runs, as text for a person or, with `--json`, as an array of one object per member (see `memberEntries`). */
 function listCommand(config: Config, ports: Ports, flags: Flags, watchdogDeps: WatchdogDeps | undefined): string {
-  const report = reportOf(config, ports)
+  const report = reportOf(config, ports, watchdogDeps)
   const sources = watchdogDeps?.memberSourcesPath === undefined ? [] : readMemberSources(watchdogDeps.memberSourcesPath)
   const standby = watchdogDeps?.paths === undefined ? [] : viewStandby(readStandby(watchdogDeps.paths.memberStandby), loadSnapshot(watchdogDeps.paths), config, watchdogDeps.now()).active
   const signals = watchdogDeps?.signals() ?? ports.sessions.signals()

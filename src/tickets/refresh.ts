@@ -1,0 +1,121 @@
+import type { Config } from '../config.ts'
+import type { Ports, PullRequestRead, TicketRead } from '../ports/index.ts'
+import { daemonWords } from './daemon-words.ts'
+import { endReason, type EndReason, type HandoffRule, type PullRequestState } from './end.ts'
+import { launchSession, type TicketDeps } from './launch.ts'
+import { labelOf } from './ref.ts'
+import { resolveTicket, type Resolved } from './resolve.ts'
+import { readTicketSessions, saveTicketSessions, withoutSession, withSession, type TicketSession } from './sessions.ts'
+
+const message = (error: unknown): string => (error instanceof Error ? error.message : String(error)).slice(0, 200)
+
+/** What an end looks at: the team's ticket section, and what the tracker says of the session's ticket and pull request. */
+type Reading = { readonly read: TicketRead; readonly pr: PullRequestRead | 'none' }
+
+const stateOf = (pr: PullRequestRead | 'none'): PullRequestState | null => (pr === 'none' ? null : { state: pr.state, labels: pr.labels, checks: pr.checks })
+
+/** What the tracker says of a session's ticket and pull request, or null when either cannot be read (which is not an end). */
+function readingOf(ports: Ports, found: Resolved, session: TicketSession): Reading | null {
+  const read = ports.tickets.read(found.repo, session.ticket.number)
+  const pr = ports.tickets.pullRequestOf(found.repo, session.branch)
+  return read === null || pr === null ? null : { read, pr }
+}
+
+const reasonOf = (reading: Reading, rule: HandoffRule | null): EndReason | null =>
+  endReason({ isTicketOpen: reading.read.isOpen, pr: stateOf(reading.pr) }, rule ?? { handoffLabel: '', requiredChecks: [] })
+
+/**
+ * A session that is going: ended when its ticket or pull request says so. It is asked to exit, and the record marks a hand-over, so that the pull request is
+ * taken back if the daemon gives it back. A hand-over that was undone while the session was still going leaves it going.
+ */
+function endRunning(config: Config, ports: Ports, session: TicketSession, found: Resolved, path: string, rule: HandoffRule | null): string | null {
+  const reading = readingOf(ports, found, session)
+  if (reading === null) return null
+  const reason = reasonOf(reading, rule)
+  if (reason === null) {
+    if (session.isHandedOver === true) saveTicketSessions(path, withSession(readTicketSessions(path), { ...session, isHandedOver: false }))
+    return null
+  }
+  const session_ = config.launch?.tmuxSession ?? ''
+  try {
+    ports.members.stop(session_, session.name, 'graceful')
+  } catch (error) {
+    return `${session.name}: ${labelOf(session.ticket)} is over (${reason}) but the session could not be asked to exit: ${message(error)}`
+  }
+  if (reason === 'handed over') saveTicketSessions(path, withSession(readTicketSessions(path), { ...session, isHandedOver: true }))
+  return `${session.name}: ${labelOf(session.ticket)} is over (${reason}); the session is asked to exit`
+}
+
+/** The worktree of a session that is over: removed when it holds nothing that would be lost, else kept and named. The record goes with it unless `keepRecord`. */
+function clearWorktree(ports: Ports, deps: TicketDeps, repoPath: string, session: TicketSession, path: string, keepRecord: boolean): string | null {
+  const state = ports.worktrees.state(session.worktree)
+  if (state === 'unfinished') return keepUnfinished(deps, session, path)
+  try {
+    if (state === 'clean') ports.worktrees.remove(repoPath, session.worktree)
+  } catch (error) {
+    return `${session.name}: the worktree ${session.worktree} could not be removed: ${message(error)}`
+  }
+  if (keepRecord) {
+    if (session.keptWorktreeSince !== undefined) saveTicketSessions(path, withSession(readTicketSessions(path), withoutKept(session)))
+    return null
+  }
+  saveTicketSessions(path, withoutSession(readTicketSessions(path), session.name))
+  return `${session.name}: the session has ended; ${state === 'clean' ? 'its worktree is removed' : 'its worktree is already gone'}`
+}
+
+/** The worktree of an ended session holds work that is not committed and pushed: it is kept, with the record, and the finding M-TICKET-WORKTREE stands. Told once, when it is first found. */
+function keepUnfinished(deps: TicketDeps, session: TicketSession, path: string): string | null {
+  if (session.keptWorktreeSince !== undefined) return null
+  saveTicketSessions(path, withSession(readTicketSessions(path), { ...session, keptWorktreeSince: deps.now().toISOString() }))
+  return `${session.name}: the session has ended, and ${session.worktree} holds work that is not committed and pushed: it is kept`
+}
+
+const withoutKept = ({ keptWorktreeSince: _kept, ...rest }: TicketSession): TicketSession => rest
+
+/**
+ * A session that was handed over and whose window is gone: forgotten once its pull request is merged or closed or its ticket is closed; started again, on
+ * the branch as it is and with the daemon's words, when the pull request is open and the daemon took the label off; otherwise it waits (its worktree is
+ * removed while it does, since the daemon works on the branch).
+ */
+function followHandOver(config: Config, ports: Ports, deps: TicketDeps, session: TicketSession, found: Resolved, path: string, rule: HandoffRule | null): string | null {
+  const reading = readingOf(ports, found, session)
+  if (reading === null) return null
+  const reason = reasonOf(reading, rule)
+  if (reason === 'merged' || reason === 'closed' || reason === 'ticket closed') return clearWorktree(ports, deps, found.repoPath, session, path, false)
+  if (rule !== null && reading.pr !== 'none' && reading.pr.state === 'open' && !reading.pr.labels.includes(rule.handoffLabel)) return restart(config, ports, deps, session, found, reading, path)
+  return clearWorktree(ports, deps, found.repoPath, session, path, true)
+}
+
+/** Starts a handed-over session again, for the pull request the daemon gave back; held back while the most sessions run. */
+function restart(config: Config, ports: Ports, deps: TicketDeps, session: TicketSession, found: Resolved, reading: Reading, path: string): string | null {
+  const ticket = config.launch?.ticket
+  if (ticket === undefined) return null
+  const running = readTicketSessions(path).filter((one) => one.isHandedOver !== true).length
+  if (running >= ticket.maxSessions) return `${session.name}: ${labelOf(session.ticket)} was given back by the merge daemon, and waits for a free session (${running} run, launch.ticket.maxSessions is ${ticket.maxSessions})`
+  const words = reading.pr === 'none' ? undefined : daemonWords(reading.pr.comments ?? [], ticket.daemonLogins)
+  const text = launchSession(config, ports, deps, { found, branch: session.branch, read: reading.read, base: session.base, from: session.branch, returned: words === undefined ? {} : { words }, isDryRun: false })
+  return `${session.name}: ${labelOf(session.ticket)} was given back by the merge daemon\n${text}`
+}
+
+/** One session at a refresh: the line to tell, or null when there is nothing to tell. */
+function endOne(config: Config, ports: Ports, deps: TicketDeps, session: TicketSession, path: string, rule: HandoffRule | null): string | null {
+  const launch = config.launch
+  const ticket = launch?.ticket
+  if (launch === undefined || ticket === undefined) return null
+  const found = resolveTicket(config, ticket, labelOf(session.ticket))
+  if ('problem' in found) return null
+  if (ports.members.windows(launch.tmuxSession)?.includes(session.name) === true) return endRunning(config, ports, session, found, path, rule)
+  return session.isHandedOver === true ? followHandOver(config, ports, deps, session, found, path, rule) : clearWorktree(ports, deps, found.repoPath, session, path, false)
+}
+
+/** The ticket sessions that are over, ended at a refresh, and the ones the daemon gave back, started again. The lines to tell; none when every session goes on. */
+export function endTicketSessions(config: Config, ports: Ports, deps: TicketDeps): readonly string[] {
+  const ticket = config.launch?.ticket
+  const path = deps.paths?.ticketSessions
+  if (ticket === undefined || path === undefined) return []
+  const rule = ticket.handoffLabel === undefined ? null : { handoffLabel: ticket.handoffLabel, requiredChecks: ticket.requiredChecks }
+  return readTicketSessions(path).flatMap((session) => {
+    const line = endOne(config, ports, deps, session, path, rule)
+    return line === null ? [] : [line]
+  })
+}
