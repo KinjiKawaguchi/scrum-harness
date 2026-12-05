@@ -9,9 +9,15 @@ const valid = { worktrees: '/work/tickets', repos: { app: '/work/app', 'acme/web
 
 describe('the launch.ticket section', () => {
   it('takes the paths and the worker identity, with 6 sessions at most and no handoff unless it says so', () => {
-    assert.deepEqual(parseTicket(valid), { ...valid, maxSessions: DEFAULT_MAX_TICKET_SESSIONS, requiredChecks: [] })
+    assert.deepEqual(parseTicket(valid), { ...valid, branchPrefix: 'ticket/', maxSessions: DEFAULT_MAX_TICKET_SESSIONS, requiredChecks: [] })
     assert.equal(DEFAULT_MAX_TICKET_SESSIONS, 6)
-    assert.deepEqual(parseTicket({ ...valid, maxSessions: 2, handoffLabel: 'merge-ready', requiredChecks: ['pr-result'] }), { ...valid, maxSessions: 2, handoffLabel: 'merge-ready', requiredChecks: ['pr-result'] })
+    assert.deepEqual(parseTicket({ ...valid, maxSessions: 2, handoffLabel: 'merge-ready', requiredChecks: ['pr-result'] }), { ...valid, branchPrefix: 'ticket/', maxSessions: 2, handoffLabel: 'merge-ready', requiredChecks: ['pr-result'] })
+  })
+
+  it('takes a branch prefix of folders ending in a slash, or none, and refuses one git would not take', () => {
+    assert.equal(parseTicket({ ...valid, branchPrefix: 'work/ticket/' })?.branchPrefix, 'work/ticket/')
+    assert.equal(parseTicket({ ...valid, branchPrefix: '' })?.branchPrefix, '')
+    for (const bad of ['ticket', '/ticket/', 'a//b/', '../x/', 'a b/', '-x/', 1, null]) assert.equal(parseTicket({ ...valid, branchPrefix: bad }), null, JSON.stringify(bad))
   })
 
   it('refuses a key it does not know, a path that is not absolute, and a value of the wrong shape', () => {

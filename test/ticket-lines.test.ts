@@ -108,3 +108,24 @@ describe('when a ticket session is over', () => {
     assert.equal(isHandedOver(pr({ state: 'closed', labels: ['merge-ready'], checks: { 'pr-result': 'success' } }), rule), false)
   })
 })
+
+describe('how the session hands its pull request over', () => {
+  const facts = { ticket: { ref: { repo: 'app', number: 1 }, title: 't', body: 'b', comments: [] }, branch: 'ticket/app-1', base: 'main' }
+
+  it('is told, from the configuration, to wait for the checks, comment on the head, add the label, and that the session ends there', () => {
+    const text = firstPrompt({ ...facts, handoff: { label: 'merge-ready', requiredChecks: ['pr-result', 'lint'] } })
+    assert.match(text, /on the branch ticket\/app-1 \(made from main\)/)
+    assert.match(text, /when the checks pr-result, lint are green at the head of the branch, post a comment on the pull request that names the head commit and says those checks are green, and then add the label "merge-ready"\. The session ends there/)
+  })
+
+  it('is told only that the work is done and pushed when no check is required', () => {
+    const text = firstPrompt({ ...facts, handoff: { label: 'merge-ready', requiredChecks: [] } })
+    assert.match(text, /when the work is done and pushed, post a comment on the pull request that names the head commit, and then add the label "merge-ready"/)
+  })
+
+  it('says nothing of a label when the team names none, and only that it ends with the pull request or the ticket', () => {
+    const text = firstPrompt(facts)
+    assert.doesNotMatch(text, /label|hand/)
+    assert.match(text, /merged or closed, or the ticket is closed, this session ends/)
+  })
+})

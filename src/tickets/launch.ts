@@ -9,7 +9,8 @@ import { specOf } from '../members/plan.ts'
 import { watchdogOf } from '../members/watchdog.ts'
 import { expandHome } from '../paths.ts'
 import type { Ports, TicketRead } from '../ports/index.ts'
-import { firstPrompt } from './first-prompt.ts'
+import type { TicketConfig } from './config.ts'
+import { firstPrompt, type PromptFacts } from './first-prompt.ts'
 import type { Resolved } from './resolve.ts'
 import { readTicketSessions, saveTicketSessions, withSession } from './sessions.ts'
 
@@ -19,6 +20,8 @@ export type TicketDeps = WatchdogDeps & { readonly machine: string }
 /** One session to start for a ticket that was read and found fit: where its work builds on, and what it was given back with, if it was. */
 export type SessionRequest = {
   readonly found: Resolved
+  /** The branch the session works on: the one the ticket gets, or the one a record names when the session is started again */
+  readonly branch: string
   readonly read: TicketRead
   /** The base the ticket names; kept in the record, and what the first message says the branch was made from */
   readonly base: string
@@ -31,11 +34,14 @@ export type SessionRequest = {
 
 const message = (error: unknown): string => (error instanceof Error ? error.message : String(error)).slice(0, 200)
 
+/** What the session is told about handing its pull request over: nothing when the team names no label. */
+const handoffOf = (ticket: TicketConfig): PromptFacts['handoff'] => (ticket.handoffLabel === undefined ? undefined : { label: ticket.handoffLabel, requiredChecks: ticket.requiredChecks })
+
 /** Starts the session: the funding pick and the budget gate as for a member, the worktree (kept as it is when it is already there), the window, and the record. */
 export function launchSession(config: Config, ports: Ports, deps: TicketDeps, request: SessionRequest): string {
   const ticket = config.launch?.ticket
   if (ticket === undefined || deps.paths === undefined) return 'the team has no launch.ticket in its configuration, so it makes no ticket sessions'
-  const { found, read, base, from, returnedWith, isDryRun } = request
+  const { found, branch, read, base, from, returnedWith, isDryRun } = request
   const { ref, name } = found
   const gate = budgetGate(config, ports, specOf(config, name), deps.budgetPath, deps.now())
   if (gate.refusal !== undefined) return `${name}: not started: ${gate.refusal}`
@@ -46,11 +52,11 @@ export function launchSession(config: Config, ports: Ports, deps: TicketDeps, re
   const makePlan = () => planMember(config, name, stateDir(), process.env.PATH, ports.launchers, {
     pickedEnv: outcome.kind === 'picked' ? outcome.pick.env : {},
     ...(gate.model === undefined ? {} : { model: gate.model }),
-    ticket: { dir, agent: ticket.agent, message: firstPrompt({ ticket: { ref, title: read.title, body: read.body, comments: read.comments }, branch: name, base, ...(returnedWith === undefined ? {} : { returnedWith }) }) },
+    ticket: { dir, agent: ticket.agent, message: firstPrompt({ ticket: { ref, title: read.title, body: read.body, comments: read.comments }, branch, base, handoff: handoffOf(ticket), ...(returnedWith === undefined ? {} : { returnedWith }) }) },
   })
   const account = outcome.kind === 'picked' ? `\n${name}: ${describePick(outcome.pick)}` : outcome.kind === 'failed' ? `\n${name}: the account could not be picked (${outcome.reason}); it starts on its own settings` : ''
-  if (isDryRun) return `${name}: would start in ${dir} on ${name} from ${from}${account}`
-  const record = { name, ticket: ref, branch: name, base, worktree: dir, ...(outcome.kind === 'picked' && outcome.pick.source !== undefined ? { source: outcome.pick.source } : {}), startedAt: deps.now().toISOString() }
+  if (isDryRun) return `${name}: would start in ${dir} on ${branch} from ${from}${account}`
+  const record = { name, ticket: ref, branch, base, worktree: dir, ...(outcome.kind === 'picked' && outcome.pick.source !== undefined ? { source: outcome.pick.source } : {}), startedAt: deps.now().toISOString() }
   return begin({ config, ports, deps, repoPath: found.repoPath, dir, from, account, record }, makePlan)
 }
 

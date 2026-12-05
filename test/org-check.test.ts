@@ -65,7 +65,7 @@ describe('the members the harness runs against the agents of the unit in the org
   })
 
   describe('with sessions made for tickets', () => {
-    const ticket = { worktrees: '/work/tickets', repos: { app: '/work/app' }, agent: 'AppWorker', maxSessions: 6, requiredChecks: [] }
+    const ticket = { worktrees: '/work/tickets', repos: { app: '/work/app' }, agent: 'AppWorker', branchPrefix: 'ticket/', maxSessions: 6, requiredChecks: [] }
     const withWorker = (state: ReturnType<typeof kept>): ReturnType<typeof kept> => ({ ...state, config: { ...state.config, launch: { ...(state.config.launch ?? launch), ticket } } as Config })
 
     it('counts the unit\'s worker identity as run by the harness, so it is not an agent the harness does not run', () => {
