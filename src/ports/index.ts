@@ -9,6 +9,7 @@ import type { MemberHost } from './members.ts'
 import type { Product } from '../members/config.ts'
 import type { SessionDirectory } from './sessions.ts'
 import type { TicketMaker } from './ticket-maker.ts'
+import type { TicketSource, Worktrees } from './tickets.ts'
 import type { TranscriptSource } from './usage.ts'
 
 export type { ActionReader, BoardSource, BoardWriter, EarlierRead, GraphqlAllowance, GraphqlCost, ItemRelations, ToolCall, WholeBoard } from './board.ts'
@@ -22,6 +23,7 @@ export type { FundingLister, FundingPick, FundingPicker, FundingSource, FundingT
 export type { LaunchPlan, MemberHost } from './members.ts'
 export type { LaunchRequest, ProductLauncher } from './launcher.ts'
 export type { SessionDirectory, SessionEntry, TurnError } from './sessions.ts'
+export type { PullRequestRead, TicketRead, TicketSource, WorktreeState, Worktrees } from './tickets.ts'
 export type { SentMessage, Tokens, TranscriptFile, TranscriptScan, TranscriptSource, UsageRow } from './usage.ts'
 
 /** Notifies the owner. Throws on failure. */
@@ -54,6 +56,10 @@ export type Ports = {
   /** Whether the conversation of a session can be found under a Claude Code configuration directory (so that `--resume` works there) */
   readonly hasTranscriptIn: (configDir: string, sessionId: string) => boolean
   readonly launchers: Readonly<Record<Product, ProductLauncher>>
+  /** The tickets and pull requests that ticket sessions are made for and ended by */
+  readonly tickets: TicketSource
+  /** The worktrees of ticket sessions */
+  readonly worktrees: Worktrees
   readonly transcripts: TranscriptSource
   readonly notify: Notifier
 }

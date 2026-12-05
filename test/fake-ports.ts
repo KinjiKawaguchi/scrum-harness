@@ -38,6 +38,8 @@ export function fakePorts(overrides: Partial<Ports> = {}): Ports {
     hasHooksIn: () => true,
     hasTranscriptIn: () => true,
     launchers: { 'claude-code': () => ['claude'], codex: () => ['codex'] },
+    tickets: { read: () => null, pullRequestOf: () => 'none' },
+    worktrees: { add: () => undefined, remove: () => undefined, state: () => 'clean' },
     sessions: { find: () => ({ name: null, pid: null }), signals: (): readonly SessionSignal[] => [] },
     transcripts: { files: () => [], names: () => new Map(), scan: unused('transcripts.scan') as () => never },
     notify: () => undefined,

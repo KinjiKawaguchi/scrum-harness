@@ -38,7 +38,7 @@ function namedMembers(config: Config): readonly { readonly name: string; readonl
 }
 
 /** What is configured against what runs: the host's windows and the live sessions. Pure. */
-export function memberReport(config: Config, windows: readonly string[] | null, signals: readonly SessionSignal[], holdsMember: (name: string) => boolean | null = () => true): MemberReport {
+export function memberReport(config: Config, windows: readonly string[] | null, signals: readonly SessionSignal[], holdsMember: (name: string) => boolean | null = () => true, ticketWindows: readonly string[] = []): MemberReport {
   const named = namedMembers(config)
   const states = new Map(aggregateMembers(signals, named.map((one) => one.name)).map((one) => [one.name, one.state]))
   const rows = named.map(({ name, role }): MemberRow => {
@@ -47,7 +47,8 @@ export function memberReport(config: Config, windows: readonly string[] | null, 
     const state = states.get(name) ?? 'unknown'
     return { name, role, hasWindow, isWindowEmpty, state, isRunning: (hasWindow && !isWindowEmpty) || state !== 'unknown' }
   })
-  const ignored = new Set(config.launch?.ignoreWindows ?? [])
+  // A window of a session made for a ticket is not a member's, and not unexpected either.
+  const ignored = new Set([...(config.launch?.ignoreWindows ?? []), ...ticketWindows])
   const unlisted = (windows ?? []).filter((window) => !named.some((one) => one.name === window) && !ignored.has(window))
   return { rows, unlisted, isHostKnown: windows !== null }
 }

@@ -28,6 +28,8 @@ import { dispatchOf } from './config.ts'
 import { checkIdleAck, type IdleAckCheck } from './dispatch/idle-ack.ts'
 import { checkOverrunAck } from './sprint/overrun-ack.ts'
 import type { ActionReader, BoardSource, IssueThread, Ports, SessionDirectory } from './ports/index.ts'
+import { readTicketSessions } from './tickets/sessions.ts'
+import { ticketLines } from './tickets/team-lines.ts'
 
 export type Flags = Readonly<Record<string, string | true>>
 
@@ -77,7 +79,7 @@ export function teamCommand(p: Paths, config: Config, sessions: SessionDirectory
   const waiting = lintAll(context).active.filter((finding) => finding.rule === 'T-READY-WAITS').map((finding) => finding.message)
   // An answered request waits for the member that filed it; it is named with how long the answer has waited, so that a silent member is not taken for a slow one.
   const answered = answeredWaiting(readRequests(p)).filter((wait) => context.members.some((member) => member.name === wait.member)).map((wait) => `${wait.member}: the owner answered ${wait.id} "${wait.title}" ${waitedText(wait.answeredAt, now)} ago; it waits for ${wait.member}`)
-  return [...rows, ...waiting, ...answered].join('\n')
+  return [...rows, ...waiting, ...answered, ...ticketLines(readTicketSessions(p.ticketSessions), now)].join('\n')
 }
 
 /** The check of a T-IDLE acknowledgement. If there is no config, the reason cannot be checked, so nothing is recorded. */
