@@ -39,6 +39,11 @@ export type PlanOptions = {
   readonly model?: string
   /** Continue a session instead of starting a new conversation, with `note` as the first message (not the member's brief) */
   readonly resume?: { readonly sessionId: string; readonly note: string }
+  /**
+   * A session made for one ticket: it runs in its own worktree (`dir`), which the harness made, so that folder's trust question is answered; its first message is
+   * `message` (the ticket), and no member's brief or handoff is carried over; the node's MCP server is the one of the unit's worker identity `agent`.
+   */
+  readonly ticket?: { readonly dir: string; readonly message: string; readonly agent: string }
 }
 
 /**
@@ -47,16 +52,16 @@ export type PlanOptions = {
  * process's PATH, because a terminal multiplexer's server may have a shorter one that lacks `gh`.
  */
 export function planMember(config: Config, name: string, stateDir: string, path: string | undefined, launchers: Readonly<Record<Product, ProductLauncher>>, options: PlanOptions = {}): Planned {
-  const { pickedEnv = {}, resume, model } = options
-  const spec = { ...specOf(config, name), ...(model === undefined ? {} : { model }) }
+  const { pickedEnv = {}, resume, model, ticket } = options
+  const spec = { ...specOf(config, name), ...(model === undefined ? {} : { model }), ...(ticket === undefined ? {} : { dir: ticket.dir, trustDirectory: true }) }
   if (spec.dir === undefined) return { problem: `${name} has no directory: set launch.members.${name}.dir (or launch.defaults.dir)` }
   const dir = expandHome(spec.dir)
   if (!isDirectory(dir)) return { problem: `the directory of ${name} does not exist: ${dir}` }
-  const written = resume === undefined ? briefOf(spec) : resume.note
+  const written = ticket !== undefined ? ticket.message : resume === undefined ? briefOf(spec) : resume.note
   if (written === null) return { problem: `the brief of ${name} cannot be read: ${spec.brief}` }
-  const handoff = handoffLine(spec)
+  const handoff = ticket === undefined ? handoffLine(spec) : ''
   const brief = withLeadRules(config, name, withMessageRules(config, [handoff, written].filter((part) => part !== '').join('\n\n')))
-  const mcp = mcpServerOf(config, name)
+  const mcp = mcpServerOf(config, ticket?.agent ?? name)
   const argv = launchers[spec.product ?? 'claude-code']({ name, spec, brief, ...(resume === undefined ? {} : { resume: resume.sessionId }), ...(mcp === null ? {} : { mcp }) })
   const env = {
     SCRUM_STATE_DIR: stateDir,

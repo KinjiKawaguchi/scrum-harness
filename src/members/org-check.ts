@@ -79,7 +79,8 @@ export function lintOrg(reading: OrgReading, config: Config): readonly Finding[]
       }),
     ]
   }
-  const members = teamNamesOf(config)
+  // The worker identity of the team's ticket sessions is run by the harness, though it is not a member: the sessions count as it.
+  const members = [...teamNamesOf(config), ...(config.launch?.ticket === undefined ? [] : [config.launch.ticket.agent])]
   const agents = definition.agents.filter((agent) => agent.unit === unit)
   const missing = members.filter((name) => !agents.some((agent) => isSameName(agent.id, name)))
   const unrun = agents.filter((agent) => !members.some((name) => isSameName(agent.id, name)))
