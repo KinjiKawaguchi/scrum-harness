@@ -59,4 +59,8 @@ describe('scrum team and the ticket sessions', () => {
       'app-43\tticket acme/app#42\tfeat/app-43\t0 min',
     ])
   })
+
+  it('says of a session that was handed over to the merge daemon that it is, in place of the time it has run', () => {
+    assert.deepEqual(ticketLines([{ ...session('app-42', '2026-12-05T00:10:00.000Z'), isHandedOver: true }], now).slice(2), ['app-42\tticket acme/app#42\tfeat/app-42\thanded over to the merge daemon'])
+  })
 })

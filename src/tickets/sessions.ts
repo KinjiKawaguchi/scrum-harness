@@ -14,6 +14,8 @@ export type TicketSession = {
   /** The funding source it runs on, when the node named one */
   readonly source?: string
   readonly startedAt: string
+  /** Its pull request was handed over to the merge daemon and the session was asked to exit: the record stays to take the pull request back if the daemon gives it back */
+  readonly isHandedOver?: boolean
 }
 
 export const readTicketSessions = (path: string): readonly TicketSession[] => readJson<readonly TicketSession[]>(path, [])

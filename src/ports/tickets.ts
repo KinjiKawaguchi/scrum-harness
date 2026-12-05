@@ -17,6 +17,8 @@ export type PullRequestRead = {
   readonly state: 'open' | 'merged' | 'closed'
   readonly labels: readonly string[]
   readonly checks: Readonly<Record<string, 'success' | 'failure' | 'pending'>>
+  /** The newest comment on it: where the merge daemon says why it gave the pull request back */
+  readonly latestComment?: string
 }
 
 /** Tickets and the pull requests made for them. `repo` is the full name (`owner/name`). */
