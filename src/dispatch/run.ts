@@ -1,4 +1,5 @@
 import { isHandOverHeld } from '../budget/hold.ts'
+import { activeFreeze, readFreeze } from '../freeze/freeze.ts'
 import { alertStep } from '../alerts/run.ts'
 import { applyCommands, checkGuard } from '../board/commands.ts'
 import { label } from '../board/rules.ts'
@@ -73,7 +74,8 @@ export function dispatchStep(
       return null
     }
     // While the weekly budget is used no new work is handed out; a nudge to move the member's own work forward still goes.
-    if (action.kind === 'dispatch' && isHandOverHeld(p.budget, now)) return null
+    // The lead's freeze of new work holds the same way.
+    if (action.kind === 'dispatch' && (isHandOverHeld(p.budget, now) || activeFreeze(readFreeze(p.freeze), now) !== null)) return null
     const { item } = action
     if (action.kind === 'nudge') {
       writeSeen(p, observe(seen, memberName, label(item), action.token, now))

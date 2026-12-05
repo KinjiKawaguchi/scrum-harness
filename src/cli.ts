@@ -1,3 +1,4 @@
+import { freezeCommand } from './freeze/freeze.ts'
 import { homedir, hostname } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -67,6 +68,8 @@ const USAGE = `scrum: check the GitHub Project board and member activity
   scrum refresh                     refresh the board copy
   scrum ack <rule> <subject> (--for 2h | --until <time>) --reason "<reason>"
                                     A T-IDLE acknowledgement lasts at most 1 hour; the reason is "Waiting for <owner>'s answer" or "slot HH:MM"
+  scrum freeze [--reason <text> [--until <17:30|4h|time>] | --off]
+                                    (lead only) Stop new work for the team: idle members are not flagged (T-IDLE) and nothing new is handed out; no argument shows it
   scrum acks                        acknowledged exceptions
   scrum report [--since YYYY-MM-DD] summary for the sprint review
   scrum points                      points, budget, effort, and overrun of In Progress issues
@@ -293,6 +296,8 @@ async function main(argv: readonly string[]): Promise<number> {
       return needConfig((c, ports) => teamCommand(p, c, ports.sessions))
     case 'graphql':
       return needConfig((_c, ports) => graphqlCommand(ports.board, new Date()))
+    case 'freeze':
+      return needConfig((cfg) => freezeCommand(p.freeze, cfg, { off: flags.off === true, reason: typeof flags.reason === 'string' ? flags.reason : undefined, until: typeof flags.until === 'string' ? flags.until : undefined, caller: process.env.SCRUM_NAME ?? '' }, new Date()))
     case 'ack':
       return print(ackCommand(p, positional, flags, config, new Date(), ports?.issues ?? null))
     case 'acks':

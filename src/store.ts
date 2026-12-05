@@ -47,6 +47,7 @@ export function paths(dir: string = stateDir()) {
     ticketSessions: join(dir, 'cache', 'ticket-sessions.json'),
     /** The members the lead keeps idle on purpose (see members/standby.ts) */
     memberStandby: join(dir, 'cache', 'member-standby.json'),
+    freeze: join(dir, 'cache', 'freeze.json'),
     requestsTold: join(dir, 'cache', 'requests-told.json'),
     /** What the node last said of the team's weekly budget (see budget/record.ts) */
     budget: join(dir, 'cache', 'budget.json'),
