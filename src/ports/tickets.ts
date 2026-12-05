@@ -1,12 +1,17 @@
 import type { IssueComment } from './issue-thread.ts'
 
+/** A comment on a ticket, with its author's relation to the repository. On a public repository anyone can write one. */
+export type TicketComment = IssueComment & { readonly authorAssociation: string }
+
 /** A ticket as the tracker holds it, for a session made for it to read. */
 export type TicketRead = {
   readonly title: string
   readonly body: string
   readonly isOpen: boolean
+  /** The author's relation to the repository, as the tracker states it (`OWNER`, `MEMBER`, `COLLABORATOR`, `CONTRIBUTOR`, `NONE`, ...); empty when it did not say */
+  readonly authorAssociation: string
   /** In the order they were written */
-  readonly comments: readonly IssueComment[]
+  readonly comments: readonly TicketComment[]
   /** The branch the repository's work builds on when the ticket names no other */
   readonly defaultBranch: string
 }

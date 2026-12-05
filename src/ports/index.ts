@@ -23,7 +23,7 @@ export type { FundingLister, FundingPick, FundingPicker, FundingSource, FundingT
 export type { LaunchPlan, MemberHost } from './members.ts'
 export type { LaunchRequest, ProductLauncher } from './launcher.ts'
 export type { SessionDirectory, SessionEntry, TurnError } from './sessions.ts'
-export type { PullRequestComment, PullRequestRead, TicketRead, TicketSource, WorktreeState, Worktrees } from './tickets.ts'
+export type { PullRequestComment, PullRequestRead, TicketComment, TicketRead, TicketSource, WorktreeState, Worktrees } from './tickets.ts'
 export type { SentMessage, Tokens, TranscriptFile, TranscriptScan, TranscriptSource, UsageRow } from './usage.ts'
 
 /** Notifies the owner. Throws on failure. */

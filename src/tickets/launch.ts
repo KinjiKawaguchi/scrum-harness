@@ -11,6 +11,8 @@ import { expandHome } from '../paths.ts'
 import type { Ports, TicketRead } from '../ports/index.ts'
 import type { TicketConfig } from './config.ts'
 import { firstPrompt, type PromptFacts } from './first-prompt.ts'
+import { labelOf } from './ref.ts'
+import { isTrustedAssociation, trustedComments } from './trust.ts'
 import type { Resolved } from './resolve.ts'
 import { readTicketSessions, saveTicketSessions, withSession } from './sessions.ts'
 
@@ -43,6 +45,8 @@ export function launchSession(config: Config, ports: Ports, deps: TicketDeps, re
   if (ticket === undefined || deps.paths === undefined) return 'the team has no launch.ticket in its configuration, so it makes no ticket sessions'
   const { found, branch, read, base, from, returned, isDryRun } = request
   const { ref, name } = found
+  if (!isTrustedAssociation(read.authorAssociation)) return `${name}: not started: ${labelOf(ref)} was written by someone who does not run the repository (the tracker says '${read.authorAssociation === '' ? 'nothing' : read.authorAssociation}', not OWNER, MEMBER or COLLABORATOR), and its text would steer a session that can change code: a person who runs the repository writes it again, or files the work as their own ticket`
+  const { kept: comments, others } = trustedComments(read.comments)
   const gate = budgetGate(config, ports, specOf(config, name), deps.budgetPath, deps.now())
   if (gate.refusal !== undefined) return `${name}: not started: ${gate.refusal}`
   const outcome = pickFor(ports, specOf(config, name))
@@ -52,7 +56,7 @@ export function launchSession(config: Config, ports: Ports, deps: TicketDeps, re
   const makePlan = () => planMember(config, name, stateDir(), process.env.PATH, ports.launchers, {
     pickedEnv: outcome.kind === 'picked' ? outcome.pick.env : {},
     ...(gate.model === undefined ? {} : { model: gate.model }),
-    ticket: { dir, agent: ticket.agent, message: firstPrompt({ ticket: { ref, title: read.title, body: read.body, comments: read.comments }, branch, base, handoff: handoffOf(ticket), ...(returned === undefined ? {} : { returned }) }) },
+    ticket: { dir, agent: ticket.agent, message: firstPrompt({ ticket: { ref, title: read.title, body: read.body, comments, othersLeftOut: others }, branch, base, handoff: handoffOf(ticket), ...(returned === undefined ? {} : { returned }) }) },
   })
   const account = outcome.kind === 'picked' ? `\n${name}: ${describePick(outcome.pick)}` : outcome.kind === 'failed' ? `\n${name}: the account could not be picked (${outcome.reason}); it starts on its own settings` : ''
   if (isDryRun) return `${name}: would start in ${dir} on ${branch} from ${from}${account}`

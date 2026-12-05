@@ -21,7 +21,7 @@ const launch = { tmuxSession: 'team', defaults: { model: 'model-a' }, members: {
 const config = parseConfig({ ...base, techlead: 'Lead', members: ['Alice'], launch }) as Config
 const LAUNCHERS = { 'claude-code': claudeCodeLauncher, codex: codexLauncher }
 
-const open: TicketRead = { title: 'Speed up the list', body: 'It is slow.', isOpen: true, comments: [], defaultBranch: 'main' }
+const open: TicketRead = { title: 'Speed up the list', body: 'It is slow.', isOpen: true, authorAssociation: 'OWNER', comments: [], defaultBranch: 'main' }
 const handed: PullRequestRead = { number: 9, state: 'open', labels: ['merge-ready'], checks: { 'pr-result': 'success' } }
 const given: PullRequestRead = { number: 9, state: 'open', labels: [], checks: { 'pr-result': 'failure' }, comments: [{ author: 'alice', body: 'Please look at this one.' }, { author: 'merge-daemon[bot]', body: 'The branch conflicts with main in list.ts.' }] }
 const session = (name: string, number: number, extra: Partial<TicketSession> = {}): TicketSession => ({ name, ticket: { repo: 'app', number }, branch: name, base: 'main', worktree: join(worktrees, name), startedAt: '2026-12-05T00:00:00.000Z', ...extra })

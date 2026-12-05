@@ -10,7 +10,7 @@ import { realRun } from '../src/adapters/run.ts'
 import type { PullRequestRead } from '../src/ports/index.ts'
 
 describe('tickets through gh', () => {
-  const issue = JSON.stringify({ title: 'Speed up the list', body: 'It is slow.', state: 'OPEN', comments: [{ body: 'Try the cache.', createdAt: '2026-12-01T00:00:00Z', url: 'https://x/1' }, { body: 3 }] })
+  const issue = JSON.stringify({ title: 'Speed up the list', body: 'It is slow.', state: 'OPEN', comments: [{ body: 'Try the cache.', createdAt: '2026-12-01T00:00:00Z', url: 'https://x/1', authorAssociation: 'COLLABORATOR' }, { body: 'No relation given.', createdAt: '2026-12-02T00:00:00Z' }, { body: 3 }] })
   const gh = (answers: Record<string, string>) => (args: readonly string[]): string => {
     const key = `${args[0]} ${args[1]}`
     if (answers[key] === undefined) throw new Error(`gh: no stand-in for ${args.join(' ')}`)
@@ -18,8 +18,28 @@ describe('tickets through gh', () => {
   }
 
   it('reads the ticket: title, body, state, its comments in order, and the repository\'s default branch', () => {
-    const source = githubTicketSource(gh({ 'issue view': issue, 'repo view': 'main\n' }))
-    assert.deepEqual(source.read('acme/app', 42), { title: 'Speed up the list', body: 'It is slow.', isOpen: true, comments: [{ body: 'Try the cache.', createdAt: '2026-12-01T00:00:00Z', url: 'https://x/1' }], defaultBranch: 'main' })
+    const source = githubTicketSource(gh({ 'issue view': issue, 'api repos/acme/app/issues/42': 'MEMBER\n', 'repo view': 'main\n' }))
+    assert.deepEqual(source.read('acme/app', 42), { title: 'Speed up the list', body: 'It is slow.', isOpen: true, authorAssociation: 'MEMBER', comments: [{ body: 'Try the cache.', createdAt: '2026-12-01T00:00:00Z', url: 'https://x/1', authorAssociation: 'COLLABORATOR' }, { body: 'No relation given.', createdAt: '2026-12-02T00:00:00Z', authorAssociation: '' }], defaultBranch: 'main' })
+  })
+
+  it('asks gh for exactly the fields it has: the issue\'s own association from the REST API, the comments\' from `issue view`', () => {
+    const calls: (readonly string[])[] = []
+    const run = (args: readonly string[]): string => {
+      calls.push(args)
+      return args[0] === 'issue' ? issue : args[0] === 'api' ? 'OWNER\n' : 'main\n'
+    }
+    githubTicketSource(run).read('acme/app', 42)
+    assert.deepEqual([...calls], [
+      ['issue', 'view', '42', '-R', 'acme/app', '--json', 'title,body,state,comments'],
+      ['api', 'repos/acme/app/issues/42', '--jq', '.author_association'],
+      ['repo', 'view', 'acme/app', '--json', 'defaultBranchRef', '--jq', '.defaultBranchRef.name'],
+    ])
+    calls.length = 0
+    githubTicketSource((args) => {
+      calls.push(args)
+      return '[]'
+    }).pullRequestOf('acme/app', 'ticket/app-42')
+    assert.deepEqual([...calls], [['pr', 'list', '-R', 'acme/app', '--head', 'ticket/app-42', '--state', 'all', '--limit', '1', '--json', 'number,state,labels,statusCheckRollup,comments']])
   })
 
   it('cannot read a ticket the tracker does not answer for, or an answer of another shape', () => {
