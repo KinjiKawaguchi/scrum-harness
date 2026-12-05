@@ -18,7 +18,7 @@ import { config as base, NOW } from './helpers.ts'
 
 const dir = mkdtempSync(join(tmpdir(), 'scrum-ticket-work-'))
 const worktrees = join(dir, 'tickets')
-const ticket = { worktrees, repos: { 'example-org/app': join(dir, 'app') }, agent: 'AppWorker', maxSessions: 2, handoffLabel: 'merge-ready', requiredChecks: ['pr-result'] }
+const ticket = { worktrees, repos: { 'example-org/app': join(dir, 'app') }, agent: 'AppWorker', branchPrefix: 'ticket/', maxSessions: 2, handoffLabel: 'merge-ready', requiredChecks: ['pr-result'] }
 const launch = { tmuxSession: 'team', defaults: { model: 'model-a' }, members: { Lead: { dir }, Alice: { dir } }, mcp: { command: '/bin/agency', org: 'acme', team: 'app' }, ticket }
 const config = parseConfig({ ...base, techlead: 'Lead', members: ['Alice'], launch }) as Config
 const LAUNCHERS = { 'claude-code': claudeCodeLauncher, codex: codexLauncher }
@@ -48,7 +48,7 @@ function world(read: TicketRead | null = open, windows: readonly string[] = ['ho
 describe('naming a ticket', () => {
   it('finds the repository of the team and its clone, and says what is wrong otherwise', () => {
     const found = resolveTicket(config, ticket, 'app#42')
-    assert.deepEqual('problem' in found ? found : { name: found.name, repo: found.repo, repoPath: found.repoPath }, { name: 'app-42', repo: 'example-org/app', repoPath: ticket.repos['example-org/app'] })
+    assert.deepEqual('problem' in found ? found : { name: found.name, branch: found.branch, repo: found.repo, repoPath: found.repoPath }, { name: 'app-42', branch: 'ticket/app-42', repo: 'example-org/app', repoPath: ticket.repos['example-org/app'] })
     assert.match((resolveTicket(config, ticket, 'nope') as { problem: string }).problem, /is not a ticket/)
     assert.match((resolveTicket(config, ticket, 'other#1') as { problem: string }).problem, /not of a repository of this team/)
     assert.match((resolveTicket(config, ticket, 'app-mobile#1') as { problem: string }).problem, /no clone of example-org\/app-mobile/)
@@ -61,17 +61,19 @@ describe('scrum ticket start', () => {
     const w = world()
     const text = startTicket(config, w.ports, depsOf(p), 'app#42', false)
     assert.match(text, /^app-42: started/)
-    assert.deepEqual(w.added, [{ repoPath: ticket.repos['example-org/app'], dir: join(worktrees, 'app-42'), branch: 'app-42', base: 'main' }])
+    assert.deepEqual(w.added, [{ repoPath: ticket.repos['example-org/app'], dir: join(worktrees, 'app-42'), branch: 'ticket/app-42', base: 'main' }])
     assert.equal(w.started.length, 1)
     assert.equal(w.started[0]?.dir, join(worktrees, 'app-42'))
     assert.match(JSON.stringify(w.started[0]), /--as.*AppWorker|AppWorker/)
-    assert.deepEqual(readTicketSessions(p.ticketSessions).map((one) => [one.name, one.branch, one.base]), [['app-42', 'app-42', 'main']])
+    assert.match(JSON.stringify(w.started[0]), /on the branch ticket\/app-42/)
+    assert.match(JSON.stringify(w.started[0]), /the checks pr-result are green at the head of the branch.*add the label \\"merge-ready\\"/)
+    assert.deepEqual(readTicketSessions(p.ticketSessions).map((one) => [one.name, one.branch, one.base]), [['app-42', 'ticket/app-42', 'main']])
   })
 
   it('shows what would start with --dry-run, and makes and records nothing', () => {
     const p = state()
     const w = world()
-    assert.match(startTicket(config, w.ports, depsOf(p), 'app#42', true), /would start in .*app-42 on app-42 from main/)
+    assert.match(startTicket(config, w.ports, depsOf(p), 'app#42', true), /would start in .*app-42 on ticket\/app-42 from main/)
     assert.equal(w.added.length + w.started.length, 0)
     assert.deepEqual(readTicketSessions(p.ticketSessions), [])
   })

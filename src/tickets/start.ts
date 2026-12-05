@@ -33,5 +33,5 @@ export function startTicket(config: Config, ports: Ports, deps: TicketDeps, text
   if ('problem' in base) return `${name}: not started: ${base.problem}`
   const where = runsOn(read.body)
   if (where !== null && where.toLowerCase() !== deps.machine.toLowerCase()) return `${name}: not started: ${labelOf(ref)} must run on ${where}, and this is ${deps.machine}: start it there`
-  return launchSession(config, ports, deps, { found, read, base: base.branch, from: base.branch, isDryRun })
+  return launchSession(config, ports, deps, { found, branch: found.branch, read, base: base.branch, from: base.branch, isDryRun })
 }
