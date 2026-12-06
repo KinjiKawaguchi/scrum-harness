@@ -196,8 +196,12 @@ export function writeDefinition(dir: string, version: number, signed: unknown): 
     const folder = definitionsDir(dir)
     ensure(folder)
     const path = join(folder, `${version}.json`)
-    writeFileSync(`${path}.tmp`, `${JSON.stringify(signed)}\n`, { mode: 0o600 })
-    renameSync(`${path}.tmp`, path)
+    const text = `${JSON.stringify(signed)}\n`
+    // The node hands the definition with every view, so the same version comes again and again: a file that holds it already is left as it is (one that holds anything else is written).
+    if (!existsSync(path) || readFileSync(path, 'utf8') !== text) {
+      writeFileSync(`${path}.tmp`, text, { mode: 0o600 })
+      renameSync(`${path}.tmp`, path)
+    }
     readdirSync(folder).filter((name) => /^\d+\.json$/.test(name) && Number.parseInt(name, 10) < version).forEach((name) => rmSync(join(folder, name), { force: true }))
   })
 }
