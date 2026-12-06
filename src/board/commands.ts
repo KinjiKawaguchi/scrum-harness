@@ -14,7 +14,8 @@ export type BoardCommand =
   | { readonly kind: 'observed-state'; readonly label: string; readonly state: BoardItem['state'] }
   | { readonly kind: 'raw-mutation' }
 
-function newIssue(itemLabel: string, config: Config): BoardItem {
+/** The item a command that names one the copy does not have yet adds to the copy: an open issue, as far as the copy can tell. */
+export function newIssue(itemLabel: string, config: Config): BoardItem {
   const [repoName = '', number = '0'] = itemLabel.split('#')
   const repo = config.repos.find((full) => shortRepo(full) === repoName) ?? config.defaultRepo
   return {
