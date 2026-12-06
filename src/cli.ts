@@ -53,7 +53,8 @@ import { refreshFundingDirs } from './members/funding-dirs.ts'
 import { continueIdle } from './members/continue.ts'
 import { checkStuck } from './members/stuck.ts'
 import { endTicketSessions } from './tickets/refresh.ts'
-import { createEpicTeam, removeTeamConfig, writeTeamConfig } from './tickets/epic-team.ts'
+import { refreshGrants } from './tickets/grants.ts'
+import { createEpicTeam, makeKeyHere, removeTeamConfig, writeTeamConfig } from './tickets/epic-team.ts'
 import { startRouted } from './tickets/route-start.ts'
 import { localMachine } from './tickets/start.ts'
 import { autoMove } from './members/move.ts'
@@ -83,7 +84,7 @@ const USAGE = `scrum: check the GitHub Project board and member activity
   scrum board <add|move>              Add an issue to the board, or hand an item to another team (when the board is shared). Run it with no arguments for the shape
   scrum epic-team create <repo>#<n> --template <file> [--parent <unit>]
                                     the team of an Epic (its state directory and configuration, from the template), here and on every machine the template reaches over ssh; stops, and writes what to add, when the org lacks its unit or worker
-  scrum epic-team write|remove      what create runs on the other machines: the configuration on standard input into the SCRUM_STATE_DIR given, or that directory taken away
+  scrum epic-team write|key|remove  what create runs on the other machines: the configuration on standard input into the SCRUM_STATE_DIR given; the Worker's key made (key --machine <name>); that directory taken away (remove [--machine <name>] takes the key away too)
   scrum ticket start <repo>#<n>     a session for one ticket, in its own worktree on its own branch (the launch.ticket section); --dry-run shows what would start
   scrum member list|start|stop      the configured members, whether each runs, and what runs but is not listed; start or stop them from the launch section
   scrum request <add|list|show|reply|close>  Requests to the owner: a question or a proposal. Run it with no arguments for the shape. An answer reaches the lead as R-ANSWERED
@@ -274,9 +275,15 @@ async function main(argv: readonly string[]): Promise<number> {
       )
     case 'epic-team':
       if (positional[0] === 'write' || positional[0] === 'remove') {
-        const done = positional[0] === 'write' ? writeTeamConfig(process.env.SCRUM_STATE_DIR, await readStdin()) : removeTeamConfig(process.env.SCRUM_STATE_DIR)
+        const machine = typeof flags['machine'] === 'string' ? flags['machine'] : undefined
+        const done = positional[0] === 'write' ? writeTeamConfig(process.env.SCRUM_STATE_DIR, await readStdin()) : removeTeamConfig(process.env.SCRUM_STATE_DIR, machine)
         ;(done.isOk ? process.stdout : process.stderr).write(`${done.text}\n`)
         return done.isOk ? 0 : 1
+      }
+      if (positional[0] === 'key') {
+        const made = config === null || typeof flags['machine'] !== 'string' ? { isOk: false, text: 'usage: scrum epic-team key --machine <name> (with SCRUM_STATE_DIR naming the new team)' } : makeKeyHere(config, flags['machine'])
+        ;(made.isOk ? process.stdout : process.stderr).write(`${made.text}\n`)
+        return made.isOk ? 0 : 1
       }
       return needConfig((cfg, prt) => {
         const epics = cfg.launch?.ticket?.epics
@@ -285,7 +292,7 @@ async function main(argv: readonly string[]): Promise<number> {
         if (epics === undefined) return 'launch.ticket.epics is not set: it says where the teams of the Epics are'
         if (!existsSync(template)) return `the template ${template} is not a file`
         const parentUnit = typeof flags['parent'] === 'string' ? flags['parent'] : undefined
-        return createEpicTeam({ epics, template: readFileSync(template, 'utf8'), talkDir: p.talk, remote: prt.remote, ...(parentUnit === undefined ? {} : { parentUnit }) }, positional[1]).text
+        return createEpicTeam({ epics, template: readFileSync(template, 'utf8'), talkDir: p.talk, remote: prt.remote, localMachine: localMachine(), ...(parentUnit === undefined ? {} : { parentUnit }) }, positional[1]).text
       })
     case 'request':
       return print(requestCli(p, positional, flags, positional[0] === 'add' ? await readStdin() : '', new Date(), addresseeCheckOf(p, config)))
@@ -302,11 +309,12 @@ async function main(argv: readonly string[]): Promise<number> {
         const snapshot = refreshSnapshot(p, c, new Date(), ports.board)
         const fundingProblem = refreshFundingDirs(ports, p.fundingDirs, new Date())
         const budgetProblem = refreshBudget(ports, p.budget, new Date())
+        const grantsProblem = refreshGrants(ports, p.agentGrants, new Date())
         const asked = askOwnerWhenOver(p, currentBudget(readBudgetRecord(p.budget), new Date()), new Date())
         const moved = snapshot === null ? null : autoMove(c, ports, { startFailuresPath: p.startFailures, memberSourcesPath: p.memberSources, memberMovesPath: p.memberMoves, memberOverPath: p.memberOver, now: () => new Date(), sleep: sleepSync, signals: () => collectSignals(p, c, new Date(), ports.sessions) })
         const watchdog = { startFailuresPath: p.startFailures, paths: p, now: () => new Date(), sleep: sleepSync, signals: () => collectSignals(p, c, new Date(), ports.sessions) }
         const told = [...dropFinishedCiAcks(p, ports, snapshot, new Date()), ...continueIdle(c, ports, watchdog), ...checkStuck(c, ports, watchdog), ...endTicketSessions(c, ports, { ...watchdog, machine: localMachine() })]
-        const note = `${told.map((line) => `\n${line}`).join('')}${fundingProblem === null ? '' : ` (the funding sources could not be read: ${fundingProblem})`}${budgetProblem === null ? '' : ` (the weekly budget could not be read: ${budgetProblem})`}${moved === null ? '' : `\n${moved}`}${asked === null ? '' : `\n${asked}`}`
+        const note = `${told.map((line) => `\n${line}`).join('')}${fundingProblem === null ? '' : ` (the funding sources could not be read: ${fundingProblem})`}${budgetProblem === null ? '' : ` (the weekly budget could not be read: ${budgetProblem})`}${grantsProblem === null ? '' : ` (the grants of agent keys could not be read: ${grantsProblem})`}${moved === null ? '' : `\n${moved}`}${asked === null ? '' : `\n${asked}`}`
         const cost = snapshot === null ? '' : [describeCost(readCostRecord(p.graphqlCost), new Date()), describeUse(graphqlUseOf(new Date()))].filter((part) => part !== '').join('; ')
         return snapshot === null ? `Could not refresh (another process is refreshing, or an error; see ${p.errors})${note}` : `Refreshed ${snapshot.items.length} items${cost === '' ? '' : ` (${cost})`}${note}`
       })

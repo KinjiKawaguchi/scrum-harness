@@ -46,6 +46,15 @@ export type TeamHost = {
   readonly run: (stateDir: string, argv: readonly string[]) => RemoteRun
 }
 
+/** A grant of an agent key on a node: which agent of which team holds it, whether it still works, and until when. */
+export type GrantRead = { readonly team: string; readonly agent: string; readonly state: string; readonly expiresAt: string }
+
+/** The keys the node's owner granted to the agents of the teams a node runs (`agency agent-key list`). */
+export type AgentGrants = {
+  /** Every grant the node lists. Throws, with the reason, when the node cannot be asked. */
+  readonly list: () => readonly GrantRead[]
+}
+
 /** How tickets are nested in the tracker: which ticket holds a ticket as one of its sub-issues. */
 export type TicketTree = {
   /** The ticket's parent: 'none' when it has none, null when it cannot be read */

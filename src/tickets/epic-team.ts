@@ -1,11 +1,14 @@
-import { existsSync, mkdirSync, readdirSync, rmdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Config } from '../config.ts'
 import { parseConfig } from '../config.ts'
+import { realRun, type Run } from '../adapters/run.ts'
 import type { RemoteHost } from '../ports/index.ts'
 import { isSameName, orgUnitOf, readOrg } from '../members/org-check.ts'
 import { epicTeamDir, type EpicsConfig } from './epics.ts'
+import { isHere, placementOf, type Machines } from './machines.ts'
 import { parseTicketRef } from './ref.ts'
+import { grantCommandOf, keyPlanOf, makeWorkerKey, removeWorkerKey } from './worker-key.ts'
 
 /** What making a team for an Epic takes: where the teams are, the template of their configuration, and the org definition the harness keeps. */
 export type EpicTeamRequest = {
@@ -18,6 +21,10 @@ export type EpicTeamRequest = {
   readonly parentUnit?: string
   /** The other machines of the team, which the same state directory is made on */
   readonly remote: RemoteHost
+  /** The first label of this machine's hostname: the machines of the template that are not reached over ssh are this one */
+  readonly localMachine: string
+  /** Runs `agency` here, to make the key of a Worker on this machine. Default: the real one */
+  readonly run?: Run
 }
 
 export type EpicTeamResult = { readonly isOk: boolean; readonly text: string }
@@ -55,10 +62,6 @@ function configOf(request: EpicTeamRequest, number: number): { config: Config; r
   return { config, raw }
 }
 
-/** The machines the template lists with a way to reach them over ssh, and the command that runs `scrum` on each (with the state directory of the new team in its environment). */
-const machinesOf = (config: Config): readonly { readonly name: string; readonly ssh: string; readonly command: readonly string[] }[] =>
-  Object.entries(config.launch?.ticket?.machines ?? {}).flatMap(([name, machine]) => (machine.ssh === undefined ? [] : [{ name, ssh: machine.ssh, command: machine.command ?? ['scrum'] }]))
-
 const configText = (raw: unknown): string => `${JSON.stringify(raw, null, 2)}\n`
 
 /**
@@ -78,15 +81,36 @@ export function writeTeamConfig(stateDir: string | undefined, text: string): Epi
  * `scrum epic-team remove`: takes away what `write` made, and only that: a state directory that holds nothing but its configuration and the `cache` folder that every run of
  * `scrum` makes in its state directory (this one included), which holds only what can be made again. Anything else there is a team that has worked, and it is left.
  */
-export function removeTeamConfig(stateDir: string | undefined): EpicTeamResult {
+export function removeTeamConfig(stateDir: string | undefined, machine?: string): EpicTeamResult {
   if (stateDir === undefined || stateDir === '') return { isOk: false, text: 'SCRUM_STATE_DIR is not set: it names the state directory of the team to take away' }
   if (!existsSync(stateDir)) return { isOk: true, text: `${stateDir} is not there` }
+  const keyProblem = machine === undefined ? null : removeKeyOf(stateDir, machine)
+  if (keyProblem !== null) return { isOk: false, text: keyProblem }
   const cache = join(stateDir, 'cache')
   if (readdirSync(stateDir).some((name) => name !== 'config.json' && name !== 'cache')) return { isOk: false, text: `${stateDir} holds more than the configuration that was written, so it is left` }
   rmSync(join(stateDir, 'config.json'), { force: true })
   rmSync(cache, { recursive: true, force: true })
   rmdirSync(stateDir)
   return { isOk: true, text: `took away ${stateDir}` }
+}
+
+/** Takes away the Worker's key file that `key` made on this machine for the team whose configuration is in `stateDir`; why it could not, or null. */
+function removeKeyOf(stateDir: string, machine: string): string | null {
+  const config = parseConfig(safeJson(existsSync(join(stateDir, 'config.json')) ? readFileSync(join(stateDir, 'config.json'), 'utf8') : ''))
+  const plan = config === null ? { problem: 'the configuration there is not valid' } : keyPlanOf(config, machine)
+  if ('problem' in plan) return `the key of ${machine} is not taken away: ${plan.problem}`
+  return removeWorkerKey(plan) ? null : `the key file ${plan.file} could not be taken away`
+}
+
+/** `scrum epic-team key --machine <name>`: makes the key of the team's Worker on this machine, for the team whose configuration `SCRUM_STATE_DIR` names, and says its public half. */
+export function makeKeyHere(config: Config, machine: string, run: Run = realRun): EpicTeamResult {
+  const plan = keyPlanOf(config, machine)
+  if ('problem' in plan) return { isOk: false, text: plan.problem }
+  try {
+    return { isOk: true, text: `public-key ${makeWorkerKey(plan, run)}` }
+  } catch (error) {
+    return { isOk: false, text: (error as Error).message }
+  }
 }
 
 function safeJson(text: string): unknown {
@@ -97,31 +121,84 @@ function safeJson(text: string): unknown {
   }
 }
 
-/** The new team made on each other machine, in turn; stops at the first that fails, and takes away what was made on the ones before it. */
-function madeOnOtherMachines(machines: ReturnType<typeof machinesOf>, remote: RemoteHost, text: string): { isOk: true; done: typeof machines } | { isOk: false; why: string } {
-  const done: (typeof machines)[number][] = []
-  for (const machine of machines) {
-    const result = remote.run(machine.ssh, [...machine.command, 'epic-team', 'write'], text)
-    if (!result.isOk) {
-      const failed = takenAway(done, remote)
-      return { isOk: false, why: `it could not be made on ${machine.name} (${machine.ssh}): ${result.output.slice(0, 300)}${failed}` }
+/** One thing `create` does, and how to take it back. `run` says why it could not, or nothing. */
+type Step = { readonly run: () => string | null; readonly undo: () => boolean }
+
+/** The steps run in order; when one fails, the ones before it are taken back, last first. Why it failed, and what could not be taken back. */
+function runSteps(steps: readonly Step[]): string | null {
+  const done: Step[] = []
+  for (const step of steps) {
+    const why = step.run()
+    if (why !== null) {
+      const kept = done.reverse().filter((one) => !one.undo()).length
+      return `${why}${kept === 0 ? '; nothing was made' : `; ${kept} step${kept === 1 ? '' : 's'} could not be taken back: run \`scrum epic-team remove\` on the machines it was made on`}`
     }
-    done.push(machine)
+    done.push(step)
   }
-  return { isOk: true, done }
+  return null
 }
 
-/** Takes away the team from the machines it was made on; the words that say which of them kept it, or nothing when none did. */
-function takenAway(machines: ReturnType<typeof machinesOf>, remote: RemoteHost): string {
-  const kept = machines.filter((machine) => !remote.run(machine.ssh, [...machine.command, 'epic-team', 'remove']).isOk).map((machine) => machine.name)
-  return kept.length === 0 ? '; nothing was made' : `; it could not be taken away from ${kept.join(', ')}: run \`scrum epic-team remove\` there`
+const publicKeyLine = (output: string): string | null => /^public-key (\S+)$/m.exec(output)?.[1] ?? null
+
+/** What making the team on one machine takes: the state directory, over ssh unless it is this machine, and the Worker's key where the template says where. */
+function machineSteps(request: EpicTeamRequest, made: { config: Config }, text: string, name: string, publicKeys: Map<string, string>): readonly Step[] {
+  const machine = made.config.launch?.ticket?.machines?.[name]
+  if (machine === undefined) return []
+  const plan = machine.keys === undefined ? null : keyPlanOf(made.config, name)
+  if (machine.ssh === undefined) return plan === null ? [] : [localKeyStep(request, made.config.launch?.ticket?.machines ?? {}, name, plan, publicKeys)]
+  const { ssh } = machine
+  const command = machine.command ?? ['scrum']
+  const ask = (words: readonly string[], input?: string) => request.remote.run(ssh, [...command, 'epic-team', ...words], input)
+  const write: Step = { run: () => { const result = ask(['write'], text); return result.isOk ? null : `it could not be made on ${name} (${ssh}): ${result.output.slice(0, 300)}` }, undo: () => ask(['remove']).isOk }
+  if (plan === null) return [write]
+  const key: Step = {
+    run: () => {
+      const result = ask(['key', '--machine', name])
+      const publicKey = result.isOk ? publicKeyLine(result.output) : null
+      if (publicKey === null) return `the key of the Worker could not be made on ${name} (${ssh}): ${result.output.slice(0, 300)}`
+      publicKeys.set(name, publicKey)
+      return null
+    },
+    undo: () => ask(['remove', '--machine', name]).isOk,
+  }
+  return [write, key]
+}
+
+/** The key of the Worker on this machine, for a machine of the template that is no other than this one. */
+function localKeyStep(request: EpicTeamRequest, machines: Machines, name: string, plan: ReturnType<typeof keyPlanOf>, publicKeys: Map<string, string>): Step {
+  if ('problem' in plan) return { run: () => plan.problem, undo: () => true }
+  const isHereNow = isHere(placementOf(name, machines), request.localMachine)
+  return {
+    run: () => {
+      if (!isHereNow) return `${name} has no ssh and is not this machine (${request.localMachine}), so its key cannot be made from here`
+      try {
+        publicKeys.set(name, makeWorkerKey(plan, request.run ?? realRun))
+        return null
+      } catch (error) {
+        return `the key of the Worker could not be made on ${name}: ${(error as Error).message}`
+      }
+    },
+    undo: () => removeWorkerKey(plan),
+  }
+}
+
+/** The commands the node's owner runs to grant the keys, by machine: the public halves only. */
+function grantsFile(request: EpicTeamRequest, config: Config, publicKeys: ReadonlyMap<string, string>, name: string): string {
+  const lines = [...publicKeys].flatMap(([machine, key]) => {
+    const plan = keyPlanOf(config, machine)
+    return 'problem' in plan ? [] : [`# the key made on ${machine}`, grantCommandOf(plan, key)]
+  })
+  const file = join(request.epics.dir, `${name}.agent-keys.txt`)
+  writeFileSync(file, `${lines.join('\n')}\n`)
+  return file
 }
 
 /**
  * `scrum epic-team create <repo>#<n> --template <file>`: the state directory and the configuration of the team of the Epic, made from a template, here and on each
- * machine the template lists with an `ssh` (where the tickets that must run there start it). It stops when the team is there already, and when the org definition has not
- * the Epic's unit and worker: it then writes what to add to the definition (the file `agency org-apply` takes) and makes nothing, since a team the org does not have would
- * be a finding from its first minute. When it cannot be made on one of the machines it is made on none.
+ * machine the template lists with an `ssh` (where the tickets that must run there start it), and the key of the team's Worker on each machine that says where it is made.
+ * It stops when the team is there already, and when the org definition has not the Epic's unit and worker: it then writes what to add to the definition (the file
+ * `agency org-apply` takes) and makes nothing, since a team the org does not have would be a finding from its first minute. When one machine cannot have it, none has it.
+ * What it writes of the keys is the public halves, as the commands the node's owner runs to grant them.
  */
 export function createEpicTeam(request: EpicTeamRequest, ref: string): EpicTeamResult {
   const parsed = parseTicketRef(ref)
@@ -143,10 +220,15 @@ export function createEpicTeam(request: EpicTeamRequest, ref: string): EpicTeamR
     return { isOk: false, text: `the org definition (version ${reading.definition.version}) has not ${isUnitMissing ? `the unit ${unit} and ` : ''}the agent ${worker} in it, so the team is not made. What to add is in ${file} (the owner signs the version that applies it: \`agency org-apply --org ${reading.definition.org} --file ${file}\`); make the team after that` }
   }
   const text = configText(made.raw)
-  const others = madeOnOtherMachines(machinesOf(made.config), request.remote, text)
-  if (!others.isOk) return { isOk: false, text: `the team of ${ref} is not made: ${others.why}` }
-  mkdirSync(dir, { recursive: true })
-  writeFileSync(join(dir, 'config.json'), text, { mode: 0o600 })
-  const where = others.done.length === 0 ? '' : ` and on ${others.done.map((machine) => machine.name).join(', ')}`
-  return { isOk: true, text: `made the team of ${ref}: ${dir}${where} (unit ${unit}, worker ${worker}). Try it: \`scrum ticket start <repository>#<n> --dry-run\` for a ticket under ${ref}` }
+  const publicKeys = new Map<string, string>()
+  const names = Object.entries(made.config.launch?.ticket?.machines ?? {}).sort(([, left], [, right]) => Number(right.ssh !== undefined) - Number(left.ssh !== undefined)).map(([name]) => name)
+  const writeHere: Step = {
+    run: () => { mkdirSync(dir, { recursive: true }); writeFileSync(join(dir, 'config.json'), text, { mode: 0o600 }); return null },
+    undo: () => removeTeamConfig(dir).isOk,
+  }
+  const why = runSteps([...names.flatMap((name) => machineSteps(request, made, text, name, publicKeys)), writeHere])
+  if (why !== null) return { isOk: false, text: `the team of ${ref} is not made: ${why}` }
+  const grants = publicKeys.size === 0 ? '' : `; the commands that grant the keys (public halves only) are in ${grantsFile(request, made.config, publicKeys, request.epics.name.replace('{number}', String(parsed.number)))}`
+  const where = names.filter((name) => made.config.launch?.ticket?.machines?.[name]?.ssh !== undefined)
+  return { isOk: true, text: `made the team of ${ref}: ${dir}${where.length === 0 ? '' : ` and on ${where.join(', ')}`} (unit ${unit}, worker ${worker})${grants}` }
 }
