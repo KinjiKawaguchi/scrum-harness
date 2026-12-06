@@ -40,6 +40,7 @@ import type { Ports } from './ports/index.ts'
 import { watchFor } from './watch-role.ts'
 import { SOURCE_DIR } from './code-change.ts'
 import { endWatch } from './watch-exit.ts'
+import { noticeStep } from './notices/run.ts'
 import { watchMaxMsOf, watchTimeoutSecondsOf, WATCH_INTERVAL_MS } from './talk/wait.ts'
 import { boardCommand } from './board/board-command.ts'
 import { collectSignals, graphqlUseOf } from './findings/lint.ts'
@@ -328,6 +329,7 @@ async function main(argv: readonly string[]): Promise<number> {
         const fundingProblem = refreshFundingDirs(ports, p.fundingDirs, new Date())
         const budgetProblem = refreshBudget(ports, p.budget, new Date())
         const grantsProblem = refreshGrants(ports, p.agentGrants, new Date())
+        noticeStep(p, c, new Date(), ports)
         const asked = askOwnerWhenOver(p, currentBudget(readBudgetRecord(p.budget), new Date()), new Date())
         const moved = snapshot === null ? null : autoMove(c, ports, { startFailuresPath: p.startFailures, memberSourcesPath: p.memberSources, memberMovesPath: p.memberMoves, memberOverPath: p.memberOver, now: () => new Date(), sleep: sleepSync, signals: () => collectSignals(p, c, new Date(), ports.sessions) })
         const watchdog = { startFailuresPath: p.startFailures, paths: p, now: () => new Date(), sleep: sleepSync, signals: () => collectSignals(p, c, new Date(), ports.sessions) }
