@@ -1,6 +1,7 @@
 import { hostname } from 'node:os'
 import type { Config } from '../config.ts'
 import type { Ports } from '../ports/index.ts'
+import { claimItem, claimProblem } from './claim.ts'
 import { launchSession, type TicketDeps } from './launch.ts'
 import { isHere, placementOf, type Placement } from './machines.ts'
 import { labelOf } from './ref.ts'
@@ -17,7 +18,7 @@ function startElsewhere(ports: Ports, deps: TicketDeps, request: { name: string;
   const { name, text, ref, placement, isDryRun } = request
   const ssh = placement.machine?.ssh
   if (ssh === undefined || deps.isForwarded === true) return `${name}: not started: ${ref} must run on ${placement.name}, and this is ${deps.machine}: start it there`
-  const command = [...(placement.machine?.command ?? ['scrum']), 'ticket', 'start', text, ...(isDryRun ? ['--dry-run'] : []), '--no-forward']
+  const command = [...(placement.machine?.command ?? ['scrum']), 'ticket', 'start', text, ...(isDryRun ? ['--dry-run'] : []), ...(deps.starter === undefined ? [] : ['--as', deps.starter]), '--no-forward']
   const result = ports.remote.run(ssh, command)
   if (!result.isOk) return `${name}: not started: ${ref} must run on ${placement.name}, and asking ${ssh} over ssh failed: ${result.output.slice(0, 300)}`
   return `${name}: asked ${placement.name} over ssh (${ssh}); it says:\n${result.output}`
@@ -51,5 +52,10 @@ export function startTicket(config: Config, ports: Ports, deps: TicketDeps, text
   if (running >= ticket.maxSessions) return `${name}: not started: ${running} ticket sessions run already (launch.ticket.maxSessions is ${ticket.maxSessions})`
   const base = baseOf(read.body, read.defaultBranch)
   if ('problem' in base) return `${name}: not started: ${base.problem}`
-  return launchSession(config, ports, deps, { found, branch: found.branch, read, base: base.branch, from: base.branch, isDryRun })
+  // The board says who works on the ticket: one that is another member's is not started, and the item is taken for the member who starts it once the session has.
+  const taken = claimProblem(config, deps, repo, ref)
+  if (taken !== null) return `${name}: not started: ${taken}`
+  const launched = launchSession(config, ports, deps, { found, branch: found.branch, read, base: base.branch, from: base.branch, isDryRun })
+  const note = isDryRun || launched.includes(': not started') ? null : claimItem(config, ports, deps, repo, ref)
+  return note === null ? launched : `${launched}\n${name}: ${note}`
 }

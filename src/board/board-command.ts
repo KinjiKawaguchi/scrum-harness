@@ -3,26 +3,20 @@ import { shortRepo, type Config } from '../config.ts'
 import type { Flags } from '../cli-commands.ts'
 import type { Ports } from '../ports/index.ts'
 import type { Paths } from '../store.ts'
+import { parseRef } from './parse-ref.ts'
 import { label } from './rules.ts'
+import { takeCommand } from './take-command.ts'
 import { loadSnapshot } from './snapshot.ts'
 import type { BoardItem } from './types.ts'
 
 export const BOARD_USAGE = `scrum board: put work on the board and hand it to a team
   scrum board add <N|repo#N>                        Add an issue to the board (Status Backlog, and this team's value when the board is shared)
   scrum board move <N|repo#N> --team <name>         Hand an item to another team (it leaves this team's part of the board at the next refresh)
-  scrum board move --unassigned --team <name>       Give every item that has no team to that team (the first step of sharing a board)`
+  scrum board move --unassigned --team <name>       Give every item that has no team to that team (the first step of sharing a board)
+  scrum board take <N|repo#N> [--as <member>]       Start an item: In Progress, assigned to you (SCRUM_NAME, or --as); not an item of someone else, not past the In Progress limit
+  scrum board release <N|repo#N> [--as <member>]    Give your item back: Next, no assignee`
 
 const REFRESH_NOTE = `The board copy changes at the next refresh (${SCRUM_CLI} refresh).`
-
-type Ref = { readonly repo: string; readonly number: number }
-
-/** `N` is an issue of the default repository; `name#N` names one of the configured repositories by its short name. */
-function parseRef(text: string, config: Config): Ref | null {
-  const [name, digits] = text.includes('#') ? text.split('#') : [undefined, text]
-  if (digits === undefined || !/^\d+$/.test(digits)) return null
-  const repo = name === undefined ? config.defaultRepo : config.repos.find((one) => shortRepo(one) === name)
-  return repo === undefined ? null : { repo, number: Number(digits) }
-}
 
 function failure(error: unknown): string {
   return (error instanceof Error ? error.message : String(error)).slice(0, 200)
@@ -80,6 +74,9 @@ export function boardCommand(p: Paths, config: Config, ports: Ports, positional:
       return addCommand(config, ports, positional)
     case 'move':
       return moveCommand(p, config, ports, positional, flags)
+    case 'take':
+    case 'release':
+      return takeCommand(p, config, ports, positional, flags, new Date())
     default:
       return BOARD_USAGE
   }

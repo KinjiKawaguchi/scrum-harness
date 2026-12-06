@@ -1,0 +1,61 @@
+import type { Config } from '../config.ts'
+import type { BoardWriter } from '../ports/index.ts'
+import type { Paths } from '../store.ts'
+import { applyCommands, checkGuard } from './commands.ts'
+import { label } from './rules.ts'
+import { saveSnapshot } from './snapshot.ts'
+import type { BoardItem, Snapshot } from './types.ts'
+
+/** What writing an item to the board needs: the copy it is reflected in, the writer, and the team's rules. */
+export type TakeDeps = { readonly p: Paths; readonly config: Config; readonly writer: BoardWriter; readonly now: Date }
+
+const isAssigned = (item: BoardItem): boolean => item.assignee !== null && item.assignee !== ''
+
+/**
+ * Why `member` may not take `item` (set it In Progress with themselves as its assignee), or null when they may. The one rule that `scrum board take`, the hand-over
+ * of `scrum dispatch` and `scrum ticket start` follow: an item that is assigned to someone else, blocked, a pull request or not open is not taken, and the In
+ * Progress limit is kept as the write guard keeps it. An item that is already the member's and In Progress passes.
+ */
+export function takeProblem(snapshot: Snapshot, item: BoardItem, member: string, config: Config): string | null {
+  const name = label(item)
+  if (item.kind === 'pr') return `${name} is a pull request, which has no Status`
+  if (item.kind !== 'issue' || item.state !== 'OPEN') return `${name} is not an open issue`
+  if (isAssigned(item) && item.assignee !== member) return `${name} is assigned to ${item.assignee}`
+  if (item.reason !== config.reasonNone) return `${name} is blocked (${item.reason ?? 'no reason'})`
+  return checkGuard(snapshot, [{ kind: 'set-status', label: name, status: config.statuses.doing }], config)
+}
+
+/** Takes the item for the member: the assignee and Status are written, and the board copy follows without waiting for the next read. The reason it was not taken, or null when it was. A write that fails throws, as the writer does. */
+export function takeItem(deps: TakeDeps, snapshot: Snapshot, item: BoardItem, member: string): string | null {
+  const { p, config, writer, now } = deps
+  const problem = takeProblem(snapshot, item, member, config)
+  if (problem !== null) return problem
+  if (!writer.canAssign) return 'this board cannot be written from here (scripts.setAssignee and scripts.setStatus are not both configured)'
+  if (item.assignee !== member) writer.assign(item, member)
+  if (item.status !== config.statuses.doing) writer.setStatus(item, config.statuses.doing)
+  const commands = [
+    { kind: 'set-assignee', label: label(item), assignee: member },
+    { kind: 'set-status', label: label(item), status: config.statuses.doing },
+  ] as const
+  saveSnapshot(p, applyCommands(snapshot, commands, config, now.toISOString().slice(0, 10)))
+  return null
+}
+
+/** Gives the item back: Status to Next (when it is In Progress) and the assignee cleared. Only its assignee can. The reason it was not released, or null when it was. A write that fails throws, as the writer does. */
+export function releaseItem(deps: TakeDeps, snapshot: Snapshot, item: BoardItem, member: string): string | null {
+  const { p, config, writer, now } = deps
+  const name = label(item)
+  if (!isAssigned(item)) return `${name} is not assigned to anyone`
+  if (item.assignee !== member) return `${name} is assigned to ${item.assignee}, and only they can give it back`
+  const clear = config.scripts.clearValue
+  if (!writer.canAssign || clear === undefined) return 'this board cannot be written from here (scripts.setAssignee, scripts.setStatus and scripts.clearValue are needed)'
+  const isDoing = item.status === config.statuses.doing
+  writer.assign(item, clear)
+  if (isDoing) writer.setStatus(item, config.statuses.next)
+  const commands = [
+    { kind: 'set-assignee', label: name, assignee: null },
+    ...(isDoing ? [{ kind: 'set-status', label: name, status: config.statuses.next } as const] : []),
+  ] as const
+  saveSnapshot(p, applyCommands(snapshot, commands, config, now.toISOString().slice(0, 10)))
+  return null
+}

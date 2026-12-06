@@ -1,10 +1,10 @@
 import { isHandOverHeld } from '../budget/hold.ts'
 import { activeFreeze, readFreeze } from '../freeze/freeze.ts'
 import { alertStep } from '../alerts/run.ts'
-import { applyCommands, checkGuard } from '../board/commands.ts'
 import { label } from '../board/rules.ts'
 import type { BoardItem } from '../board/types.ts'
-import { isRefreshDue, refreshSnapshot, saveSnapshot } from '../board/snapshot.ts'
+import { isRefreshDue, refreshSnapshot } from '../board/snapshot.ts'
+import { takeItem } from '../board/take.ts'
 import { hasCodeChanged, SOURCE_DIR } from '../code-change.ts'
 import { isOnBudgetHold } from '../members/standby.ts'
 import { dispatchOf, type Config } from '../config.ts'
@@ -85,20 +85,12 @@ export function dispatchStep(
       appendLine(p.events, JSON.stringify({ type: 'nudged', count: action.count, ...record }))
       return { message: nudgeMessage(item, memberName, config), record }
     }
-    // Before writing, runs the same check as the guard on writes to the board (In Progress limit; In Progress by excluded authors is also counted). If it does not pass, nothing is handed over
-    const setDoing = { kind: 'set-status', label: label(item), status: config.statuses.doing } as const
-    if (checkGuard(ctx.snapshot, [setDoing], config) !== null) return null
-    if (item.assignee !== memberName) ports.writer.assign(item, memberName)
-    ports.writer.setStatus(item, config.statuses.doing)
+    // The item is taken by the rule `scrum board take` follows (the In Progress limit, in-progress by excluded authors counted too; an item of someone else is not taken). If it does not pass, nothing is handed over
+    if (takeItem({ p, config, writer: ports.writer, now }, ctx.snapshot, item, memberName) !== null) return null
     const branch = linkBranch(p, ports.code, item)
     const record: DispatchRecord = { at: now.toISOString(), member: memberName, label: label(item), title: item.title, ...(typeof branch === 'object' && branch !== null ? { branch: branch.name } : {}) }
     appendDispatch(p, record)
     appendLine(p.events, JSON.stringify({ type: 'dispatched', tier: action.tier, ...record }))
-    const commands = [
-      { kind: 'set-assignee', label: record.label, assignee: memberName },
-      { kind: 'set-status', label: record.label, status: config.statuses.doing },
-    ] as const
-    saveSnapshot(p, applyCommands(ctx.snapshot, commands, config, now.toISOString().slice(0, 10)))
     return { message: dispatchMessage(item, memberName, config, branch), record }
   } catch (error) {
     logError(p, 'dispatch', error)

@@ -14,7 +14,9 @@ import { readTicketSessions, saveTicketSessions, type TicketSession } from '../s
 import type { TicketDeps } from '../src/tickets/launch.ts'
 import { startTicket } from '../src/tickets/start.ts'
 import { fakePorts } from './fake-ports.ts'
-import { config as base, NOW } from './helpers.ts'
+import { saveSnapshot } from '../src/board/snapshot.ts'
+import type { BoardItem } from '../src/board/types.ts'
+import { config as base, issue, NOW, snapshot } from './helpers.ts'
 
 const dir = mkdtempSync(join(tmpdir(), 'scrum-ticket-work-'))
 const worktrees = join(dir, 'tickets')
@@ -226,5 +228,73 @@ describe('imports of the instruction files', () => {
     const { ports } = withTrust(['/rules/a.md'])
     assert.match(startTicket(config, ports, depsOf(state()), 'app#42', false), /^app-42: started/)
     assert.deepEqual(order, ['start'])
+  })
+})
+
+describe('scrum ticket start and the board', () => {
+  /** A team whose board copy holds the ticket's item as given, and a writer that records what is written to it. */
+  function boardWorld(item: Partial<BoardItem> | null, extra: Partial<BoardItem>[] = []) {
+    const p = state()
+    saveSnapshot(p, snapshot([...(item === null ? [] : [issue(42, item)]), ...extra.map((one, index) => issue(100 + index, one))]))
+    const w = world()
+    const written: string[] = []
+    const ports = { ...w.ports, writer: { ...w.ports.writer, assign: (it: BoardItem, who: string) => void written.push(`assign ${it.number} ${who}`), setStatus: (it: BoardItem, status: string) => void written.push(`status ${it.number} ${status}`) } }
+    return { p, w, ports, written }
+  }
+  const startFor = (b: ReturnType<typeof boardWorld>, starter: string | undefined, isDryRun = false) =>
+    startTicket(config, b.ports, { ...depsOf(b.p), ...(starter === undefined ? {} : { starter }) }, 'app#42', isDryRun)
+
+  it('refuses a ticket whose board item is assigned to another member, and says whom to start it for', () => {
+    const b = boardWorld({ assignee: 'Bob', status: 'In Progress' })
+    assert.match(startFor(b, 'Alice'), /^app-42: not started: app#42 is assigned to Bob/)
+    assert.match(startFor(b, undefined), /not started: app#42 is assigned to Bob: start it for them with --as Bob/)
+    assert.deepEqual([b.w.added.length, b.w.started.length, b.written.length], [0, 0, 0])
+  })
+
+  it('starts it for the member it is assigned to, taking nothing more than the Status it lacks', () => {
+    const b = boardWorld({ assignee: 'Alice', status: 'Next' })
+    assert.match(startFor(b, 'Alice'), /^app-42: started/)
+    assert.deepEqual(b.written, ['status 42 In Progress'])
+  })
+
+  it('takes an item nobody has for the member who starts it, after the session started and not before', () => {
+    const b = boardWorld({ status: 'Next' })
+    assert.match(startFor(b, 'Alice', true), /would start/)
+    assert.deepEqual(b.written, [])
+    assert.match(startFor(b, 'Alice'), /^app-42: started/)
+    assert.deepEqual(b.written, ['assign 42 Alice', 'status 42 In Progress'])
+  })
+
+  it('does not take it when the launch refused after the ticket was found fit', () => {
+    const b = boardWorld({ status: 'Next' })
+    const refusing = { ...b.ports, worktrees: { ...b.ports.worktrees, add: () => { throw new Error('disk full') } } }
+    assert.match(startTicket(config, refusing, { ...depsOf(b.p), starter: 'Alice' }, 'app#42', false), /not started: the worktree could not be made/)
+    assert.deepEqual(b.written, [])
+  })
+
+  it('does not take it when the session was not started', () => {
+    const b = boardWorld({ status: 'Next' })
+    const closed = { ...b.ports, tickets: { ...b.ports.tickets, read: () => ({ ...open, isOpen: false }) } }
+    assert.match(startTicket(config, closed, { ...depsOf(b.p), starter: 'Alice' }, 'app#42', false), /is closed/)
+    assert.deepEqual(b.written, [])
+  })
+
+  it('refuses at the In Progress limit, and tells when the board could not be written after the start', () => {
+    const limited = { ...config, wipLimit: 1 } as Config
+    const full = boardWorld({ status: 'Next' }, [{ status: 'In Progress', assignee: 'Bob' }])
+    assert.match(startTicket(limited, full.ports, { ...depsOf(full.p), starter: 'Alice' }, 'app#42', false), /not started: .*at the limit of 1/)
+    const b = boardWorld({ status: 'Next' })
+    const failing = { ...b.ports, writer: { ...b.ports.writer, assign: () => { throw new Error('gh failed') } } }
+    const text = startTicket(config, failing, { ...depsOf(b.p), starter: 'Alice' }, 'app#42', false)
+    assert.match(text, /^app-42: started[^]*app-42: the board was not written: gh failed/)
+  })
+
+  it('starts as before when the board copy is not there, or does not hold the ticket, or no name is known for an item nobody has', () => {
+    assert.match(startFor(boardWorld(null), 'Alice'), /^app-42: started/)
+    const unnamed = boardWorld({ status: 'Next' })
+    assert.match(startFor(unnamed, undefined), /^app-42: started/)
+    assert.deepEqual(unnamed.written, [])
+    const noCopy = { ...boardWorld(null), p: state() }
+    assert.match(startTicket(config, noCopy.ports, { ...depsOf(noCopy.p), starter: 'Alice' }, 'app#42', false), /^app-42: started/)
   })
 })

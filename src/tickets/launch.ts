@@ -25,6 +25,8 @@ export type TicketDeps = WatchdogDeps & {
   readonly isForwarded?: boolean
   /** Set on a run that the team of the ticket's Epic was asked for: it starts the ticket or refuses it, and does not look for another team */
   readonly isRouted?: boolean
+  /** The member who starts the ticket (`--as`, or the name of the session that runs the command): the board item is taken for them, and refused when it is another's */
+  readonly starter?: string
 }
 
 /** One session to start for a ticket that was read and found fit: where its work builds on, and what it was given back with, if it was. */

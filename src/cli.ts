@@ -85,7 +85,7 @@ const USAGE = `scrum: check the GitHub Project board and member activity
   scrum epic-team create <repo>#<n> --template <file> [--parent <unit>]
                                     the team of an Epic (its state directory and configuration, from the template), here and on every machine the template reaches over ssh; stops, and writes what to add, when the org lacks its unit or worker
   scrum epic-team write|key|remove  what create runs on the other machines: the configuration on standard input into the SCRUM_STATE_DIR given; the Worker's key made (key --machine <name>); that directory taken away (remove [--machine <name>] takes the key away too)
-  scrum ticket start <repo>#<n>     a session for one ticket, in its own worktree on its own branch (the launch.ticket section); --dry-run shows what would start
+  scrum ticket start <repo>#<n>     a session for one ticket, in its own worktree on its own branch (the launch.ticket section); --dry-run shows what would start; --as <member> is who works on it (its board item is taken for them, or refused when it is another's)
   scrum member list|start|stop      the configured members, whether each runs, and what runs but is not listed; start or stop them from the launch section
   scrum request <add|list|show|reply|close>  Requests to the owner: a question or a proposal. Run it with no arguments for the shape. An answer reaches the lead as R-ANSWERED
   scrum metrics [--days N] [--utc-offset +09:00] [--json]  each participant's busy, waiting, and idle time, cost, and tokens by day, and the pull requests whose author is known (what the op participantMetrics answers)
@@ -195,6 +195,12 @@ function runSchedule(action: string, instance: string): number {
   }
 }
 
+/** The member who starts a ticket: `--as`, else the name the session runs under (`SCRUM_NAME`); none when neither is given. */
+function starterFlag(flags: Flags): { readonly starter?: string } {
+  const named = typeof flags['as'] === 'string' ? flags['as'].trim() : (process.env.SCRUM_NAME ?? '').trim()
+  return named === '' ? {} : { starter: named }
+}
+
 /** The ports, or the reason they cannot be built (a board module that cannot be loaded or trusted). */
 function portsOrError(config: Config): { readonly ports: Ports } | { readonly error: string } {
   try {
@@ -270,8 +276,8 @@ async function main(argv: readonly string[]): Promise<number> {
     case 'ticket':
       return needConfig((cfg, prt) =>
         positional[0] === 'start' && positional[1] !== undefined
-          ? startRouted(cfg, prt, { startFailuresPath: p.startFailures, memberSourcesPath: p.memberSources, fundingDirsPath: p.fundingDirs, budgetPath: p.budget, paths: p, now: () => new Date(), sleep: sleepSync, signals: () => collectSignals(p, cfg, new Date(), prt.sessions), machine: localMachine(), isForwarded: flags['no-forward'] === true, isRouted: flags['routed'] === true }, positional[1], flags['dry-run'] === true)
-          : 'usage: scrum ticket start <repo>#<n> [--dry-run]',
+          ? startRouted(cfg, prt, { startFailuresPath: p.startFailures, memberSourcesPath: p.memberSources, fundingDirsPath: p.fundingDirs, budgetPath: p.budget, paths: p, now: () => new Date(), sleep: sleepSync, signals: () => collectSignals(p, cfg, new Date(), prt.sessions), machine: localMachine(), isForwarded: flags['no-forward'] === true, isRouted: flags['routed'] === true, ...starterFlag(flags) }, positional[1], flags['dry-run'] === true)
+          : 'usage: scrum ticket start <repo>#<n> [--dry-run] [--as <member>]',
       )
     case 'epic-team':
       if (positional[0] === 'write' || positional[0] === 'remove') {
