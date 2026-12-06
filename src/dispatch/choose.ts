@@ -1,3 +1,4 @@
+import { isBlocked } from '../board/blocked.ts'
 import { countDoing } from '../board/commands.ts'
 import { effectivePriority, itemsByRef, priorityRank } from '../board/priority.ts'
 import type { BoardItem, Snapshot } from '../board/types.ts'
@@ -15,9 +16,9 @@ export function isOpenIssue(item: BoardItem, config: Config): boolean {
   return item.kind === 'issue' && item.state === 'OPEN' && item.number !== null && !config.excludeAuthors.includes(item.author ?? '')
 }
 
-/** The tier of an issue that can be handed over. One that is blocked (has a blocked reason other than none) or is assigned to someone else is not handed over. */
+/** The tier of an issue that can be handed over. One that is blocked (see `isBlocked`: an empty reason is not a block) or is assigned to someone else is not handed over. */
 function tierOf(item: BoardItem, member: string, config: Config): Tier | null {
-  if (item.reason !== config.reasonNone) return null
+  if (isBlocked(item, config)) return null
   const isUnassigned = item.assignee === null || item.assignee === ''
   if (item.status === config.statuses.next && item.assignee === member) return 1
   if (item.status === config.statuses.backlog && item.assignee === member) return 2
@@ -50,12 +51,12 @@ function peoplePerEpic(snapshot: Snapshot, config: Config): ReadonlyMap<string, 
 }
 
 /**
- * That person's In Progress issue that is not blocked (blocked reason is none). If there is one, no new issue is handed over, and the member is nudged to advance it.
+ * That person's In Progress issue that is not blocked (see `isBlocked`). If there is one, no new issue is handed over, and the member is nudged to advance it.
  * If there are several, the one with the smallest number.
  */
 export function ownDoingIssue(snapshot: Snapshot, member: string, config: Config): BoardItem | null {
   const own = snapshot.items.filter(
-    (item) => isOpenIssue(item, config) && item.status === config.statuses.doing && item.assignee === member && item.reason === config.reasonNone,
+    (item) => isOpenIssue(item, config) && item.status === config.statuses.doing && item.assignee === member && !isBlocked(item, config),
   )
   return own.toSorted((a, b) => (a.number ?? 0) - (b.number ?? 0))[0] ?? null
 }

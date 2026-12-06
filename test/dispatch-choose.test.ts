@@ -39,7 +39,12 @@ describe('chooseNext categories', () => {
 
 describe('what chooseNext skips', () => {
   it('does not hand over an item whose blocked reason is anything other than none', () => {
-    assert.equal(pickedNumber([next(10, { assignee: 'SWE1', reason: 'Needs decision' }), next(11, { reason: null })]), 'no-candidate')
+    assert.equal(pickedNumber([next(10, { assignee: 'SWE1', reason: 'Needs decision' }), next(11, { reason: 'Waiting on previous' })]), 'no-candidate')
+  })
+
+  it('hands over an item with an empty blocked reason, as taking it does: nothing says it is blocked', () => {
+    assert.equal(pickedNumber([next(11, { reason: null })]), 11)
+    assert.equal(pickedNumber([next(12, { reason: '', assignee: 'SWE1' })]), 12)
   })
 
   it('does not hand over a closed issue, a PR, or an issue by an excluded author', () => {
