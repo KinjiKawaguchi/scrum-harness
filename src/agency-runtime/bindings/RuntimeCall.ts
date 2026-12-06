@@ -13,9 +13,9 @@ import type { Timestamp } from "./Timestamp.js";
 
 /**
  * The operation and its input. `describe`, `view`, and `decide` are required; `tokenUsage`, `activity`,
- * `participantMetrics`, `tickets`, `prioritize`, and `createTicket` are optional, and the node calls one only when `Describe::ops` lists it.
+ * `participantMetrics`, `members`, `tickets`, `prioritize`, and `createTicket` are optional, and the node calls one only when `Describe::ops` lists it.
  */
-export type RuntimeCall = { "op": "describe" } | { "op": "view", teamTurn?: boolean, } | { "op": "decide", decision: RuntimeDecision, } | { "op": "tokenUsage", days: number, } | { "op": "activity", since: Timestamp, limit: number, } | { "op": "participantMetrics", days: number, utcOffsetMinutes?: number, } | { "op": "tickets" } | { "op": "talkSettings" } | { "op": "prioritize", target: string, priority: PriorityChoice, by: Id, byParticipant?: string, } | { "op": "createTicket" } & NewTicket | { "op": "message" } & RuntimeMessage | { "op": "conversation", after?: string, limit: number, waitSeconds?: number, } | { "op": "ask", from: string, 
+export type RuntimeCall = { "op": "describe" } | { "op": "view", teamTurn?: boolean, } | { "op": "decide", decision: RuntimeDecision, } | { "op": "tokenUsage", days: number, } | { "op": "activity", since: Timestamp, limit: number, } | { "op": "participantMetrics", days: number, utcOffsetMinutes?: number, } | { "op": "members" } | { "op": "tickets" } | { "op": "talkSettings" } | { "op": "prioritize", target: string, priority: PriorityChoice, by: Id, byParticipant?: string, } | { "op": "createTicket" } & NewTicket | { "op": "message" } & RuntimeMessage | { "op": "conversation", after?: string, limit: number, waitSeconds?: number, } | { "op": "ask", from: string, 
 /**
  * The idempotency key of the write (see `is_write_id`): sent only to a runtime that lists `writeId` in `features`.
  */
