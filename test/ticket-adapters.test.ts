@@ -39,7 +39,13 @@ describe('tickets through gh', () => {
       calls.push(args)
       return '[]'
     }).pullRequestOf('acme/app', 'ticket/app-42')
-    assert.deepEqual([...calls], [['pr', 'list', '-R', 'acme/app', '--head', 'ticket/app-42', '--state', 'all', '--limit', '1', '--json', 'number,state,labels,statusCheckRollup,comments']])
+    assert.deepEqual([...calls], [['pr', 'list', '-R', 'acme/app', '--head', 'ticket/app-42', '--state', 'all', '--limit', '1', '--json', 'number,state,labels,statusCheckRollup,comments,headRefOid']])
+  })
+
+  it('reads the head commit of the pull request when the tracker gives it, and leaves it out when it does not', () => {
+    const read = (item: Record<string, unknown>) => githubTicketSource(gh({ 'pr list': JSON.stringify([{ number: 1, state: 'MERGED', ...item }]) })).pullRequestOf('a/b', 'x') as PullRequestRead
+    assert.equal(read({ headRefOid: 'abc123' }).headSha, 'abc123')
+    for (const headRefOid of [undefined, '', 5]) assert.equal('headSha' in read({ headRefOid }), false)
   })
 
   it('cannot read a ticket the tracker does not answer for, or an answer of another shape', () => {

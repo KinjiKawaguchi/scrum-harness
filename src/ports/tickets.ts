@@ -22,6 +22,8 @@ export type PullRequestRead = {
   readonly state: 'open' | 'merged' | 'closed'
   readonly labels: readonly string[]
   readonly checks: Readonly<Record<string, 'success' | 'failure' | 'pending'>>
+  /** The commit at the head of the branch when it was read (for a merged pull request: the last one that was merged) */
+  readonly headSha?: string
   /** Its comments, oldest first, with their authors: where the merge daemon says why it gave the pull request back */
   readonly comments?: readonly PullRequestComment[]
 }
@@ -84,6 +86,9 @@ export type RemoteHost = {
 /** What is left in a worktree: nothing that would be lost when it is removed (`clean`), or work that is not committed and pushed (`unfinished`). */
 export type WorktreeState = 'clean' | 'unfinished'
 
+/** What became of a session's local branch once its pull request merged: deleted, because it ends where the merged head did; kept, because it holds commits that head does not; or there was none. */
+export type BranchRemoval = 'removed' | 'kept' | 'none'
+
 /** A process that was stopped because it ran in the folder of an ended session. */
 export type StoppedProcess = { readonly pid: number; readonly name: string }
 
@@ -104,5 +109,6 @@ export type Worktrees = {
    * Stops with TERM the processes of the user that run in `dir` or run a program from it, so that they do not hold the folder when it is removed. What it stopped, by
    * name and process id. Never throws.
    */
+  readonly removeMergedBranch: (repoPath: string, branch: string, mergedHead: string) => BranchRemoval
   readonly stopProcessesIn: (dir: string) => readonly StoppedProcess[]
 }
