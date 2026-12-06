@@ -3,6 +3,7 @@ import type { Ports } from '../../ports/index.ts'
 import { bashActionReader } from './action-reader.ts'
 import { githubBoardWriter, realExec } from './board-writer.ts'
 import { githubCodeHost } from './code-host.ts'
+import { githubNoticeSource } from './notice-source.ts'
 import { sharedDir } from '../../board/shared.ts'
 import { ghFor } from './gh.ts'
 import { limitGuard } from './limit-guard.ts'
@@ -13,7 +14,7 @@ import { githubTicketTree } from './ticket-tree.ts'
 import { githubTicketSource } from './tickets.ts'
 
 /** Handles the GitHub Project board, issues, and PRs with gh and the configured scripts. */
-export function githubPorts(config: Config): Pick<Ports, 'board' | 'writer' | 'actions' | 'issues' | 'code' | 'ticketMaker' | 'tickets' | 'ticketTree'> {
+export function githubPorts(config: Config): Pick<Ports, 'board' | 'writer' | 'actions' | 'issues' | 'code' | 'notices' | 'ticketMaker' | 'tickets' | 'ticketTree'> {
   const { run, within } = ghFor(config.host, (raw) => limitGuard({ directory: sharedDir(), team: config.team?.value ?? '', raw }))
   return {
     board: projectBoardSource(run, config),
@@ -21,6 +22,7 @@ export function githubPorts(config: Config): Pick<Ports, 'board' | 'writer' | 'a
     actions: bashActionReader(config),
     issues: githubIssueThread(run),
     code: githubCodeHost(run, config, within),
+    notices: config.mergeNotice === undefined ? null : githubNoticeSource(run),
     ticketMaker: githubTicketMaker(config, run),
     tickets: githubTicketSource(run),
     ticketTree: githubTicketTree(run),

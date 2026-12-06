@@ -1,6 +1,7 @@
 import type { ActionReader, BoardSource, BoardWriter } from './board.ts'
 import type { CodeHost } from './code-host.ts'
 import type { IssueThread } from './issue-thread.ts'
+import type { NoticeSource } from './notices.ts'
 import type { AgentRecordReader } from './agent-record.ts'
 import type { BudgetReader } from './budget.ts'
 import type { FundingLister, FundingPicker } from './funding.ts'
@@ -15,6 +16,7 @@ import type { TranscriptSource } from './usage.ts'
 
 export type { ActionReader, AddedIssue, OnBoard, BoardSource, BoardWriter, EarlierRead, GraphqlAllowance, GraphqlCost, ItemRelations, ToolCall, WholeBoard } from './board.ts'
 export type { CodeHost, LinkedBranch, LinkOutcome } from './code-host.ts'
+export type { Conditional, NoticeSource } from './notices.ts'
 export type { BodyThread, IssueBody, IssueComment, IssueThread } from './issue-thread.ts'
 export type { ScheduledJob, ScheduleFile, Scheduler, ScheduleSetup } from './scheduler.ts'
 export type { IssueRef, Placement, TicketMaker } from './ticket-maker.ts'
@@ -41,6 +43,8 @@ export type Ports = {
   readonly actions: ActionReader
   readonly issues: IssueThread
   readonly code: CodeHost
+  /** Null when the team has no `mergeNotice` section: then no notice is read or made */
+  readonly notices: NoticeSource | null
   readonly sessions: SessionDirectory
   readonly members: MemberHost
   /** Null when the team has no funding command */
