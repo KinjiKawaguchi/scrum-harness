@@ -29,7 +29,7 @@ export function formatSummary(findings: readonly Finding[], ackedCount: number):
     `scrum-harness: board and member activity check (${counts}; ${ackedCount} acknowledged)`,
     rules === '' ? 'No findings' : `By rule: ${rules}`,
     ...formatList(important, 12),
-    `Usage: ${SCRUM_CLI} lint (all), ${SCRUM_CLI} team (member activity), ${SCRUM_CLI} ack <rule> <subject> --for 2h --reason "<reason>" (an intended exception). Rules are explained in ${RULES_DOC}`,
+    `Usage: ${SCRUM_CLI} lint (all), ${SCRUM_CLI} team (member activity), ${SCRUM_CLI} ack <rule> <subject> --for 2h --reason "<reason>" (an intended exception), ${SCRUM_CLI} board take <repo>#<n> (start an item: In Progress, assigned to you; ${SCRUM_CLI} board release <repo>#<n> gives it back). Rules are explained in ${RULES_DOC}`,
   ].join('\n')
 }
 

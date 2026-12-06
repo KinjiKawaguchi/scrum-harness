@@ -1,5 +1,9 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { addAck, applyAcks, parseDuration, type Ack } from '../src/findings/acks.ts'
 import { formatList, formatStatusline, formatSummary } from '../src/findings/format.ts'
 import { decideStop, remember, unseen } from '../src/findings/notify.ts'
@@ -120,5 +124,13 @@ describe('staleness of the board copy in lintAll', async () => {
 
   it('does not emit when there is no board copy yet (the summary says it is being fetched)', () => {
     assert.deepEqual(lintAll({ ...base, snapshot: null }).active, [])
+  })
+})
+
+describe('how a member learns to take an item', () => {
+  it('is in the usage line every session start gets, and in the help of the CLI', () => {
+    assert.match(formatSummary([], 0), /scrum board take <repo>#<n> \(start an item: In Progress, assigned to you; .* board release <repo>#<n> gives it back\)/)
+    const help = spawnSync(process.execPath, ['--no-warnings', join(import.meta.dirname, '..', 'src', 'cli.ts'), '--help'], { env: { PATH: process.env.PATH ?? '', SCRUM_STATE_DIR: mkdtempSync(join(tmpdir(), 'scrum-usage-')), SCRUM_SHARED_DIR: 'off' }, encoding: 'utf8', timeout: 20_000, input: '' })
+    assert.match(help.stdout + help.stderr, /scrum board <add\|move\|take\|release>/)
   })
 })

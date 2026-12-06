@@ -81,7 +81,7 @@ const USAGE = `scrum: check the GitHub Project board and member activity
   scrum alerts                      advance the stall detection (E-STALL, Q-EMPTY) once; the scheduler (scrum schedule) runs it every 5 minutes
   scrum dispatch --once [<name>...] for idle members, pick the next work once, write it to the board, and print the text to send (for members already idle right after enabling dispatch)
   scrum checkpoint                  record the last checkpoint not yet recorded (the watch also records it)
-  scrum board <add|move>              Add an issue to the board, or hand an item to another team (when the board is shared). Run it with no arguments for the shape
+  scrum board <add|move|take|release>  Add an issue to the board, or hand an item to another team (when the board is shared); take an item to work on (In Progress, assigned to you) or give it back. Run it with no arguments for the shape
   scrum epic-team create <repo>#<n> --template <file> [--parent <unit>]
                                     the team of an Epic (its state directory and configuration, from the template), here and on every machine the template reaches over ssh; stops, and writes what to add, when the org lacks its unit or worker
   scrum epic-team write|key|remove  what create runs on the other machines: the configuration on standard input into the SCRUM_STATE_DIR given; the Worker's key made (key --machine <name>); that directory taken away (remove [--machine <name>] takes the key away too)
