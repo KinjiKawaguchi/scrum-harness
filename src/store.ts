@@ -13,6 +13,9 @@ export function paths(dir: string = stateDir()) {
     /** A copy of the board copy from the last successful re-fetch. Only the re-fetch writes it (it does not change even when a hook or dispatch corrects Status and rewrites board.json) */
     fetchedSnapshot: join(dir, 'cache', 'board-fetched.json'),
     refreshLock: join(dir, 'cache', 'refresh.lock'),
+    /** The lock of the reading for the notices, and what that reading keeps between two runs (the tags, the last pull requests, the time of the last read) */
+    noticeLock: join(dir, 'cache', 'notices.lock'),
+    noticeState: join(dir, 'cache', 'notices.json'),
     /** Patterns that decide whether bin/scrum starts node (line 1: after a tool, line 2: before a write). Built from the config */
     shellPatterns: join(dir, 'cache', 'shell-patterns'),
     /** The time a re-fetch was last attempted. Even if failures continue, it is attempted once per refreshSeconds */
