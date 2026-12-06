@@ -47,7 +47,7 @@ export type TeamHost = {
 }
 
 /** A grant of an agent key on a node: which agent of which team holds it, whether it still works, and until when. */
-export type GrantRead = { readonly team: string; readonly agent: string; readonly state: string; readonly expiresAt: string }
+export type GrantRead = { readonly fingerprint: string; readonly team: string; readonly agent: string; readonly state: string; readonly expiresAt: string }
 
 /** The keys the node's owner granted to the agents of the teams a node runs (`agency agent-key list`). */
 export type AgentGrants = {

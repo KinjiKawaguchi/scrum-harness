@@ -41,7 +41,9 @@ import { lintLaunchConfig } from '../members/launch-check.ts'
 import { lintFreshness, lintTeamValue, lintTeamValues } from '../board/freshness.ts'
 import { readRefreshFailure, type RefreshFailure } from '../board/refresh-failure.ts'
 import { lintOrg, readOrg, type OrgReading } from '../members/org-check.ts'
-import { lintWorkerKeys, readGrantRecord, type GrantRecord } from '../tickets/grants.ts'
+import { readGrantFile, type MadeKey } from '../tickets/grant-file.ts'
+import { lintOrphanGrants, lintWorkerKeys, readGrantRecord, type GrantRecord } from '../tickets/grants.ts'
+import { epicTeamNames } from '../tickets/epics.ts'
 import { lintRemovedAgents } from '../requests/removed-agents.ts'
 import { readBackgrounds, withBackgroundWork } from '../members/background.ts'
 import { lintStuck, readStuck, type Stuck } from '../members/stuck.ts'
@@ -103,6 +105,10 @@ export type LintContext = {
   readonly org?: OrgReading
   /** The keys granted to agents on the node, as it last listed them (M-WORKER-KEY-EXPIRES) */
   readonly grants?: GrantRecord | null
+  /** The keys `epic-team create` made for this team, with the machine of each (the file beside the state directory) */
+  readonly madeKeys?: readonly MadeKey[]
+  /** The names of the Epic teams whose state directory is there, for M-WORKER-KEY-ORPHAN */
+  readonly epicTeams?: readonly string[]
 }
 
 export type LintResult = { readonly active: readonly Finding[]; readonly acked: readonly Finding[] }
@@ -137,7 +143,8 @@ export function lintAll(ctx: LintContext): LintResult {
     ...lintTurnErrors(ctx.turnErrors ?? []),
     ...lintStuck(ctx.stuck ?? {}, ctx.now),
     ...lintLaunchConfig(ctx.config),
-    ...lintWorkerKeys(ctx.grants ?? null, ctx.config, ctx.now),
+    ...lintWorkerKeys(ctx.grants ?? null, ctx.config, ctx.now, ctx.madeKeys ?? []),
+    ...lintOrphanGrants(ctx.grants ?? null, ctx.config, ctx.epicTeams ?? []),
     ...(ctx.org === undefined ? [] : [...lintOrg(ctx.org, ctx.config), ...lintRemovedAgents(ctx.requests ?? [], ctx.org)]),
   ]
   // While the weekly budget is used the harness holds back new work on purpose, so an idle member is no finding.
@@ -208,6 +215,8 @@ export function loadContext(p: Paths, config: Config, now: Date, sessions: Sessi
     stuck: readStuck(p.memberStuck),
     org: readOrg(p.talk, config),
     grants: readGrantRecord(p.agentGrants),
+    madeKeys: readGrantFile(p.dir),
+    epicTeams: epicTeamNames(config.launch?.ticket?.epics),
     refreshFailure: readRefreshFailure(p.refreshFailure),
     teamsInUse: teamsInUseOf(now),
   }

@@ -10,7 +10,8 @@ import type { RemoteHost } from '../src/ports/index.ts'
 import { paths } from '../src/store.ts'
 import { parseTicket } from '../src/tickets/config.ts'
 import { createEpicTeam, makeKeyHere, overlaid, removeTeamConfig, writeTeamConfig } from '../src/tickets/epic-team.ts'
-import { lintWorkerKeys, readGrantRecord, refreshGrants, WARN_DAYS } from '../src/tickets/grants.ts'
+import { fingerprintOf, grantFileOf, parseGrantFile, revokeFileOf, revokeLinesOf } from '../src/tickets/grant-file.ts'
+import { lintOrphanGrants, lintWorkerKeys, readGrantRecord, refreshGrants, WARN_DAYS } from '../src/tickets/grants.ts'
 import { parseMachines } from '../src/tickets/machines.ts'
 import { keyPlanOf } from '../src/tickets/worker-key.ts'
 import { writeDefinition } from '../src/talk/store.ts'
@@ -27,8 +28,8 @@ A grant holds for whoever has the key file, whatever session it was made for: re
 describe('the grants the node lists', () => {
   it('reads one grant for each row, and nothing of the header or the note', () => {
     assert.deepEqual(parseGrants(LIST), [
-      { team: 'personal/keel', agent: 'AgencyCore', state: 'revoked', expiresAt: '2026-12-07T06:21:34Z' },
-      { team: 'acme/epic-808', agent: 'Epic808Worker', state: 'active', expiresAt: '2026-12-20T06:00:00Z' },
+      { fingerprint: '18cd0130436154d7', team: 'personal/keel', agent: 'AgencyCore', state: 'revoked', expiresAt: '2026-12-07T06:21:34Z' },
+      { fingerprint: 'a1b2c3d4e5f60718', team: 'acme/epic-808', agent: 'Epic808Worker', state: 'active', expiresAt: '2026-12-20T06:00:00Z' },
     ])
     assert.deepEqual(parseGrants(''), [])
   })
@@ -40,27 +41,41 @@ describe('the grants the node lists', () => {
   })
 })
 
+const PUB_A = 'EcBWaz2Twy/BGy1KuuIxOKFc7ISdWO58+N7GjGAru+k='
+const FINGERPRINT_A = '18cd0130436154d7'
+
 describe('M-WORKER-KEY-EXPIRES', () => {
-  const config = parseConfig({ ...base, techlead: 'Lead', members: [], launch: { tmuxSession: 'team', defaults: {}, members: {}, ticket: { worktrees: '/w', repos: { app: '/a' }, agent: 'Epic808Worker' } } }) as Config
+  const config = parseConfig({
+    ...base, techlead: 'Lead', members: [],
+    runtime: { talk: { enabled: true, rootKey: world().root.publicKey, owner: 'o', org: 'acme', team: 'epic-808' } },
+    launch: { tmuxSession: 'team', defaults: {}, members: {}, ticket: { worktrees: '/w', repos: { app: '/a' }, agent: 'Epic808Worker' } },
+  }) as Config
   const days = (count: number) => new Date(NOW.getTime() + count * 86_400_000).toISOString()
-  const grant = (agent: string, state: string, count: number) => ({ team: 'acme/epic-808', agent, state, expiresAt: days(count) })
+  const grant = (agent: string, state: string, count: number, extra: { fingerprint?: string; team?: string } = {}) => ({ fingerprint: extra.fingerprint ?? 'aaaaaaaaaaaaaaaa', team: extra.team ?? 'acme/epic-808', agent, state, expiresAt: days(count) })
   const record = (...grants: ReturnType<typeof grant>[]) => ({ at: NOW.toISOString(), grants })
 
-  it('says so for a Worker whose key works for 14 days or fewer, medium, naming when it stops', () => {
-    const [finding] = lintWorkerKeys(record(grant('Epic808Worker', 'active', WARN_DAYS - 1)), config, NOW)
+  it('says so for each key of the Worker that works for 14 days or fewer, medium, by its fingerprint, naming the machine it was made on', () => {
+    const made = [{ machine: 'rack', publicKey: PUB_A, fingerprint: FINGERPRINT_A }]
+    const [finding] = lintWorkerKeys(record(grant('Epic808Worker', 'active', WARN_DAYS - 1, { fingerprint: FINGERPRINT_A })), config, NOW, made)
     assert.equal(finding?.rule, 'M-WORKER-KEY-EXPIRES')
     assert.equal(finding?.severity, 'medium')
-    assert.equal(finding?.subject, 'Epic808Worker')
-    assert.match(finding?.message ?? '', /stops working at .* \(in 13 days\)/)
+    assert.equal(finding?.subject, FINGERPRINT_A)
+    assert.match(finding?.message ?? '', /The key 18cd0130436154d7 of Epic808Worker, made on rack, stops working at .* \(in 13 days\)/)
     assert.equal(lintWorkerKeys(record(grant('epic808worker', 'active', WARN_DAYS)), config, NOW).length, 1, 'the name is compared without case, and 14 days is within')
+    assert.match(lintWorkerKeys(record(grant('Epic808Worker', 'active', -1)), config, NOW)[0]?.message ?? '', /stopped working at/)
   })
 
-  it('says nothing for a key with more time, a key of another agent, a revoked or expired grant, or when another key of the Worker works for longer', () => {
+  it('warns of a key that ends soon although another key of the Worker works for longer, and for each such key', () => {
+    const found = lintWorkerKeys(record(grant('Epic808Worker', 'active', 3, { fingerprint: 'aaaaaaaaaaaaaaaa' }), grant('Epic808Worker', 'active', 60, { fingerprint: 'bbbbbbbbbbbbbbbb' }), grant('Epic808Worker', 'active', 5, { fingerprint: 'cccccccccccccccc' })), config, NOW)
+    assert.deepEqual(found.map((one) => one.subject), ['aaaaaaaaaaaaaaaa', 'cccccccccccccccc'])
+  })
+
+  it('says nothing for a key with more time, a revoked grant, a key of another agent, or the same agent name in another team', () => {
     assert.deepEqual(lintWorkerKeys(record(grant('Epic808Worker', 'active', WARN_DAYS + 1)), config, NOW), [])
     assert.deepEqual(lintWorkerKeys(record(grant('Epic809Worker', 'active', 3)), config, NOW), [])
-    assert.deepEqual(lintWorkerKeys(record(grant('Epic808Worker', 'revoked', 3), grant('Epic808Worker', 'expired', -3)), config, NOW), [])
-    assert.deepEqual(lintWorkerKeys(record(grant('Epic808Worker', 'active', 3), grant('Epic808Worker', 'active', 60)), config, NOW), [])
-    assert.deepEqual(lintWorkerKeys(record(grant('Epic808Worker', 'active', -1)), config, NOW), [], 'an active grant past its expiry is no key that works')
+    assert.deepEqual(lintWorkerKeys(record(grant('Epic808Worker', 'revoked', 3)), config, NOW), [])
+    assert.deepEqual(lintWorkerKeys(record(grant('Epic808Worker', 'active', 3, { team: 'acme/epic-809' })), config, NOW), [])
+    assert.deepEqual(lintWorkerKeys(record(grant('Epic808Worker', 'active', 3, { team: 'other/epic-808' })), config, NOW), [])
     assert.deepEqual(lintWorkerKeys(null, config, NOW), [])
   })
 
@@ -73,6 +88,57 @@ describe('M-WORKER-KEY-EXPIRES', () => {
     const down = { list: () => { throw new Error('ssh: connect refused') } }
     assert.equal(refreshGrants(fakePorts({ grants: down }), file, NOW), 'ssh: connect refused')
     assert.equal(readGrantRecord(file)?.grants.length, 2)
+  })
+})
+
+describe('M-WORKER-KEY-ORPHAN', () => {
+  const config = parseConfig({
+    ...base, techlead: 'Lead', members: [],
+    runtime: { talk: { enabled: true, rootKey: world().root.publicKey, owner: 'o', org: 'acme', team: 'cicd' } },
+    launch: { tmuxSession: 'team', defaults: {}, members: {}, ticket: { worktrees: '/w', repos: { app: '/a' }, agent: 'CicdWorker', epics: { dir: '/teams', name: 'epic-{number}' } } },
+  }) as Config
+  const grant = (team: string, state = 'active', fingerprint = 'aaaaaaaaaaaaaaaa') => ({ fingerprint, team, agent: 'Epic808Worker', state, expiresAt: '2027-03-01T00:00:00Z' })
+  const record = (...grants: ReturnType<typeof grant>[]) => ({ at: NOW.toISOString(), grants })
+
+  it('names an active grant for an Epic team of the org that has no state directory, with the command that ends it', () => {
+    const [finding] = lintOrphanGrants(record(grant('acme/epic-808')), config, ['epic-900'])
+    assert.equal(finding?.rule, 'M-WORKER-KEY-ORPHAN')
+    assert.equal(finding?.subject, 'aaaaaaaaaaaaaaaa')
+    assert.match(finding?.fix ?? '', /agency agent-key revoke aaaaaaaaaaaaaaaa/)
+  })
+
+  it('says nothing for a team that is there, a grant that is ended, a team of another name or org, or a team with no epics', () => {
+    assert.deepEqual(lintOrphanGrants(record(grant('acme/epic-808')), config, ['epic-808']), [])
+    assert.deepEqual(lintOrphanGrants(record(grant('acme/epic-808', 'revoked')), config, []), [])
+    assert.deepEqual(lintOrphanGrants(record(grant('acme/cicd'), grant('other/epic-808'), grant('acme/epic-x')), config, []), [])
+    assert.deepEqual(lintOrphanGrants(record(grant('acme/epic-808')), { ...config, launch: { ...config.launch, ticket: { ...config.launch?.ticket, epics: undefined } } } as Config, []), [])
+    assert.deepEqual(lintOrphanGrants(null, config, []), [])
+  })
+})
+
+describe('the grant file and the revoke file', () => {
+  it('gives each key made the fingerprint the node lists it by, and the revoke commands from them', () => {
+    assert.equal(fingerprintOf(PUB_A), FINGERPRINT_A)
+    assert.equal(fingerprintOf('not-a-key'), null)
+    const text = `# the key made on desk\nagency agent-key add --org acme --team epic-808 --as W --key ${PUB_A} --days 30\nnoise\n# the key made on rack\nagency agent-key add --org acme --team epic-808 --as W --key broken --days 30\n`
+    assert.deepEqual(parseGrantFile(text), [{ machine: 'desk', publicKey: PUB_A, fingerprint: FINGERPRINT_A }])
+    assert.equal(revokeLinesOf(parseGrantFile(text)), `# the key made on desk\nagency agent-key revoke ${FINGERPRINT_A}\n`)
+  })
+
+  it('is written by remove beside the state directory, from the keys that create made, and says where', () => {
+    const root = mkdtempSync(join(tmpdir(), 'scrum-revoke-'))
+    const stateDir = join(root, 'epic-808')
+    const valid = JSON.stringify({ ...base, techlead: 'Lead', members: [] })
+    assert.equal(writeTeamConfig(stateDir, valid).isOk, true)
+    writeFileSync(grantFileOf(stateDir), `# the key made on desk\nagency agent-key add --org acme --team epic-808 --as W --key ${PUB_A} --days 30\n`)
+    const said = removeTeamConfig(stateDir, { make: () => 'x', remove: () => true })
+    assert.equal(said.isOk, true)
+    assert.match(said.text, /the commands that end the grants of its keys, for the node's owner, are in .*epic-808\.agent-keys-revoke\.txt/)
+    assert.equal(readFileSync(revokeFileOf(stateDir), 'utf8'), `# the key made on desk\nagency agent-key revoke ${FINGERPRINT_A}\n`)
+    assert.match(removeTeamConfig(stateDir, { make: () => 'x', remove: () => true }).text, /is not there; the commands that end/, 'again, when the team is gone already')
+    const none = join(root, 'epic-900')
+    writeTeamConfig(none, valid)
+    assert.doesNotMatch(removeTeamConfig(none, { make: () => 'x', remove: () => true }).text, /grants/)
   })
 })
 
