@@ -120,3 +120,25 @@ describe('the directory of the runtime socket', () => {
     spawnSync('node', ['--no-warnings', CLI, 'runtime-stop'], { env, encoding: 'utf8' })
   })
 })
+
+describe('scrum runtime-socket', () => {
+  const say = (env: Record<string, string>): { readonly status: number | null; readonly stdout: string } => {
+    const { SCRUM_RUNTIME_SOCKET: _socket, XDG_RUNTIME_DIR: _xdg, ...rest } = process.env
+    const home = mkdtempSync(join(tmpdir(), 'scrum-rsc-'))
+    return spawnSync(process.execPath, ['--no-warnings', CLI, 'runtime-socket'], { env: { ...rest, HOME: home, SCRUM_SHARED_DIR: 'off', ...env }, encoding: 'utf8', timeout: 20_000, input: '' })
+  }
+
+  it('says the private directory of this checkout under $XDG_RUNTIME_DIR, the one bin/scrum makes, and makes nothing', () => {
+    const xdg = mkdtempSync(join(tmpdir(), 'scrum-rsx-'))
+    const run = say({ XDG_RUNTIME_DIR: xdg })
+    assert.equal(run.status, 0)
+    assert.equal(run.stdout, `${join(xdg, 'scrum-harness', String(posixCksum(REPO)), '.runtime.sock')}\n`)
+    assert.equal(existsSync(join(xdg, 'scrum-harness')), false)
+  })
+
+  it('says the same place under ~/.cache when there is no $XDG_RUNTIME_DIR, and the value of SCRUM_RUNTIME_SOCKET when that is set', () => {
+    const home = mkdtempSync(join(tmpdir(), 'scrum-rsh-'))
+    assert.equal(say({ HOME: home }).stdout, `${join(home, '.cache', 'scrum-harness', String(posixCksum(REPO)), '.runtime.sock')}\n`)
+    assert.equal(say({ SCRUM_RUNTIME_SOCKET: '/run/user/1/scrum.sock' }).stdout, '/run/user/1/scrum.sock\n')
+  })
+})

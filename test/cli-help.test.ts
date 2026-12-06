@@ -18,7 +18,7 @@ describe('a command that is asked for help', () => {
     const home = mkdtempSync(join(tmpdir(), 'scrum-help-home-'))
     const state = mkdtempSync(join(tmpdir(), 'scrum-help-state-'))
     const env = { PATH: process.env.PATH ?? '', HOME: home, SCRUM_STATE_DIR: state, SCRUM_SHARED_DIR: 'off', CLAUDE_CONFIG_DIR: join(home, '.claude') }
-    const commands = [['install'], ['uninstall'], ['member', 'move'], ['member', 'start'], ['ack'], ['dispatch'], ['refresh'], ['checkpoint'], ['runtime-serve'], ['runtime-stop'], ['init'], ['request', 'add']]
+    const commands = [['install'], ['uninstall'], ['member', 'move'], ['member', 'start'], ['ack'], ['dispatch'], ['refresh'], ['checkpoint'], ['runtime-serve'], ['runtime-stop'], ['runtime-socket'], ['init'], ['request', 'add']]
     for (const command of commands) {
       for (const flag of ['--help', '-h']) {
         const run = spawnSync(process.execPath, ['--no-warnings', CLI, ...command, flag], { env, encoding: 'utf8', timeout: 20_000, input: '' })
