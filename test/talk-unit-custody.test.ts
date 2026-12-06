@@ -98,12 +98,13 @@ describe('the custody a team takes messages from: the definition first, the conf
     }
   })
 
-  it('the unit is the one the configuration names with orgUnit, and the team when it names none', () => {
+  it('the unit is the one whose id is the team the message is for: another unit never counts, and a team with no unit has the configuration\'s list', () => {
     const w = world({ custody: 'browser' })
     const definition = w.signedDefinition({ ...w.definition, units: [{ id: 'app', team: { node: 'x', talk: { custody: ['hardware'] } } }, { id: 'web', team: { node: 'x', talk: { custody: ['browser'] } } }] })
     assert.equal(verifyMessage(w.message(), definition, w.context).ok, false)
-    assert.equal(verifyMessage(w.message(), definition, { ...w.context, unit: 'web' }).ok, true)
-    assert.equal(verifyMessage(w.message(), definition, { ...w.context, unit: 'none' }).ok, false)
+    const elsewhere = w.signedDefinition({ ...w.definition, units: [{ id: 'web', team: { node: 'x', talk: { custody: ['browser'] } } }] })
+    assert.equal(verifyMessage(w.message(), elsewhere, w.context).ok, false, 'the unit web is not the team app: the configuration (hardware) decides')
+    assert.equal(verifyMessage(w.message(), elsewhere, { ...w.context, custody: ['browser'] }).ok, true)
   })
 })
 
@@ -139,15 +140,18 @@ describe('the message op and the check at delivery follow the definition', () =>
     assert.equal(send(definitionWith(w, says(['hardware']))).error?.message, 'custody')
   })
 
-  it('takes the setting of the unit that orgUnit names, in the op and at delivery', () => {
-    const other = { ...config, orgUnit: 'web' } as Config
+  it('reads the unit of the team, not the one orgUnit names, in the op and at delivery', () => {
+    const split = { ...config, orgUnit: 'web' } as Config
     const definition = { ...w.definition, units: [{ id: 'app', team: { node: 'x', talk: { custody: ['hardware'] } } }, { id: 'web', team: { node: 'x', talk: { custody: ['browser'] } } }] }
-    config = other
-    assert.equal(send(definition).error, undefined)
+    config = split
+    assert.equal(send(definition).error?.message, 'custody', 'the browser device is refused: the unit app lists hardware only')
     createMessage(talkDir(), stored(w, { id: '00112233445566778899aabbccddff01' }))
     writeDefinition(talkDir(), 4, w.signedDefinition({ ...definition, version: 4 }))
     raiseHighestVersion(talkDir(), 4)
-    assert.match(deliverQueued(talkDir(), other, 'SWE1', new Date('2026-11-29T12:00:00Z'), 'sid-1') ?? '', /Agency message/)
+    assert.equal(deliverQueued(talkDir(), split, 'SWE1', new Date('2026-11-29T12:00:00Z'), 'sid-1'), null)
+    assert.equal(readMessage(talkDir(), '00112233445566778899aabbccddff01')?.refusedBecause, 'custody')
+    const allowing = { ...definition, version: 5, units: [{ id: 'app', team: { node: 'x', talk: { custody: ['browser'] } } }, { id: 'web', team: { node: 'x', talk: { custody: ['hardware'] } } }] }
+    assert.equal(send(allowing).error, undefined, 'the unit app lists browser: taken, though orgUnit names a unit that lists hardware only')
   })
 
   it('checks a queued message again at delivery against the newest definition kept: a browser taken out since is refused', () => {

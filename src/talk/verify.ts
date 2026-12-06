@@ -20,10 +20,8 @@ export type VerifyContext = {
   readonly rootKey: string
   /** The member id of the team's owner. */
   readonly owner: string
-  /** The kinds of key custody a device may have to write (`hardware`, `browser`), as the configuration lists them: used only while the org's definition says nothing for the team's unit. */
+  /** The kinds of key custody a device may have to write (`hardware`, `browser`), as the configuration lists them: used only while the org's definition says nothing for the team's unit (the unit whose id is the team's name, as the node reads it, whatever `orgUnit` says). */
   readonly custody: readonly string[]
-  /** The unit of the org's definition this team is; the team's name when none is given. */
-  readonly unit?: string
   /** The org and the team the runtime call is about. */
   readonly org: string
   readonly team: string
@@ -80,9 +78,9 @@ function isFresh(at: string, now: Date): boolean {
   return !Number.isNaN(written) && now.getTime() - written <= MESSAGE_LIFETIME_MS && written - now.getTime() <= MESSAGE_AHEAD_MS
 }
 
-/** The custody a device may have to write to the team: the definition's word for the team's unit, and the configuration's list only while the definition says nothing. */
-export function custodyOf(definition: Definition, unit: string, configured: readonly string[]): readonly string[] {
-  return definition.units.find((one) => one.id === unit)?.talkCustody ?? configured
+/** The custody a device may have to write to the team: the definition's word for the unit whose id is the team's name (the node's rule), and the configuration's list only while the definition says nothing. */
+export function custodyOf(definition: Definition, team: string, configured: readonly string[]): readonly string[] {
+  return definition.units.find((one) => one.id === team)?.talkCustody ?? configured
 }
 
 function deviceProblem(device: DeviceEntry | undefined, revoked: ReadonlySet<string>, custody: readonly string[]): Refusal | null {
@@ -103,7 +101,7 @@ export function verifyMessage(signed: unknown, definitionInput: unknown, context
   const person = definition.people.find((one) => one.id === context.owner)
   if (person === undefined || person.account !== body.account) return refuse('owner')
   const device = person.devices.find((one) => one.id === signed.signer)
-  const problem = deviceProblem(device, definition.revoked, custodyOf(definition, context.unit ?? context.team, context.custody))
+  const problem = deviceProblem(device, definition.revoked, custodyOf(definition, context.team, context.custody))
   if (problem !== null || device === undefined) return refuse(problem ?? 'device')
   const key = parsePublicKey(device.publicKey)
   let text: string

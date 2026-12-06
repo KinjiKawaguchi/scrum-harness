@@ -30,6 +30,25 @@ export function readOrg(talkDir: string, config: Config): OrgReading {
   return { kind: 'read', unit, definition }
 }
 
+/**
+ * M-ORG-UNIT-SPLIT: `orgUnit` names another unit than the team's name in `runtime.talk.team`. The members are compared with the agents of `orgUnit`, but the node
+ * (and so the harness, which follows it) reads the custody a team takes messages from out of the unit whose id is the team's name: the two settings then look at
+ * different units. Only while messages are on, since nothing reads custody otherwise.
+ */
+export function lintUnitSplit(config: Config): readonly Finding[] {
+  const team = talkOf(config)?.team
+  if (config.orgUnit === undefined || team === undefined || config.orgUnit === team) return []
+  return [
+    makeFinding({
+      rule: 'M-ORG-UNIT-SPLIT',
+      subject: config.orgUnit,
+      severity: 'medium',
+      message: `orgUnit is ${config.orgUnit}, but the team's name in runtime.talk is ${team}: the members are compared with the unit ${config.orgUnit}, while the custody messages are taken from is read from the unit ${team}`,
+      fix: `Set the unit of the org definition to the team's name, and take \`orgUnit\` out of the configuration (or set it to ${team}); the custody of units[].team.talk is read from the unit ${team} either way`,
+    }),
+  ]
+}
+
 /** A name the harness writes (`AliceBot`) and an id the definition writes (`alicebot`) are the same one. */
 export const isSameName = (left: string, right: string): boolean => left.toLowerCase() === right.toLowerCase()
 

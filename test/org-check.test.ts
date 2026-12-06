@@ -8,7 +8,7 @@ import { codexLauncher } from '../src/adapters/codex/launch.ts'
 import { parseConfig, type Config } from '../src/config.ts'
 import { lintAll, loadContext } from '../src/findings/lint.ts'
 import { memberCommand, type WatchdogDeps } from '../src/members/command.ts'
-import { lintOrg, readOrg, whyNotInOrg } from '../src/members/org-check.ts'
+import { lintOrg, lintUnitSplit, readOrg, whyNotInOrg } from '../src/members/org-check.ts'
 import type { LaunchPlan } from '../src/ports/index.ts'
 import { paths } from '../src/store.ts'
 import { writeDefinition } from '../src/talk/store.ts'
@@ -177,5 +177,31 @@ describe('scrum member start and a member that is not in the org definition', ()
     assert.deepEqual(start({ ...missingBob(), p: paths(mkdtempSync(join(tmpdir(), 'scrum-org-empty-'))) }, ['Bob']).started, ['Bob'])
     assert.deepEqual(start(kept(AGENTS, ['other']), ['Bob']).started, ['Bob'])
     assert.deepEqual(start({ ...missingBob(), config: { ...parsed } as Config }, ['Bob']).started, ['Bob'])
+  })
+})
+
+describe('an orgUnit that is not the team\'s name', () => {
+  const on = kept(AGENTS).config
+  const found = (config: Config) => lintUnitSplit(config).map((finding) => `${finding.rule} ${finding.severity} ${finding.subject}`)
+
+  it('property: M-ORG-UNIT-SPLIT, medium, for an orgUnit that differs from the team while messages are on, and nothing else', () => {
+    for (const orgUnit of [undefined, 'app', 'platform', 'App', '']) {
+      const expected = orgUnit !== undefined && orgUnit !== 'app' ? [`M-ORG-UNIT-SPLIT medium ${orgUnit}`] : []
+      assert.deepEqual(found({ ...on, orgUnit } as Config), expected, JSON.stringify(orgUnit))
+    }
+  })
+
+  it('says nothing while messages are off, since nothing reads custody then', () => {
+    assert.deepEqual(found({ ...parsed, orgUnit: 'platform' } as Config), [])
+    assert.deepEqual(found({ ...on, runtime: { ...on.runtime, talk: undefined } } as Config), [])
+  })
+
+  it('names both units and what to do, and reaches the lead through lint', () => {
+    const [finding] = lintUnitSplit({ ...on, orgUnit: 'platform' } as Config)
+    assert.match(finding?.message ?? '', /orgUnit is platform.*runtime\.talk is app/)
+    assert.match(finding?.fix ?? '', /take `orgUnit` out|orgUnit/)
+    const state = kept([['lead', 'platform'], ['alice', 'platform'], ['bob', 'platform']], ['app', 'platform'], { orgUnit: 'platform' })
+    const result = lintAll(loadContext(state.p, state.config, NOW, fakePorts().sessions, null))
+    assert.deepEqual(result.active.filter((one) => one.rule.startsWith('M-ORG')).map((one) => `${one.rule} ${one.subject}`), ['M-ORG-UNIT-SPLIT platform'])
   })
 })
