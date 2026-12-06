@@ -90,6 +90,7 @@ const USAGE = `scrum: check the GitHub Project board and member activity
   scrum request <add|list|show|reply|close>  Requests to the owner: a question or a proposal. Run it with no arguments for the shape. An answer reaches the lead as R-ANSWERED
   scrum metrics [--days N] [--utc-offset +09:00] [--json]  each participant's busy, waiting, and idle time, cost, and tokens by day, and the pull requests whose author is known (what the op participantMetrics answers)
   scrum forecast [--by <date>] [--people <n>] [--json]  when the ready work finishes and how many people it can use: the critical path, the useful parallelism, and the staffing, from points, blocked_by dependencies, and area: labels
+  scrum runtime-socket              the path of this checkout's runtime socket: the value for SCRUM_RUNTIME_SOCKET in the node's configuration of the team, so that agency talk-check expects it
   scrum usage-index                 read what the team's transcripts gained since the last run (scrum runtime starts it in the background for tokenUsage)
   scrum init --project-id <id> --status-field-id <id> --repos <owner/name,...> --owner-user <@login> [...]
                                     write a minimal team configuration and the state directory (scrum init with no flags shows the rest)
@@ -164,6 +165,16 @@ async function runRuntimeServe(): Promise<number> {
   const reason = await serveThenSucceed({ socketPath, answer: answerRuntime, sourceStamp: () => newestMtime(sourceRoot()) }, fileURLToPath(import.meta.url))
   if (reason === 'unsafe') process.stderr.write(`scrum runtime server not started: ${socketPathProblem(socketPath) ?? `the directory ${socketDirectoryProblem(dirname(socketPath))}`}; the calls answer by themselves (keep the socket at a short path in a directory only this user can write, such as one in $XDG_RUNTIME_DIR)\n`)
   process.stderr.write(`scrum runtime server ended: ${reason}\n`)
+  return 0
+}
+
+/**
+ * `scrum runtime-socket`: the path of the runtime socket of this checkout, for the node's configuration (`SCRUM_RUNTIME_SOCKET` in the team's runtime
+ * environment), which `agency talk-check` compares with what the runtime says. It is the path the runtime server uses (`runtimeSocketPath`), so it holds
+ * `SCRUM_RUNTIME_SOCKET` when that is set, and otherwise the private directory of the checkout under `$XDG_RUNTIME_DIR` or `~/.cache`. Nothing is made or started.
+ */
+function runRuntimeSocket(): number {
+  process.stdout.write(`${runtimeSocketPath()}\n`)
   return 0
 }
 
@@ -254,6 +265,7 @@ async function main(argv: readonly string[]): Promise<number> {
   if (asksForHelp(rest)) return print(USAGE)
   if (command === 'runtime-serve') return runRuntimeServe()
   if (command === 'runtime-stop') return runRuntimeStop()
+  if (command === 'runtime-socket') return runRuntimeSocket()
   const config = loadConfig()
   // Before the ports are built: the check is for a module that cannot be loaded, and it says why.
   if (command === 'adapter') return runAdapterCheck(positional, flags, config)
