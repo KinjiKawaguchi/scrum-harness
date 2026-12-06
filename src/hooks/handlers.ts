@@ -15,7 +15,7 @@ import { roleOf, type Identity } from '../team/identity.ts'
 import type { ActivityState } from '../team/types.ts'
 import { specOf } from '../members/plan.ts'
 import { askingSentence, chatAskReason } from './ask-owner.ts'
-import { keyScopeOf } from '../tickets/key-scope.ts'
+import { keyScopeOf, noticeKeyScopeOf } from '../tickets/key-scope.ts'
 import { readTicketSessions } from '../tickets/sessions.ts'
 import { selfGuardReason } from './self-guard.ts'
 import { takeNotices } from '../notices/mailbox.ts'
@@ -91,7 +91,8 @@ function selfGuard(input: HookInput, deps: HookDeps): HookResult | null {
   const isTicketSession = config.launch?.ticket !== undefined && readTicketSessions(deps.p.ticketSessions).some((one) => one.name === identity.name)
   const isStoreGuarded = (talkOf(config) !== null || config.mergeNotice !== undefined) && (roleOf(identity.name, config) !== null || isTicketSession)
   if (!isStoreGuarded && !isTicketSession) return null
-  const reason = selfGuardReason(input, deps.p, { isStoreGuarded, keys: isTicketSession ? keyScopeOf(config) : null })
+  const keys = isTicketSession ? keyScopeOf(config) : isStoreGuarded ? noticeKeyScopeOf(config) : null
+  const reason = selfGuardReason(input, deps.p, { isStoreGuarded, keys })
   return reason === null ? null : deny(`this is refused to an agent of the team: ${reason}. The owner's messages and decisions reach the team through the node; if the owner wants this done, they do it at their terminal.`)
 }
 
