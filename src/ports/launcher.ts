@@ -13,6 +13,8 @@ export type LaunchRequest = {
   readonly resume?: string
   /** The entry for the node's MCP server, under the name `agency`. Absent when the team has none configured */
   readonly mcp?: McpServer
+  /** Tools the session is started without, in the product's own rule syntax (a ticket session is kept from the keys of the Workers) */
+  readonly denied?: readonly string[]
 }
 
 /** Builds the command line that starts a member of one product. Pure; it runs nothing. */

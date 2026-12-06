@@ -15,6 +15,8 @@ import { roleOf, type Identity } from '../team/identity.ts'
 import type { ActivityState } from '../team/types.ts'
 import { specOf } from '../members/plan.ts'
 import { askingSentence, chatAskReason } from './ask-owner.ts'
+import { keyScopeOf } from '../tickets/key-scope.ts'
+import { readTicketSessions } from '../tickets/sessions.ts'
 import { selfGuardReason } from './self-guard.ts'
 import { hasStopMeasure, noteStopMeasure } from './stop-measure.ts'
 import { techleadAfterTool, techleadDiff, techleadSessionStart, techleadStop } from './techlead.ts'
@@ -83,8 +85,11 @@ function deny(reason: string): HookResult {
  */
 function selfGuard(input: HookInput, deps: HookDeps): HookResult | null {
   const { identity, config } = deps
-  if (talkOf(config) === null || identity === null || roleOf(identity.name, config) === null) return null
-  const reason = selfGuardReason(input, deps.p)
+  if (identity === null) return null
+  const isTicketSession = config.launch?.ticket !== undefined && readTicketSessions(deps.p.ticketSessions).some((one) => one.name === identity.name)
+  const isStoreGuarded = talkOf(config) !== null && (roleOf(identity.name, config) !== null || isTicketSession)
+  if (!isStoreGuarded && !isTicketSession) return null
+  const reason = selfGuardReason(input, deps.p, { isStoreGuarded, keys: isTicketSession ? keyScopeOf(config) : null })
   return reason === null ? null : deny(`this is refused to an agent of the team: ${reason}. The owner's messages and decisions reach the team through the node; if the owner wants this done, they do it at their terminal.`)
 }
 
