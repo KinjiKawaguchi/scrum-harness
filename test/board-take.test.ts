@@ -77,18 +77,18 @@ describe('who may take an item: the one rule', () => {
 
 describe('scrum board take', () => {
   it('writes the assignee and Status, and the board copy follows', () => {
-    assert.equal(run(['take', '1']), 'app#1: In Progress, assigned to Alice')
+    assert.equal(run(['take', 'app#1']), 'app#1: In Progress, assigned to Alice')
     assert.deepEqual(written, ['assign 1 Alice', 'status 1 In Progress'])
     assert.deepEqual([itemOf(1)?.assignee, itemOf(1)?.status], ['Alice', 'In Progress'])
   })
 
   it('writes only what is missing for an item that is the member\'s already', () => {
-    run(['take', '8'])
+    run(['take', 'app#8'])
     assert.deepEqual(written, ['status 8 In Progress'])
   })
 
   it('refuses, and writes nothing, for each case the rule refuses', () => {
-    for (const number of [2, 4, 6, 7]) assert.match(run(['take', String(number)]), /^not taken: /, String(number))
+    for (const number of [2, 4, 6, 7]) assert.match(run(['take', `app#${number}`]), /^not taken: /, String(number))
     assert.deepEqual(written, [])
   })
 
@@ -96,9 +96,9 @@ describe('scrum board take', () => {
     const before = process.env.SCRUM_NAME
     try {
       delete process.env.SCRUM_NAME
-      assert.match(run(['take', '1'], {}), /say who you are/)
+      assert.match(run(['take', 'app#1'], {}), /say who you are/)
       process.env.SCRUM_NAME = 'Carol'
-      run(['take', '1'], {})
+      run(['take', 'app#1'], {})
       assert.deepEqual(written, ['assign 1 Carol', 'status 1 In Progress'])
     } finally {
       if (before === undefined) delete process.env.SCRUM_NAME
@@ -107,23 +107,23 @@ describe('scrum board take', () => {
   })
 
   it('says so for an item that is not in the board copy, a number that is not one, and a write that fails', () => {
-    assert.match(run(['take', '99']), /is not in this team's part of the board copy/)
+    assert.match(run(['take', 'app#99']), /is not in this team's part of the board copy/)
     assert.match(run(['take', 'x']), /pass an issue as <number>/)
-    assert.match(run(['take', '1'], { as: 'Alice' }, ports('assign')), /^could not write app#1: gh failed/)
+    assert.match(run(['take', 'app#1'], { as: 'Alice' }, ports('assign')), /^could not write app#1: gh failed/)
     assert.equal(itemOf(1)?.assignee, null)
   })
 })
 
 describe('scrum board release', () => {
   it('gives the member\'s item back: Next, and the assignee cleared', () => {
-    assert.match(run(['release', '3']), /given back \(Next, no assignee\)/)
+    assert.match(run(['release', 'app#3']), /given back \(Next, no assignee\)/)
     assert.deepEqual(written, ['assign 3 None', 'status 3 Next'])
     assert.deepEqual([itemOf(3)?.assignee, itemOf(3)?.status], [null, 'Next'])
   })
 
   it('refuses an item that is another\'s or nobody\'s, and cannot clear an assignee the board has no word for', () => {
-    assert.match(run(['release', '2']), /is assigned to Bob, and only they can give it back/)
-    assert.match(run(['release', '1']), /is not assigned to anyone/)
+    assert.match(run(['release', 'app#2']), /is assigned to Bob, and only they can give it back/)
+    assert.match(run(['release', 'app#1']), /is not assigned to anyone/)
     assert.deepEqual(written, [])
     const { clearValue: _cleared, ...withoutClear } = base.scripts
     const noClear = { ...config, scripts: withoutClear } as Config
@@ -131,7 +131,7 @@ describe('scrum board release', () => {
   })
 
   it('leaves the Status of an item that is not In Progress alone', () => {
-    run(['release', '8'])
+    run(['release', 'app#8'])
     assert.deepEqual(written, ['assign 8 None'])
   })
 })
@@ -151,8 +151,8 @@ describe('a team whose configuration still names the script setTanto', () => {
     const writer = githubBoardWriter(old, (script, args) => void calls.push(`${script} ${args.join(' ')}`), () => '')
     assert.equal(writer.canAssign, true)
     const on = { ...fakePorts(), writer }
-    assert.equal(boardCommand(p, old, on, ['take', '1'], { as: 'Alice' }), 'app#1: In Progress, assigned to Alice')
-    assert.equal(boardCommand(p, old, on, ['release', '3'], { as: 'Alice' }), 'app#3: given back (Next, no assignee)')
+    assert.equal(boardCommand(p, old, on, ['take', 'app#1'], { as: 'Alice' }), 'app#1: In Progress, assigned to Alice')
+    assert.equal(boardCommand(p, old, on, ['release', 'app#3'], { as: 'Alice' }), 'app#3: given back (Next, no assignee)')
     assert.deepEqual(calls, ['set-assignee 1 Alice', 'set-status 1 In Progress', 'set-assignee 3 None', 'set-status 3 Next'])
   })
 })
@@ -169,7 +169,7 @@ describe('scrum board take for an issue the board copy does not hold', () => {
 
   it('adds an open issue that is on no board, puts only its row into the copy, and takes it', () => {
     const { asked, on } = withAdd({ itemId: 'PVTI_new', title: 'New work', author: 'alice' })
-    assert.equal(run(['take', '9'], { as: 'Alice' }, on), 'app#9: In Progress, assigned to Alice')
+    assert.equal(run(['take', 'app#9'], { as: 'Alice' }, on), 'app#9: In Progress, assigned to Alice')
     assert.deepEqual(asked, ['example-org/app#9'])
     assert.deepEqual(written, ['assign 9 Alice', 'status 9 In Progress'])
     const copy = loadSnapshot(p)
@@ -180,29 +180,50 @@ describe('scrum board take for an issue the board copy does not hold', () => {
 
   it('does not add what the copy holds already, and says the issue is on the board when the board says so', () => {
     const held = withAdd({ itemId: 'x', title: 't', author: null })
-    run(['take', '1'], { as: 'Alice' }, held.on)
+    run(['take', 'app#1'], { as: 'Alice' }, held.on)
     assert.deepEqual(held.asked, [])
     const other = withAdd('on-board')
-    assert.match(run(['take', '9'], { as: 'Alice' }, other.on), /^not taken: app#9 is on the board already, but not in this team's part of the copy/)
+    assert.match(run(['take', 'app#9'], { as: 'Alice' }, other.on), /^not taken: app#9 is on the board already, but not in this team's part of the copy/)
     assert.equal(itemOf(9), undefined)
     assert.deepEqual(written.filter((line) => line.includes(' 9 ')), [])
   })
 
   it('says so for an issue that is not open, a board that cannot add, and an add that fails', () => {
-    assert.match(run(['take', '9'], { as: 'Alice' }, withAdd('not-open').on), /not taken: app#9 is not an open issue/)
-    assert.match(run(['take', '9'], { as: 'Alice' }), /is not in this team's part of the board copy/)
-    assert.match(run(['take', '9'], { as: 'Alice' }, withAdd(new Error('gh failed')).on), /^could not add app#9 to the board: gh failed/)
+    assert.match(run(['take', 'app#9'], { as: 'Alice' }, withAdd('not-open').on), /not taken: app#9 is not an open issue/)
+    assert.match(run(['take', 'app#9'], { as: 'Alice' }, withAdd('not-issue').on), /not taken: app#9 is a pull request, not an issue/)
+    assert.equal(itemOf(9), undefined)
+    assert.match(run(['take', 'app#9'], { as: 'Alice' }), /is not in this team's part of the board copy/)
+    assert.match(run(['take', 'app#9'], { as: 'Alice' }, withAdd(new Error('gh failed')).on), /^could not add app#9 to the board: gh failed/)
     assert.equal(itemOf(9), undefined)
   })
 
   it('does not add an issue for a release, and keeps the In Progress limit for the added row', () => {
     const release = withAdd({ itemId: 'x', title: 't', author: null })
-    assert.match(run(['release', '9'], { as: 'Alice' }, release.on), /is not in this team's part/)
+    assert.match(run(['release', 'app#9'], { as: 'Alice' }, release.on), /is not in this team's part/)
     assert.deepEqual(release.asked, [])
     const full = { ...config, wipLimit: 2 } as Config
     const limited = withAdd({ itemId: 'x', title: 't', author: null })
-    assert.match(boardCommand(p, full, limited.on, ['take', '9'], { as: 'Alice' }), /^not taken: 2 items are In Progress, at the limit of 2/)
+    assert.match(boardCommand(p, full, limited.on, ['take', 'app#9'], { as: 'Alice' }), /^not taken: 2 items are In Progress, at the limit of 2/)
     assert.deepEqual(written, [])
     assert.equal(itemOf(9)?.status, 'Backlog', 'the issue was added to the board, so the copy holds it though it was not taken')
+  })
+})
+
+describe('take and release name the repository', () => {
+  it('property: a bare number is refused for take and release, whatever the number, and nothing is written, added or put into the copy', () => {
+    const added: string[] = []
+    const base_ = ports()
+    const on = { ...base_, writer: { ...base_.writer, addNewToBoard: (repo: string, number: number) => { added.push(`${repo}#${number}`); return 'on-board' as const } } }
+    for (const verb of ['take', 'release']) {
+      for (const number of [1, 3, 9, 330, 2798]) {
+        assert.match(run([verb, String(number)], { as: 'Alice' }, on), /^pass the repository with the number: <repo>#<number>, where the repository is one of: app, app-mobile/, `${verb} ${number}`)
+      }
+    }
+    assert.deepEqual([written, added, loadSnapshot(p)?.items.length], [[], [], 8])
+  })
+
+  it('accepts a bare number only when the team has one repository', () => {
+    const single = { ...config, repos: [config.repos[0] as string] } as Config
+    assert.equal(boardCommand(p, single, ports(), ['take', '1'], { as: 'Alice' }), 'app#1: In Progress, assigned to Alice')
   })
 })

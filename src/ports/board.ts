@@ -72,9 +72,9 @@ export type BoardWriter = {
   readonly addToBoard?: (repo: string, number: number) => void
   /**
    * Optional (a tracker may not have it). Adds an open issue that is not on the board yet, as `addToBoard` does, and says what it added; writes nothing and answers
-   * 'on-board' for an issue that is on the board already, and 'not-open' (and does not add it) for one that is not open.
+   * 'on-board' for an issue that is on the board already, 'not-open' (and does not add it) for one that is not open, and 'not-issue' for a pull request.
    */
-  readonly addNewToBoard?: (repo: string, number: number) => AddedIssue | 'on-board' | 'not-open'
+  readonly addNewToBoard?: (repo: string, number: number) => AddedIssue | 'on-board' | 'not-open' | 'not-issue'
   /** Optional (a tracker may have no teams on its board). Sets the team field of an item, handing it to that team. */
   readonly setTeam?: (item: BoardItem, team: string) => void
   /** Optional (a tracker may have no priority field). Sets the item's own priority on the board, or clears it with null so that the item takes its epic's again. Throws when the board has no such option. */
