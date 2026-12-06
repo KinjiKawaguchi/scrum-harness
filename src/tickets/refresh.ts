@@ -1,6 +1,6 @@
 import { isAbsolute, relative, resolve } from 'node:path'
 import type { Config } from '../config.ts'
-import type { Ports, PullRequestRead, TicketRead } from '../ports/index.ts'
+import type { Ports, PullRequestRead, StoppedProcess, TicketRead } from '../ports/index.ts'
 import { daemonWords } from './daemon-words.ts'
 import { endReason, type EndReason, type HandoffRule, type PullRequestState } from './end.ts'
 import { launchSession, type TicketDeps } from './launch.ts'
@@ -55,25 +55,34 @@ export function isBelow(root: string, dir: string): boolean {
   return way !== '' && !way.startsWith('..') && !isAbsolute(way)
 }
 
-/** The worktree of a session that is over: removed when it holds nothing that would be lost, else kept and named. The record goes with it unless `keepRecord`. */
+/** What was stopped in the folder of an ended session, as a clause for the line told: empty when nothing was. */
+const stoppedClause = (stopped: readonly StoppedProcess[]): string =>
+  stopped.length === 0 ? '' : `; stopped what still ran in it: ${stopped.map((one) => `${one.name} (pid ${one.pid})`).join(', ')}`
+
+/**
+ * The worktree of a session that is over: removed when it holds nothing that would be lost, else kept and named. The record goes with it unless `keepRecord`.
+ * What still runs in its folder is stopped first (it would hold the files), and told.
+ */
 function clearWorktree(ports: Ports, deps: TicketDeps, repoPath: string, session: TicketSession, path: string, keepRecord: boolean, root: string): string | null {
   const state = ports.worktrees.state(session.worktree)
   if (state === 'unfinished') return keepUnfinished(deps, session, path)
+  // The folder is the one the harness made for the session, so what runs in it and what is left in it after the worktree went are the harness's to clear.
+  const isOurs = isBelow(root, session.worktree)
+  const told = stoppedClause(isOurs ? ports.worktrees.stopProcessesIn(session.worktree) : [])
   let hasClearedLeftover = false
   try {
     if (state === 'clean') ports.worktrees.remove(repoPath, session.worktree)
-    // The folder is the one the harness made for the session, so what is left in it after the worktree went is the harness's to remove.
-    hasClearedLeftover = isBelow(root, session.worktree) && ports.worktrees.removeLeftover(session.worktree)
+    hasClearedLeftover = isOurs && ports.worktrees.removeLeftover(session.worktree)
   } catch (error) {
-    return `${session.name}: the worktree ${session.worktree} could not be removed: ${message(error)}`
+    return `${session.name}: the worktree ${session.worktree} could not be removed: ${message(error)}${told}`
   }
   if (keepRecord) {
     if (session.keptWorktreeSince !== undefined) saveTicketSessions(path, withSession(readTicketSessions(path), withoutKept(session)))
-    return null
+    return told === '' ? null : `${session.name}: its worktree is removed${told}`
   }
   saveTicketSessions(path, withoutSession(readTicketSessions(path), session.name))
   const gone = state === 'clean' ? 'its worktree is removed' : hasClearedLeftover ? 'what its worktree left behind is removed' : 'its worktree is already gone'
-  return `${session.name}: the session has ended; ${gone}`
+  return `${session.name}: the session has ended; ${gone}${told}`
 }
 
 const rootOf = (config: Config): string => config.launch?.ticket?.worktrees ?? ''

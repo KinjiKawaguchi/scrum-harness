@@ -5,9 +5,11 @@ import { spawnSync } from 'node:child_process'
 export type Run = (command: string, args: readonly string[], timeoutMs?: number, input?: string) => { readonly status: number | null; readonly stdout: string; readonly stderr: string }
 
 const TIMEOUT_MS = 30_000
+/** A program's whole answer is read, so a long one (every open file of the user's processes) is not cut and taken for a failure. */
+const MAX_OUTPUT_BYTES = 64 * 1024 * 1024
 
 export const realRun: Run = (command, args, timeoutMs = TIMEOUT_MS, input) => {
-  const run = spawnSync(command, [...args], { encoding: 'utf8', timeout: timeoutMs, ...(input === undefined ? {} : { input }) })
+  const run = spawnSync(command, [...args], { encoding: 'utf8', timeout: timeoutMs, maxBuffer: MAX_OUTPUT_BYTES, ...(input === undefined ? {} : { input }) })
   return { status: run.error === undefined ? run.status : null, stdout: run.stdout ?? '', stderr: run.stderr ?? run.error?.message ?? '' }
 }
 
