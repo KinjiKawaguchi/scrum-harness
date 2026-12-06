@@ -29,12 +29,27 @@ export type PullRequestRead = {
 /** A comment on a pull request, and who wrote it (a login). On a public repository anyone can write one. */
 export type PullRequestComment = { readonly author: string; readonly body: string }
 
+/** The ticket that is the parent of another in the tracker's sub-issues: `repo` is the full name (`owner/name`). */
+export type ParentRead = { readonly repo: string; readonly number: number }
+
 /** Tickets and the pull requests made for them. `repo` is the full name (`owner/name`). */
 export type TicketSource = {
   /** The ticket, or null when it cannot be read (it is not there, or the tracker did not answer) */
   readonly read: (repo: string, number: number) => TicketRead | null
   /** The newest pull request whose head is the branch: 'none' when there is none, null when it cannot be read */
   readonly pullRequestOf: (repo: string, branch: string) => PullRequestRead | 'none' | null
+}
+
+/** The other teams of this machine, each with a state directory of its own. */
+export type TeamHost = {
+  /** Runs `scrum` with `argv` as the team whose state directory is `stateDir`, and waits for it. Never throws: a run that fails is `isOk: false` with the reason. */
+  readonly run: (stateDir: string, argv: readonly string[]) => RemoteRun
+}
+
+/** How tickets are nested in the tracker: which ticket holds a ticket as one of its sub-issues. */
+export type TicketTree = {
+  /** The ticket's parent: 'none' when it has none, null when it cannot be read */
+  readonly parentOf: (repo: string, number: number) => ParentRead | 'none' | null
 }
 
 /** A program run on another machine over `ssh`, and what it printed. */
