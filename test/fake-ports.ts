@@ -42,7 +42,7 @@ export function fakePorts(overrides: Partial<Ports> = {}): Ports {
     ticketTree: { parentOf: () => 'none' },
     worktrees: { add: () => undefined, remove: () => undefined, state: () => 'clean' },
     grants: null,
-    projectTrust: { outsideImports: () => [], approveImports: () => undefined },
+    projectTrust: { outsideImports: () => [], approveImports: () => undefined, realPathOf: (path: string) => path },
     workerKeys: { make: () => 'PUB=', remove: () => true },
     teams: { run: () => ({ isOk: false, output: 'no other team in this test' }) },
     remote: { run: () => ({ isOk: false, output: 'no remote host in this test' }) },

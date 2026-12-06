@@ -79,16 +79,41 @@ function outsideImports(project: string): readonly string[] {
 
 type ProjectEntry = Record<string, unknown>
 
+const WRITE_ATTEMPTS = 3
+
+function realPathOf(path: string): string | null {
+  try {
+    return realpathSync(path)
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Sets the approval in the login's `.claude.json`. A running session of the same login rewrites that file too, so the file is read, the change is made, and the
+ * file is written through a temporary file and a rename only when nobody has written it since it was read; otherwise it is read again (three times at most, then an error).
+ */
 function approveImports(configDir: string | undefined, project: string): void {
   const file = join(configDir ?? homedir(), '.claude.json')
-  if (!existsSync(file)) return
+  for (let attempt = 0; attempt < WRITE_ATTEMPTS; attempt += 1) {
+    if (!existsSync(file)) return
+    if (writeApproval(file, project)) return
+  }
+  throw new Error(`${file} kept changing while the approval was written`)
+}
+
+/** False when the file was written by someone else between the read and the rename, and nothing was written. */
+function writeApproval(file: string, project: string): boolean {
+  const before = statSync(file)
   const config = JSON.parse(readFileSync(file, 'utf8')) as { projects?: Record<string, ProjectEntry> }
   const keys = [...new Set([project, realpathSync(project)])]
   const approved = Object.fromEntries(keys.map((key) => [key, { ...config.projects?.[key], hasClaudeMdExternalIncludesApproved: true, hasClaudeMdExternalIncludesWarningShown: true }]))
   const next = { ...config, projects: { ...config.projects, ...approved } }
   const temporary = `${file}.scrum-harness.tmp`
-  writeFileSync(temporary, `${JSON.stringify(next, null, 2)}\n`, { mode: statSync(file).mode & 0o777 })
+  writeFileSync(temporary, `${JSON.stringify(next, null, 2)}\n`, { mode: before.mode & 0o777 })
+  if (statSync(file).mtimeMs !== before.mtimeMs) return false
   renameSync(temporary, file)
+  return true
 }
 
-export const claudeCodeProjectTrust = (): ProjectTrust => ({ outsideImports, approveImports })
+export const claudeCodeProjectTrust = (): ProjectTrust => ({ outsideImports, approveImports, realPathOf })

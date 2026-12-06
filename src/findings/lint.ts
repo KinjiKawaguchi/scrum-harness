@@ -49,7 +49,8 @@ import { readBackgrounds, withBackgroundWork } from '../members/background.ts'
 import { lintStuck, readStuck, type Stuck } from '../members/stuck.ts'
 import { readRequests } from '../requests/store.ts'
 import type { OwnerRequest } from '../requests/types.ts'
-import { lintTicketWorktrees } from '../tickets/rules.ts'
+import { missingImportFolders } from '../tickets/import-trust.ts'
+import { lintImportFolders, lintTicketWorktrees } from '../tickets/rules.ts'
 import { readTicketSessions, type TicketSession } from '../tickets/sessions.ts'
 import { applyAcks, type Ack } from './acks.ts'
 import { bySeverity, makeFinding, type Finding } from './types.ts'
@@ -109,6 +110,8 @@ export type LintContext = {
   readonly madeKeys?: readonly MadeKey[]
   /** The names of the Epic teams whose state directory is there, for M-WORKER-KEY-ORPHAN */
   readonly epicTeams?: readonly string[]
+  /** The folders of `launch.ticket.trustedImports` that are not on this machine (M-TICKET-IMPORT-FOLDER) */
+  readonly missingImportFolders?: readonly string[]
 }
 
 export type LintResult = { readonly active: readonly Finding[]; readonly acked: readonly Finding[] }
@@ -134,6 +137,7 @@ export function lintAll(ctx: LintContext): LintResult {
     ...lintStartFailures(ctx.startFailures ?? [], ctx.members),
     ...lintRefusedStarts(ctx.memberSources ?? [], ctx.members),
     ...lintTicketWorktrees(ctx.ticketSessions ?? []),
+    ...lintImportFolders(ctx.missingImportFolders ?? []),
     ...lintContinued(ctx.continued ?? {}, ctx.now),
     ...lintGraphqlAllowance(ctx.graphqlCost ?? null, ctx.now, ctx.graphqlCounted),
     ...(ctx.graphqlUse === undefined ? [] : lintGraphqlUse(ctx.graphqlUse, ctx.graphqlCost?.cost?.limit ?? null)),
@@ -217,6 +221,7 @@ export function loadContext(p: Paths, config: Config, now: Date, sessions: Sessi
     grants: readGrantRecord(p.agentGrants),
     madeKeys: readGrantFile(p.dir),
     epicTeams: epicTeamNames(config.launch?.ticket?.epics),
+    missingImportFolders: missingImportFolders(config),
     refreshFailure: readRefreshFailure(p.refreshFailure),
     teamsInUse: teamsInUseOf(now),
   }

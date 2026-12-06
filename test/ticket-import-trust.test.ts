@@ -4,13 +4,15 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { claudeCodeProjectTrust } from '../src/adapters/claude-code/project-trust.ts'
+import type { Config } from '../src/config.ts'
 import type { ProjectTrust } from '../src/ports/project-trust.ts'
 import { parseTicket } from '../src/tickets/config.ts'
-import { approveTrustedImports } from '../src/tickets/import-trust.ts'
+import { approveTrustedImports, missingImportFolders } from '../src/tickets/import-trust.ts'
+import { lintImportFolders } from '../src/tickets/rules.ts'
 
 const trustOf = (imports: readonly string[]): { trust: ProjectTrust; approved: string[] } => {
   const approved: string[] = []
-  return { trust: { outsideImports: () => imports, approveImports: (configDir, project) => void approved.push(`${configDir}:${project}`) }, approved }
+  return { trust: { outsideImports: () => imports, approveImports: (configDir, project) => void approved.push(`${configDir}:${project}`), realPathOf: (path) => path }, approved }
 }
 
 test('approves when every outside import lies under a trusted folder', () => {
@@ -90,4 +92,37 @@ test('trustedImports takes absolute folders, and not the root', () => {
   assert.equal(parseTicket({ ...BASE, trustedImports: ['/'] }), null)
   assert.equal(parseTicket({ ...BASE, trustedImports: '/rules' }), null)
   assert.equal(parseTicket(BASE)?.trustedImports, undefined)
+})
+
+test('a trusted folder written as a link trusts the real folder, and one that is not there trusts nothing', () => {
+  const { root, rules } = scene()
+  const link = join(root, 'rules-link')
+  symlinkSync(rules, link)
+  writeFileSync(join(rules, 'a.md'), 'plain\n')
+  const trust = { ...claudeCodeProjectTrust(), outsideImports: () => [join(rules, 'a.md')], approveImports: () => undefined }
+  assert.equal(approveTrustedImports(trust, [link], '/wt/app-1', undefined), 'approved')
+  assert.equal(approveTrustedImports(trust, [join(root, 'gone')], '/wt/app-1', undefined), 'asks')
+})
+
+test('the folders of trustedImports that are not there are reported by M-TICKET-IMPORT-FOLDER', () => {
+  const config = { launch: { ticket: { trustedImports: ['/here', '/gone', '~/rules'] } } } as unknown as Config
+  const missing = missingImportFolders(config, (path) => path === '/here')
+  assert.deepEqual(missing, ['/gone', '~/rules'])
+  assert.deepEqual(lintImportFolders(missing).map((finding) => [finding.rule, finding.severity, finding.subject]), [['M-TICKET-IMPORT-FOLDER', 'low', '/gone'], ['M-TICKET-IMPORT-FOLDER', 'low', '~/rules']])
+  assert.deepEqual(missingImportFolders({} as Config), [])
+})
+
+test('the approval keeps what a running session of the login wrote to the file before', () => {
+  const { root, project } = scene()
+  const login = join(root, 'login')
+  mkdirSync(login)
+  const file = join(login, '.claude.json')
+  writeFileSync(file, JSON.stringify({ projects: {} }))
+  const trust = claudeCodeProjectTrust()
+  trust.approveImports(login, project)
+  writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), written: 'by a running session' }))
+  trust.approveImports(login, project)
+  const after = JSON.parse(readFileSync(file, 'utf8')) as { written: string; projects: Record<string, unknown> }
+  assert.equal(after.written, 'by a running session')
+  assert.equal(Object.keys(after.projects).includes(project), true)
 })
