@@ -92,6 +92,13 @@ describe('a ticket that names another machine', () => {
     assert.equal(w.started.length, 0, 'nothing is started here')
   })
 
+  it('is refused here, before the other machine is asked, when its author does not run the repository', () => {
+    const w = world('Runs on: rack')
+    const outsider = { ...w.ports, tickets: { ...w.ports.tickets, read: () => ({ ...bodyOf('Runs on: rack'), authorAssociation: 'NONE' }) } }
+    assert.match(startTicket(config, outsider, depsOf(state()), 'app#42', false), /^app-42: not started: app#42 was written by someone who does not run the repository/)
+    assert.equal(w.calls.length, 0, 'no trip over ssh to be told the same there')
+  })
+
   it('runs `scrum` when no command is listed, and does not count this machine\'s sessions against the other\'s', () => {
     const w = world('Runs on: bare')
     const p = state()
