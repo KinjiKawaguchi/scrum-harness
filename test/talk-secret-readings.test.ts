@@ -73,10 +73,10 @@ describe('letters that look Latin', () => {
     assert.equal(looksSecret('sk\u2013ant\u2013api03-AbCdEf1234567890'), true)
   })
 
-  it('are the 84 characters of Agency\'s table, each read as one Latin letter or a hyphen', () => {
-    assert.equal(LOOKALIKES.size, 84)
+  it('are the 92 characters of Agency\'s table, each read as one Latin letter or a hyphen', () => {
+    assert.equal(LOOKALIKES.size, 92)
     for (const latin of LOOKALIKES.values()) assert.match(latin, /^[A-Za-z-]$/)
-    assert.equal([...LOOKALIKES.values()].filter((one) => one === '-').length, 5)
+    assert.equal([...LOOKALIKES.values()].filter((one) => one === '-').length, 6)
   })
 
   it('leave a text of another script alone', () => {

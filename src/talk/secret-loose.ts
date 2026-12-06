@@ -27,7 +27,8 @@ function looseValue(rest: string, token: Token): string {
   let signs = 0
   for (const character of rest) {
     const isDigitOrLetter = isAlphanumeric(character)
-    signs = isDigitOrLetter ? 0 : signs + 1
+    // A sign the value has itself (`_` in a `github_pat_` value, `-` in an `sk-ant-` one) is no gap.
+    signs = token.isValue(character) ? 0 : signs + 1
     if (signs > MOST_SIGNS_TOGETHER || (isDigitOrLetter && !token.isValue(character))) break
     if (isDigitOrLetter) value += character
   }
@@ -55,9 +56,12 @@ export const hasLooseToken = (text: string): boolean =>
 /** A scheme, `://`, a user, `:`, a password of one character or more, and `@`, none of them white space, `/`, `?`, `#` or `@`. A user with no password (`ssh://git@host`) passes. */
 const URL_CREDENTIALS = /[A-Za-z][A-Za-z0-9+.-]*:\/\/([^\s/?#@:]*):([^\s/?#@]+)@/g
 
-/** The users and the passwords a URL is written with in an example: a placeholder, or a name examples use. A URL whose user and password are both of them is let through. */
-const EXAMPLE_USERS: ReadonlySet<string> = new Set(['', 'user', 'username', 'name', 'a', 'x', 'foo', 'me', 'root', 'admin', 'alice', 'bob', 'test'])
-const EXAMPLE_PASSWORDS: ReadonlySet<string> = new Set(['pass', 'password', 'passwd', 'pw', 'secret', 'b', 'x', 'bar', 'foobar', 'root', 'admin', 'test', 'changeme'])
+/**
+ * The users and the passwords a URL is written with in an example: a placeholder, or a name examples use. A URL whose user and password are both of them is let through. A default that real
+ * setups are installed with (`admin:admin`, `root:root`, `admin:changeme`) is no example word: on a real host it opens the service, so a URL with one is held whatever its host.
+ */
+const EXAMPLE_USERS: ReadonlySet<string> = new Set(['', 'user', 'username', 'name', 'a', 'x', 'foo', 'me', 'alice', 'bob'])
+const EXAMPLE_PASSWORDS: ReadonlySet<string> = new Set(['pass', 'password', 'passwd', 'pw', 'secret', 'b', 'x', 'bar', 'foobar'])
 
 export const hasUrlCredentials = (text: string): boolean =>
   [...text.matchAll(URL_CREDENTIALS)].some(([, user = '', password = '']) => !(EXAMPLE_USERS.has(user) && EXAMPLE_PASSWORDS.has(password)))

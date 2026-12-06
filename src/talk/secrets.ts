@@ -1,5 +1,7 @@
 import { escapesDecoded } from './secret-escapes.ts'
 import { shown } from './secret-lookalikes.ts'
+import { holdsEncodedMarker } from './secret-encoded.ts'
+import { hasNamedValue } from './secret-generic.ts'
 import { hasLooseToken, hasUrlCredentials } from './secret-loose.ts'
 
 /**
@@ -129,14 +131,38 @@ const isLongToken = (text: string): boolean =>
 const HEX_KEY = /[0-9a-fA-F]{64}/
 const NAMED_HEX_KEY = /\b(?:seed|secret|private[ _-]?key|signing[ _-]?key)\b([^\n]{0,20}?)\b[0-9a-fA-F]{64}\b/gi
 
-/** The text with each run of `%XX` read once as UTF-8: a token written as escapes is the token. A run that is not UTF-8 is left as it was written. */
+/** Where the sequence of UTF-8 that starts at `at` ends, or nothing when what stands there is no character (a byte that starts none, a cut sequence, an overlong or surrogate form). */
+function utf8End(bytes: readonly number[], at: number): number | undefined {
+  const first = bytes[at] ?? 0
+  if (first < 0x80) return at + 1
+  const length = first >= 0xf0 && first <= 0xf4 ? 4 : first >= 0xe0 && first <= 0xef ? 3 : first >= 0xc2 && first <= 0xdf ? 2 : 0
+  if (length === 0 || at + length > bytes.length) return undefined
+  const rest = bytes.slice(at + 1, at + length)
+  if (!rest.every((byte) => byte >= 0x80 && byte <= 0xbf)) return undefined
+  const second = rest[0] ?? 0
+  const isOverlongOrOut = (first === 0xe0 && second < 0xa0) || (first === 0xed && second > 0x9f) || (first === 0xf0 && second < 0x90) || (first === 0xf4 && second > 0x8f)
+  return isOverlongOrOut ? undefined : at + length
+}
+
+/**
+ * The text with each run of `%XX` read once as UTF-8: a token written as escapes is the token. A byte of a run that is no part of a character stays as written (`%FF`, or `%C3` with no byte
+ * after it), as `decodeURIComponent` refuses it; the escapes before and after it are still read. A `%` of another width (U+FF05) starts no escape.
+ */
 export const percentDecoded = (text: string): string =>
   text.replace(/(?:%[0-9A-Fa-f]{2})+/g, (run) => {
-    try {
-      return decodeURIComponent(run)
-    } catch {
-      return run
+    const bytes = Array.from({ length: run.length / 3 }, (_, index) => Number.parseInt(run.slice(index * 3 + 1, index * 3 + 3), 16))
+    let decoded = ''
+    for (let at = 0; at < bytes.length; ) {
+      const end = utf8End(bytes, at)
+      if (end === undefined) {
+        decoded += run.slice(at * 3, at * 3 + 3)
+        at += 1
+      } else {
+        decoded += Buffer.from(bytes.slice(at, end)).toString('utf8')
+        at = end
+      }
     }
+    return decoded
   })
 
 /**
@@ -148,8 +174,14 @@ export const looksSecret = (text: string): boolean => {
   return [...new Set([...written, ...written.map((one) => one.normalize('NFKC')), ...written.map(shown)])].some(holdsSecret)
 }
 
-/** The text with its escapes undone: `%XX` until the text no longer changes (at most three rounds, so `%255F` is `_`), then `\uXXXX`, `\xXX` and an HTML character reference. */
-const unescaped = (text: string): string => escapesDecoded([0, 1, 2].reduce((one) => percentDecoded(one), text))
+/**
+ * The text with its escapes undone, in at most three rounds: each round percent-decodes once, then reads `\uXXXX`, `\u{…}`, `\xXX` and an HTML character reference once each. So an escape
+ * written in escapes, of the same kind (`%255F` is `_`) or of another (`&#37;5F`, `\u00255F`), is read as what it stands for, to three levels.
+ */
+const unescaped = (text: string): string => [0, 1, 2].reduce((one) => escapesDecoded(percentDecoded(one)), text)
+
+/** Whether `bare`, a text with its breaks taken out, holds one of the marker patterns. */
+const holdsMarker = (bare: string): boolean => UNBROKEN_PATTERNS.some((pattern) => pattern.test(bare))
 
 const holdsSecret = (text: string): boolean => {
   const bare = withoutBreaks(text)
@@ -163,6 +195,8 @@ const holdsSecret = (text: string): boolean => {
     [...text.matchAll(NAMED_KEY)].some((match) => !DIGEST_WORD.test(match[1] ?? '')) ||
     [...text.matchAll(NAMED_HEX_KEY)].some((match) => !DIGEST_WORD.test(match[1] ?? '')) ||
     ((BARE_KEY_LINE.test(text) || KEY_SHAPE.test(bare) || HEX_KEY.test(bare)) && KEY_PLACES.test(bare)) ||
+    hasNamedValue(text) ||
+    holdsEncodedMarker(text, { withoutBreaks, holdsMarker }) ||
     isLongToken(text)
   )
 }
