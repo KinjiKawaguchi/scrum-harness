@@ -25,8 +25,8 @@ const FAILURE_BACKOFF_MS = 5 * 60_000
 
 export type DispatchOutcome = { readonly message: string; readonly record: DispatchRecord }
 
-/** The ports used when handing over. They write to the board, prepare the branch, read work markers, and read members' activity. */
-export type DispatchPorts = Pick<Ports, 'writer' | 'code' | 'sessions'>
+/** The ports used when handing over. They write to the board (and, with the board source, to the copy the teams share), prepare the branch, read work markers, and read members' activity. */
+export type DispatchPorts = Pick<Ports, 'writer' | 'code' | 'sessions'> & Partial<Pick<Ports, 'board'>>
 
 /** Prepares the linked branch. Even on failure, the hand-over is not stopped (the text says it could not be prepared). */
 function linkBranch(p: Paths, code: Ports['code'], item: BoardItem): LinkOutcome {
@@ -86,7 +86,7 @@ export function dispatchStep(
       return { message: nudgeMessage(item, memberName, config), record }
     }
     // The item is taken by the rule `scrum board take` follows (the In Progress limit, in-progress by excluded authors counted too; an item of someone else is not taken). If it does not pass, nothing is handed over
-    if (takeItem({ p, config, writer: ports.writer, now }, ctx.snapshot, item, memberName) !== null) return null
+    if (takeItem({ p, config, writer: ports.writer, board: ports.board, now }, ctx.snapshot, item, memberName) !== null) return null
     const branch = linkBranch(p, ports.code, item)
     const record: DispatchRecord = { at: now.toISOString(), member: memberName, label: label(item), title: item.title, ...(typeof branch === 'object' && branch !== null ? { branch: branch.name } : {}) }
     appendDispatch(p, record)

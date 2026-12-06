@@ -10,6 +10,8 @@ export type BoardCommand =
   /** repo is the full name (owner/name) of the repository the command pointed at. Looking it up again from the label's short name would mistake a repository not in the config for defaultRepo */
   | { readonly kind: 'merge-pr'; readonly label: string; readonly repo: string }
   | { readonly kind: 'close-issue'; readonly label: string }
+  /** What the tracker said of the item's state when it was asked after a write, because the copy's state may be older than the write (the item was closed or reopened since the copy was read) */
+  | { readonly kind: 'observed-state'; readonly label: string; readonly state: BoardItem['state'] }
   | { readonly kind: 'raw-mutation' }
 
 function newIssue(itemLabel: string, config: Config): BoardItem {
@@ -45,6 +47,8 @@ function applyOne(snapshot: Snapshot, command: BoardCommand, config: Config, tod
       return patchItem(snapshot, command.label, { state: 'MERGED' }, config, false)
     case 'close-issue':
       return patchItem(snapshot, command.label, { state: 'CLOSED' }, config, false)
+    case 'observed-state':
+      return patchItem(snapshot, command.label, { state: command.state }, config, false)
     case 'raw-mutation':
       return snapshot
   }
@@ -55,7 +59,7 @@ export function applyCommands(snapshot: Snapshot, commands: readonly BoardComman
   return commands.reduce((acc, command) => applyOne(acc, command, config, today), snapshot)
 }
 
-function statusTargets(commands: readonly BoardCommand[]): readonly { readonly label: string; readonly status: string }[] {
+export function statusTargets(commands: readonly BoardCommand[]): readonly { readonly label: string; readonly status: string }[] {
   return commands.flatMap((command) => {
     if (command.kind === 'set-status') return [{ label: command.label, status: command.status }]
     if (command.kind === 'bulk-status') return command.labels.map((one) => ({ label: one, status: command.status }))

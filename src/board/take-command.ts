@@ -77,7 +77,7 @@ export function takeCommand(p: Paths, config: Config, ports: Ports, positional: 
   }
   if (item === undefined) return notThere
   try {
-    const problem = (isTake ? takeItem : releaseItem)({ p, config, writer: ports.writer, now }, board, item, member)
+    const problem = (isTake ? takeItem : releaseItem)({ p, config, writer: ports.writer, board: ports.board, now }, board, item, member)
     if (problem !== null) return `not ${isTake ? 'taken' : 'released'}: ${problem}`
   } catch (error) {
     return `could not write ${label(item)}: ${(error instanceof Error ? error.message : String(error)).slice(0, 200)}`

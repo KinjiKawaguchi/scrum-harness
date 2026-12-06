@@ -34,7 +34,7 @@ export function claimItem(config: Config, ports: Ports, deps: TicketDeps, repo: 
   const found = boardItemOf(deps, repo, ref)
   if (found === null || deps.starter === undefined || deps.paths === undefined) return null
   try {
-    const problem = takeItem({ p: deps.paths, config, writer: ports.writer, now: deps.now() }, found.snapshot, found.item, deps.starter)
+    const problem = takeItem({ p: deps.paths, config, writer: ports.writer, board: ports.board, now: deps.now() }, found.snapshot, found.item, deps.starter)
     return problem === null ? null : `the board was not written: ${problem}`
   } catch (error) {
     return `the board was not written: ${(error instanceof Error ? error.message : String(error)).slice(0, 200)}`
