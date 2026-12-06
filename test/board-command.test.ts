@@ -154,10 +154,19 @@ describe('adding to the board with gh', () => {
 })
 
 describe('adding a new issue to the board with gh, for a member who takes it', () => {
-  it('adds an open issue that is on no board: Backlog and this team\'s value, and says what it added', () => {
-    const gh = fakeGh({ status: null })
+  it('adds an open issue that is on no board: Backlog, this team\'s value and the reason None, and says what it added', () => {
+    const gh = fakeGh({ status: null, fields: { Status: ['Backlog', 'Next'], Team: ['node', 'clients'], 'Blocked reason': ['None', 'Waiting'] } })
     assert.deepEqual(addNewIssueToBoard(gh.run, config, REPO, 7), { itemId: 'PVTI_new', title: 'A title', author: 'alice' })
-    assert.deepEqual(gh.edits(), ['F_Status=O_Backlog', 'F_Team=O_node'])
+    assert.deepEqual(gh.edits(), ['F_Status=O_Backlog', 'F_Team=O_node', 'F_Blocked reason=O_None'])
+  })
+
+  it('writes no reason when the board has no such choice field, and none for an issue that is on the board already', () => {
+    const without = fakeGh({ status: null })
+    addNewIssueToBoard(without.run, config, REPO, 7)
+    assert.deepEqual(without.edits(), ['F_Status=O_Backlog', 'F_Team=O_node'])
+    const there = fakeGh({ status: 'Next', fields: { Status: ['Backlog', 'Next'], Team: ['node'], 'Blocked reason': ['None'] } })
+    assert.equal(addNewIssueToBoard(there.run, config, REPO, 7), 'on-board')
+    assert.deepEqual(there.edits(), [])
   })
 
   it('leaves an issue that is on the board already as it is, whether it has a Status or only a team value', () => {
