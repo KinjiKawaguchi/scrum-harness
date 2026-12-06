@@ -1,5 +1,6 @@
 import { parsePriority, type Priority } from '../../board/priority.ts'
 import type { BoardItem } from '../../board/types.ts'
+import type { AddedIssue } from '../../ports/index.ts'
 import type { Config } from '../../config.ts'
 import { optionIdOf, singleSelectField, type SingleSelectField } from './field-options.ts'
 import type { GhRun } from './gh.ts'
@@ -41,8 +42,9 @@ export function setPriorityOf(run: GhRun, config: Config, itemId: string, priori
   run(['project', 'item-edit', '--project-id', config.projectId, '--id', itemId, '--field-id', field.id, '--single-select-option-id', option.id])
 }
 
-function currentStatus(run: GhRun, config: Config, itemId: string): string | null {
-  const query = `query($id:ID!){ node(id:$id){ ... on ProjectV2Item { status: fieldValueByName(name:"${config.fields.status}"){ ... on ProjectV2ItemFieldSingleSelectValue{ name } } } } }`
+/** The value an item has in a single-select field of the board, or null when it has none. */
+function currentValue(run: GhRun, itemId: string, fieldName: string): string | null {
+  const query = `query($id:ID!){ node(id:$id){ ... on ProjectV2Item { status: fieldValueByName(name:"${fieldName}"){ ... on ProjectV2ItemFieldSingleSelectValue{ name } } } } }`
   const out = run(['api', 'graphql', '-f', `query=${query}`, '-f', `id=${itemId}`])
   return (JSON.parse(out) as { data?: { node?: { status?: { name?: string } | null } | null } }).data?.node?.status?.name ?? null
 }
@@ -58,8 +60,29 @@ export function addIssueToBoard(run: GhRun, config: Config, repo: string, number
   const mutation = 'mutation($p:ID!,$c:ID!){ addProjectV2ItemById(input:{projectId:$p,contentId:$c}){ item{ id } } }'
   const itemId = JSON.parse(run(['api', 'graphql', '-f', `query=${mutation}`, '-f', `p=${config.projectId}`, '-f', `c=${contentId}`])).data?.addProjectV2ItemById?.item?.id
   if (typeof itemId !== 'string') throw new Error(`could not add ${repo}#${number} to the board`)
-  if (currentStatus(run, config, itemId) === null) setOption(run, config, itemId, requiredField(run, config, config.fields.status), config.fields.status, config.statuses.backlog)
+  if (currentValue(run, itemId, config.fields.status) === null) setOption(run, config, itemId, requiredField(run, config, config.fields.status), config.fields.status, config.statuses.backlog)
   const scope = config.team
   if (scope !== undefined) setOption(run, config, itemId, requiredField(run, config, scope.field), scope.field, scope.value)
   return itemId
+}
+
+/**
+ * Adds an open issue that is not on the board yet: Status Backlog and, when the board is shared, this team's value in the team field. An issue that is on the board
+ * already (it has a Status or a team value there, whichever team's it is) is left as it is and answers 'on-board'; one that is not open answers 'not-open' and is
+ * not added. It is what lets a member take an issue the copy has not seen, without taking it from another team.
+ */
+export function addNewIssueToBoard(run: GhRun, config: Config, repo: string, number: number): AddedIssue | 'on-board' | 'not-open' {
+  if (!REPO.test(repo) || !Number.isInteger(number)) throw new Error(`not an issue: ${repo}#${number}`)
+  const issue = JSON.parse(run(['api', `repos/${repo}/issues/${number}`])) as { node_id?: unknown; title?: unknown; state?: unknown; user?: { login?: unknown } | null }
+  if (typeof issue.node_id !== 'string') throw new Error(`cannot read ${repo}#${number}`)
+  if (issue.state !== 'open') return 'not-open'
+  const mutation = 'mutation($p:ID!,$c:ID!){ addProjectV2ItemById(input:{projectId:$p,contentId:$c}){ item{ id } } }'
+  const itemId = JSON.parse(run(['api', 'graphql', '-f', `query=${mutation}`, '-f', `p=${config.projectId}`, '-f', `c=${issue.node_id}`])).data?.addProjectV2ItemById?.item?.id
+  if (typeof itemId !== 'string') throw new Error(`could not add ${repo}#${number} to the board`)
+  const scope = config.team
+  const isThere = currentValue(run, itemId, config.fields.status) !== null || (scope !== undefined && currentValue(run, itemId, scope.field) !== null)
+  if (isThere) return 'on-board'
+  setOption(run, config, itemId, requiredField(run, config, config.fields.status), config.fields.status, config.statuses.backlog)
+  if (scope !== undefined) setOption(run, config, itemId, requiredField(run, config, scope.field), scope.field, scope.value)
+  return { itemId, title: typeof issue.title === 'string' ? issue.title : '', author: typeof issue.user?.login === 'string' ? issue.user.login : null }
 }

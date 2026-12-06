@@ -156,3 +156,53 @@ describe('a team whose configuration still names the script setTanto', () => {
     assert.deepEqual(calls, ['set-assignee 1 Alice', 'set-status 1 In Progress', 'set-assignee 3 None', 'set-status 3 Next'])
   })
 })
+
+describe('scrum board take for an issue the board copy does not hold', () => {
+  const withAdd = (answer: ReturnType<NonNullable<ReturnType<typeof ports>['writer']['addNewToBoard']>> | Error) => {
+    const asked: string[] = []
+    const base_ = ports()
+    return {
+      asked,
+      on: { ...base_, writer: { ...base_.writer, addNewToBoard: (repo: string, number: number) => { asked.push(`${repo}#${number}`); if (answer instanceof Error) throw answer; return answer } } },
+    }
+  }
+
+  it('adds an open issue that is on no board, puts only its row into the copy, and takes it', () => {
+    const { asked, on } = withAdd({ itemId: 'PVTI_new', title: 'New work', author: 'alice' })
+    assert.equal(run(['take', '9'], { as: 'Alice' }, on), 'app#9: In Progress, assigned to Alice')
+    assert.deepEqual(asked, ['example-org/app#9'])
+    assert.deepEqual(written, ['assign 9 Alice', 'status 9 In Progress'])
+    const copy = loadSnapshot(p)
+    assert.equal(copy?.items.length, 9)
+    assert.deepEqual(copy?.items.slice(0, 8).map((one) => one.number), [1, 2, 3, 4, 5, 6, 7, 8])
+    assert.deepEqual([itemOf(9)?.title, itemOf(9)?.assignee, itemOf(9)?.status], ['New work', 'Alice', 'In Progress'])
+  })
+
+  it('does not add what the copy holds already, and says the issue is on the board when the board says so', () => {
+    const held = withAdd({ itemId: 'x', title: 't', author: null })
+    run(['take', '1'], { as: 'Alice' }, held.on)
+    assert.deepEqual(held.asked, [])
+    const other = withAdd('on-board')
+    assert.match(run(['take', '9'], { as: 'Alice' }, other.on), /^not taken: app#9 is on the board already, but not in this team's part of the copy/)
+    assert.equal(itemOf(9), undefined)
+    assert.deepEqual(written.filter((line) => line.includes(' 9 ')), [])
+  })
+
+  it('says so for an issue that is not open, a board that cannot add, and an add that fails', () => {
+    assert.match(run(['take', '9'], { as: 'Alice' }, withAdd('not-open').on), /not taken: app#9 is not an open issue/)
+    assert.match(run(['take', '9'], { as: 'Alice' }), /is not in this team's part of the board copy/)
+    assert.match(run(['take', '9'], { as: 'Alice' }, withAdd(new Error('gh failed')).on), /^could not add app#9 to the board: gh failed/)
+    assert.equal(itemOf(9), undefined)
+  })
+
+  it('does not add an issue for a release, and keeps the In Progress limit for the added row', () => {
+    const release = withAdd({ itemId: 'x', title: 't', author: null })
+    assert.match(run(['release', '9'], { as: 'Alice' }, release.on), /is not in this team's part/)
+    assert.deepEqual(release.asked, [])
+    const full = { ...config, wipLimit: 2 } as Config
+    const limited = withAdd({ itemId: 'x', title: 't', author: null })
+    assert.match(boardCommand(p, full, limited.on, ['take', '9'], { as: 'Alice' }), /^not taken: 2 items are In Progress, at the limit of 2/)
+    assert.deepEqual(written, [])
+    assert.equal(itemOf(9)?.status, 'Backlog', 'the issue was added to the board, so the copy holds it though it was not taken')
+  })
+})

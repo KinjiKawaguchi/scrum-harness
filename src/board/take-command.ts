@@ -1,18 +1,40 @@
 import { SCRUM_CLI } from '../cli-path.ts'
-import type { Config } from '../config.ts'
+import { shortRepo, type Config } from '../config.ts'
 import type { Flags } from '../cli-commands.ts'
-import type { Ports } from '../ports/index.ts'
+import type { AddedIssue, Ports } from '../ports/index.ts'
 import type { Paths } from '../store.ts'
 import { parseRef } from './parse-ref.ts'
 import { label } from './rules.ts'
-import { loadSnapshot } from './snapshot.ts'
+import { loadSnapshot, saveSnapshot } from './snapshot.ts'
 import { releaseItem, takeItem } from './take.ts'
+import type { BoardItem } from './types.ts'
 
 /** The member who runs the command: `--as`, else the name the session was started under (`SCRUM_NAME`). */
 function memberOf(flags: Flags): string | null {
   const named = typeof flags.as === 'string' ? flags.as.trim() : ''
   const fromEnvironment = process.env.SCRUM_NAME?.trim() ?? ''
   return named !== '' ? named : fromEnvironment !== '' ? fromEnvironment : null
+}
+
+/** The board item of an issue that was just added to the board, as the copy holds it until the next read: Backlog, no assignee, this team's value. */
+const rowOf = (config: Config, repo: string, number: number, added: AddedIssue): BoardItem => ({
+  itemId: added.itemId, kind: 'issue', repo, number, title: added.title, state: 'OPEN', author: added.author, status: config.statuses.backlog, reason: config.reasonNone,
+  since: null, owner: null, assignee: null, ...(config.team === undefined ? {} : { team: config.team.value }),
+})
+
+/** The row to put in the copy for an issue the copy lacks: null when the board cannot add one from here; the text to print when the issue is on the board already or is not open. */
+function addedRow(config: Config, ports: Ports, ref: { readonly repo: string; readonly number: number }): BoardItem | string | null {
+  const { addNewToBoard } = ports.writer
+  if (addNewToBoard === undefined) return null
+  const label_ = `${shortRepo(ref.repo)}#${ref.number}`
+  try {
+    const added = addNewToBoard(ref.repo, ref.number)
+    if (added === 'on-board') return `not taken: ${label_} is on the board already, but not in this team's part of the copy (another team's, or added since the last read): run ${SCRUM_CLI} refresh`
+    if (added === 'not-open') return `not taken: ${label_} is not an open issue`
+    return rowOf(config, ref.repo, ref.number, added)
+  } catch (error) {
+    return `could not add ${label_} to the board: ${(error instanceof Error ? error.message : String(error)).slice(0, 200)}`
+  }
 }
 
 /** `scrum board take|release <ref>`: writes the member's start of an item, or gives it back, by the rule that dispatch and `ticket start` follow. Returns the text to print. */
@@ -23,11 +45,24 @@ export function takeCommand(p: Paths, config: Config, ports: Ports, positional: 
   if (ref === null) return 'pass an issue as <number> or <repo>#<number>'
   const snapshot = loadSnapshot(p)
   if (snapshot === null) return `the board has not been read yet; run ${SCRUM_CLI} refresh`
-  const item = snapshot.items.find((one) => one.repo === ref.repo && one.number === ref.number)
-  if (item === undefined) return `${ref.repo}#${ref.number} is not in this team's part of the board copy (run ${SCRUM_CLI} refresh if it was added just now)`
   const isTake = positional[0] === 'take'
+  const wanted = `${ref.repo}#${ref.number}`
+  const notThere = `${wanted} is not in this team's part of the board copy (run ${SCRUM_CLI} refresh if it was added just now)`
+  let board = snapshot
+  let item = board.items.find((one) => one.repo === ref.repo && one.number === ref.number)
+  if (item === undefined && isTake) {
+    // An open issue of the team's repositories that is on no board yet is added, and its row put into the copy; one that is on the board already is not touched.
+    const added = addedRow(config, ports, ref)
+    if (typeof added === 'string') return added
+    if (added !== null) {
+      board = { ...snapshot, items: [...snapshot.items, added] }
+      saveSnapshot(p, board)
+      item = added
+    }
+  }
+  if (item === undefined) return notThere
   try {
-    const problem = (isTake ? takeItem : releaseItem)({ p, config, writer: ports.writer, now }, snapshot, item, member)
+    const problem = (isTake ? takeItem : releaseItem)({ p, config, writer: ports.writer, now }, board, item, member)
     if (problem !== null) return `not ${isTake ? 'taken' : 'released'}: ${problem}`
   } catch (error) {
     return `could not write ${label(item)}: ${(error instanceof Error ? error.message : String(error)).slice(0, 200)}`

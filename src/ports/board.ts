@@ -56,6 +56,9 @@ export type BoardSource = {
   readonly relations?: (items: readonly BoardItem[]) => ReadonlyMap<string, ItemRelations>
 }
 
+/** An open issue that was just added to the board: its id there, its title and its author. */
+export type AddedIssue = { readonly itemId: string; readonly title: string; readonly author: string | null }
+
 /** Writes to the board. Throws if it cannot write. */
 export type BoardWriter = {
   /** Whether there is a means of writing the assignee and Status. If not, no work is handed to free members */
@@ -67,6 +70,11 @@ export type BoardWriter = {
   readonly setReason: (item: BoardItem, reason: string) => void
   /** Optional (a tracker may not have it). Adds an issue to the board: Status Backlog when it has none, and this team's value in the team field when the board is shared. Not an error when it is already there. */
   readonly addToBoard?: (repo: string, number: number) => void
+  /**
+   * Optional (a tracker may not have it). Adds an open issue that is not on the board yet, as `addToBoard` does, and says what it added; writes nothing and answers
+   * 'on-board' for an issue that is on the board already, and 'not-open' (and does not add it) for one that is not open.
+   */
+  readonly addNewToBoard?: (repo: string, number: number) => AddedIssue | 'on-board' | 'not-open'
   /** Optional (a tracker may have no teams on its board). Sets the team field of an item, handing it to that team. */
   readonly setTeam?: (item: BoardItem, team: string) => void
   /** Optional (a tracker may have no priority field). Sets the item's own priority on the board, or clears it with null so that the item takes its epic's again. Throws when the board has no such option. */

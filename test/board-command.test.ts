@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { addIssueToBoard, setItemTeam } from '../src/adapters/github/team-writer.ts'
+import { addIssueToBoard, addNewIssueToBoard, setItemTeam } from '../src/adapters/github/team-writer.ts'
 import { boardCommand } from '../src/board/board-command.ts'
 import { lintBoard } from '../src/board/rules.ts'
 import { saveSnapshot } from '../src/board/snapshot.ts'
@@ -103,15 +103,18 @@ describe('B-NO-TEAM and the off-board fix on a shared board', () => {
 })
 
 /** A fake gh for the GraphQL calls the writer makes: one answer per recognizable query. */
-function fakeGh(options: { status: string | null; fields?: Record<string, readonly string[]> }) {
+function fakeGh(options: { status: string | null; team?: string | null; state?: string; fields?: Record<string, readonly string[]> }) {
   const calls: string[][] = []
   const fields = options.fields ?? { Status: ['Backlog', 'Next'], Team: ['node', 'clients'] }
   const run = (args: readonly string[]): string => {
     calls.push([...args])
     const query = args.find((arg) => arg.startsWith('query='))?.slice(6) ?? ''
-    if (args[0] === 'api' && args[1]?.startsWith('repos/')) return JSON.stringify({ node_id: 'I_node' })
+    if (args[0] === 'api' && args[1]?.startsWith('repos/')) return JSON.stringify({ node_id: 'I_node', title: 'A title', state: options.state ?? 'open', user: { login: 'alice' } })
     if (query.includes('addProjectV2ItemById')) return JSON.stringify({ data: { addProjectV2ItemById: { item: { id: 'PVTI_new' } } } })
-    if (query.includes('fieldValueByName')) return JSON.stringify({ data: { node: { status: options.status === null ? null : { name: options.status } } } })
+    if (query.includes('fieldValueByName')) {
+      const value = query.includes('fieldValueByName(name:"Team")') ? (options.team ?? null) : options.status
+      return JSON.stringify({ data: { node: { status: value === null ? null : { name: value } } } })
+    }
     const name = args[args.indexOf('-f', args.indexOf('-F') + 1) + 1]?.replace(/^name=/, '') ?? ''
     const names = fields[name]
     return JSON.stringify({ data: { node: { field: names === undefined ? null : { id: `F_${name}`, options: names.map((one) => ({ id: `O_${one}`, name: one })) } } } })
@@ -147,5 +150,28 @@ describe('adding to the board with gh', () => {
     assert.deepEqual(gh.edits(), ['F_Team=O_clients'])
     assert.throws(() => setItemTeam(gh.run, config, issue(4), 'clinets'), /"clinets" is not an option of the board's "Team" field \(node, clients\)/)
     assert.throws(() => setItemTeam(fakeGh({ status: null, fields: {} }).run, config, issue(4), 'node'), /no single-select field "Team"/)
+  })
+})
+
+describe('adding a new issue to the board with gh, for a member who takes it', () => {
+  it('adds an open issue that is on no board: Backlog and this team\'s value, and says what it added', () => {
+    const gh = fakeGh({ status: null })
+    assert.deepEqual(addNewIssueToBoard(gh.run, config, REPO, 7), { itemId: 'PVTI_new', title: 'A title', author: 'alice' })
+    assert.deepEqual(gh.edits(), ['F_Status=O_Backlog', 'F_Team=O_node'])
+  })
+
+  it('leaves an issue that is on the board already as it is, whether it has a Status or only a team value', () => {
+    for (const options of [{ status: 'Next', team: 'clients' }, { status: 'Next', team: null }, { status: null, team: 'clients' }]) {
+      const gh = fakeGh(options)
+      assert.equal(addNewIssueToBoard(gh.run, config, REPO, 7), 'on-board', JSON.stringify(options))
+      assert.deepEqual(gh.edits(), [], JSON.stringify(options))
+    }
+  })
+
+  it('does not add an issue that is not open, and refuses what is not an issue', () => {
+    const gh = fakeGh({ status: null, state: 'closed' })
+    assert.equal(addNewIssueToBoard(gh.run, config, REPO, 7), 'not-open')
+    assert.equal(gh.edits().length, 0)
+    assert.throws(() => addNewIssueToBoard(gh.run, config, 'not a repo', 7), /not an issue/)
   })
 })
