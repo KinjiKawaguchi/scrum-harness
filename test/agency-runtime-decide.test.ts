@@ -3,7 +3,8 @@ import assert from 'node:assert/strict'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { loadSnapshot, saveSnapshot } from '../src/board/snapshot.ts'
+import { loadSnapshot, refreshSnapshot, saveSnapshot } from '../src/board/snapshot.ts'
+import { readWholeCopy } from '../src/board/shared.ts'
 import { storedRequestOf } from '../src/agency-runtime/requests.ts'
 import { close, parseNewRequest } from '../src/requests/model.ts'
 import { lintRequests } from '../src/requests/rules.ts'
@@ -12,7 +13,7 @@ import { label } from '../src/board/rules.ts'
 import type { BoardItem, Snapshot } from '../src/board/types.ts'
 import { runRuntime, type RuntimeDeps } from '../src/agency-runtime/handle.ts'
 import { decisionComment } from '../src/agency-runtime/decide.ts'
-import type { Ports } from '../src/ports/index.ts'
+import type { BoardSource, Ports } from '../src/ports/index.ts'
 import { paths, type Paths } from '../src/store.ts'
 import { board, config } from './agency-runtime-board.ts'
 import { fakePorts } from './fake-ports.ts'
@@ -68,6 +69,21 @@ describe('agency-runtime/1 decide', () => {
     run(request())
     const item = loadSnapshot(p)?.items.find((one) => one.number === 14)
     assert.deepEqual([item?.reason, item?.since], [config.reasonNone, null])
+  })
+
+  it('keeps the copy the teams share in step too, so a refresh that takes it does not bring the block back', () => {
+    process.env.SCRUM_SHARED_DIR = mkdtempSync(join(tmpdir(), 'scrum-shared-'))
+    const items = board().items
+    const source: BoardSource = {
+      fetchSnapshot: () => { throw new Error('the team read the board on its own') },
+      statusEvents: () => new Map(),
+      shared: { key: 'decide', readWhole: () => ({ items, openIssues: [] }), scope: (whole, now): Snapshot => ({ fetchedAt: now.toISOString(), items: whole.items, openIssues: [] }) },
+    }
+    refreshSnapshot(p, config, NOW, source)
+    assert.notEqual(readWholeCopy(source)?.board.items.find((one) => one.number === 14)?.reason, config.reasonNone)
+    run(request(), { ports: { ...ports(), board: source } })
+    assert.equal(readWholeCopy(source)?.board.items.find((one) => one.number === 14)?.reason, config.reasonNone)
+    assert.equal(refreshSnapshot(p, config, new Date(NOW.getTime() + 60_000), source)?.items.find((one) => one.number === 14)?.reason, config.reasonNone)
   })
 
   it('writes the text and the choice into the comment as quoted data, behind a machine-readable first line', () => {
