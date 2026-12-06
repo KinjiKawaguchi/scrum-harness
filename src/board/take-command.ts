@@ -16,10 +16,11 @@ function memberOf(flags: Flags): string | null {
   return named !== '' ? named : fromEnvironment !== '' ? fromEnvironment : null
 }
 
-/** The board item of an issue that was just added to the board, as the copy holds it until the next read: Backlog, no assignee, this team's value. */
+/** The board item of an issue that was just added to the board, as the copy holds it until the next read: Backlog, no assignee, this team's value (or what the board held of an issue that was on it with no team). */
 const rowOf = (config: Config, repo: string, number: number, added: AddedIssue): BoardItem => ({
-  itemId: added.itemId, kind: 'issue', repo, number, title: added.title, state: 'OPEN', author: added.author, status: config.statuses.backlog, reason: config.reasonNone,
-  since: null, owner: null, assignee: null, ...(config.team === undefined ? {} : { team: config.team.value }),
+  itemId: added.itemId, kind: 'issue', repo, number, title: added.title, state: 'OPEN', author: added.author, status: added.existing?.status ?? config.statuses.backlog,
+  reason: added.existing === undefined ? config.reasonNone : added.existing.reason, since: null, owner: null, assignee: added.existing?.assignee ?? null,
+  ...(config.team === undefined ? {} : { team: config.team.value }),
 })
 
 /** The row to put in the copy for an issue the copy lacks: null when the board cannot add one from here; the text to print when the issue is on the board already or is not open. */

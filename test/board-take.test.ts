@@ -188,6 +188,35 @@ describe('scrum board take for an issue the board copy does not hold', () => {
     assert.deepEqual(written.filter((line) => line.includes(' 9 ')), [])
   })
 
+  it('takes an issue that was on the board with no team value: the copy gets its row with what the board held, this team\'s value, and it is taken', () => {
+    const { asked, on } = withAdd({ itemId: 'PVTI_old', title: 'Old work', author: 'alice', existing: { status: 'Next', reason: 'None', assignee: null } })
+    assert.equal(run(['take', 'app#9'], { as: 'Alice' }, on), 'app#9: In Progress, assigned to Alice')
+    assert.deepEqual(asked, ['example-org/app#9'])
+    assert.deepEqual(written, ['assign 9 Alice', 'status 9 In Progress'])
+    assert.deepEqual([itemOf(9)?.title, itemOf(9)?.assignee, itemOf(9)?.status, itemOf(9)?.team], ['Old work', 'Alice', 'In Progress', config.team?.value])
+  })
+
+  it('writes no Status for such an issue that is In Progress on the board already, only the assignee', () => {
+    const { on } = withAdd({ itemId: 'PVTI_doing', title: 'Under way', author: null, existing: { status: 'In Progress', reason: 'None', assignee: null } })
+    assert.equal(run(['take', 'app#9'], { as: 'Alice' }, on), 'app#9: In Progress, assigned to Alice')
+    assert.deepEqual(written, ['assign 9 Alice'])
+  })
+
+  it('still refuses what the board held of such an issue: assigned to someone else, blocked, or the limit', () => {
+    const assigned = withAdd({ itemId: 'x', title: 't', author: null, existing: { status: 'Next', reason: 'None', assignee: 'Bob' } })
+    assert.match(run(['take', 'app#9'], { as: 'Alice' }, assigned.on), /^not taken: app#9 is assigned to Bob/)
+    // Each add puts its row into the copy, so each refusal is for an issue of its own.
+    const blocked = withAdd({ itemId: 'x', title: 't', author: null, existing: { status: 'Next', reason: 'Waiting', assignee: null } })
+    assert.match(run(['take', 'app#10'], { as: 'Alice' }, blocked.on), /^not taken: app#10 is blocked \(Waiting\)/)
+    assert.deepEqual(written, [])
+  })
+
+  it('does not take an issue that has another team\'s value or this team\'s (the board says it is there already)', () => {
+    for (const _team of ['another', 'this']) assert.match(run(['take', 'app#9'], { as: 'Alice' }, withAdd('on-board').on), /^not taken: app#9 is on the board already/)
+    assert.deepEqual(written, [])
+    assert.equal(itemOf(9), undefined)
+  })
+
   it('says so for an issue that is not open, a board that cannot add, and an add that fails', () => {
     assert.match(run(['take', 'app#9'], { as: 'Alice' }, withAdd('not-open').on), /not taken: app#9 is not an open issue/)
     assert.match(run(['take', 'app#9'], { as: 'Alice' }, withAdd('not-issue').on), /not taken: app#9 is a pull request, not an issue/)
