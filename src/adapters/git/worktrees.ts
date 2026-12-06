@@ -20,6 +20,12 @@ export function gitWorktrees(run: Run, os: OsProcesses = realProcesses): Worktre
       runOrThrow(run, 'git', ['-C', repoPath, 'worktree', 'add', '-b', branch, dir, from])
     },
     remove: (repoPath, dir) => void runOrThrow(run, 'git', ['-C', repoPath, 'worktree', 'remove', dir]),
+    removeMergedBranch: (repoPath, branch, mergedHead) => {
+      const tip = git(repoPath, 'rev-parse', '--verify', '--quiet', `refs/heads/${branch}`)
+      if (tip.status !== 0) return 'none'
+      // Only a branch that ends where the merged head did holds nothing the merged pull request lacks; git refuses a branch that is checked out.
+      return tip.stdout.trim() === mergedHead && git(repoPath, 'branch', '-D', branch).status === 0 ? 'removed' : 'kept'
+    },
     stopProcessesIn: (dir) => stopProcessesIn(run, dir, os),
     removeLeftover: (dir) => {
       if (!existsSync(dir) || existsSync(join(dir, '.git'))) return false

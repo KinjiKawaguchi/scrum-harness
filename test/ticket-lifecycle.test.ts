@@ -47,7 +47,7 @@ function host(pullRequest: PullRequestRead | 'none' | (() => PullRequestRead | '
       press: () => undefined,
     },
     tickets: { read: () => open, pullRequestOf: () => (typeof pullRequest === 'function' ? pullRequest() : pullRequest) },
-    worktrees: { add: (request) => { mkdirSync(request.dir, { recursive: true }); made.add(request.dir) }, remove: (_repo: string, path: string) => void removed.push(path), state: (path) => (made.has(path) ? 'clean' : null), removeLeftover: () => false, stopProcessesIn: () => [] },
+    worktrees: { add: (request) => { mkdirSync(request.dir, { recursive: true }); made.add(request.dir) }, remove: (_repo: string, path: string) => void removed.push(path), state: (path) => (made.has(path) ? 'clean' : null), removeLeftover: () => false, stopProcessesIn: () => [], removeMergedBranch: () => 'none' },
   })
   return { ports, windows, stopped, removed }
 }

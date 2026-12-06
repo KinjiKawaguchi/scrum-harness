@@ -97,6 +97,19 @@ function keepUnfinished(deps: TicketDeps, session: TicketSession, path: string):
 const withoutKept = ({ keptWorktreeSince: _kept, ...rest }: TicketSession): TicketSession => rest
 
 /**
+ * The local branch of a session whose pull request merged, once its worktree and record are gone: deleted when it ends where the merged head did (what it holds is
+ * in the merged pull request), kept and said so when it holds more. The line to tell, or null when there is nothing to tell.
+ */
+function dropMergedBranch(ports: Ports, found: Resolved, session: TicketSession, path: string, reading: Reading): string | null {
+  if (reading.pr === 'none' || reading.pr.state !== 'merged' || reading.pr.headSha === undefined) return null
+  // The worktree has not gone while the record stands, and git does not delete a branch that is checked out.
+  if (readTicketSessions(path).some((one) => one.name === session.name)) return null
+  const outcome = ports.worktrees.removeMergedBranch(found.repoPath, session.branch, reading.pr.headSha)
+  if (outcome === 'removed') return `its branch ${session.branch} is deleted: it ends where the merged pull request did`
+  return outcome === 'kept' ? `its branch ${session.branch} is kept: it is not where the merged pull request ended` : null
+}
+
+/**
  * A session that was handed over and whose window is gone: forgotten once its pull request is merged or closed or its ticket is closed; started again, on
  * the branch as it is and with the daemon's words, when the pull request is open and the daemon took the label off; otherwise it waits (its worktree is
  * removed while it does, since the daemon works on the branch).
@@ -105,7 +118,11 @@ function followHandOver(config: Config, ports: Ports, deps: TicketDeps, session:
   const reading = readingOf(ports, found, session)
   if (reading === null) return null
   const reason = reasonOf(reading, rule)
-  if (reason === 'merged' || reason === 'closed' || reason === 'ticket closed') return clearWorktree(ports, deps, found.repoPath, session, path, false, rootOf(config))
+  if (reason === 'merged' || reason === 'closed' || reason === 'ticket closed') {
+    const line = clearWorktree(ports, deps, found.repoPath, session, path, false, rootOf(config))
+    const branchLine = reason === 'merged' ? dropMergedBranch(ports, found, session, path, reading) : null
+    return branchLine === null ? line : `${line ?? `${session.name}: the session has ended`}; ${branchLine}`
+  }
   if (rule !== null && reading.pr !== 'none' && reading.pr.state === 'open' && !reading.pr.labels.includes(rule.handoffLabel)) return restart(config, ports, deps, session, found, reading, path)
   return clearWorktree(ports, deps, found.repoPath, session, path, true, rootOf(config))
 }

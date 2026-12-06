@@ -37,8 +37,8 @@ export function githubTicketSource(run: GhRun): TicketSource {
     },
     pullRequestOf: (repo, branch) => {
       try {
-        const list = JSON.parse(run(['pr', 'list', '-R', repo, '--head', branch, '--state', 'all', '--limit', '1', '--json', 'number,state,labels,statusCheckRollup,comments'])) as readonly {
-          number?: unknown; state?: unknown; labels?: unknown; statusCheckRollup?: unknown; comments?: unknown
+        const list = JSON.parse(run(['pr', 'list', '-R', repo, '--head', branch, '--state', 'all', '--limit', '1', '--json', 'number,state,labels,statusCheckRollup,comments,headRefOid'])) as readonly {
+          number?: unknown; state?: unknown; labels?: unknown; statusCheckRollup?: unknown; comments?: unknown; headRefOid?: unknown
         }[]
         const found = list[0]
         if (found === undefined) return 'none'
@@ -48,7 +48,7 @@ export function githubTicketSource(run: GhRun): TicketSource {
         const comments = (Array.isArray(found.comments) ? (found.comments as readonly RawComment[]) : []).flatMap((comment) =>
           typeof comment.body === 'string' ? [{ author: typeof comment.author?.login === 'string' ? comment.author.login : '', body: comment.body }] : [],
         )
-        return { number: found.number, state, labels, checks: checksOf(found.statusCheckRollup), comments }
+        return { number: found.number, state, labels, checks: checksOf(found.statusCheckRollup), comments, ...(typeof found.headRefOid === 'string' && found.headRefOid !== '' ? { headSha: found.headRefOid } : {}) }
       } catch {
         return null
       }
