@@ -13,7 +13,7 @@ import type { TicketMaker } from './ticket-maker.ts'
 import type { AgentGrants, RemoteHost, WorkerKeys, TeamHost, TicketSource, TicketTree, Worktrees } from './tickets.ts'
 import type { TranscriptSource } from './usage.ts'
 
-export type { ActionReader, BoardSource, BoardWriter, EarlierRead, GraphqlAllowance, GraphqlCost, ItemRelations, ToolCall, WholeBoard } from './board.ts'
+export type { ActionReader, AddedIssue, BoardSource, BoardWriter, EarlierRead, GraphqlAllowance, GraphqlCost, ItemRelations, ToolCall, WholeBoard } from './board.ts'
 export type { CodeHost, LinkedBranch, LinkOutcome } from './code-host.ts'
 export type { BodyThread, IssueBody, IssueComment, IssueThread } from './issue-thread.ts'
 export type { ScheduledJob, ScheduleFile, Scheduler, ScheduleSetup } from './scheduler.ts'
