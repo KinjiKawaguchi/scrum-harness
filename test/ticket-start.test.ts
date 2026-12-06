@@ -198,7 +198,7 @@ describe('imports of the instruction files', () => {
   const withTrust = (outsideImports: readonly string[], approveFails = false) => {
     order.length = 0
     const w = world()
-    const projectTrust = { outsideImports: () => outsideImports, approveImports: (_configDir: string | undefined, project: string) => { order.push(`approve ${project}`); if (approveFails) throw new Error('no write') } }
+    const projectTrust = { outsideImports: () => outsideImports, realPathOf: (path: string) => path, approveImports: (_configDir: string | undefined, project: string) => { order.push(`approve ${project}`); if (approveFails) throw new Error('no write') } }
     const members = { ...w.ports.members, start: (session: string, plan: LaunchPlan) => { order.push('start'); w.ports.members.start(session, plan) } }
     return { w, ports: { ...w.ports, projectTrust, members } }
   }

@@ -20,3 +20,19 @@ export function lintTicketWorktrees(sessions: readonly TicketSession[]): readonl
       }),
     )
 }
+
+/**
+ * M-TICKET-IMPORT-FOLDER: a folder in `launch.ticket.trustedImports` is not there, so it trusts nothing and a session whose worktree imports from it is asked about the import.
+ * Low: the session is asked, and nothing is approved wrongly.
+ */
+export function lintImportFolders(missing: readonly string[]): readonly Finding[] {
+  return missing.map((folder) =>
+    makeFinding({
+      rule: 'M-TICKET-IMPORT-FOLDER',
+      subject: folder,
+      severity: 'low',
+      message: `The folder ${folder} in launch.ticket.trustedImports is not on this machine, so it trusts nothing and a ticket session that imports files from there is asked about them`,
+      fix: `Write the folder's path as it is on this machine (a link to it is followed), or remove it from launch.ticket.trustedImports`,
+    }),
+  )
+}
