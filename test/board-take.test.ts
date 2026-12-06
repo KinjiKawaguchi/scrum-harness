@@ -3,11 +3,12 @@ import assert from 'node:assert/strict'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { githubBoardWriter } from '../src/adapters/github/board-writer.ts'
 import { boardCommand } from '../src/board/board-command.ts'
 import { loadSnapshot, saveSnapshot } from '../src/board/snapshot.ts'
 import { releaseItem, takeItem, takeProblem } from '../src/board/take.ts'
 import type { BoardItem } from '../src/board/types.ts'
-import type { Config } from '../src/config.ts'
+import { parseConfig, type Config } from '../src/config.ts'
 import { paths, type Paths } from '../src/store.ts'
 import { fakePorts } from './fake-ports.ts'
 import { config as base, issue, NOW, pr, snapshot } from './helpers.ts'
@@ -138,5 +139,20 @@ describe('scrum board release', () => {
 describe('the writes of taking an item', () => {
   it('are one function for the command and for dispatch: it throws what the writer throws', () => {
     assert.throws(() => takeItem({ p, config, writer: ports('assign').writer, now: NOW }, loadSnapshot(p)!, itemOf(1) as BoardItem, 'Alice'), /gh failed/)
+  })
+})
+
+describe('a team whose configuration still names the script setTanto', () => {
+  it('takes and releases through it: it is read as setAssignee, so the board can be written', () => {
+    const { assignee: _field, ...fields } = base.fields
+    const { setAssignee: _script, ...scripts } = base.scripts
+    const old = parseConfig({ ...JSON.parse(JSON.stringify(base)), wipLimit: 3, fields: { ...fields, tanto: 'Assigned to' }, scripts: { ...scripts, setStatus: 'set-status', setTanto: 'set-assignee', clearValue: 'None' } }) as Config
+    const calls: string[] = []
+    const writer = githubBoardWriter(old, (script, args) => void calls.push(`${script} ${args.join(' ')}`), () => '')
+    assert.equal(writer.canAssign, true)
+    const on = { ...fakePorts(), writer }
+    assert.equal(boardCommand(p, old, on, ['take', '1'], { as: 'Alice' }), 'app#1: In Progress, assigned to Alice')
+    assert.equal(boardCommand(p, old, on, ['release', '3'], { as: 'Alice' }), 'app#3: given back (Next, no assignee)')
+    assert.deepEqual(calls, ['set-assignee 1 Alice', 'set-status 1 In Progress', 'set-assignee 3 None', 'set-status 3 Next'])
   })
 })
