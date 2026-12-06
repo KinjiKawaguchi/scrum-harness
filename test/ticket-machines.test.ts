@@ -135,3 +135,11 @@ describe('the ssh adapter', () => {
     assert.deepEqual(sshRemote(() => ({ status: null, stdout: '', stderr: 'spawnSync ssh ETIMEDOUT' })).run('h', ['x']).isOk, false)
   })
 })
+
+describe('the ssh adapter with an input', () => {
+  it('hands what it is given to the program on its standard input', () => {
+    const seen: (string | undefined)[] = []
+    sshRemote((_command, _args, _timeout, input) => { seen.push(input); return { status: 0, stdout: '', stderr: '' } }).run('h', ['x'], '{"a":1}')
+    assert.deepEqual(seen, ['{"a":1}'])
+  })
+})

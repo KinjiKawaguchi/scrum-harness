@@ -29,6 +29,9 @@ export type PullRequestRead = {
 /** A comment on a pull request, and who wrote it (a login). On a public repository anyone can write one. */
 export type PullRequestComment = { readonly author: string; readonly body: string }
 
+/** The ticket that is the parent of another in the tracker's sub-issues: `repo` is the full name (`owner/name`). */
+export type ParentRead = { readonly repo: string; readonly number: number }
+
 /** Tickets and the pull requests made for them. `repo` is the full name (`owner/name`). */
 export type TicketSource = {
   /** The ticket, or null when it cannot be read (it is not there, or the tracker did not answer) */
@@ -37,13 +40,25 @@ export type TicketSource = {
   readonly pullRequestOf: (repo: string, branch: string) => PullRequestRead | 'none' | null
 }
 
+/** The other teams of this machine, each with a state directory of its own. */
+export type TeamHost = {
+  /** Runs `scrum` with `argv` as the team whose state directory is `stateDir`, and waits for it. Never throws: a run that fails is `isOk: false` with the reason. */
+  readonly run: (stateDir: string, argv: readonly string[]) => RemoteRun
+}
+
+/** How tickets are nested in the tracker: which ticket holds a ticket as one of its sub-issues. */
+export type TicketTree = {
+  /** The ticket's parent: 'none' when it has none, null when it cannot be read */
+  readonly parentOf: (repo: string, number: number) => ParentRead | 'none' | null
+}
+
 /** A program run on another machine over `ssh`, and what it printed. */
 export type RemoteRun = { readonly isOk: boolean; readonly output: string }
 
 /** Another machine of the team. Reaching one is an external system, so a ticket's start is handed to it through here. */
 export type RemoteHost = {
-  /** Runs `command` (a program and its words, never a shell line) on `destination` and waits for it. Never throws: an unreachable machine is `isOk: false` with the reason. */
-  readonly run: (destination: string, command: readonly string[]) => RemoteRun
+  /** Runs `command` (a program and its words, never a shell line) on `destination`, with `input` on its standard input, and waits for it. Never throws: an unreachable machine is `isOk: false` with the reason. */
+  readonly run: (destination: string, command: readonly string[], input?: string) => RemoteRun
 }
 
 /** What is left in a worktree: nothing that would be lost when it is removed (`clean`), or work that is not committed and pushed (`unfinished`). */

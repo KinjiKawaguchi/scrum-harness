@@ -21,6 +21,8 @@ export type TicketDeps = WatchdogDeps & {
   readonly machine: string
   /** Set on a machine that was asked over ssh to start the ticket: it starts the ticket or refuses it, and does not hand it on again */
   readonly isForwarded?: boolean
+  /** Set on a run that the team of the ticket's Epic was asked for: it starts the ticket or refuses it, and does not look for another team */
+  readonly isRouted?: boolean
 }
 
 /** One session to start for a ticket that was read and found fit: where its work builds on, and what it was given back with, if it was. */

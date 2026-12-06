@@ -1,4 +1,5 @@
 import { isConfigPath as isPath } from '../paths.ts'
+import { EPICS_WORDS, parseEpics, type EpicsConfig } from './epics.ts'
 import { MACHINE_WORDS, parseMachines, type Machines } from './machines.ts'
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -25,12 +26,14 @@ export type TicketConfig = {
   readonly requiredChecks: readonly string[]
   /** The machines a ticket's `Runs on:` line can name, and how to reach each. None: the line is compared with this machine's hostname only */
   readonly machines?: Machines
+  /** Where each Epic's team is, so that a ticket is started by the team of its parent Epic. None: the team asked starts every ticket of its repositories */
+  readonly epics?: EpicsConfig
 }
 
 export const DEFAULT_MAX_TICKET_SESSIONS = 6
 export const DEFAULT_BRANCH_PREFIX = 'ticket/'
 
-const KEYS = ['worktrees', 'repos', 'agent', 'branchPrefix', 'daemonLogins', 'maxSessions', 'handoffLabel', 'requiredChecks', 'daemonStart', 'machines']
+const KEYS = ['worktrees', 'repos', 'agent', 'branchPrefix', 'daemonLogins', 'maxSessions', 'handoffLabel', 'requiredChecks', 'daemonStart', 'machines', 'epics']
 const AGENT = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
 const PREFIX = /^(?:[A-Za-z0-9][A-Za-z0-9._-]*\/)*$/
 const LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38}[A-Za-z0-9])?(?:\[bot\])?$/
@@ -39,12 +42,12 @@ const START = /^[^\u0000-\u001f\u007f]{1,80}$/
 const REPO = /^(?:[A-Za-z0-9][A-Za-z0-9_.-]*\/)?[A-Za-z0-9][A-Za-z0-9_.-]*$/
 
 export const TICKET_WORDS =
-  'it takes worktrees (an absolute path), repos (an object of repository name to an absolute path), agent (a name), and optionally branchPrefix (folders ending in a slash, ticket/ by default), daemonLogins (a list of logins), maxSessions (1 to 50), handoffLabel (a label), requiredChecks (a list of check names), daemonStart (what the merge daemon\'s comment starts with) and machines (' + MACHINE_WORDS + ')'
+  'it takes worktrees (an absolute path), repos (an object of repository name to an absolute path), agent (a name), and optionally branchPrefix (folders ending in a slash, ticket/ by default), daemonLogins (a list of logins), maxSessions (1 to 50), handoffLabel (a label), requiredChecks (a list of check names), daemonStart (what the merge daemon\'s comment starts with) machines (' + MACHINE_WORDS + ') and epics (' + EPICS_WORDS + ')'
 
 /** The section as a value of its own type, or null when a key is not known or a value is of the wrong shape. */
 export function parseTicket(raw: unknown): TicketConfig | null {
   if (!isObject(raw) || Object.keys(raw).some((key) => !KEYS.includes(key))) return null
-  const { worktrees, repos, agent, branchPrefix, daemonLogins, maxSessions, handoffLabel, requiredChecks, daemonStart, machines } = raw
+  const { worktrees, repos, agent, branchPrefix, daemonLogins, maxSessions, handoffLabel, requiredChecks, daemonStart, machines, epics } = raw
   if (!isPath(worktrees) || typeof agent !== 'string' || !AGENT.test(agent)) return null
   if (!isObject(repos) || Object.keys(repos).length === 0 || !Object.entries(repos).every(([name, path]) => REPO.test(name) && isPath(path))) return null
   if (branchPrefix !== undefined && !(typeof branchPrefix === 'string' && PREFIX.test(branchPrefix) && !branchPrefix.includes('..') && !branchPrefix.endsWith('.lock/'))) return null
@@ -55,6 +58,8 @@ export function parseTicket(raw: unknown): TicketConfig | null {
   if (daemonStart !== undefined && !(typeof daemonStart === 'string' && START.test(daemonStart.trim()) && daemonStart.trim() !== '')) return null
   const parsedMachines = machines === undefined ? undefined : parseMachines(machines)
   if (parsedMachines === null) return null
+  const parsedEpics = epics === undefined ? undefined : parseEpics(epics)
+  if (parsedEpics === null) return null
   const checks = requiredChecks ?? []
   if (!Array.isArray(checks) || !checks.every((name) => typeof name === 'string' && LABEL.test(name))) return null
   return {
@@ -68,5 +73,6 @@ export function parseTicket(raw: unknown): TicketConfig | null {
     requiredChecks: checks as readonly string[],
     ...(daemonStart === undefined ? {} : { daemonStart: (daemonStart as string).trim() }),
     ...(parsedMachines === undefined ? {} : { machines: parsedMachines }),
+    ...(parsedEpics === undefined ? {} : { epics: parsedEpics }),
   }
 }
