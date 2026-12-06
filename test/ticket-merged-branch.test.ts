@@ -12,7 +12,7 @@ import { paths } from '../src/store.ts'
 import type { TicketDeps } from '../src/tickets/launch.ts'
 import { endTicketSessions } from '../src/tickets/refresh.ts'
 import { readTicketSessions, saveTicketSessions, type TicketSession } from '../src/tickets/sessions.ts'
-import { fakePorts } from './fake-ports.ts'
+import { fakePorts, fakeWorktrees } from './fake-ports.ts'
 import { config as base, NOW } from './helpers.ts'
 
 const dir = mkdtempSync(join(tmpdir(), 'scrum-merged-branch-'))
@@ -30,7 +30,7 @@ function refresh(pr: PullRequestRead | 'none', outcome: BranchRemoval, worktree:
   const ports = fakePorts({
     members: { windows: () => [], start: () => undefined, stop: () => undefined, screen: () => null, say: () => undefined, press: () => undefined },
     tickets: { read: () => ({ title: 't', body: '', isOpen: true, authorAssociation: 'OWNER', comments: [], defaultBranch: 'main' }), pullRequestOf: () => pr },
-    worktrees: { add: () => undefined, remove: () => undefined, state: () => worktree, removeLeftover: () => false, stopProcessesIn: () => [], removeMergedBranch: (_r: string, branch: string, head: string) => { asked.push([branch, head]); return outcome } },
+    worktrees: fakeWorktrees({ state: () => worktree, removeMergedBranch: (_r: string, branch: string, head: string) => { asked.push([branch, head]); return outcome } }),
   })
   const deps: TicketDeps = { startFailuresPath: p.startFailures, paths: p, now: () => NOW, sleep: () => undefined, signals: () => [], machine: 'box' }
   return { lines: endTicketSessions(config, ports, deps), asked, records: () => readTicketSessions(p.ticketSessions) }
@@ -66,7 +66,7 @@ describe('the local branch of a session whose pull request merged', () => {
     const ports = fakePorts({
       members: { windows: () => [], start: () => undefined, stop: () => undefined, screen: () => null, say: () => undefined, press: () => undefined },
       tickets: { read: () => ({ title: 't', body: '', isOpen: true, authorAssociation: 'OWNER', comments: [], defaultBranch: 'main' }), pullRequestOf: () => merged },
-      worktrees: { add: () => undefined, remove: () => { throw new Error('busy') }, state: () => 'clean', removeLeftover: () => false, stopProcessesIn: () => [], removeMergedBranch: (_r: string, branch: string) => { asked.push(branch); return 'removed' } },
+      worktrees: fakeWorktrees({ remove: () => { throw new Error('busy') }, state: () => 'clean', removeMergedBranch: (_r: string, branch: string) => { asked.push(branch); return 'removed' } }),
     })
     const deps: TicketDeps = { startFailuresPath: p.startFailures, paths: p, now: () => NOW, sleep: () => undefined, signals: () => [], machine: 'box' }
     const lines = endTicketSessions(config, ports, deps)

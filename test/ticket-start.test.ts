@@ -13,7 +13,7 @@ import { resolveTicket } from '../src/tickets/resolve.ts'
 import { readTicketSessions, saveTicketSessions, type TicketSession } from '../src/tickets/sessions.ts'
 import type { TicketDeps } from '../src/tickets/launch.ts'
 import { startTicket } from '../src/tickets/start.ts'
-import { fakePorts } from './fake-ports.ts'
+import { fakePorts, fakeWorktrees } from './fake-ports.ts'
 import { saveSnapshot } from '../src/board/snapshot.ts'
 import type { BoardItem } from '../src/board/types.ts'
 import { config as base, issue, NOW, snapshot } from './helpers.ts'
@@ -42,7 +42,7 @@ function world(read: TicketRead | null = open, windows: readonly string[] = ['ho
     launchers: LAUNCHERS,
     members: { windows: () => windows, start: (_s: string, plan: LaunchPlan) => void started.push(plan), stop: () => undefined, screen: () => null, say: () => undefined, press: () => undefined },
     tickets: { read: () => read, pullRequestOf: () => 'none' },
-    worktrees: { add: (request) => { mkdirSync(request.dir, { recursive: true }); made.add(request.dir); added.push(request) }, remove: () => undefined, state: (d) => (made.has(d) ? 'clean' : null), removeLeftover: () => false, stopProcessesIn: () => [], removeMergedBranch: () => 'none' },
+    worktrees: fakeWorktrees({ add: (request) => { mkdirSync(request.dir, { recursive: true }); made.add(request.dir); added.push(request) }, state: (d) => (made.has(d) ? 'clean' : null) }),
   })
   return { started, added, ports }
 }
@@ -155,7 +155,7 @@ describe('the end of a ticket session at a refresh', () => {
     const ports = fakePorts({
       members: { windows: () => windows, start: () => undefined, stop: (_s: string, name: string) => void stopped.push(name), screen: () => null, say: () => undefined, press: () => undefined },
       tickets: { read: () => read, pullRequestOf: () => pr },
-      worktrees: { add: () => undefined, remove: (_r: string, d: string) => void removed.push(d), state: () => worktreeState, removeLeftover: () => false, stopProcessesIn: () => [], removeMergedBranch: () => 'none' },
+      worktrees: fakeWorktrees({ remove: (_r: string, d: string) => void removed.push(d), state: () => worktreeState }),
     })
     return { p, stopped, removed, lines: () => endTicketSessions(config, ports, depsOf(p)) }
   }

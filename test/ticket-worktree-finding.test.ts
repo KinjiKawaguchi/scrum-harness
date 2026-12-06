@@ -11,7 +11,7 @@ import type { TicketDeps } from '../src/tickets/launch.ts'
 import { endTicketSessions } from '../src/tickets/refresh.ts'
 import { lintTicketWorktrees } from '../src/tickets/rules.ts'
 import { readTicketSessions, saveTicketSessions, type TicketSession } from '../src/tickets/sessions.ts'
-import { fakePorts } from './fake-ports.ts'
+import { fakePorts, fakeWorktrees } from './fake-ports.ts'
 import { config as base, NOW } from './helpers.ts'
 
 const dir = mkdtempSync(join(tmpdir(), 'scrum-kept-work-'))
@@ -24,7 +24,7 @@ function refresh(p: ReturnType<typeof paths>, worktree: WorktreeState | null) {
   const ports = fakePorts({
     members: { windows: () => [], start: () => undefined, stop: () => undefined, screen: () => null, say: () => undefined, press: () => undefined },
     tickets: { read: () => ({ title: 't', body: '', isOpen: false, authorAssociation: 'OWNER', comments: [], defaultBranch: 'main' }), pullRequestOf: () => ({ number: 9, state: 'merged', labels: [], checks: {} }) },
-    worktrees: { add: () => undefined, remove: (_r: string, d: string) => void removed.push(d), state: () => worktree, removeLeftover: () => false, stopProcessesIn: () => [], removeMergedBranch: () => 'none' },
+    worktrees: fakeWorktrees({ remove: (_r: string, d: string) => void removed.push(d), state: () => worktree }),
   })
   const deps: TicketDeps = { startFailuresPath: p.startFailures, paths: p, now: () => NOW, sleep: () => undefined, signals: () => [], machine: 'box' }
   return { lines: endTicketSessions(config, ports, deps), removed }
@@ -67,7 +67,7 @@ describe('M-TICKET-WORKTREE', () => {
     const ports = fakePorts({
       members: { windows: () => [], start: () => undefined, stop: () => undefined, screen: () => null, say: () => undefined, press: () => undefined },
       tickets: { read: () => ({ title: 't', body: '', isOpen: true, authorAssociation: 'OWNER', comments: [], defaultBranch: 'main' }), pullRequestOf: () => ({ number: 9, state: 'open', labels: ['merge-ready'], checks: {} }) },
-      worktrees: { add: () => undefined, remove: () => undefined, state: () => 'clean', removeLeftover: () => false, stopProcessesIn: () => [], removeMergedBranch: () => 'none' },
+      worktrees: fakeWorktrees(),
     })
     const deps: TicketDeps = { startFailuresPath: p.startFailures, paths: p, now: () => NOW, sleep: () => undefined, signals: () => [], machine: 'box' }
     assert.deepEqual(endTicketSessions(config, ports, deps), [])

@@ -18,7 +18,7 @@ import { endTicketSessions } from '../src/tickets/refresh.ts'
 import { readTicketSessions } from '../src/tickets/sessions.ts'
 import type { TicketDeps } from '../src/tickets/launch.ts'
 import { startTicket } from '../src/tickets/start.ts'
-import { dispatchPorts, fakePorts } from './fake-ports.ts'
+import { dispatchPorts, fakePorts, fakeWorktrees } from './fake-ports.ts'
 import { config as base, issue, NOW, snapshot } from './helpers.ts'
 
 const dir = mkdtempSync(join(tmpdir(), 'scrum-lifecycle-work-'))
@@ -47,7 +47,7 @@ function host(pullRequest: PullRequestRead | 'none' | (() => PullRequestRead | '
       press: () => undefined,
     },
     tickets: { read: () => open, pullRequestOf: () => (typeof pullRequest === 'function' ? pullRequest() : pullRequest) },
-    worktrees: { add: (request) => { mkdirSync(request.dir, { recursive: true }); made.add(request.dir) }, remove: (_repo: string, path: string) => void removed.push(path), state: (path) => (made.has(path) ? 'clean' : null), removeLeftover: () => false, stopProcessesIn: () => [], removeMergedBranch: () => 'none' },
+    worktrees: fakeWorktrees({ add: (request) => { mkdirSync(request.dir, { recursive: true }); made.add(request.dir) }, remove: (_repo: string, path: string) => void removed.push(path), state: (path) => (made.has(path) ? 'clean' : null) }),
   })
   return { ports, windows, stopped, removed }
 }
