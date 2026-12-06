@@ -1,5 +1,5 @@
 import { canonicalJson } from './canonical.ts'
-import { verifiedDefinition, type DeviceEntry } from './definition.ts'
+import { verifiedDefinition, type Definition, type DeviceEntry } from './definition.ts'
 import { isSignedBy, parsePublicKey } from './keys.ts'
 import { textProblem } from './text-rule.ts'
 
@@ -20,8 +20,10 @@ export type VerifyContext = {
   readonly rootKey: string
   /** The member id of the team's owner. */
   readonly owner: string
-  /** The kinds of key custody a device may have to write (`hardware`, `browser`). */
+  /** The kinds of key custody a device may have to write (`hardware`, `browser`), as the configuration lists them: used only while the org's definition says nothing for the team's unit. */
   readonly custody: readonly string[]
+  /** The unit of the org's definition this team is; the team's name when none is given. */
+  readonly unit?: string
   /** The org and the team the runtime call is about. */
   readonly org: string
   readonly team: string
@@ -78,6 +80,11 @@ function isFresh(at: string, now: Date): boolean {
   return !Number.isNaN(written) && now.getTime() - written <= MESSAGE_LIFETIME_MS && written - now.getTime() <= MESSAGE_AHEAD_MS
 }
 
+/** The custody a device may have to write to the team: the definition's word for the team's unit, and the configuration's list only while the definition says nothing. */
+export function custodyOf(definition: Definition, unit: string, configured: readonly string[]): readonly string[] {
+  return definition.units.find((one) => one.id === unit)?.talkCustody ?? configured
+}
+
 function deviceProblem(device: DeviceEntry | undefined, revoked: ReadonlySet<string>, custody: readonly string[]): Refusal | null {
   if (device === undefined || revoked.has(device.publicKey)) return 'device'
   return device.custody !== null && custody.includes(device.custody) ? null : 'custody'
@@ -96,7 +103,7 @@ export function verifyMessage(signed: unknown, definitionInput: unknown, context
   const person = definition.people.find((one) => one.id === context.owner)
   if (person === undefined || person.account !== body.account) return refuse('owner')
   const device = person.devices.find((one) => one.id === signed.signer)
-  const problem = deviceProblem(device, definition.revoked, context.custody)
+  const problem = deviceProblem(device, definition.revoked, custodyOf(definition, context.unit ?? context.team, context.custody))
   if (problem !== null || device === undefined) return refuse(problem ?? 'device')
   const key = parsePublicKey(device.publicKey)
   let text: string

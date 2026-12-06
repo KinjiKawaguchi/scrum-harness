@@ -1,5 +1,6 @@
 import { DEFAULT_TALK_CUSTODY, talkOf } from '../agency-runtime/config.ts'
 import type { Config } from '../config.ts'
+import { orgUnitOf } from '../members/org-check.ts'
 import { participantOf } from './target.ts'
 import { readHighestVersion, readLatestDefinition, type StoredMessage } from './store.ts'
 import { verifyMessage, type Refusal, type VerifiedMessage } from './verify.ts'
@@ -19,9 +20,10 @@ export function recheckerFor(config: Config, dir: string, now: Date): Recheck | 
   if (talk === null) return null
   const definition = readLatestDefinition(dir)
   const highestVersion = readHighestVersion(dir)
+  const unit = orgUnitOf(config)
   return (record, participant, at) => {
     const verdict = verifyMessage(record.signed, definition, {
-      rootKey: talk.rootKey, owner: talk.owner, custody: talk.custody ?? DEFAULT_TALK_CUSTODY, org: talk.org, team: talk.team, highestVersion, now: at ?? now,
+      rootKey: talk.rootKey, owner: talk.owner, custody: talk.custody ?? DEFAULT_TALK_CUSTODY, ...(unit === null ? {} : { unit }), org: talk.org, team: talk.team, highestVersion, now: at ?? now,
     })
     if (!verdict.ok) return verdict
     if (verdict.message.id !== record.id) return { ok: false, reason: 'malformed' }
