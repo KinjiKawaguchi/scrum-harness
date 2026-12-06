@@ -1,6 +1,7 @@
 import { talkOf, DEFAULT_TALK_CUSTODY } from './config.ts'
 import type { RuntimeDeps } from './handle.ts'
 import type { ConversationFeed, ConversationRequest, MessageRequest, RuntimeError, RuntimeInput } from './types.ts'
+import { orgUnitOf } from '../members/org-check.ts'
 import { verifiedDefinition } from '../talk/definition.ts'
 import { participantOf } from '../talk/target.ts'
 import { readAgentMessage } from '../talk/agent-store.ts'
@@ -45,8 +46,9 @@ export function message(request: MessageRequest, deps: RuntimeDeps): Answer<Reco
   settleExpired(dir, deps.now)
   const id = idOf(request.signed)
   if (id !== null && readMessage(dir, id) !== null) return { result: {} }
+  const unit = orgUnitOf(deps.config)
   const verdict = verifyMessage(request.signed, request.definition, {
-    rootKey: talk.rootKey, owner: talk.owner, custody: talk.custody ?? DEFAULT_TALK_CUSTODY, org: talk.org, team: talk.team, highestVersion: readHighestVersion(dir), now: deps.now,
+    rootKey: talk.rootKey, owner: talk.owner, custody: talk.custody ?? DEFAULT_TALK_CUSTODY, ...(unit === null ? {} : { unit }), org: talk.org, team: talk.team, highestVersion: readHighestVersion(dir), now: deps.now,
   })
   if (!verdict.ok) return { error: refusal(400, verdict.reason) }
   const { message: verified } = verdict

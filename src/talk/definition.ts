@@ -9,7 +9,11 @@ import { isSignedBy, parsePublicKey } from './keys.ts'
 export type DeviceEntry = { readonly id: string; readonly publicKey: string; readonly custody: string | null }
 export type PersonEntry = { readonly id: string; readonly label: string; readonly account: string; readonly devices: readonly DeviceEntry[] }
 /** A unit of the org (`units`), and an agent of the org (`agents`) with the unit it is in, when it is in one. A definition written without units has neither. */
-export type UnitEntry = { readonly id: string }
+export type UnitEntry = {
+  readonly id: string
+  /** The kinds of key custody a device may have to write to the unit's team (`team.talk.custody`); null while the definition says nothing of it */
+  readonly talkCustody: readonly string[] | null
+}
 export type AgentEntry = { readonly id: string; readonly unit: string | null }
 export type Definition = {
   readonly org: string
@@ -38,6 +42,16 @@ function personOf(value: unknown): PersonEntry | null {
   return { id: value.id, label: value.label, account: value.account, devices: devices.filter((device): device is DeviceEntry => device !== null) }
 }
 
+/**
+ * What a unit's team says of who may write to its agents: null when `team.talk.custody` is not there. A value that is there and is not a list of words stands
+ * for the empty list, which no device matches, so a malformed setting never lets anyone in by falling back to the configuration.
+ */
+function talkCustodyOf(unit: Record<string, unknown>): readonly string[] | null {
+  const talk = isRecord(unit.team) && isRecord(unit.team.talk) ? unit.team.talk : null
+  if (talk === null || !('custody' in talk)) return null
+  return Array.isArray(talk.custody) && talk.custody.every(isText) ? talk.custody : []
+}
+
 /** The units and agents a definition names. An entry that is not shaped as one is left out: the checks of a message read neither, so a bad one cannot refuse a message. */
 const entriesOf = <T>(value: unknown, read: (entry: Record<string, unknown>) => T | null): readonly T[] =>
   Array.isArray(value) ? value.flatMap((entry) => (isRecord(entry) ? (read(entry) ?? []) : [])) : []
@@ -52,7 +66,7 @@ function definitionOf(body: Record<string, unknown>): Definition | null {
     version: body.version,
     people: people.filter((person): person is PersonEntry => person !== null),
     revoked: new Set(body.revoked),
-    units: entriesOf(body.units, (entry) => (isText(entry.id) ? { id: entry.id } : null)),
+    units: entriesOf(body.units, (entry) => (isText(entry.id) ? { id: entry.id, talkCustody: talkCustodyOf(entry) } : null)),
     agents: entriesOf(body.agents, (entry) => (isText(entry.id) ? { id: entry.id, unit: isText(entry.unit) ? entry.unit : null } : null)),
   }
 }
