@@ -64,12 +64,12 @@ export function lintWorkerKeys(record: GrantRecord | null, config: Config, now: 
 
 /**
  * M-WORKER-KEY-ORPHAN: a grant that works for a Worker of an Epic's team (a team of this org named as `launch.ticket.epics.name` names them) whose state directory is
- * gone. A grant should end with the team that used it; the node keeps accepting the key until it expires.
+ * gone. When the folder of the Epic teams is not on this machine (`teamsPresent` is null) it says nothing: it cannot tell which teams are gone. A grant should end with the team that used it; the node keeps accepting the key until it expires.
  */
-export function lintOrphanGrants(record: GrantRecord | null, config: Config, teamsPresent: readonly string[]): readonly Finding[] {
+export function lintOrphanGrants(record: GrantRecord | null, config: Config, teamsPresent: readonly string[] | null): readonly Finding[] {
   const epics = config.launch?.ticket?.epics
   const org = talkOf(config)?.org
-  if (record === null || epics === undefined || org === undefined) return []
+  if (record === null || teamsPresent === null || epics === undefined || org === undefined) return []
   const [before = '', after = ''] = epics.name.split('{number}')
   const escape = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   const shape = new RegExp(`^${escape(before)}[1-9][0-9]*${escape(after)}$`)

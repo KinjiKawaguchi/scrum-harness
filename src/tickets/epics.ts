@@ -37,9 +37,12 @@ export function parseEpics(raw: unknown): EpicsConfig | null {
 /** The state directory of the team of the Epic with this number. */
 export const epicTeamDir = (epics: EpicsConfig, number: number): string => join(epics.dir, epics.name.replace('{number}', String(number)))
 
-/** The names of the Epic teams that have a state directory in `epics.dir` (a folder with a configuration in it), or none when the team has no `epics`. */
-export function epicTeamNames(epics: EpicsConfig | undefined): readonly string[] {
-  if (epics === undefined || !existsSync(epics.dir)) return []
+/**
+ * The names of the Epic teams that have a state directory in `epics.dir` (a folder with a configuration in it). It is null when the team has no `epics` or the folder is not on
+ * this machine: then which teams are there is not known, which is not the same as none being there.
+ */
+export function epicTeamNames(epics: EpicsConfig | undefined): readonly string[] | null {
+  if (epics === undefined || !existsSync(epics.dir)) return null
   return readdirSync(epics.dir).filter((name) => hasTeam(join(epics.dir, name)))
 }
 

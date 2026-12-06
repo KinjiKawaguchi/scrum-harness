@@ -112,7 +112,7 @@ export type LintContext = {
   /** The keys `epic-team create` made for this team, with the machine of each (the file beside the state directory) */
   readonly madeKeys?: readonly MadeKey[]
   /** The names of the Epic teams whose state directory is there, for M-WORKER-KEY-ORPHAN */
-  readonly epicTeams?: readonly string[]
+  readonly epicTeams?: readonly string[] | null
   /** The folders of `launch.ticket.trustedImports` that are not on this machine (M-TICKET-IMPORT-FOLDER) */
   readonly missingImportFolders?: readonly string[]
 }
@@ -152,7 +152,7 @@ export function lintAll(ctx: LintContext): LintResult {
     ...lintWatchHook(ctx.watchHooks ?? [], ctx.config),
     ...lintLaunchConfig(ctx.config),
     ...lintWorkerKeys(ctx.grants ?? null, ctx.config, ctx.now, ctx.madeKeys ?? []),
-    ...lintOrphanGrants(ctx.grants ?? null, ctx.config, ctx.epicTeams ?? []),
+    ...lintOrphanGrants(ctx.grants ?? null, ctx.config, ctx.epicTeams ?? null),
     ...lintUnitSplit(ctx.config),
     ...(ctx.org === undefined ? [] : [...lintOrg(ctx.org, ctx.config), ...lintRemovedAgents(ctx.requests ?? [], ctx.org)]),
   ]
