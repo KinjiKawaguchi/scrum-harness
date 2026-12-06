@@ -43,7 +43,7 @@ export type PlanOptions = {
    * A session made for one ticket: it runs in its own worktree (`dir`), which the harness made, so that folder's trust question is answered; its first message is
    * `message` (the ticket), and no member's brief or handoff is carried over; the node's MCP server is the one of the unit's worker identity `agent`.
    */
-  readonly ticket?: { readonly dir: string; readonly message: string; readonly agent: string }
+  readonly ticket?: { readonly dir: string; readonly message: string; readonly agent: string; readonly denied?: readonly string[] }
 }
 
 /**
@@ -62,7 +62,7 @@ export function planMember(config: Config, name: string, stateDir: string, path:
   const handoff = ticket === undefined ? handoffLine(spec) : ''
   const brief = withLeadRules(config, name, withMessageRules(config, [handoff, written].filter((part) => part !== '').join('\n\n')))
   const mcp = mcpServerOf(config, ticket?.agent ?? name)
-  const argv = launchers[spec.product ?? 'claude-code']({ name, spec, brief, ...(resume === undefined ? {} : { resume: resume.sessionId }), ...(mcp === null ? {} : { mcp }) })
+  const argv = launchers[spec.product ?? 'claude-code']({ name, spec, brief, ...(resume === undefined ? {} : { resume: resume.sessionId }), ...(mcp === null ? {} : { mcp }), ...(ticket?.denied === undefined ? {} : { denied: ticket.denied }) })
   const env = {
     SCRUM_STATE_DIR: stateDir,
     SCRUM_NAME: name,

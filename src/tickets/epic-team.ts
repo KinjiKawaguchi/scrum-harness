@@ -8,6 +8,7 @@ import { epicTeamDir, type EpicsConfig } from './epics.ts'
 import { isHere, placementOf, type Machines } from './machines.ts'
 import { parseTicketRef } from './ref.ts'
 import { grantFileOf, writeRevokeFile } from './grant-file.ts'
+import { fullRepoOf } from './resolve.ts'
 import { grantCommandOf, keyPlanOf } from './worker-key.ts'
 
 /** What making a team for an Epic takes: where the teams are, the template of their configuration, and the org definition the harness keeps. */
@@ -21,6 +22,8 @@ export type EpicTeamRequest = {
   readonly parentUnit?: string
   /** The other machines of the team, which the same state directory is made on */
   readonly remote: RemoteHost
+  /** The repositories of the team that is asked: the Epic must be an issue of one of them, and the new team records which */
+  readonly repos: readonly string[]
   /** The first label of this machine's hostname: the machines of the template that are not reached over ssh are this one */
   readonly localMachine: string
   /** Makes the key of a Worker on this machine */
@@ -47,7 +50,7 @@ export function orgChangesFor(unit: string, worker: string, number: number, pare
 }
 
 /** The configuration of the team for the Epic, made from the template; or what is wrong with the template. */
-function configOf(request: EpicTeamRequest, number: number): { config: Config; raw: unknown } | string {
+function configOf(request: EpicTeamRequest, number: number, epic: string): { config: Config; raw: unknown } | string {
   const name = request.epics.name.replace('{number}', String(number))
   let template: unknown
   try {
@@ -55,7 +58,9 @@ function configOf(request: EpicTeamRequest, number: number): { config: Config; r
   } catch {
     return 'the template is not JSON'
   }
-  const raw = filled(template, { number: String(number), team: name, worker: `Epic${number}Worker` })
+  const filledIn = filled(template, { number: String(number), team: name, worker: `Epic${number}Worker` }) as { launch?: { ticket?: Record<string, unknown> } }
+  const ticket = filledIn.launch?.ticket
+  const raw = ticket === undefined ? filledIn : { ...filledIn, launch: { ...filledIn.launch, ticket: { ...ticket, epic } } }
   const config = parseConfig(raw)
   if (config === null) return 'the configuration made from the template is not valid (`scrum lint` on a team shows what is wrong with a configuration)'
   if (config.launch?.ticket === undefined) return 'the template has no launch.ticket, so the team could start no ticket session'
@@ -207,7 +212,9 @@ export function createEpicTeam(request: EpicTeamRequest, ref: string): EpicTeamR
   if (parsed === null) return { isOk: false, text: `'${ref.slice(0, 60)}' is not an Epic: write it as <repository>#<number>` }
   const dir = epicTeamDir(request.epics, parsed.number)
   if (existsSync(dir)) return { isOk: false, text: `${dir} exists already: the team of ${ref} is made` }
-  const made = configOf(request, parsed.number)
+  const repo = fullRepoOf(request.repos, parsed)
+  if (typeof repo !== 'string') return { isOk: false, text: repo.problem }
+  const made = configOf(request, parsed.number, `${repo}#${parsed.number}`)
   if (typeof made === 'string') return { isOk: false, text: made }
   const worker = made.config.launch?.ticket?.agent ?? ''
   const reading = readOrg(request.talkDir, made.config)

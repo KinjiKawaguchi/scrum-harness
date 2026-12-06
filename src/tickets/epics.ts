@@ -1,4 +1,4 @@
-import { existsSync, readdirSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { isConfigPath as isPath } from '../paths.ts'
 import type { Ports } from '../ports/index.ts'
@@ -46,6 +46,17 @@ export function epicTeamNames(epics: EpicsConfig | undefined): readonly string[]
 /** A team has a state directory when it has a configuration there. */
 const hasTeam = (stateDir: string): boolean => existsSync(join(stateDir, 'config.json'))
 
+/** The Epic a team's configuration says it is for (`launch.ticket.epic`), or null when it says none or cannot be read. */
+function recordedEpic(stateDir: string): string | null {
+  try {
+    const raw = JSON.parse(readFileSync(join(stateDir, 'config.json'), 'utf8')) as { launch?: { ticket?: { epic?: unknown } } }
+    const epic = raw.launch?.ticket?.epic
+    return typeof epic === 'string' ? epic : null
+  } catch {
+    return null
+  }
+}
+
 /** Where the ticket is started: by the team that was asked (`here`), or by the team whose state directory this is. Or why it is not started. */
 export type Route = { readonly where: 'here' } | { readonly where: 'there'; readonly stateDir: string; readonly epic: string } | { readonly problem: string }
 
@@ -61,7 +72,12 @@ export function routeTicket(ports: Ports, epics: EpicsConfig, ref: TicketRef, re
     if (parent === null) return { problem: `${labelOf(ref)} is not started: its parent could not be read (${at.repo}#${at.number})` }
     if (parent === 'none') break
     const stateDir = epicTeamDir(epics, parent.number)
-    if (hasTeam(stateDir)) return { where: 'there', stateDir, epic: `${parent.repo}#${parent.number}` }
+    if (hasTeam(stateDir)) {
+      const epic = `${parent.repo}#${parent.number}`
+      const recorded = recordedEpic(stateDir)
+      if (recorded?.toLowerCase() !== epic.toLowerCase()) return { problem: `${labelOf(ref)} is not started: the team in ${stateDir} is ${recorded === null ? 'not recorded as the team of any Epic' : `the team of ${recorded}`}, and the parent of the ticket is ${epic}` }
+      return { where: 'there', stateDir, epic }
+    }
     ancestors.push(`${parent.repo}#${parent.number}`)
     at = parent
   }

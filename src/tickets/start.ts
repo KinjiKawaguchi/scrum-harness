@@ -7,6 +7,7 @@ import { labelOf } from './ref.ts'
 import { resolveTicket } from './resolve.ts'
 import { readTicketSessions } from './sessions.ts'
 import { baseOf, runsOn } from './ticket-lines.ts'
+import { untrustedReason } from './trust.ts'
 
 /** The name of this machine, as a ticket's `Runs on:` line is compared with it. */
 export const localMachine = (): string => hostname().split('.')[0] ?? ''
@@ -37,6 +38,9 @@ export function startTicket(config: Config, ports: Ports, deps: TicketDeps, text
   const read = ports.tickets.read(repo, ref.number)
   if (read === null) return `${name}: not started: ${labelOf(ref)} could not be read`
   if (!read.isOpen) return `${name}: not started: ${labelOf(ref)} is closed`
+  // The author is checked here, before another machine is asked, which would only say the same after a trip over ssh.
+  const untrusted = untrustedReason(name, labelOf(ref), read.authorAssociation)
+  if (untrusted !== null) return untrusted
   const where = runsOn(read.body)
   const placement = where === null ? undefined : placementOf(where, ticket.machines ?? {})
   // Another machine keeps its own sessions: whether one exists there, and how many run there, is for it to say.
