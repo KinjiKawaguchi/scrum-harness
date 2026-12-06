@@ -166,14 +166,14 @@ describe('adding a new issue to the board with gh, for a member who takes it', (
     addNewIssueToBoard(without.run, config, REPO, 7)
     assert.deepEqual(without.edits(), ['F_Status=O_Backlog', 'F_Team=O_node'])
     const there = fakeGh({ status: 'Next', team: 'node', fields: { Status: ['Backlog', 'Next'], Team: ['node'], 'Blocked reason': ['None'] } })
-    assert.equal(addNewIssueToBoard(there.run, config, REPO, 7), 'on-board')
+    assert.deepEqual(addNewIssueToBoard(there.run, config, REPO, 7), { onBoard: { team: 'node' } })
     assert.deepEqual(there.edits(), [])
   })
 
   it('leaves an issue that has a team value alone, this team\'s or another\'s, with a Status or without one', () => {
     for (const options of [{ status: 'Next', team: 'clients' }, { status: 'Next', team: 'node' }, { status: null, team: 'clients' }, { status: null, team: 'node' }]) {
       const gh = fakeGh(options)
-      assert.equal(addNewIssueToBoard(gh.run, config, REPO, 7), 'on-board', JSON.stringify(options))
+      assert.deepEqual(addNewIssueToBoard(gh.run, config, REPO, 7), { onBoard: { team: options.team } }, JSON.stringify(options))
       assert.deepEqual(gh.edits(), [], JSON.stringify(options))
     }
   })
@@ -195,8 +195,8 @@ describe('adding a new issue to the board with gh, for a member who takes it', (
         const claimed = team === null && status !== null
         const isNew = team === null && status === null
         assert.deepEqual(teamEdits, claimed || isNew ? ['F_Team=O_node'] : [], `${status} ${team}`)
-        assert.equal(typeof answer === 'object' && answer.existing !== undefined, claimed, `${status} ${team}`)
-        assert.equal(answer === 'on-board', !claimed && !isNew, `${status} ${team}`)
+        assert.equal(typeof answer === 'object' && 'existing' in answer && answer.existing !== undefined, claimed, `${status} ${team}`)
+        assert.equal(typeof answer === 'object' && 'onBoard' in answer, !claimed && !isNew, `${status} ${team}`)
       }
     }
   })
