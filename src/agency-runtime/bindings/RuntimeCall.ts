@@ -3,6 +3,7 @@ import type { AskKind } from "./AskKind.js";
 import type { AskOption } from "./AskOption.js";
 import type { EnvelopeId } from "./EnvelopeId.js";
 import type { Explanation } from "./Explanation.js";
+import type { HandedDefinition } from "./HandedDefinition.js";
 import type { Id } from "./Id.js";
 import type { NewTicket } from "./NewTicket.js";
 import type { PriorityChoice } from "./PriorityChoice.js";
@@ -15,7 +16,12 @@ import type { Timestamp } from "./Timestamp.js";
  * The operation and its input. `describe`, `view`, and `decide` are required; `tokenUsage`, `activity`,
  * `participantMetrics`, `members`, `tickets`, `prioritize`, and `createTicket` are optional, and the node calls one only when `Describe::ops` lists it.
  */
-export type RuntimeCall = { "op": "describe" } | { "op": "view", teamTurn?: boolean, } | { "op": "decide", decision: RuntimeDecision, } | { "op": "tokenUsage", days: number, } | { "op": "activity", since: Timestamp, limit: number, } | { "op": "participantMetrics", days: number, utcOffsetMinutes?: number, } | { "op": "members" } | { "op": "tickets" } | { "op": "talkSettings" } | { "op": "prioritize", target: string, priority: PriorityChoice, by: Id, byParticipant?: string, } | { "op": "createTicket" } & NewTicket | { "op": "message" } & RuntimeMessage | { "op": "conversation", after?: string, limit: number, waitSeconds?: number, } | { "op": "ask", from: string, 
+export type RuntimeCall = { "op": "describe" } | { "op": "view", teamTurn?: boolean, 
+/**
+ * The org's definition as this node holds it (the root's latest version): with it the harness holds the
+ * definition for a team that has had no message. Left out when the node holds none.
+ */
+definition?: HandedDefinition, } | { "op": "decide", decision: RuntimeDecision, } | { "op": "tokenUsage", days: number, } | { "op": "activity", since: Timestamp, limit: number, } | { "op": "participantMetrics", days: number, utcOffsetMinutes?: number, } | { "op": "members" } | { "op": "tickets" } | { "op": "talkSettings" } | { "op": "prioritize", target: string, priority: PriorityChoice, by: Id, byParticipant?: string, } | { "op": "createTicket" } & NewTicket | { "op": "message" } & RuntimeMessage | { "op": "conversation", after?: string, limit: number, waitSeconds?: number, } | { "op": "ask", from: string, 
 /**
  * The idempotency key of the write (see `is_write_id`): sent only to a runtime that lists `writeId` in `features`.
  */
