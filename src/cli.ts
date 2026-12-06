@@ -292,7 +292,7 @@ async function main(argv: readonly string[]): Promise<number> {
         if (epics === undefined) return 'launch.ticket.epics is not set: it says where the teams of the Epics are'
         if (!existsSync(template)) return `the template ${template} is not a file`
         const parentUnit = typeof flags['parent'] === 'string' ? flags['parent'] : undefined
-        return createEpicTeam({ epics, template: readFileSync(template, 'utf8'), talkDir: p.talk, remote: prt.remote, localMachine: localMachine(), keys: prt.workerKeys, ...(parentUnit === undefined ? {} : { parentUnit }) }, positional[1]).text
+        return createEpicTeam({ epics, template: readFileSync(template, 'utf8'), talkDir: p.talk, remote: prt.remote, localMachine: localMachine(), keys: prt.workerKeys, repos: cfg.repos, ...(parentUnit === undefined ? {} : { parentUnit }) }, positional[1]).text
       })
     case 'request':
       return print(requestCli(p, positional, flags, positional[0] === 'add' ? await readStdin() : '', new Date(), addresseeCheckOf(p, config)))
