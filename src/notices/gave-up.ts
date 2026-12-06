@@ -16,6 +16,10 @@ const OWNER = /^Owner of this change: (\S+)\s*$/
 const NOT_ALLOWED = /[^A-Za-z0-9 .,:;()#/_-]/g
 const NO_REASON = 'see the pull request'
 
+/** A repository's full name: the shape that goes into a URL and into a line shown to a member. */
+export const REPO_NAME = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/
+const MEMBER_NAME = /^[A-Za-z0-9_.-]{1,64}$/
+
 /**
  * The commit, the reason and the owner (when the line ends with `(owner <name>)`) of a gave-up notice, from the first line of a comment, or null when that line is not exactly the
  * notice. The reason is quoted to a member, so only the characters of NOT_ALLOWED's complement are kept, it is trimmed and cut to REASON_LIMIT characters, and one that is empty after that
@@ -24,8 +28,26 @@ const NO_REASON = 'see the pull request'
 export function parseGaveUp(commentBody: string): { readonly sha: string; readonly reason: string; readonly owner: string | null } | null {
   const match = GAVE_UP.exec(firstLine(commentBody))
   if (match === null) return null
-  const reason = (match[2] ?? '').replace(NOT_ALLOWED, '').trim().slice(0, REASON_LIMIT).trim()
-  return { sha: match[1] ?? '', reason: reason === '' ? NO_REASON : reason, owner: match[3] ?? null }
+  return { sha: match[1] ?? '', reason: narrowReason(match[2] ?? ''), owner: match[3] ?? null }
+}
+
+/** A reason as a member may be shown it: the allowed characters only, trimmed, at most REASON_LIMIT, and NO_REASON when nothing is left. */
+export function narrowReason(text: string): string {
+  const reason = text.replace(NOT_ALLOWED, '').trim().slice(0, REASON_LIMIT).trim()
+  return reason === '' ? NO_REASON : reason
+}
+
+/** Whether a value read back from a mailbox file has the shape of a notice, with every part one that may be shown. */
+export function isMergeNotice(value: unknown): value is MergeNotice {
+  const one = value as Partial<Record<keyof MergeNotice, unknown>> | null
+  return (
+    typeof one === 'object' && one !== null &&
+    typeof one.key === 'string' && typeof one.repo === 'string' && REPO_NAME.test(one.repo) &&
+    Number.isSafeInteger(one.number) && (one.number as number) > 0 &&
+    typeof one.sha === 'string' && /^[0-9a-f]{8}$/.test(one.sha) &&
+    typeof one.reason === 'string' && typeof one.member === 'string' && MEMBER_NAME.test(one.member) &&
+    Number.isSafeInteger(one.commentId)
+  )
 }
 
 /** The name on the first line of a pull request's body, `Owner of this change: <name>`, or null when that line is not that. */
@@ -67,11 +89,11 @@ function noticeOf(comment: CommentView, pull: OpenPullView | undefined, config: 
 
 /**
  * What the member is told: a fixed frame around one fixed line for each notice. Only the repository (from the configuration), the number, the short commit and the reason go in, and
- * the reason, which is the one thing of the code host's words, is quoted: parseGaveUp took out its control characters and cut it, and a double quote in it becomes a single one, so it
- * cannot end the quote. Nothing else of the pull request (its title, body or comments) is ever put in.
+ * the reason, which is the one thing of the code host's words, is quoted, and is narrowed again here to the allowed characters, which hold no quote, so it cannot end the quote
+ * whatever a notice holds. Nothing else of the pull request (its title, body or comments) is ever put in.
  */
 export function noticeLine(notice: MergeNotice): string {
-  return `[Merge train] ${notice.repo}#${notice.number} lost merge-ready at ${notice.sha}; the train's reason, quoted: "${notice.reason.replaceAll('"', "'")}". Fix it, push, and put the label back.`
+  return `[Merge train] ${notice.repo}#${notice.number} lost merge-ready at ${notice.sha}; the train's reason, quoted: "${narrowReason(notice.reason)}". Fix it, push, and put the label back.`
 }
 
 export function noticeFrame(notices: readonly MergeNotice[]): string {

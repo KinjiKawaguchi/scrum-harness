@@ -1,10 +1,9 @@
-import type { CommentView, OpenPullView } from '../../notices/gave-up.ts'
+import { REPO_NAME, type CommentView, type OpenPullView } from '../../notices/gave-up.ts'
 import type { Conditional, NoticeSource } from '../../ports/notices.ts'
 import type { GhRun } from './gh.ts'
 
 const PAGE = 100
 const COMMENT_PAGES = 5
-const REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/
 const TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/
 
 type Answer = { readonly body: string; readonly etag: string | null; readonly hasNext: boolean }
@@ -62,7 +61,7 @@ const isNotNull = <T>(value: T | null): value is T => value !== null
 export function githubNoticeSource(run: GhRun): NoticeSource {
   return {
     openPulls(repo, etag): Conditional<readonly OpenPullView[]> {
-      if (!REPO.test(repo)) throw new Error(`not a repository name: ${repo}`)
+      if (!REPO_NAME.test(repo)) throw new Error(`not a repository name: ${repo}`)
       const path = `repos/${repo}/pulls?state=open&per_page=${PAGE}`
       const answer = call(run, path, etag)
       if (answer === 'unchanged') return answer
@@ -70,7 +69,7 @@ export function githubNoticeSource(run: GhRun): NoticeSource {
       return { value: listOf(answer.body, path).map((record) => pullOf(repo, record)).filter(isNotNull), etag: answer.etag }
     },
     commentsSince(repo, since, etag): Conditional<readonly CommentView[]> {
-      if (!REPO.test(repo)) throw new Error(`not a repository name: ${repo}`)
+      if (!REPO_NAME.test(repo)) throw new Error(`not a repository name: ${repo}`)
       if (!TIME.test(since)) throw new Error(`not a time: ${since}`)
       const path = (page: number): string => `repos/${repo}/issues/comments?since=${since}&sort=created&direction=desc&per_page=${PAGE}&page=${page}`
       const first = call(run, path(1), etag)
