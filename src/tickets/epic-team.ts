@@ -7,6 +7,7 @@ import { isSameName, orgUnitOf, readOrg } from '../members/org-check.ts'
 import { epicTeamDir, type EpicsConfig } from './epics.ts'
 import { isHere, placementOf, type Machines } from './machines.ts'
 import { parseTicketRef } from './ref.ts'
+import { grantFileOf, writeRevokeFile } from './grant-file.ts'
 import { grantCommandOf, keyPlanOf } from './worker-key.ts'
 
 /** What making a team for an Epic takes: where the teams are, the template of their configuration, and the org definition the harness keeps. */
@@ -82,7 +83,9 @@ export function writeTeamConfig(stateDir: string | undefined, text: string): Epi
  */
 export function removeTeamConfig(stateDir: string | undefined, keys: WorkerKeys, machine?: string): EpicTeamResult {
   if (stateDir === undefined || stateDir === '') return { isOk: false, text: 'SCRUM_STATE_DIR is not set: it names the state directory of the team to take away' }
-  if (!existsSync(stateDir)) return { isOk: true, text: `${stateDir} is not there` }
+  const revokeFile = writeRevokeFile(stateDir)
+  const revoke = revokeFile === null ? '' : `; the commands that end the grants of its keys, for the node's owner, are in ${revokeFile}`
+  if (!existsSync(stateDir)) return { isOk: true, text: `${stateDir} is not there${revoke}` }
   const keyProblem = machine === undefined ? null : removeKeyOf(stateDir, machine, keys)
   if (keyProblem !== null) return { isOk: false, text: keyProblem }
   const cache = join(stateDir, 'cache')
@@ -90,7 +93,7 @@ export function removeTeamConfig(stateDir: string | undefined, keys: WorkerKeys,
   rmSync(join(stateDir, 'config.json'), { force: true })
   rmSync(cache, { recursive: true, force: true })
   rmdirSync(stateDir)
-  return { isOk: true, text: `took away ${stateDir}` }
+  return { isOk: true, text: `took away ${stateDir}${revoke}` }
 }
 
 /** Takes away the Worker's key file that `key` made on this machine for the team whose configuration is in `stateDir`; why it could not, or null. */
@@ -187,7 +190,7 @@ function grantsFile(request: EpicTeamRequest, config: Config, publicKeys: Readon
     const plan = keyPlanOf(config, machine)
     return 'problem' in plan ? [] : [`# the key made on ${machine}`, grantCommandOf(plan, key)]
   })
-  const file = join(request.epics.dir, `${name}.agent-keys.txt`)
+  const file = grantFileOf(join(request.epics.dir, name))
   writeFileSync(file, `${lines.join('\n')}\n`)
   return file
 }
