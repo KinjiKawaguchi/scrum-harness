@@ -1,6 +1,7 @@
 import { setTimeout as sleep } from 'node:timers/promises'
+import { statSync } from 'node:fs'
 import { talkOf } from '../agency-runtime/config.ts'
-import type { Config } from '../config.ts'
+import { configPath, loadConfig, type Config } from '../config.ts'
 import type { AgentRecordReader } from '../ports/index.ts'
 import { deliverFor } from './agent-deliver.ts'
 import { talkWithFor } from './target.ts'
@@ -27,10 +28,32 @@ export const watchTimeoutSecondsOf = (config: Config | null): number => Math.cei
 /** What a watch calls to take a queued message: the text to wake the session with, or null. */
 export type Inbox = () => string | null
 
-/** The inbox of a session whose member takes messages, or undefined when messages are off or the member takes none. */
-export function inboxFor(p: { readonly talk: string }, config: Config, name: string, sessionId: string | undefined, records: AgentRecordReader | null): Inbox | undefined {
+/** When the configuration file was last written, or null when it cannot be read. */
+function writtenAt(dir: string): number | null {
+  try {
+    return statSync(configPath(dir)).mtimeMs
+  } catch {
+    return null
+  }
+}
+
+/**
+ * The inbox of a session whose member takes messages, or undefined when messages are off or the member takes none. A watch lives for hours, so the check made
+ * before a message is shown (`talk.custody` and the rest of the talk section) reads the configuration again whenever the file was written since, and goes on with
+ * the last good one when the file cannot be read at that moment.
+ */
+export function inboxFor(p: { readonly talk: string; readonly dir: string }, config: Config, name: string, sessionId: string | undefined, records: AgentRecordReader | null): Inbox | undefined {
   if (sessionId === undefined || talkOf(config) === null || talkWithFor(config, name) === null) return undefined
-  return () => deliverFor(p.talk, config, name, new Date(), sessionId, records)
+  let current = config
+  let seen = writtenAt(p.dir)
+  return () => {
+    const written = writtenAt(p.dir)
+    if (written !== null && written !== seen) {
+      seen = written
+      current = loadConfig(p.dir) ?? current
+    }
+    return deliverFor(p.talk, current, name, new Date(), sessionId, records)
+  }
 }
 
 /** Waits `ms`, looking at the inbox every `pollMs`. Returns what the inbox gave, or null when the time passed without it. */
