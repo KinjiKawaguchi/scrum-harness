@@ -17,6 +17,9 @@ export type TurnError = {
   readonly isLast: boolean
 }
 
+/** What a settings file of Claude Code says of the harness's `scrum watch` hook: the shortest timeout among its entries, in seconds (null when an entry has none). */
+export type WatchHookTimeout = { readonly path: string; readonly seconds: number | null }
+
 /** An agent session's name and activity. */
 export type SessionDirectory = {
   /** From session_id, looks up that session's name (the name shown in ListAgents) and pid */
@@ -32,4 +35,6 @@ export type SessionDirectory = {
    * process is gone, or the adapter does not know it). An entry added after the start, in the user's configuration, is not in the command line. Absent when the adapter cannot tell
    */
   readonly hasMcpEntry?: (sessionId: string) => boolean | null
+  /** The settings files of the directories this team's sessions run under that hold a `scrum watch` hook, and its timeout there. Absent when the adapter cannot tell */
+  readonly watchHookTimeouts?: () => readonly WatchHookTimeout[]
 }
