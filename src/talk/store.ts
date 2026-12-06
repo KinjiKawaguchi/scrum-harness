@@ -47,13 +47,15 @@ export type FeedEntry = {
   readonly seq: number
   readonly id: string
   readonly at: string
-  readonly kind: 'delivered' | 'expired' | 'reply' | 'held'
+  readonly kind: 'delivered' | 'expired' | 'refused' | 'reply' | 'held'
   readonly member: string
   /** The agent's `talkWith`: the name the harness keeps is turned into it when an entry is written. */
   readonly participant: string
   readonly message?: string
   readonly inReplyTo?: readonly string[]
   readonly text?: string
+  /** Why a `refused` entry's message was refused, and only a refused one's: one word of 1 to 32 letters `a-z`, never text. */
+  readonly refusedBecause?: string
 }
 
 const DAY_MS = 24 * 60 * 60_000

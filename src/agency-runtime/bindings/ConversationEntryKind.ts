@@ -3,4 +3,4 @@
 /**
  * What a runtime says became of a message, or what an agent wrote back.
  */
-export type ConversationEntryKind = "delivered" | "expired" | "reply" | "held" | "unknown";
+export type ConversationEntryKind = "delivered" | "expired" | "refused" | "reply" | "held" | "unknown";

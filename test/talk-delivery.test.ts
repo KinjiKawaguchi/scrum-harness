@@ -131,7 +131,7 @@ describe('delivering queued messages', () => {
       handWritten()
       assert.equal(deliver(), null)
       assert.deepEqual([readMessage(dir(), ID)?.state, readMessage(dir(), ID)?.refusedBecause], ['refused', 'malformed'])
-      assert.equal(readFeed(dir()).length, 0)
+      assert.deepEqual(readFeed(dir()).map((entry) => [entry.kind, entry.refusedBecause, entry.text]), [['refused', 'malformed', undefined]])
     })
 
     it('is never printed with a signed document that another key signed, or one of another message', () => {

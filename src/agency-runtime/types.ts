@@ -184,12 +184,13 @@ export type ConversationRequest = { readonly runtime: string; readonly org: stri
 export type ConversationEntry = {
   readonly id: string
   readonly at: string
-  readonly kind: 'delivered' | 'expired' | 'reply' | 'held'
+  readonly kind: 'delivered' | 'expired' | 'refused' | 'reply' | 'held'
   readonly member: string
   readonly participant: string
   readonly message?: string
   readonly inReplyTo?: readonly string[]
   readonly text?: string
+  readonly refusedBecause?: string
 }
 
 export type ConversationFeed = { readonly org: string; readonly team: string; readonly entries: readonly ConversationEntry[]; readonly cursor: string; readonly truncated: boolean }
