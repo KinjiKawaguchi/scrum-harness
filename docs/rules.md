@@ -214,6 +214,7 @@ After the time of a checkpoint has passed, a hook of any session of the team sta
 
 - With the scripts of `scripts.setStatus` and `scripts.bulkStatus`, increasing In Progress beyond the limit.
 - With the same scripts, setting a Status on a PR.
+- In a team that has a `mergeNotice` section, a member's `gh pr create`, or `gh pr edit` that sets the body, whose body does not start with the line `Owner of this change: <the member's own name>`. The body is read from `--body`, from one `$(cat <<'EOF' ... EOF)`, or from the file of `--body-file`; a body that cannot be read from the command (a variable, standard input, a file that is not there yet) is refused with the same fix, which is to write the body to a file first and pass it with `--body-file`. The lead and ticket sessions are not held to it. It is a deterrent: `gh api` or the web page reach the body without it, and a pull request with no owner line sends the train's notice to the lead.
 
 To exceed the limit on purpose, add `SCRUM_GUARD=off` to the command and leave the reason in the sprint record.
 

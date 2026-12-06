@@ -19,6 +19,7 @@ import { keyScopeOf } from '../tickets/key-scope.ts'
 import { readTicketSessions } from '../tickets/sessions.ts'
 import { selfGuardReason } from './self-guard.ts'
 import { takeNotices } from '../notices/mailbox.ts'
+import { prOwnerReason } from './pr-owner-guard.ts'
 import { hasStopMeasure, noteStopMeasure } from './stop-measure.ts'
 import { techleadAfterTool, techleadDiff, techleadSessionStart, techleadStop } from './techlead.ts'
 
@@ -97,6 +98,8 @@ function selfGuard(input: HookInput, deps: HookDeps): HookResult | null {
 function guard(input: HookInput, deps: HookDeps): HookResult {
   const own = selfGuard(input, deps)
   if (own !== null) return own
+  const ownerLine = prOwnerReason(input, deps.config, deps.identity?.name ?? null)
+  if (ownerLine !== null) return deny(ownerLine)
   const call = toolCall(input)
   const snapshot = loadSnapshot(deps.p)
   if (call === null || snapshot === null) return NOTHING
