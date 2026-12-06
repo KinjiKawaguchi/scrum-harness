@@ -37,13 +37,15 @@ function endRunning(config: Config, ports: Ports, session: TicketSession, found:
     return null
   }
   const session_ = config.launch?.tmuxSession ?? ''
+  // The session ended on its own and only a sidebar or a shell is left in the window: nothing can be asked to exit, so the window is closed.
+  const isEmpty = ports.members.holdsMember?.(session_, session.name) === false
   try {
-    ports.members.stop(session_, session.name, 'graceful')
+    ports.members.stop(session_, session.name, isEmpty ? 'kill' : 'graceful')
   } catch (error) {
-    return `${session.name}: ${labelOf(session.ticket)} is over (${reason}) but the session could not be asked to exit: ${message(error)}`
+    return `${session.name}: ${labelOf(session.ticket)} is over (${reason}) but ${isEmpty ? 'its window could not be closed' : 'the session could not be asked to exit'}: ${message(error)}`
   }
   if (reason === 'handed over') saveTicketSessions(path, withSession(readTicketSessions(path), { ...session, isHandedOver: true }))
-  return `${session.name}: ${labelOf(session.ticket)} is over (${reason}); the session is asked to exit`
+  return `${session.name}: ${labelOf(session.ticket)} is over (${reason}); ${isEmpty ? 'its window held no session and is closed' : 'the session is asked to exit'}`
 }
 
 /** The worktree of a session that is over: removed when it holds nothing that would be lost, else kept and named. The record goes with it unless `keepRecord`. */
