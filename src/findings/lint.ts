@@ -40,7 +40,7 @@ import { readStartFailures, type StartFailure } from '../members/start-failures.
 import { lintLaunchConfig } from '../members/launch-check.ts'
 import { lintFreshness, lintTeamValue, lintTeamValues } from '../board/freshness.ts'
 import { readRefreshFailure, type RefreshFailure } from '../board/refresh-failure.ts'
-import { lintOrg, readOrg, type OrgReading } from '../members/org-check.ts'
+import { lintOrg, lintUnitSplit, readOrg, type OrgReading } from '../members/org-check.ts'
 import { readGrantFile, type MadeKey } from '../tickets/grant-file.ts'
 import { lintOrphanGrants, lintWorkerKeys, readGrantRecord, type GrantRecord } from '../tickets/grants.ts'
 import { epicTeamNames } from '../tickets/epics.ts'
@@ -149,6 +149,7 @@ export function lintAll(ctx: LintContext): LintResult {
     ...lintLaunchConfig(ctx.config),
     ...lintWorkerKeys(ctx.grants ?? null, ctx.config, ctx.now, ctx.madeKeys ?? []),
     ...lintOrphanGrants(ctx.grants ?? null, ctx.config, ctx.epicTeams ?? []),
+    ...lintUnitSplit(ctx.config),
     ...(ctx.org === undefined ? [] : [...lintOrg(ctx.org, ctx.config), ...lintRemovedAgents(ctx.requests ?? [], ctx.org)]),
   ]
   // While the weekly budget is used the harness holds back new work on purpose, so an idle member is no finding.
