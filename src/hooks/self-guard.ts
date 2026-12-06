@@ -3,6 +3,8 @@ import { homedir } from 'node:os'
 import { basename, dirname, join, resolve, sep } from 'node:path'
 import { configPath } from '../config.ts'
 import type { Paths } from '../store.ts'
+import type { KeyScope } from '../tickets/key-scope.ts'
+import { keysReason, type KeyTools } from './key-guard.ts'
 import { isSubstituted, simpleCommands, type SimpleCommand } from './shell-words.ts'
 
 /**
@@ -205,12 +207,19 @@ function allCommands(source: string, depth = 0): readonly SimpleCommand[] {
   return [...commands, ...inner]
 }
 
-function bashReason(source: string, p: Paths): string | null {
+/** What a session is kept from: the harness's own store while the owner's messages are on (`isStoreGuarded`), and the Workers' keys (`keys`, for a ticket session). */
+export type GuardScope = { readonly isStoreGuarded: boolean; readonly keys: KeyScope | null }
+
+function bashReason(source: string, p: Paths, scope: GuardScope): string | null {
   let cwd: string | null = null
+  const tools: KeyTools = { expand: (word) => { const path = expanded(word, p); return path.includes('$') ? null : path }, canonical, subcommand: agencySubcommand }
   for (const command of allCommands(source)) {
     const words = effective(command.words)
     cwd = movedTo(words, p, cwd)
     const name = basename(words[0] ?? '')
+    const keyReason = scope.keys === null ? null : keysReason(command, words, scope.keys, cwd, tools)
+    if (keyReason !== null) return keyReason
+    if (!scope.isStoreGuarded) continue
     if (runsRuntime(words)) return "it calls the harness's runtime command, which the node alone uses"
     if (SOCKET_TOOLS.has(name) && words.some((word) => word.includes('.runtime.so'))) return "it talks to the harness's runtime socket, which the node alone uses"
     if (signs(words)) return 'it signs with a key kept in a file, which would make the words of the owner appear'
@@ -225,10 +234,14 @@ function filesOf(input: Record<string, unknown>): readonly string[] {
 }
 
 /** The reason a tool call is refused, or null when it is not. */
-export function selfGuardReason(input: Record<string, unknown>, p: Paths): string | null {
+export function selfGuardReason(input: Record<string, unknown>, p: Paths, scope: GuardScope = { isStoreGuarded: true, keys: null }): string | null {
   const tool = typeof input.tool_name === 'string' ? input.tool_name : ''
-  if (FILE_TOOLS.has(tool)) return filesOf(input).some((path) => isProtected(path, p)) ? "it writes the harness's configuration or its message store" : null
+  if (FILE_TOOLS.has(tool)) {
+    const files = filesOf(input)
+    if (scope.isStoreGuarded && files.some((path) => isProtected(path, p))) return "it writes the harness's configuration or its message store"
+    return scope.keys !== null && files.some((path) => [resolve(path), canonical(path)].some((target) => scope.keys?.dirs.some((dir) => [dir, canonical(dir)].some((one) => target === one || target.startsWith(`${one}${sep}`))))) ? 'it reaches the keys of the Workers, which the session\'s tools do not touch' : null
+  }
   if (tool !== 'Bash') return null
   const command = (input.tool_input as { command?: unknown } | undefined)?.command
-  return typeof command === 'string' ? bashReason(command, p) : null
+  return typeof command === 'string' ? bashReason(command, p, scope) : null
 }

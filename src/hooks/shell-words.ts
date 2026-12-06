@@ -4,7 +4,7 @@
  * `$(`, but not inside quotes, a here-document's body is not read as commands, and a command substitution is a command of its own and leaves `$()` in the word it
  * stood in. It is not a shell: it reads enough to tell what a command starts with, which is all the guard needs, and it never runs anything.
  */
-export type SimpleCommand = { readonly words: readonly string[]; readonly redirects: readonly string[] }
+export type SimpleCommand = { readonly words: readonly string[]; readonly redirects: readonly string[]; /** The files its input is read from (`< file`) */ readonly inputs?: readonly string[] }
 
 type Out = SimpleCommand[]
 const SUBSTITUTION = '$()'
@@ -23,6 +23,7 @@ function readCommands(reader: Reader, nested: boolean): void {
   const { source } = reader
   let words: string[] = []
   let redirects: string[] = []
+  let inputs: string[] = []
   let word = ''
   let hasWord = false
   let target: 'word' | 'redirect' | 'input' = 'word'
@@ -31,6 +32,7 @@ function readCommands(reader: Reader, nested: boolean): void {
   const endWord = (): void => {
     if (!hasWord) return
     if (target === 'redirect') redirects.push(word)
+    else if (target === 'input') inputs.push(word)
     else if (target === 'word') words.push(word)
     target = 'word'
     word = ''
@@ -38,9 +40,10 @@ function readCommands(reader: Reader, nested: boolean): void {
   }
   const endCommand = (): void => {
     endWord()
-    if (words.length > 0 || redirects.length > 0) reader.out.push({ words, redirects })
+    if (words.length > 0 || redirects.length > 0 || inputs.length > 0) reader.out.push({ words, redirects, ...(inputs.length === 0 ? {} : { inputs }) })
     words = []
     redirects = []
+    inputs = []
     target = 'word'
   }
   const substitution = (): void => {

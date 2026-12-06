@@ -20,5 +20,8 @@ export function keyPlanOf(config: Config, machine: string): WorkerKeyPlan | { re
   return { agency: keys.agency, file: join(keys.dir, `${org}-${team}-${worker}.key`), org, team, worker }
 }
 
-/** What the node's owner runs to grant the key (the public half only), for the default 90 days. */
-export const grantCommandOf = (plan: WorkerKeyPlan, publicKey: string): string => `agency agent-key add --org ${plan.org} --team ${plan.team} --as ${plan.worker} --key ${publicKey}`
+/** How long a grant of a Worker's key lasts, in days: the node's own default is longer than a Worker needs between renewals. */
+export const GRANT_DAYS = 30
+
+/** What the node's owner runs to grant the key (the public half only). */
+export const grantCommandOf = (plan: WorkerKeyPlan, publicKey: string): string => `agency agent-key add --org ${plan.org} --team ${plan.team} --as ${plan.worker} --key ${publicKey} --days ${GRANT_DAYS}`

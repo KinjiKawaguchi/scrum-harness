@@ -10,10 +10,14 @@ const mcpArguments = (mcp: McpServer | undefined): readonly string[] => (mcp ===
  * `claude [--mcp-config <json>] -n <name> [--resume <session>] --model <model> --effort <level> "<brief>"`. Permission prompts are on unless the member says `permissions: "skip"`,
  * which is the only way `--dangerously-skip-permissions` is passed.
  */
-export const claudeCodeLauncher: ProductLauncher = ({ name, spec, brief, resume, mcp }) => [
+/** `--disallowedTools <rules...>`: a list, so what follows it must be an option too; it goes with `--mcp-config`, before `-n`. */
+const deniedArguments = (denied: readonly string[] | undefined): readonly string[] => (denied === undefined || denied.length === 0 ? [] : ['--disallowedTools', ...denied])
+
+export const claudeCodeLauncher: ProductLauncher = ({ name, spec, brief, resume, mcp, denied }) => [
   'claude',
   ...(spec.permissions === 'skip' ? ['--dangerously-skip-permissions'] : []),
   ...mcpArguments(mcp),
+  ...deniedArguments(denied),
   '-n',
   name,
   ...(resume === undefined ? [] : ['--resume', resume]),
