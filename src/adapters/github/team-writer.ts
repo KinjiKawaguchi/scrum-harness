@@ -68,13 +68,15 @@ export function addIssueToBoard(run: GhRun, config: Config, repo: string, number
 
 /**
  * Adds an open issue that is not on the board yet: Status Backlog and, when the board is shared, this team's value in the team field. An issue that is on the board
- * already (it has a Status or a team value there, whichever team's it is) is left as it is and answers 'on-board'; one that is not open answers 'not-open' and is
- * not added. It is what lets a member take an issue the copy has not seen, without taking it from another team.
+ * already (it has a Status or a team value there, whichever team's it is) is left as it is and answers 'on-board'; one that is not open answers 'not-open', and a pull request 'not-issue'; neither is
+ * added. It is what lets a member take an issue the copy has not seen, without taking it from another team.
  */
-export function addNewIssueToBoard(run: GhRun, config: Config, repo: string, number: number): AddedIssue | 'on-board' | 'not-open' {
+export function addNewIssueToBoard(run: GhRun, config: Config, repo: string, number: number): AddedIssue | 'on-board' | 'not-open' | 'not-issue' {
   if (!REPO.test(repo) || !Number.isInteger(number)) throw new Error(`not an issue: ${repo}#${number}`)
-  const issue = JSON.parse(run(['api', `repos/${repo}/issues/${number}`])) as { node_id?: unknown; title?: unknown; state?: unknown; user?: { login?: unknown } | null }
+  const issue = JSON.parse(run(['api', `repos/${repo}/issues/${number}`])) as { node_id?: unknown; title?: unknown; state?: unknown; user?: { login?: unknown } | null; pull_request?: unknown }
   if (typeof issue.node_id !== 'string') throw new Error(`cannot read ${repo}#${number}`)
+  // The issues endpoint answers a pull request too (with a `pull_request` key); only an issue is added, and only an open one.
+  if (issue.pull_request !== undefined) return 'not-issue'
   if (issue.state !== 'open') return 'not-open'
   const mutation = 'mutation($p:ID!,$c:ID!){ addProjectV2ItemById(input:{projectId:$p,contentId:$c}){ item{ id } } }'
   const itemId = JSON.parse(run(['api', 'graphql', '-f', `query=${mutation}`, '-f', `p=${config.projectId}`, '-f', `c=${issue.node_id}`])).data?.addProjectV2ItemById?.item?.id

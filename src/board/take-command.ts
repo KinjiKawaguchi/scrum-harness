@@ -30,7 +30,7 @@ function addedRow(config: Config, ports: Ports, ref: { readonly repo: string; re
   try {
     const added = addNewToBoard(ref.repo, ref.number)
     if (added === 'on-board') return `not taken: ${label_} is on the board already, but not in this team's part of the copy (another team's, or added since the last read): run ${SCRUM_CLI} refresh`
-    if (added === 'not-open') return `not taken: ${label_} is not an open issue`
+    if (added === 'not-open' || added === 'not-issue') return `not taken: ${label_} is ${added === 'not-issue' ? 'a pull request, not an issue' : 'not an open issue'}`
     return rowOf(config, ref.repo, ref.number, added)
   } catch (error) {
     return `could not add ${label_} to the board: ${(error instanceof Error ? error.message : String(error)).slice(0, 200)}`
@@ -41,7 +41,10 @@ function addedRow(config: Config, ports: Ports, ref: { readonly repo: string; re
 export function takeCommand(p: Paths, config: Config, ports: Ports, positional: readonly string[], flags: Flags, now: Date): string {
   const member = memberOf(flags)
   if (member === null) return 'say who you are: run it in a session started under a member name (SCRUM_NAME), or pass --as <member>'
-  const ref = parseRef(positional[1] ?? '', config)
+  const text = positional[1] ?? ''
+  // The same number is in each repository of the team, so a bare one names none of them: it is not read as the default repository's.
+  if (/^\d+$/.test(text) && config.repos.length > 1) return `pass the repository with the number: <repo>#<number>, where the repository is one of: ${config.repos.map(shortRepo).join(', ')}`
+  const ref = parseRef(text, config)
   if (ref === null) return 'pass an issue as <number> or <repo>#<number>'
   const snapshot = loadSnapshot(p)
   if (snapshot === null) return `the board has not been read yet; run ${SCRUM_CLI} refresh`

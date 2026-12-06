@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { githubBoardWriter } from '../src/adapters/github/board-writer.ts'
 import { addIssueToBoard, addNewIssueToBoard, setItemTeam } from '../src/adapters/github/team-writer.ts'
 import { boardCommand } from '../src/board/board-command.ts'
 import { lintBoard } from '../src/board/rules.ts'
@@ -103,13 +104,13 @@ describe('B-NO-TEAM and the off-board fix on a shared board', () => {
 })
 
 /** A fake gh for the GraphQL calls the writer makes: one answer per recognizable query. */
-function fakeGh(options: { status: string | null; team?: string | null; state?: string; fields?: Record<string, readonly string[]> }) {
+function fakeGh(options: { status: string | null; team?: string | null; state?: string; isPullRequest?: boolean; fields?: Record<string, readonly string[]> }) {
   const calls: string[][] = []
   const fields = options.fields ?? { Status: ['Backlog', 'Next'], Team: ['node', 'clients'] }
   const run = (args: readonly string[]): string => {
     calls.push([...args])
     const query = args.find((arg) => arg.startsWith('query='))?.slice(6) ?? ''
-    if (args[0] === 'api' && args[1]?.startsWith('repos/')) return JSON.stringify({ node_id: 'I_node', title: 'A title', state: options.state ?? 'open', user: { login: 'alice' } })
+    if (args[0] === 'api' && args[1]?.startsWith('repos/')) return JSON.stringify({ node_id: 'I_node', title: 'A title', state: options.state ?? 'open', user: { login: 'alice' }, ...(options.isPullRequest === true ? { pull_request: { url: 'x' } } : {}) })
     if (query.includes('addProjectV2ItemById')) return JSON.stringify({ data: { addProjectV2ItemById: { item: { id: 'PVTI_new' } } } })
     if (query.includes('fieldValueByName')) {
       const value = query.includes('fieldValueByName(name:"Team")') ? (options.team ?? null) : options.status
@@ -120,7 +121,7 @@ function fakeGh(options: { status: string | null; team?: string | null; state?: 
     return JSON.stringify({ data: { node: { field: names === undefined ? null : { id: `F_${name}`, options: names.map((one) => ({ id: `O_${one}`, name: one })) } } } })
   }
   const edits = () => calls.filter((call) => call[1] === 'item-edit').map((call) => `${call[call.indexOf('--field-id') + 1]}=${call[call.indexOf('--single-select-option-id') + 1]}`)
-  return { run, edits }
+  return { run, edits, calls }
 }
 
 describe('adding to the board with gh', () => {
@@ -182,5 +183,46 @@ describe('adding a new issue to the board with gh, for a member who takes it', (
     assert.equal(addNewIssueToBoard(gh.run, config, REPO, 7), 'not-open')
     assert.equal(gh.edits().length, 0)
     assert.throws(() => addNewIssueToBoard(gh.run, config, 'not a repo', 7), /not an issue/)
+  })
+})
+
+describe('adding what is not an open issue', () => {
+  it('does not add a pull request, merged or open, or a closed issue, and writes nothing for them', () => {
+    for (const options of [{ isPullRequest: true, state: 'closed' }, { isPullRequest: true, state: 'open' }, { state: 'closed' }]) {
+      const gh = fakeGh({ status: null, ...options })
+      const answer = addNewIssueToBoard(gh.run, config, REPO, 7)
+      assert.equal(answer, options.isPullRequest === true ? 'not-issue' : 'not-open', JSON.stringify(options))
+      assert.deepEqual([gh.edits(), gh.calls.some((call) => call.some((arg) => arg.includes('addProjectV2ItemById')))], [[], false], JSON.stringify(options))
+    }
+  })
+})
+
+describe('the scripts that write the assignee and the Status', () => {
+  const OTHER = 'example-org/other'
+  const item = (repo: string, number: number | null = 5) => ({ itemId: 'PVTI_x', kind: 'issue', repo, number, title: 't', state: 'OPEN', author: null, status: 'Next', reason: 'None', since: null, owner: null, assignee: null }) as unknown as BoardItem
+  const withScripts = (extra: Partial<Config>): Config => ({ ...config, scripts: { setStatus: 'set.sh', setReason: 'reason.sh', setAssignee: 'who.sh', clearValue: 'None' }, ...extra }) as Config
+  const writerOf = (cfg: Config) => {
+    const calls: string[][] = []
+    return { calls, writer: githubBoardWriter(cfg, (script, args) => { calls.push([script, ...args]) }, fakeGh({ status: null }).run) }
+  }
+
+  it('gives a bare number only for an item of the default repository, and refuses the number of an item of another repository', () => {
+    const { calls, writer } = writerOf(withScripts({ defaultRepo: REPO, repos: [REPO, OTHER] }))
+    writer.assign(item(REPO), 'Alice')
+    writer.setStatus(item(REPO), 'In Progress')
+    writer.setReason(item(REPO), 'None')
+    assert.deepEqual(calls, [['who.sh', '5', 'Alice'], ['set.sh', '5', 'In Progress'], ['reason.sh', '5', 'None']])
+    for (const write of [() => writer.assign(item(OTHER), 'Alice'), () => writer.setStatus(item(OTHER), 'In Progress'), () => writer.setReason(item(OTHER), 'None')]) {
+      assert.throws(write, /the scripts take only a number of .*cannot write to other#5/)
+    }
+    assert.equal(calls.length, 3, 'nothing was run for the other repository')
+  })
+
+  it('gives <repository name>#<number> for every item when the scripts take the repository, and refuses an item with no number', () => {
+    const { calls, writer } = writerOf(withScripts({ defaultRepo: REPO, repos: [REPO, OTHER], scriptsTakeRepo: true }))
+    writer.assign(item(OTHER), 'Alice')
+    writer.setStatus(item(REPO), 'Next')
+    assert.deepEqual(calls, [['who.sh', 'other#5', 'Alice'], ['set.sh', 'app#5', 'Next']])
+    assert.throws(() => writer.assign(item(REPO, null), 'Alice'), /without a number/)
   })
 })

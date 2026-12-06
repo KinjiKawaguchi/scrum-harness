@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { label } from '../../board/rules.ts'
 import type { BoardItem } from '../../board/types.ts'
 import { dispatchOf, type Config } from '../../config.ts'
 import type { BoardWriter } from '../../ports/index.ts'
@@ -49,9 +50,17 @@ export function applyMarks(run: GhRun, marks: readonly Mark[], config: Config): 
   })
 }
 
-function numberOf(item: BoardItem): string {
+/**
+ * The item as the configured scripts take it. A bare number is only an item of the repository the script defaults to (`defaultRepo`), and the same number exists in
+ * the other repositories of a shared board, so a script that takes only numbers is never given the number of an item of another repository: it would write to the
+ * item of that number in its own repository (and add it to the board when it is not there). With `scriptsTakeRepo` the item goes as `<repository name>#<number>`,
+ * whatever its repository (the same rule as the fix the board rules print, `fixWith`).
+ */
+function itemArgument(config: Config, item: BoardItem): string {
   if (item.number === null) throw new Error(`cannot write to an item without a number: ${item.title}`)
-  return String(item.number)
+  if (config.scriptsTakeRepo === true) return label(item)
+  if (item.repo === config.defaultRepo) return String(item.number)
+  throw new Error(`the scripts take only a number of ${config.defaultRepo}, so they cannot write to ${label(item)}: set scriptsTakeRepo in the configuration if they take <repository name>#<number>`)
 }
 
 /**
@@ -64,16 +73,16 @@ export function githubBoardWriter(config: Config, exec: Exec, run: GhRun): Board
     canAssign: setStatus !== undefined && setAssignee !== undefined,
     assign: (item, member) => {
       if (setAssignee === undefined) throw new Error('scripts.setAssignee is not configured')
-      exec(setAssignee, [numberOf(item), member])
+      exec(setAssignee, [itemArgument(config, item), member])
     },
     setStatus: (item, status) => {
       if (setStatus === undefined) throw new Error('scripts.setStatus is not configured')
-      exec(setStatus, [numberOf(item), status])
+      exec(setStatus, [itemArgument(config, item), status])
     },
     canSetReason: setReason !== undefined,
     setReason: (item, reason) => {
       if (setReason === undefined) throw new Error('scripts.setReason is not configured')
-      exec(setReason, [numberOf(item), reason])
+      exec(setReason, [itemArgument(config, item), reason])
     },
     addToBoard: (repo, number) => addIssueToBoard(run, config, repo, number),
     addNewToBoard: (repo, number) => addNewIssueToBoard(run, config, repo, number),
