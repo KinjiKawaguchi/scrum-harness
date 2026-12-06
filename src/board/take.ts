@@ -11,17 +11,22 @@ export type TakeDeps = { readonly p: Paths; readonly config: Config; readonly wr
 
 const isAssigned = (item: BoardItem): boolean => item.assignee !== null && item.assignee !== ''
 
+/** An empty blocked reason on an item whose Status is not the blocked one: nothing says it is blocked, so taking it writes the reason None. Without `blockedStatus` it cannot be told, and the item is refused. */
+const isReasonToWrite = (item: BoardItem, config: Config): boolean =>
+  (item.reason === null || item.reason === '') && config.blockedStatus !== undefined && item.status !== config.blockedStatus
+
 /**
  * Why `member` may not take `item` (set it In Progress with themselves as its assignee), or null when they may. The one rule that `scrum board take`, the hand-over
  * of `scrum dispatch` and `scrum ticket start` follow: an item that is assigned to someone else, blocked, a pull request or not open is not taken, and the In
- * Progress limit is kept as the write guard keeps it. An item that is already the member's and In Progress passes.
+ * Progress limit is kept as the write guard keeps it. An item that is already the member's and In Progress passes. An item with no blocked reason passes when its Status is not
+ * the blocked one (`blockedStatus`): taking it writes the reason None.
  */
 export function takeProblem(snapshot: Snapshot, item: BoardItem, member: string, config: Config): string | null {
   const name = label(item)
   if (item.kind === 'pr') return `${name} is a pull request, which has no Status`
   if (item.kind !== 'issue' || item.state !== 'OPEN') return `${name} is not an open issue`
   if (isAssigned(item) && item.assignee !== member) return `${name} is assigned to ${item.assignee}`
-  if (item.reason !== config.reasonNone) return `${name} is blocked (${item.reason ?? 'no reason'})`
+  if (item.reason !== config.reasonNone && !isReasonToWrite(item, config)) return `${name} is blocked (${item.reason ?? 'no reason'})`
   return checkGuard(snapshot, [{ kind: 'set-status', label: name, status: config.statuses.doing }], config)
 }
 
@@ -31,9 +36,13 @@ export function takeItem(deps: TakeDeps, snapshot: Snapshot, item: BoardItem, me
   const problem = takeProblem(snapshot, item, member, config)
   if (problem !== null) return problem
   if (!writer.canAssign) return 'this board cannot be written from here (scripts.setAssignee and scripts.setStatus are not both configured)'
+  const isReasonMissing = item.reason !== config.reasonNone
+  if (isReasonMissing && !writer.canSetReason) return 'this board cannot be written from here (the item has no blocked reason, and scripts.setReason is not configured)'
+  if (isReasonMissing) writer.setReason(item, config.reasonNone)
   if (item.assignee !== member) writer.assign(item, member)
   if (item.status !== config.statuses.doing) writer.setStatus(item, config.statuses.doing)
   const commands = [
+    ...(isReasonMissing ? [{ kind: 'set-reason', label: label(item), reason: config.reasonNone, since: null } as const] : []),
     { kind: 'set-assignee', label: label(item), assignee: member },
     { kind: 'set-status', label: label(item), status: config.statuses.doing },
   ] as const
