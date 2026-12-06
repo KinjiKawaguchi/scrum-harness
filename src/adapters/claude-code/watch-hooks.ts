@@ -18,14 +18,15 @@ export function watchTimeoutsIn(settings: Settings): readonly (number | null)[] 
 }
 
 /**
- * What each settings file that exists says of the harness's watch hook: the shortest timeout among its `scrum watch` entries. A file that cannot be read, or
- * holds none, is left out: it is not a file the harness installed into (the installer's own check says that a directory has no hooks at all).
+ * What each settings file that exists says of the harness's watch hook: the shortest timeout among its `scrum watch` entries, and the live sessions under its
+ * directory (`sessionsOf(i)`: null when the directory of the i-th file is not known). A file that cannot be read, or holds no watch hook, is left out: it is not a
+ * file the harness installed into (the installer's own check says that a directory has no hooks at all).
  */
-export function readWatchHookTimeouts(paths: readonly string[]): readonly WatchHookTimeout[] {
-  return paths.flatMap((path) => {
+export function readWatchHookTimeouts(paths: readonly string[], sessionsOf: (index: number) => readonly string[] | null = () => null): readonly WatchHookTimeout[] {
+  return paths.flatMap((path, index) => {
     if (!existsSync(path)) return []
     const timeouts = watchTimeoutsIn(readJson<Settings>(path, {}))
     if (timeouts.length === 0) return []
-    return [{ path, seconds: timeouts.includes(null) ? null : Math.min(...(timeouts as readonly number[])) }]
+    return [{ path, seconds: timeouts.includes(null) ? null : Math.min(...(timeouts as readonly number[])), sessions: sessionsOf(index) }]
   })
 }

@@ -58,10 +58,23 @@ export function parseSessionFile(raw: unknown, isAlive: (pid: number) => boolean
   return { sessionId, name, state, since: at, updatedAt: at, isAlive: isAlive(pid), nameSince: toIso(record.nameSince) }
 }
 
+/**
+ * The names of the live sessions whose record is in the i-th session folder, which belongs to the i-th settings file: only when the folders and the settings
+ * files are the same number, so that they pair up (an environment variable that replaces one list and not the other breaks the pairing, and then it is not known).
+ */
+function liveSessionNamesIn(dirs: readonly string[], settings: readonly string[], index: number): readonly string[] | null {
+  const dir = dirs[index]
+  if (dirs.length !== settings.length || dir === undefined) return null
+  return readSessionRecords(dir).flatMap((record) => {
+    const signal = parseSessionFile(record, isPidAlive)
+    return signal !== null && signal.isAlive ? [signal.name] : []
+  })
+}
+
 /** Re-reads Claude Code's session records (`sessions` in each configuration directory; SCRUM_SESSIONS_DIR replaces them with one folder) on every read. */
 export function claudeCodeSessions(dirs: readonly string[] = sessionsDirs(claudeConfigDirs(undefined)), projects: readonly string[] = projectsDirs(claudeConfigDirs(undefined)), settings: readonly string[] = settingsPaths(claudeConfigDirs(undefined))): SessionDirectory {
   return {
-    watchHookTimeouts: () => readWatchHookTimeouts(settings),
+    watchHookTimeouts: () => readWatchHookTimeouts(settings, (index) => liveSessionNamesIn(dirs, settings, index)),
     turnError: (sessionId) => claudeCodeTurnError(projects, sessionId),
     version: (sessionId) => claudeCodeVersion(projects, sessionId),
     hasMcpEntry: (sessionId) => {
