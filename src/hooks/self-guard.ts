@@ -4,7 +4,7 @@ import { basename, dirname, join, resolve, sep } from 'node:path'
 import { configPath } from '../config.ts'
 import type { Paths } from '../store.ts'
 import type { KeyScope } from '../tickets/key-scope.ts'
-import { keysReason, type KeyTools } from './key-guard.ts'
+import { KEY_REASON, keysReason, type KeyTools } from './key-guard.ts'
 import { isSubstituted, simpleCommands, type SimpleCommand } from './shell-words.ts'
 
 /**
@@ -21,6 +21,8 @@ import { isSubstituted, simpleCommands, type SimpleCommand } from './shell-words
  */
 
 const FILE_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit'])
+/** The tools that only read: judged for a key folder, not for the harness's own store (which the team may read). */
+const READ_TOOLS = new Set(['Read', 'Grep', 'Glob'])
 const PATH_KEYS = ['file_path', 'notebook_path', 'path'] as const
 
 const RUNTIME_COMMANDS = new Set(['runtime', 'runtime-serve', 'runtime-stop'])
@@ -233,14 +235,23 @@ function filesOf(input: Record<string, unknown>): readonly string[] {
   return PATH_KEYS.flatMap((key) => (typeof toolInput[key] === 'string' ? [toolInput[key] as string] : []))
 }
 
+/** Why a file tool is refused on account of a key folder, or null: a path in one, as written and as the file it really is. */
+function keysFileReason(files: readonly string[], scope: GuardScope): string | null {
+  const dirs = scope.keys?.dirs ?? []
+  const isInKeys = (path: string): boolean =>
+    [resolve(path), canonical(path)].some((target) => dirs.some((dir) => [dir, canonical(dir)].some((one) => target === one || target.startsWith(`${one}${sep}`))))
+  return files.some(isInKeys) ? KEY_REASON : null
+}
+
 /** The reason a tool call is refused, or null when it is not. */
 export function selfGuardReason(input: Record<string, unknown>, p: Paths, scope: GuardScope = { isStoreGuarded: true, keys: null }): string | null {
   const tool = typeof input.tool_name === 'string' ? input.tool_name : ''
   if (FILE_TOOLS.has(tool)) {
     const files = filesOf(input)
     if (scope.isStoreGuarded && files.some((path) => isProtected(path, p))) return "it writes the harness's configuration or its message store"
-    return scope.keys !== null && files.some((path) => [resolve(path), canonical(path)].some((target) => scope.keys?.dirs.some((dir) => [dir, canonical(dir)].some((one) => target === one || target.startsWith(`${one}${sep}`))))) ? 'it reaches the keys of the Workers, which the session\'s tools do not touch' : null
+    return keysFileReason(files, scope)
   }
+  if (READ_TOOLS.has(tool)) return keysFileReason(filesOf(input), scope)
   if (tool !== 'Bash') return null
   const command = (input.tool_input as { command?: unknown } | undefined)?.command
   return typeof command === 'string' ? bashReason(command, p, scope) : null

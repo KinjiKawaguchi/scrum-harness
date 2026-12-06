@@ -12,7 +12,7 @@ export type KeyTools = {
   readonly subcommand: (rest: readonly string[]) => string
 }
 
-const REASON = 'it reaches the keys of the Workers, which the session\'s tools do not touch'
+export const KEY_REASON = 'it reaches a key the harness keeps from the session (a Worker\'s, or the one the merge train comments with), which the session\'s tools do not touch'
 
 /** The commands that read a whole folder: a word that names a folder above the key folder is read through them. */
 const RECURSIVE = new Set(['grep', 'rg', 'find', 'cp', 'tar', 'rsync', 'ditto', 'zip', 'ag', 'fd'])
@@ -39,22 +39,27 @@ function reaches(word: string, scope: KeyScope, tools: KeyTools, isRecursive: bo
 /** The part of a word after its first `=`, where an option gives its value (`--key=/path`, `of=/path`). */
 const valueOf = (word: string): string => (word.startsWith('-') || /^[a-z]+=/.test(word) ? word.slice(word.indexOf('=') + 1) : word)
 
+/** The `agency` commands that make, grant or use a Worker's key, the command the launch configuration starts the node's MCP server with, and `scrum epic-team`. */
+function isWorkerKeyCommand(name: string, words: readonly string[], rest: readonly string[], scope: KeyScope, tools: KeyTools): boolean {
+  const isAgency = name === 'agency' || isSubstituted(words[0] ?? '')
+  if (isAgency && (['agent-key', 'mcp'].includes(tools.subcommand(rest)) || rest.some((word) => word === '--key' || word.startsWith('--key=')))) return true
+  const launcher = tools.expand(words[0] ?? '')
+  if (launcher !== null && scope.launchers.includes(launcher)) return true
+  return (name === 'scrum' || name === 'scrum.sh') && rest.find((word) => !word.startsWith('-')) === 'epic-team'
+}
+
 /**
- * Why a command is refused a ticket session on account of the Workers' keys, or null. A command is judged where it starts, as in self-guard.ts: `agency` with
+ * Why a command is refused a session on account of a key folder, or null. A command is judged where it starts, as in self-guard.ts: `agency` with
  * `agent-key` or `mcp`, or with `--key`; the command the launch configuration starts the MCP server with; `scrum epic-team`; and any word that is a path in a key
  * folder (or a pattern that matches into one), as written and as the file it really is. After a `cd` into a key folder every command is refused.
  */
 export function keysReason(command: SimpleCommand, words: readonly string[], scope: KeyScope, cwd: string | null, tools: KeyTools): string | null {
   const name = basename(words[0] ?? '')
   const rest = words.slice(1)
-  const isAgency = name === 'agency' || isSubstituted(words[0] ?? '')
-  if (isAgency && (['agent-key', 'mcp'].includes(tools.subcommand(rest)) || rest.some((word) => word === '--key' || word.startsWith('--key=')))) return REASON
-  const launcher = tools.expand(words[0] ?? '')
-  if (launcher !== null && scope.launchers.includes(launcher)) return REASON
-  if ((name === 'scrum' || name === 'scrum.sh') && rest.find((word) => !word.startsWith('-')) === 'epic-team') return REASON
-  if (cwd !== null && name !== 'cd' && name !== 'pushd' && scope.dirs.some((dir) => [dir, tools.canonical(dir)].some((one) => isInside(cwd, one)))) return REASON
+  if (scope.isPathsOnly !== true && isWorkerKeyCommand(name, words, rest, scope, tools)) return KEY_REASON
+  if (cwd !== null && name !== 'cd' && name !== 'pushd' && scope.dirs.some((dir) => [dir, tools.canonical(dir)].some((one) => isInside(cwd, one)))) return KEY_REASON
   const isRecursive = RECURSIVE.has(name)
   const spelled = [...rest, ...command.redirects, ...(command.inputs ?? [])]
   const relative = cwd === null ? [] : spelled.filter((word) => !word.startsWith('/') && !word.startsWith('-') && !word.startsWith('~') && !word.includes('$')).map((word) => resolve(cwd, word))
-  return [...spelled, ...spelled.map(valueOf), ...relative].some((word) => reaches(word, scope, tools, isRecursive)) ? REASON : null
+  return [...spelled, ...spelled.map(valueOf), ...relative].some((word) => reaches(word, scope, tools, isRecursive)) ? KEY_REASON : null
 }

@@ -8,15 +8,29 @@ import { expandHome } from '../paths.ts'
 export const DEFAULT_KEY_DIR = join('.local', 'share', 'agency', 'agent-keys')
 
 /** What a ticket session's tools do not reach: the folders that hold Workers' key files, and the command the launch configuration starts the node's MCP server with. */
-export type KeyScope = { readonly dirs: readonly string[]; readonly launchers: readonly string[] }
+export type KeyScope = {
+  readonly dirs: readonly string[]
+  readonly launchers: readonly string[]
+  /** Only the paths are judged, not the `agency` commands that make or use a Worker's key: a member's session is kept from the merge train's key and from nothing else of this */
+  readonly isPathsOnly?: boolean
+}
 
-/** The folders of key files: the usual one under the home folder and each one the machines of `launch.ticket` name. */
+/** The folders the `mergeNotice` section says hold the key the merge train comments with, as paths. */
+export const noticeKeyDirsOf = (config: Config): readonly string[] => (config.mergeNotice?.keyDirs ?? []).map(expandHome)
+
+/** The folders of key files: the usual one under the home folder, each one the machines of `launch.ticket` name, and the merge train's. */
 export function keyScopeOf(config: Config, home: string = homedir()): KeyScope {
   const machines = Object.values(config.launch?.ticket?.machines ?? {})
-  const dirs = [join(home, DEFAULT_KEY_DIR), ...machines.flatMap((machine) => (machine.keys === undefined ? [] : [expandHome(machine.keys.dir)]))]
+  const dirs = [join(home, DEFAULT_KEY_DIR), ...machines.flatMap((machine) => (machine.keys === undefined ? [] : [expandHome(machine.keys.dir)])), ...noticeKeyDirsOf(config)]
   const agent = config.launch?.ticket?.agent
   const server = agent === undefined ? null : mcpServerOf(config, agent)
   return { dirs: [...new Set(dirs)], launchers: server === null ? [] : [server.command] }
+}
+
+/** What a member's session is kept from for the merge train's key, or null when the team names no folder for it. */
+export function noticeKeyScopeOf(config: Config): KeyScope | null {
+  const dirs = noticeKeyDirsOf(config)
+  return dirs.length === 0 ? null : { dirs, launchers: [], isPathsOnly: true }
 }
 
 /**
