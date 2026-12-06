@@ -5,6 +5,7 @@ import type { AgentRecordReader } from './agent-record.ts'
 import type { BudgetReader } from './budget.ts'
 import type { FundingLister, FundingPicker } from './funding.ts'
 import type { ProductLauncher } from './launcher.ts'
+import type { ProjectTrust } from './project-trust.ts'
 import type { MemberHost } from './members.ts'
 import type { Product } from '../members/config.ts'
 import type { SessionDirectory } from './sessions.ts'
@@ -22,6 +23,7 @@ export type { BudgetLine, BudgetReader, BudgetState, BudgetStatus } from './budg
 export type { FundingLister, FundingPick, FundingPicker, FundingSource, FundingTool } from './funding.ts'
 export type { LaunchPlan, MemberHost } from './members.ts'
 export type { LaunchRequest, ProductLauncher } from './launcher.ts'
+export type { ProjectTrust } from './project-trust.ts'
 export type { SessionDirectory, SessionEntry, TurnError } from './sessions.ts'
 export type { AgentGrants, GrantRead, WorkerKeyPlan, WorkerKeys, PullRequestComment, ParentRead, PullRequestRead, RemoteHost, RemoteRun, TeamHost, TicketComment, TicketRead, TicketSource, TicketTree, WorktreeState, Worktrees } from './tickets.ts'
 export type { SentMessage, Tokens, TranscriptFile, TranscriptScan, TranscriptSource, UsageRow } from './usage.ts'
@@ -62,6 +64,8 @@ export type Ports = {
   readonly ticketTree: TicketTree
   /** The worktrees of ticket sessions */
   readonly worktrees: Worktrees
+  /** What the product asks about a worktree's imported files before a session starts */
+  readonly projectTrust: ProjectTrust
   /** The keys of Workers made on this machine */
   readonly workerKeys: WorkerKeys
   /** Null when the team has no `launch.ticket.grants` */
