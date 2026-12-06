@@ -18,6 +18,7 @@ import { askingSentence, chatAskReason } from './ask-owner.ts'
 import { keyScopeOf } from '../tickets/key-scope.ts'
 import { readTicketSessions } from '../tickets/sessions.ts'
 import { selfGuardReason } from './self-guard.ts'
+import { takeNotices } from '../notices/mailbox.ts'
 import { hasStopMeasure, noteStopMeasure } from './stop-measure.ts'
 import { techleadAfterTool, techleadDiff, techleadSessionStart, techleadStop } from './techlead.ts'
 
@@ -87,7 +88,7 @@ function selfGuard(input: HookInput, deps: HookDeps): HookResult | null {
   const { identity, config } = deps
   if (identity === null) return null
   const isTicketSession = config.launch?.ticket !== undefined && readTicketSessions(deps.p.ticketSessions).some((one) => one.name === identity.name)
-  const isStoreGuarded = talkOf(config) !== null && (roleOf(identity.name, config) !== null || isTicketSession)
+  const isStoreGuarded = (talkOf(config) !== null || config.mergeNotice !== undefined) && (roleOf(identity.name, config) !== null || isTicketSession)
   if (!isStoreGuarded && !isTicketSession) return null
   const reason = selfGuardReason(input, deps.p, { isStoreGuarded, keys: isTicketSession ? keyScopeOf(config) : null })
   return reason === null ? null : deny(`this is refused to an agent of the team: ${reason}. The owner's messages and decisions reach the team through the node; if the owner wants this done, they do it at their terminal.`)
@@ -182,6 +183,24 @@ function withMessages(result: HookResult, event: string, identity: Identity, dep
   }
 }
 
+/**
+ * Puts the notices that wait for this session's member (a pull request of its own that lost the handoff label) into the context it reads, in the fixed frame the mailbox builds.
+ * It is for a member of the team only, and only when the team has a `mergeNotice` section. Never fails the hook.
+ */
+function withNotices(result: HookResult, event: string, identity: Identity, deps: HookDeps): HookResult {
+  const member = baseName(identity.name)
+  if (!DELIVERS_ON.has(event) || deps.config.mergeNotice === undefined || !deps.config.members.includes(member)) return result
+  try {
+    const frame = takeNotices(deps.p.notices, member, deps.now)
+    if (frame === null) return result
+    const before = contextOf(result)
+    return inject(event, before === '' ? frame : `${before}\n\n${frame}`)
+  } catch (error) {
+    logError(deps.p, 'notice delivery', error)
+    return result
+  }
+}
+
 /** How far back the lead's last words are looked for in its transcript (its last turn is meant; this only bounds the read). */
 const CHAT_LOOKBACK_MS = 30 * 60_000
 
@@ -253,7 +272,7 @@ export function handleHook(event: string, input: HookInput, deps: HookDeps): Hoo
   if (event === 'PostToolUse') notePullRequest(identity, input, deps)
   if (event === 'StopFailure' && isUsageRefusal(input) && deps.config.launch?.funding?.autoMove === true) deps.spawnMoveRefused(baseName(identity.name))
   if (dueCheckpoint(loadRecords(deps.p), deps.config, deps.now) !== null) deps.spawnCheckpoint()
-  const result = withMessages(role === 'techlead' ? techlead(event, input, deps) : NOTHING, event, identity, deps)
+  const result = withNotices(withMessages(role === 'techlead' ? techlead(event, input, deps) : NOTHING, event, identity, deps), event, identity, deps)
   if (event === 'Stop') withReply(result, input, identity, deps)
   return result
 }

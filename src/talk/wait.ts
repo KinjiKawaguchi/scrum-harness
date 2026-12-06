@@ -22,7 +22,7 @@ export const WATCH_INTERVAL_MS = 30_000
 /** The hook's timeout must outlast the watch, or the session's runtime kills it first. */
 const TIMEOUT_MARGIN_SECONDS = 100
 
-export const watchMaxMsOf = (config: Config | null): number => (config !== null && talkOf(config) !== null ? TALK_WATCH_MAX_MS : WATCH_MAX_MS)
+export const watchMaxMsOf = (config: Config | null): number => (config !== null && (talkOf(config) !== null || config.mergeNotice !== undefined) ? TALK_WATCH_MAX_MS : WATCH_MAX_MS)
 export const watchTimeoutSecondsOf = (config: Config | null): number => Math.ceil(watchMaxMsOf(config) / 1000) + TIMEOUT_MARGIN_SECONDS
 
 /** What a watch calls to take a queued message: the text to wake the session with, or null. */

@@ -62,6 +62,8 @@ export function paths(dir: string = stateDir()) {
     prAuthors: join(dir, 'log', 'pr-authors.jsonl'),
     /** The messages the owner wrote to the team's agents, and what became of them (see talk/store.ts). Only the node's user reads it */
     talk: join(dir, 'talk'),
+    /** The mailboxes of the notices that tell a member its pull request lost the handoff label, one directory for each member (see notices/mailbox.ts) */
+    notices: join(dir, 'notices'),
     /** What each write an agent made through the node was answered, by its `writeId` (see agency-runtime/write-id.ts). Only the harness's user reads it */
     writes: join(dir, 'writes'),
     identity: join(dir, 'identity'),

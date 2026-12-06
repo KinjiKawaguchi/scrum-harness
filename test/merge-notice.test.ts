@@ -63,8 +63,8 @@ describe('the first line of a gave-up comment', () => {
 
   it('reads an owner only from the end of the line, as `(owner <name>)`', () => {
     assert.deepEqual(parseGaveUp('Merge train: gave up at abcdef01: checks failed (owner alice)'), { sha: 'abcdef01', reason: 'checks failed', owner: 'alice' })
-    assert.deepEqual(parseGaveUp('Merge train: gave up at abcdef01: a (b) (owner alice.b-2)'), { sha: 'abcdef01', reason: 'a (b)', owner: 'alice.b-2' })
-    for (const line of ['x (owner alice) y', 'x (owner a b)', 'x (owner )', 'x (Owner alice)', 'x (owner a/b)', `x (owner ${'a'.repeat(65)})`]) assert.equal(parseGaveUp(`Merge train: gave up at abcdef01: ${line}`)?.owner, null, line)
+    assert.deepEqual(parseGaveUp('Merge train: gave up at abcdef01: a (b) (owner alice_b-2)'), { sha: 'abcdef01', reason: 'a (b)', owner: 'alice_b-2' })
+    for (const line of ['x (owner alice) y', 'x (owner a b)', 'x (owner )', 'x (Owner alice)', 'x (owner a/b)', 'x (owner a.b)', `x (owner ${'a'.repeat(65)})`]) assert.equal(parseGaveUp(`Merge train: gave up at abcdef01: ${line}`)?.owner, null, line)
   })
 })
 
@@ -81,7 +81,7 @@ describe('the notices that are pending', () => {
     const [notice, ...rest] = pendingNotices([pull()], [comment()], config, members)
     assert.deepEqual(rest, [])
     assert.deepEqual(notice, { key: 'acme/app#7@abcdef01', repo: 'acme/app', number: 7, sha: 'abcdef01', reason: 'checks failed', member: 'alice', commentId: 1 })
-    assert.equal(noticeLine(notice!), '[Merge train] acme/app#7 lost merge-ready at abcdef01: checks failed. Fix it, push, and put the label back.')
+    assert.equal(noticeLine(notice!), '[Merge train] acme/app#7 lost merge-ready at abcdef01; the train\'s reason, quoted: "checks failed". Fix it, push, and put the label back.')
   })
 
   it('property: a notice is made exactly when all six conditions hold (the table of 64 cases)', () => {
