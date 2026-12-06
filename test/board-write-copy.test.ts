@@ -124,6 +124,29 @@ describe('a board write the harness saw', () => {
     assert.match(injected('set-status 3 In\\ Progress'), /is closed but its Status/)
   })
 
+  it('asks for the state of an item the copy does not have yet (added to the board after the copy was read), so Done on a closed one makes no open-but-Done', () => {
+    issues = tracker([6])
+    const text = injected('gh issue close 6 --repo example-org/app; set-status 6 Done')
+    assert.doesNotMatch(text, /is open but Done/)
+    assert.deepEqual(asked, ['example-org/app#6'])
+    assert.equal(stateOf(loadSnapshot(p), 6), 'CLOSED')
+    assert.equal(statusOf(loadSnapshot(p), 6), 'Done')
+  })
+
+  it('leaves an item the copy does not have yet open when the tracker says it is open', () => {
+    injected('set-status 7 Next')
+    assert.deepEqual(asked, ['example-org/app#7'])
+    assert.equal(stateOf(loadSnapshot(p), 7), 'OPEN')
+  })
+
+  it('asks once for an item named twice, and not at all for an item numbered 0', () => {
+    injected('set-status 8 Done; set-status 8 Next')
+    assert.deepEqual(asked, ['example-org/app#8'])
+    asked.length = 0
+    injected('set-status 0 Done')
+    assert.deepEqual(asked, [])
+  })
+
   it('asks the tracker for nothing when the copy already agrees: closed and set Done, open and set to another Status', () => {
     injected('set-status 3 Done')
     injected('set-status 4 Next')
@@ -144,7 +167,9 @@ describe('a board write the harness saw', () => {
 
   it('asks nothing for a pull request, which has no Status to be wrong about', () => {
     issues = tracker([])
-    refreshSnapshot(p, config, at(1), source([pr(20, { state: 'OPEN' })], reads))
+    const withPr = source([pr(20, { state: 'OPEN' })], reads)
+    refreshSnapshot(p, config, at(1), { ...withPr, shared: { ...(withPr.shared as NonNullable<BoardSource['shared']>), key: 'board-pr' } })
+    assert.equal(loadSnapshot(p)?.items.some((item) => item.number === 20 && item.kind === 'pr'), true)
     injected('set-status 20 Done')
     assert.deepEqual(asked, [])
   })

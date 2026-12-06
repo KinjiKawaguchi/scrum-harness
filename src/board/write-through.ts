@@ -1,7 +1,7 @@
 import type { Config } from '../config.ts'
 import type { BoardSource, IssueThread } from '../ports/index.ts'
 import { logError, type Paths } from '../store.ts'
-import { applyCommands, statusTargets, type BoardCommand } from './commands.ts'
+import { applyCommands, newIssue, statusTargets, type BoardCommand } from './commands.ts'
 import { patchWholeCopy } from './shared.ts'
 import { label } from './rules.ts'
 import { saveSnapshot } from './snapshot.ts'
@@ -29,17 +29,20 @@ const MAX_STATE_READS = 5
 
 /**
  * The state of the written items whose finding depends on it, asked of the tracker one item at a time: an open item that was set Done may have been closed by
- * a merge since the copy was read (open but Done is then no finding), and a closed item set to something else may have been reopened. An item whose state and
- * Status agree is not asked about, and a read that fails leaves the copy's state as it is (it is logged, and never stops the hook).
+ * a merge since the copy was read (open but Done is then no finding), and a closed item set to something else may have been reopened. An item the copy does not
+ * have yet (added to the board since it was read) is added to the copy as open, so its state is asked about whatever the Status. An item whose state and Status
+ * agree is not asked about, and a read that fails leaves the copy's state as it is (it is logged, and never stops the hook).
  */
 export function observedStates(p: Paths, snapshot: Snapshot, commands: readonly BoardCommand[], config: Config, issues: Pick<IssueThread, 'read'>): readonly BoardCommand[] {
   const read = issues.read
   if (read === undefined) return []
   const byLabel = new Map(snapshot.items.map((item) => [label(item), item]))
-  const asked = statusTargets(commands).flatMap(({ label: name, status }) => {
-    const item = byLabel.get(name)
+  const targets = [...new Map(statusTargets(commands).map((target) => [target.label, target])).values()]
+  const asked = targets.flatMap(({ label: name, status }) => {
+    const known = byLabel.get(name)
+    const item = known ?? newIssue(name, config)
     const isDone = status === config.statuses.done
-    const isMismatchable = item !== undefined && item.kind === 'issue' && item.number !== null && ((isDone && item.state === 'OPEN') || (!isDone && item.state === 'CLOSED'))
+    const isMismatchable = item.kind === 'issue' && Number.isInteger(item.number) && (item.number ?? 0) > 0 && (known === undefined || (isDone && item.state === 'OPEN') || (!isDone && item.state === 'CLOSED'))
     return isMismatchable ? [item] : []
   })
   return asked.slice(0, MAX_STATE_READS).flatMap((item): BoardCommand[] => {
