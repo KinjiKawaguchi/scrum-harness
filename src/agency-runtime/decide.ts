@@ -1,7 +1,7 @@
-import { applyCommands } from '../board/commands.ts'
 import { label } from '../board/rules.ts'
 import { isStale, loadSnapshot, refreshSnapshot, saveSnapshot } from '../board/snapshot.ts'
 import type { BoardItem, Snapshot } from '../board/types.ts'
+import { recordBoardWrite } from '../board/write-through.ts'
 import type { Config } from '../config.ts'
 import type { Ports } from '../ports/index.ts'
 import { fencedBlock } from '../quote.ts'
@@ -119,6 +119,6 @@ export function decide(deps: DecideDeps, decision: RuntimeDecision): RuntimeErro
     return refusal(503, `could not apply the decision: ${describeError(error)}`)
   }
   const cleared = { kind: 'set-reason', label: decision.target, reason: deps.config.reasonNone, since: null } as const
-  saveSnapshot(deps.p, applyCommands(snapshot, [cleared], deps.config, deps.now.toISOString().slice(0, 10)))
+  recordBoardWrite(deps.p, deps.ports.board, snapshot, [cleared], deps.config, deps.now)
   return null
 }

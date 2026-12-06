@@ -28,7 +28,7 @@ export type HookDeps = {
   readonly now: Date
   readonly identity: Identity | null
   /** Uses the reading of operations (actions), the issues that a PR touches (code), and activity (sessions) */
-  readonly ports: Pick<Ports, 'actions' | 'code' | 'sessions'> & Partial<Pick<Ports, 'transcripts' | 'agentRecords'>>
+  readonly ports: Pick<Ports, 'actions' | 'code' | 'sessions'> & Partial<Pick<Ports, 'board' | 'issues' | 'transcripts' | 'agentRecords'>>
   /** Starts the board re-fetch in the background */
   readonly spawnRefresh: () => void
   /** Starts the checkpoint recording in the background */

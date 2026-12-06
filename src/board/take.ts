@@ -1,13 +1,13 @@
 import type { Config } from '../config.ts'
-import type { BoardWriter } from '../ports/index.ts'
+import type { BoardSource, BoardWriter } from '../ports/index.ts'
 import type { Paths } from '../store.ts'
-import { applyCommands, checkGuard } from './commands.ts'
+import { checkGuard } from './commands.ts'
 import { label } from './rules.ts'
-import { saveSnapshot } from './snapshot.ts'
 import type { BoardItem, Snapshot } from './types.ts'
+import { recordBoardWrite } from './write-through.ts'
 
-/** What writing an item to the board needs: the copy it is reflected in, the writer, and the team's rules. */
-export type TakeDeps = { readonly p: Paths; readonly config: Config; readonly writer: BoardWriter; readonly now: Date }
+/** What writing an item to the board needs: the copy it is reflected in, the writer, and the team's rules. `board` is the source whose shared copy is kept up to date with the write (see `recordBoardWrite`); without it only the team's copy is. */
+export type TakeDeps = { readonly p: Paths; readonly config: Config; readonly writer: BoardWriter; readonly now: Date; readonly board?: BoardSource }
 
 const isAssigned = (item: BoardItem): boolean => item.assignee !== null && item.assignee !== ''
 
@@ -32,7 +32,7 @@ export function takeProblem(snapshot: Snapshot, item: BoardItem, member: string,
 
 /** Takes the item for the member: the assignee and Status are written, and the board copy follows without waiting for the next read. The reason it was not taken, or null when it was. A write that fails throws, as the writer does. */
 export function takeItem(deps: TakeDeps, snapshot: Snapshot, item: BoardItem, member: string): string | null {
-  const { p, config, writer, now } = deps
+  const { p, config, writer, now, board } = deps
   const problem = takeProblem(snapshot, item, member, config)
   if (problem !== null) return problem
   if (!writer.canAssign) return 'this board cannot be written from here (scripts.setAssignee and scripts.setStatus are not both configured)'
@@ -46,13 +46,13 @@ export function takeItem(deps: TakeDeps, snapshot: Snapshot, item: BoardItem, me
     { kind: 'set-assignee', label: label(item), assignee: member },
     { kind: 'set-status', label: label(item), status: config.statuses.doing },
   ] as const
-  saveSnapshot(p, applyCommands(snapshot, commands, config, now.toISOString().slice(0, 10)))
+  recordBoardWrite(p, board, snapshot, commands, config, now)
   return null
 }
 
 /** Gives the item back: Status to Next (when it is In Progress) and the assignee cleared. Only its assignee can. The reason it was not released, or null when it was. A write that fails throws, as the writer does. */
 export function releaseItem(deps: TakeDeps, snapshot: Snapshot, item: BoardItem, member: string): string | null {
-  const { p, config, writer, now } = deps
+  const { p, config, writer, now, board } = deps
   const name = label(item)
   if (!isAssigned(item)) return `${name} is not assigned to anyone`
   if (item.assignee !== member) return `${name} is assigned to ${item.assignee}, and only they can give it back`
@@ -65,6 +65,6 @@ export function releaseItem(deps: TakeDeps, snapshot: Snapshot, item: BoardItem,
     { kind: 'set-assignee', label: name, assignee: null },
     ...(isDoing ? [{ kind: 'set-status', label: name, status: config.statuses.next } as const] : []),
   ] as const
-  saveSnapshot(p, applyCommands(snapshot, commands, config, now.toISOString().slice(0, 10)))
+  recordBoardWrite(p, board, snapshot, commands, config, now)
   return null
 }

@@ -1,7 +1,8 @@
 import { rmSync } from 'node:fs'
 import { SCRUM_CLI } from '../cli-path.ts'
-import { applyCommands, mergeContext, type BoardCommand } from '../board/commands.ts'
-import { isRefreshDue, loadSnapshot, saveSnapshot } from '../board/snapshot.ts'
+import { mergeContext, type BoardCommand } from '../board/commands.ts'
+import { isRefreshDue, loadSnapshot } from '../board/snapshot.ts'
+import { observedStates, recordBoardWrite } from '../board/write-through.ts'
 import { formatList, formatSummary } from '../findings/format.ts'
 import { lintAll, loadContext, type LintResult } from '../findings/lint.ts'
 import { decideStop, remember, unseen } from '../findings/notify.ts'
@@ -74,7 +75,10 @@ export function techleadAfterTool(deps: HookDeps, call: ToolCall): string {
   const commands = deps.ports.actions.actionsOf(call)
   if (commands.length === 0) return techleadDiff(deps)
   const snapshot = loadSnapshot(deps.p)
-  if (snapshot !== null) saveSnapshot(deps.p, applyCommands(snapshot, commands, deps.config, deps.now.toISOString().slice(0, 10)))
+  if (snapshot !== null) {
+    const observed = deps.ports.issues === undefined ? [] : observedStates(deps.p, snapshot, commands, deps.config, deps.ports.issues)
+    recordBoardWrite(deps.p, deps.ports.board, snapshot, [...commands, ...observed], deps.config, deps.now)
+  }
   if (commands.some((one) => one.kind === 'raw-mutation')) deps.spawnRefresh()
   const touched = touchedLabels(commands)
   const { active } = lintNow(deps)
