@@ -64,7 +64,7 @@ describe('the notices that are pending', () => {
     const [notice, ...rest] = pendingNotices([pull()], [comment()], config, members)
     assert.deepEqual(rest, [])
     assert.deepEqual(notice, { key: 'acme/app#7@abcdef01', repo: 'acme/app', number: 7, sha: 'abcdef01', reason: 'checks failed', member: 'alice', commentId: 1 })
-    assert.equal(noticeLine(notice!), '[Merge train] acme/app#7 lost merge-ready at abcdef01: checks failed. Fix it, push, and put the label back.')
+    assert.equal(noticeLine(notice!), '[Merge train] acme/app#7 lost merge-ready at abcdef01; the train\'s reason, quoted: "checks failed". Fix it, push, and put the label back.')
   })
 
   it('property: a notice is made exactly when all six conditions hold (the table of 64 cases)', () => {

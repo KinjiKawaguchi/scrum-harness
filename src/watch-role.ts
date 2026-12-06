@@ -8,10 +8,11 @@ import { roleOf } from './team/identity.ts'
 import { runWatch } from './watch.ts'
 import { runMessageWatch } from './talk/watch.ts'
 import { answeredInbox } from './requests/wake.ts'
+import { takeNotices } from './notices/mailbox.ts'
 import { inboxFor, type Inbox } from './talk/wait.ts'
 
 /** The first of the inboxes that has something to say; either may be absent. */
-const withAnswers = (messages: Inbox | undefined, answers: Inbox | undefined): Inbox | undefined => (answers === undefined ? messages : messages === undefined ? answers : () => messages() ?? answers())
+const either = (first: Inbox | undefined, second: Inbox | undefined): Inbox | undefined => (second === undefined ? first : first === undefined ? second : () => first() ?? second())
 
 export type RoleWatchOptions = { readonly maxMs: number; readonly intervalMs: number; /** The session the watch belongs to; a message is delivered to it */ readonly sessionId?: string }
 
@@ -24,7 +25,8 @@ export type RoleWatchOptions = { readonly maxMs: number; readonly intervalMs: nu
 export async function watchFor(p: Paths, config: Config, name: string, options: RoleWatchOptions, ports: Ports): Promise<string | null> {
   const role = roleOf(name, config)
   // A member is also woken when the owner answers a request it filed; the lead is woken by R-ANSWERED.
-  const inbox = withAnswers(inboxFor(p, config, name, options.sessionId, ports.agentRecords), role === 'member' ? answeredInbox(p, config, name) : undefined)
+  const noticeInbox: Inbox | undefined = role === 'member' && config.mergeNotice !== undefined ? () => takeNotices(p.notices, name, new Date()) : undefined
+  const inbox = either(either(inboxFor(p, config, name, options.sessionId, ports.agentRecords), role === 'member' ? answeredInbox(p, config, name) : undefined), noticeInbox)
   const timing = { maxMs: options.maxMs, intervalMs: options.intervalMs, ...(inbox === undefined ? {} : { inbox }) }
   if (role === 'techlead') return runWatch(p, config, timing, ports)
   if (role === 'liaison') return alertsOf(config).enabled ? runLiaisonWatch(p, config, name, options, ports) : null

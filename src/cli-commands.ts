@@ -177,8 +177,8 @@ export function writeShellPatterns(p: Paths, config: Config, actions: ActionRead
   const liaisonFlag = alerts.enabled && alerts.liaison !== undefined ? '1' : '0'
   // Line 5: the TechLead's name. Line 6: the members' names, joined with `|`. bin/scrum tells the role of a session that has `SCRUM_NAME` from these, in the shell,
   // so that a member's tool call does not start node (about 0.2 CPU-s and, on a loaded machine, seconds, for every call)
-  // A member's watch also starts when messages are on: it looks at the member's inbox
-  const memberWatch = dispatchOf(config).enabled || talkOf(config) !== null
+  // A member's watch also starts when messages or notices are on: it looks at the member's inbox
+  const memberWatch = dispatchOf(config).enabled || talkOf(config) !== null || config.mergeNotice !== undefined
   // Line 7: whether the owner's messages are on, which is when the PreToolUse guard also keeps an agent from the runtime command and the message store (see hooks/self-guard.ts)
   const content = `${post}\n${pre}\n${memberWatch ? '1' : '0'}\n${liaisonFlag}\n${config.techlead}\n${config.members.join('|')}\n${talkOf(config) === null ? '0' : '1'}\n`
   if (readText(p.shellPatterns) === content) return
