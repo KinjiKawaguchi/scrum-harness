@@ -35,8 +35,13 @@ const characterAt = (point: number | undefined): string | undefined =>
 
 type Escape = { character: string; length: number }
 
-/** `\uXXXX`, or two of them for a surrogate pair. */
+/** `\uXXXX`, two of them for a surrogate pair, or `\u{` and 1 to 6 hex digits and `}`. */
 function unicodeEscape(rest: string): Escape | undefined {
+  if (rest.startsWith('\\u{')) {
+    const end = rest.indexOf('}')
+    const braced = end < 0 ? undefined : characterAt(hexValue(rest.slice(3, end)))
+    return braced === undefined ? undefined : { character: braced, length: end + 1 }
+  }
   const unit = fixedHexValue(rest.slice(2, 6), 4)
   if (unit === undefined) return undefined
   if (unit < 0xd800 || unit >= 0xdc00) {
@@ -48,18 +53,21 @@ function unicodeEscape(rest: string): Escape | undefined {
   return { character: String.fromCodePoint(0x10000 + ((unit - 0xd800) << 10) + (low - 0xdc00)), length: 12 }
 }
 
-/** `&#` and decimal digits, or `&#x` and hex digits, as the character they number; or `&name;` of a name that is in `ENTITIES`. */
+/**
+ * `&#` and decimal digits, or `&#x` and hex digits, as the character they number, with a `;` after them or not, as HTML reads one with none; or `&name;` of a name that is in `ENTITIES`.
+ * The reference is as long as its digits, whatever the digits number: more of them than a character has leaves it as written.
+ */
 function referenceAt(rest: string): Escape | undefined {
+  const numeric = /^&#([xX][0-9A-Fa-f]*|[0-9]*);?/.exec(rest)
+  if (numeric !== null) {
+    const number = numeric[1] ?? ''
+    const point = /^[xX]/.test(number) ? hexValue(number.slice(1)) : /^[0-9]{1,7}$/.test(number) ? Number.parseInt(number, 10) : undefined
+    const character = characterAt(point)
+    return character === undefined ? undefined : { character, length: numeric[0].length }
+  }
   const end = rest.indexOf(';')
   if (!rest.startsWith('&') || end < 0) return undefined
-  const name = rest.slice(1, end)
-  if (!name.startsWith('#')) {
-    const character = ENTITIES.get(name)
-    return character === undefined ? undefined : { character, length: end + 1 }
-  }
-  const number = name.slice(1)
-  const point = /^[xX]/.test(number) ? hexValue(number.slice(1)) : /^[0-9]{1,7}$/.test(number) ? Number.parseInt(number, 10) : undefined
-  const character = characterAt(point)
+  const character = ENTITIES.get(rest.slice(1, end))
   return character === undefined ? undefined : { character, length: end + 1 }
 }
 

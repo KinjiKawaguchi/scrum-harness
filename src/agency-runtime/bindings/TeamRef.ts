@@ -6,4 +6,11 @@ export type TeamRef = { id: Id, label: string, location: TeamLocation,
 /**
  * The viewer's name in the team runtime. Absent when the team does not address the viewer.
  */
-viewer?: string, };
+viewer?: string, 
+/**
+ * The team's repository on github.com, written `owner/name`, so that a client links a bare `#123` in the team's
+ * text to its issue or pull request. Given only for a team on this node that has exactly one repository and no
+ * other GitHub host; absent for one with none or several, for a GitHub Enterprise Server, for a team on
+ * another node (this node does not know where it delivers from), and in a guest's `Me`.
+ */
+repository?: string, };
