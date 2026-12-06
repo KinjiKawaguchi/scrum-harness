@@ -1,0 +1,60 @@
+import { basename, dirname, resolve, sep } from 'node:path'
+import type { KeyScope } from '../tickets/key-scope.ts'
+import { isSubstituted, type SimpleCommand } from './shell-words.ts'
+
+/** What the guard needs of the file system and of the `agency` command line, which self-guard.ts has. */
+export type KeyTools = {
+  /** A word as a path, with `~` and the variables the harness knows taken out; null for a word that has another variable in it */
+  readonly expand: (word: string) => string | null
+  /** The path with its symlinks resolved */
+  readonly canonical: (path: string) => string
+  /** The first non-option word after `agency` */
+  readonly subcommand: (rest: readonly string[]) => string
+}
+
+const REASON = 'it reaches the keys of the Workers, which the session\'s tools do not touch'
+
+/** The commands that read a whole folder: a word that names a folder above the key folder is read through them. */
+const RECURSIVE = new Set(['grep', 'rg', 'find', 'cp', 'tar', 'rsync', 'ditto', 'zip', 'ag', 'fd'])
+const GLOBS = /[*?[{]/
+
+const isInside = (target: string, dir: string): boolean => target === dir || target.startsWith(`${dir}${sep}`)
+
+function reaches(word: string, scope: KeyScope, tools: KeyTools, isRecursive: boolean): boolean {
+  const path = tools.expand(word)
+  if (path === null || !path.startsWith('/')) return false
+  const glob = path.search(GLOBS)
+  const literal = glob === -1 ? path : path.slice(0, glob)
+  return scope.dirs.some((dir) => {
+    const dirs = [dir, tools.canonical(dir)]
+    const targets = [resolve(literal), tools.canonical(literal)]
+    if (targets.some((target) => dirs.some((one) => isInside(target, one)))) return true
+    // A pattern that begins at the folder above the key folder, or a command that reads a whole folder from there or higher
+    const parent = dirname(dir)
+    if (glob !== -1) return dirs.some((one) => path.startsWith(`${dirname(one)}${sep}`) && one.startsWith(literal))
+    return isRecursive && dirs.some((one) => isInside(one, resolve(literal)) && resolve(literal).startsWith(parent))
+  })
+}
+
+/** The part of a word after its first `=`, where an option gives its value (`--key=/path`, `of=/path`). */
+const valueOf = (word: string): string => (word.startsWith('-') || /^[a-z]+=/.test(word) ? word.slice(word.indexOf('=') + 1) : word)
+
+/**
+ * Why a command is refused a ticket session on account of the Workers' keys, or null. A command is judged where it starts, as in self-guard.ts: `agency` with
+ * `agent-key` or `mcp`, or with `--key`; the command the launch configuration starts the MCP server with; `scrum epic-team`; and any word that is a path in a key
+ * folder (or a pattern that matches into one), as written and as the file it really is. After a `cd` into a key folder every command is refused.
+ */
+export function keysReason(command: SimpleCommand, words: readonly string[], scope: KeyScope, cwd: string | null, tools: KeyTools): string | null {
+  const name = basename(words[0] ?? '')
+  const rest = words.slice(1)
+  const isAgency = name === 'agency' || isSubstituted(words[0] ?? '')
+  if (isAgency && (['agent-key', 'mcp'].includes(tools.subcommand(rest)) || rest.some((word) => word === '--key' || word.startsWith('--key=')))) return REASON
+  const launcher = tools.expand(words[0] ?? '')
+  if (launcher !== null && scope.launchers.includes(launcher)) return REASON
+  if ((name === 'scrum' || name === 'scrum.sh') && rest.find((word) => !word.startsWith('-')) === 'epic-team') return REASON
+  if (cwd !== null && name !== 'cd' && name !== 'pushd' && scope.dirs.some((dir) => [dir, tools.canonical(dir)].some((one) => isInside(cwd, one)))) return REASON
+  const isRecursive = RECURSIVE.has(name)
+  const spelled = [...rest, ...command.redirects, ...(command.inputs ?? [])]
+  const relative = cwd === null ? [] : spelled.filter((word) => !word.startsWith('/') && !word.startsWith('-') && !word.startsWith('~') && !word.includes('$')).map((word) => resolve(cwd, word))
+  return [...spelled, ...spelled.map(valueOf), ...relative].some((word) => reaches(word, scope, tools, isRecursive)) ? REASON : null
+}
