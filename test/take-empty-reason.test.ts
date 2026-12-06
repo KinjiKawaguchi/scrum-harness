@@ -12,7 +12,8 @@ import { paths, type Paths } from '../src/store.ts'
 import { fakePorts } from './fake-ports.ts'
 import { config as base, issue, NOW, snapshot } from './helpers.ts'
 
-const config: Config = { ...base, wipLimit: 3, blockedStatus: 'Blocked' }
+const config: Config = { ...base, wipLimit: 3 }
+const withBlockedStatus: Config = { ...config, blockedStatus: 'Blocked' }
 let p: Paths
 let written: string[]
 
@@ -60,28 +61,30 @@ describe('taking an item that has no blocked reason', () => {
     assert.deepEqual(written, [])
   })
 
-  it('refuses an item whose Status is the blocked one, and writes nothing', () => {
-    assert.match(boardCommand(p, config, ports(), ['take', 'app#2'], { as: 'Alice' }), /^not taken: app#2 is blocked \(no reason\)/)
+  it('takes it whatever its Status when the board has no Status for blocked, and refuses one whose Status is the blocked one when it has', () => {
+    assert.equal(boardCommand(p, config, ports(), ['take', 'app#2'], { as: 'Alice' }), 'app#2: In Progress, assigned to Alice')
+    assert.deepEqual(written, ['reason 2 None', 'assign 2 Alice', 'status 2 In Progress'])
+    written = []
+    saveSnapshot(p, snapshot([issue(2, { status: 'Blocked', reason: null })]))
+    assert.match(boardCommand(p, withBlockedStatus, ports(), ['take', 'app#2'], { as: 'Alice' }), /^not taken: app#2 is blocked \(no reason\)/)
     assert.deepEqual(written, [])
     assert.equal(itemOf(2)?.reason, null)
   })
 
-  it('refuses it as before when the team does not say which Status is blocked, and when the reason cannot be written', () => {
-    const unsaid: Config = { ...base, wipLimit: 3 }
-    assert.match(boardCommand(p, unsaid, ports(), ['take', 'app#1'], { as: 'Alice' }), /^not taken: app#1 is blocked \(no reason\)/)
+  it('refuses it, and writes nothing, when the reason cannot be written', () => {
     assert.match(boardCommand(p, config, ports(false), ['take', 'app#1'], { as: 'Alice' }), /^not taken: this board cannot be written from here \(the item has no blocked reason/)
     assert.deepEqual(written, [])
     assert.equal(itemOf(1)?.status, 'Next')
   })
 
-  it('property: it passes the rule exactly for a reason None, or an empty one under a Status that is not the blocked one', () => {
+  it('property: it passes the rule exactly for a reason None, or an empty one unless the Status is the blocked one the board has', () => {
     for (const reason of ['None', null, '', 'Needs decision']) {
       for (const status of ['Backlog', 'Next', 'In Progress', 'Blocked']) {
         for (const blockedStatus of [undefined, 'Blocked']) {
-          const configured: Config = blockedStatus === undefined ? { ...base, wipLimit: 3 } : config
+          const configured: Config = blockedStatus === undefined ? config : withBlockedStatus
           const item = issue(9, { status, reason })
           const isEmpty = reason === null || reason === ''
-          const expected = reason === 'None' || (isEmpty && blockedStatus !== undefined && status !== 'Blocked')
+          const expected = reason === 'None' || (isEmpty && status !== blockedStatus)
           assert.equal(takeProblem(snapshot([item]), item, 'Alice', configured) === null, expected, `${reason} ${status} ${blockedStatus}`)
         }
       }

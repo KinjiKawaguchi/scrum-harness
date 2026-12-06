@@ -11,15 +11,15 @@ export type TakeDeps = { readonly p: Paths; readonly config: Config; readonly wr
 
 const isAssigned = (item: BoardItem): boolean => item.assignee !== null && item.assignee !== ''
 
-/** An empty blocked reason on an item whose Status is not the blocked one: nothing says it is blocked, so taking it writes the reason None. Without `blockedStatus` it cannot be told, and the item is refused. */
+/** An empty blocked reason says nothing is known, not that the item is blocked, so taking it writes the reason None. Only a Status that the board has for blocked (`blockedStatus`, when it has one) says otherwise. */
 const isReasonToWrite = (item: BoardItem, config: Config): boolean =>
-  (item.reason === null || item.reason === '') && config.blockedStatus !== undefined && item.status !== config.blockedStatus
+  (item.reason === null || item.reason === '') && item.status !== config.blockedStatus
 
 /**
  * Why `member` may not take `item` (set it In Progress with themselves as its assignee), or null when they may. The one rule that `scrum board take`, the hand-over
  * of `scrum dispatch` and `scrum ticket start` follow: an item that is assigned to someone else, blocked, a pull request or not open is not taken, and the In
- * Progress limit is kept as the write guard keeps it. An item that is already the member's and In Progress passes. An item with no blocked reason passes when its Status is not
- * the blocked one (`blockedStatus`): taking it writes the reason None.
+ * Progress limit is kept as the write guard keeps it. An item that is already the member's and In Progress passes. An item with no blocked reason passes unless its Status is the
+ * blocked one, for a board that has one (`blockedStatus`): taking it writes the reason None.
  */
 export function takeProblem(snapshot: Snapshot, item: BoardItem, member: string, config: Config): string | null {
   const name = label(item)
