@@ -30,7 +30,7 @@ const open: TicketRead = { title: 'Speed up the list', body: 'It is slow.', isOp
 const merged: PullRequestRead = { number: 9, state: 'merged', labels: [], checks: {} }
 
 /** A host with one window per started session, a worktree that exists once added, and the ticket and pull request the test sets. */
-function host(pullRequest: PullRequestRead | 'none') {
+function host(pullRequest: PullRequestRead | 'none' | (() => PullRequestRead | 'none'), holdsMember?: () => boolean | null) {
   const windows = new Set<string>(['home'])
   const made = new Set<string>()
   const stopped: string[] = []
@@ -40,12 +40,13 @@ function host(pullRequest: PullRequestRead | 'none') {
     members: {
       windows: () => [...windows],
       start: (_session: string, plan: LaunchPlan) => void windows.add(plan.name),
-      stop: (_session: string, name: string) => void stopped.push(name),
+      stop: (_session: string, name: string, how: 'graceful' | 'kill') => { stopped.push(name); if (how === 'kill') windows.delete(name) },
+      ...(holdsMember === undefined ? {} : { holdsMember }),
       screen: () => null,
       say: () => undefined,
       press: () => undefined,
     },
-    tickets: { read: () => open, pullRequestOf: () => pullRequest },
+    tickets: { read: () => open, pullRequestOf: () => (typeof pullRequest === 'function' ? pullRequest() : pullRequest) },
     worktrees: { add: (request) => { mkdirSync(request.dir, { recursive: true }); made.add(request.dir) }, remove: (_repo: string, path: string) => void removed.push(path), state: (path) => (made.has(path) ? 'clean' : null) },
   })
   return { ports, windows, stopped, removed }
@@ -73,6 +74,48 @@ describe('a ticket session from its start to its end', () => {
     assert.match(endTicketSessions(config, world.ports, depsOf(p))[0] ?? '', /the session has ended; its worktree is removed/)
     assert.deepEqual(world.removed, [join(worktrees, 'app-42')])
     assert.deepEqual(readTicketSessions(p.ticketSessions), [])
+  })
+})
+
+describe('a ticket session that ended on its own', () => {
+  const handedOver: PullRequestRead = { number: 9, state: 'open', labels: ['merge-ready'], checks: { 'pr-result': 'success' } }
+
+  it('has its window closed when only a sidebar is left in it, and is forgotten with its worktree once the pull request is merged', () => {
+    const p = paths(mkdtempSync(join(tmpdir(), 'scrum-lifecycle-state-')))
+    let pullRequest: PullRequestRead = handedOver
+    const world = host(() => pullRequest, () => false)
+    assert.match(startTicket(config, world.ports, depsOf(p), 'app#42', false), /^app-42: started/)
+
+    assert.match(endTicketSessions(config, world.ports, depsOf(p))[0] ?? '', /app-42: app#42 is over \(handed over\); its window held no session and is closed/)
+    assert.equal(world.windows.has('app-42'), false)
+    assert.equal(readTicketSessions(p.ticketSessions)[0]?.isHandedOver, true)
+    assert.deepEqual(world.removed, [])
+
+    pullRequest = merged
+    assert.match(endTicketSessions(config, world.ports, depsOf(p))[0] ?? '', /the session has ended; its worktree is removed/)
+    assert.deepEqual(world.removed, [join(worktrees, 'app-42')])
+    assert.deepEqual(readTicketSessions(p.ticketSessions), [])
+  })
+
+  it('can be started again under the same name once its window was closed', () => {
+    const p = paths(mkdtempSync(join(tmpdir(), 'scrum-lifecycle-state-')))
+    let pullRequest: PullRequestRead = handedOver
+    const world = host(() => pullRequest, () => false)
+    startTicket(config, world.ports, depsOf(p), 'app#42', false)
+    endTicketSessions(config, world.ports, depsOf(p))
+    assert.equal(world.windows.has('app-42'), false)
+    pullRequest = { ...handedOver, labels: [] }
+    assert.match(endTicketSessions(config, world.ports, depsOf(p)).join('\n'), /was given back by the merge daemon\napp-42: started/)
+    assert.equal(world.windows.has('app-42'), true)
+  })
+
+  it('is asked to exit, and its window kept, while the window still holds the session or the host cannot tell', () => {
+    for (const holds of [() => true, () => null, undefined]) {
+      const p = paths(mkdtempSync(join(tmpdir(), 'scrum-lifecycle-state-')))
+      const world = host(merged, holds)
+      startTicket(config, world.ports, depsOf(p), 'app#42', false)
+      assert.match(endTicketSessions(config, world.ports, depsOf(p))[0] ?? '', /the session is asked to exit/)
+    }
   })
 })
 

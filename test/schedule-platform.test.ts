@@ -7,7 +7,7 @@ import { linuxNotifier, notifySendArgs } from '../src/adapters/linux/notify.ts'
 import { systemdScheduler } from '../src/adapters/linux/systemd.ts'
 import type { Run } from '../src/adapters/run.ts'
 import { macosNotify } from '../src/adapters/macos/notify.ts'
-import { ALERTS_JOB, scheduleCommand, SCHEDULE_USAGE } from '../src/schedule/command.ts'
+import { ALERTS_JOB, jobsOf, REFRESH_JOB, scheduleCommand, SCHEDULE_USAGE } from '../src/schedule/command.ts'
 import { scheduleSetup, type SetupInputs } from '../src/schedule/setup.ts'
 import { buildNotifier, buildScheduler } from '../src/wiring.ts'
 import { recordingRun, setupIn } from './schedule-fixtures.ts'
@@ -119,6 +119,19 @@ describe('scrum schedule', () => {
     assert.deepEqual(scheduleCommand('start', scheduler, setupIn()), { ok: false, text: SCHEDULE_USAGE })
     assert.match(scheduleCommand('install', null, setupIn()).text, /no scheduler for this platform/)
     assert.deepEqual(scheduleCommand('install', scheduler, 'gh was not found in PATH'), { ok: false, text: 'gh was not found in PATH' })
+  })
+
+  it('also runs the refresh every 5 minutes for a team that makes ticket sessions, and only then', () => {
+    assert.deepEqual(jobsOf(null), [ALERTS_JOB])
+    assert.deepEqual(jobsOf({ launch: {} } as never), [ALERTS_JOB])
+    assert.deepEqual(jobsOf({ launch: { ticket: {} } } as never), [ALERTS_JOB, REFRESH_JOB])
+    assert.deepEqual([REFRESH_JOB.args, REFRESH_JOB.everySeconds], [['refresh'], 300])
+    const { run, calls } = recordingRun()
+    const result = scheduleCommand('print', buildSchedulerWith(run), setupIn(), [ALERTS_JOB, REFRESH_JOB])
+    assert.match(result.text, /scrum-harness-alerts\.timer/)
+    assert.match(result.text, /scrum-harness-refresh\.service/)
+    assert.match(result.text, /scrum-harness-refresh\.timer/)
+    assert.deepEqual(calls, [])
   })
 
   it('runs alerts every 5 minutes', () => {

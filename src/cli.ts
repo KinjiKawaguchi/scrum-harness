@@ -31,7 +31,7 @@ import { hookDeps, parseInput, readStdin, runtimeSocketPath, sourceRoot, spawnRe
 import { newestMtime, requestStop, serveThenSucceed, socketDirectoryProblem, socketPathProblem } from './runtime-server.ts'
 import { runUsageIndex } from './usage/run.ts'
 import { initCommand } from './init/command.ts'
-import { scheduleCommand } from './schedule/command.ts'
+import { jobsOf, scheduleCommand } from './schedule/command.ts'
 import { scheduleSetup } from './schedule/setup.ts'
 import { SCRUM_CLI } from './cli-path.ts'
 import { logError, paths, type Paths } from './store.ts'
@@ -186,7 +186,7 @@ function runSchedule(action: string, instance: string): number {
       instance,
       requireGh: action === 'install' || action === 'print',
     })
-    const result = scheduleCommand(action, buildScheduler(), setup)
+    const result = scheduleCommand(action, buildScheduler(), setup, jobsOf(loadConfig()))
     process.stdout.write(`${result.text}\n`)
     return result.ok ? 0 : 1
   } catch (error) {
