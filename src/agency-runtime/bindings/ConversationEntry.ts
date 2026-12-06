@@ -18,7 +18,7 @@ member: Id,
  */
 participant: string, 
 /**
- * The message a `delivered` or an `expired` entry is about.
+ * The message a `delivered`, an `expired` or a `refused` entry is about.
  */
 message?: EnvelopeId, 
 /**
@@ -28,4 +28,9 @@ inReplyTo: Array<EnvelopeId>,
 /**
  * A reply's text, and only a reply's.
  */
-text?: string, };
+text?: string, 
+/**
+ * Why a `refused` entry's message was refused, and only a refused one's: one word of 1 to 32 letters `a-z`. A reader
+ * keeps only a word it knows (docs/protocol.md, "agency-runtime/1") and shows its own words for it, never this text.
+ */
+refusedBecause?: string, };

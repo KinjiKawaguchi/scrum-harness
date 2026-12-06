@@ -3,7 +3,7 @@ import type { Config } from '../config.ts'
 import { frameOf } from './frame.ts'
 import { recheckerFor, type Recheck } from './recheck.ts'
 import type { VerifiedMessage } from './verify.ts'
-import { appendFeedHeld, expireHeld, queuedMarker, readFeed, inboxOf, isMessageId, readMessage, settle, syncQueuedMarker, withStoreLock, type StoredMessage } from './store.ts'
+import { appendFeedHeld, expireHeld, queuedMarker, readFeed, inboxOf, isMessageId, readMessage, settle, syncQueuedMarker, withStoreLock, type FeedEntry, type StoredMessage } from './store.ts'
 
 /**
  * Takes a participant's queued messages into a session: the frames to print, oldest first. A message moves from `queued` to `delivered` under the store's
@@ -38,8 +38,8 @@ function framed(message: VerifiedMessage): string | null {
 
 /**
  * What delivery does with one queued record: the frame and the sender of a message that verifies again, or the way it is settled when it does not. A message
- * whose time has run out is expired; anything else that fails (no valid signature, a device removed since, another participant's) is refused, without a feed
- * entry (the feed has no such kind) and without a word of its text, with the one reason word kept on the record.
+ * whose time has run out is expired; anything else that fails (no valid signature, a device removed since, another participant's) is refused, with a `refused`
+ * entry in the feed that carries the one reason word (the same word the record keeps) and never a word of the message's text.
  */
 function settleOrFrame(dir: string, record: StoredMessage, participant: string, recheck: Recheck, now: Date): { readonly frame: string; readonly message: VerifiedMessage } | null {
   const verdict = recheck(record, participant)
@@ -50,8 +50,27 @@ function settleOrFrame(dir: string, record: StoredMessage, participant: string, 
   if (verdict.reason === 'expired') {
     settle(dir, record, { state: 'expired' })
     appendFeedHeld(dir, { id: `x-${record.id}`, at: now.toISOString(), kind: 'expired', member: record.by, participant: record.participant, message: record.id })
-  } else settle(dir, record, { state: 'refused', refusedBecause: verdict.reason })
+  } else {
+    settle(dir, record, { state: 'refused', refusedBecause: verdict.reason })
+    const entry = refusedEntry(record, verdict.reason, now)
+    if (entry !== null) appendFeedHeld(dir, entry)
+  }
   return null
+}
+
+/** A reason as a feed says it: 1 to 32 letters `a-z`, a word and never a sentence. A reason that is not one is left out of the entry. */
+/** An id of an account, as the node checks it: `[a-z0-9][a-z0-9-]{0,39}`. */
+const isMemberId = (value: unknown): value is string => typeof value === 'string' && /^[a-z0-9][a-z0-9-]{0,39}$/.test(value)
+
+const isReasonWord = (reason: string): boolean => /^[a-z]{1,32}$/.test(reason)
+
+/**
+ * The feed entry for a message that was refused at delivery, or null when none is to be written. A record is a file any process of the account can write, and an entry whose
+ * member is not an id would make the node drop the whole feed, so a record whose member is not an id gets none. The reason is kept only when it is a word.
+ */
+export function refusedEntry(record: StoredMessage, reason: string, now: Date): Omit<FeedEntry, 'seq'> | null {
+  if (!isMemberId(record.by)) return null
+  return { id: `f-${record.id}`, at: now.toISOString(), kind: 'refused', member: record.by, participant: record.participant, message: record.id, ...(isReasonWord(reason) ? { refusedBecause: reason } : {}) }
 }
 
 /** The frames of what to print now, and the messages they carry. Null when there is nothing to print. */

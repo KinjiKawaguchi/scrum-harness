@@ -4,4 +4,4 @@
  * What a push notification is about: a request that waits for the owner, a device that asks to be
  * added, a decision of the owner's that the team's node refused, or an agent's reply to the owner.
  */
-export type PushEvent = "request" | "device" | "decision" | "recovery" | "root" | "reply" | "teamNode";
+export type PushEvent = "request" | "device" | "decision" | "recovery" | "root" | "reply" | "teamNode" | "unit";
