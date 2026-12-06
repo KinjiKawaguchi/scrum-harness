@@ -1,15 +1,15 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { githubTicketTree } from '../src/adapters/github/ticket-tree.ts'
 import { sameProgramAsTeams } from '../src/adapters/self/teams.ts'
 import { parseConfig, type Config } from '../src/config.ts'
-import type { ParentRead } from '../src/ports/index.ts'
+import type { ParentRead, RemoteHost } from '../src/ports/index.ts'
 import { paths } from '../src/store.ts'
 import { parseTicket } from '../src/tickets/config.ts'
-import { createEpicTeam } from '../src/tickets/epic-team.ts'
+import { createEpicTeam, removeTeamConfig, writeTeamConfig } from '../src/tickets/epic-team.ts'
 import { epicTeamDir, parseEpics, routeTicket, type EpicsConfig } from '../src/tickets/epics.ts'
 import type { TicketDeps } from '../src/tickets/launch.ts'
 import { startRouted } from '../src/tickets/route-start.ts'
@@ -135,6 +135,8 @@ describe('the tree and the teams of this machine', () => {
   })
 })
 
+const noRemote: RemoteHost = { run: () => { throw new Error('no other machine is asked') } }
+
 describe('scrum epic-team create', () => {
   const state = (agents: readonly (readonly [string, string])[], units: readonly string[]) => {
     const w = world()
@@ -152,17 +154,17 @@ describe('scrum epic-team create', () => {
   it('makes the state directory and the configuration, with the team, the unit and the worker named for the Epic', () => {
     const { p, template } = state([['epic808worker', 'epic-808']], ['epic-808'])
     const own = epicsIn()
-    const made = createEpicTeam({ epics: own, template, talkDir: p.talk }, 'app#808')
+    const made = createEpicTeam({ epics: own, template, talkDir: p.talk, remote: noRemote }, 'app#808')
     assert.equal(made.isOk, true, made.text)
     const written = JSON.parse(readFileSync(join(own.dir, 'epic-808', 'config.json'), 'utf8')) as { runtime: { talk: { team: string } }; launch: { mcp: { team: string }; ticket: { agent: string } } }
     assert.deepEqual([written.runtime.talk.team, written.launch.mcp.team, written.launch.ticket.agent], ['epic-808', 'epic-808', 'Epic808Worker'])
-    assert.match(createEpicTeam({ epics: own, template, talkDir: p.talk }, 'app#808').text, /exists already/)
+    assert.match(createEpicTeam({ epics: own, template, talkDir: p.talk, remote: noRemote }, 'app#808').text, /exists already/)
   })
 
   it('stops when the org has not the unit or the worker, and writes what to add, in the form org-apply takes, without making the team', () => {
     const { p, template } = state([['lead', 'app']], ['app'])
     const own = epicsIn()
-    const stopped = createEpicTeam({ epics: own, template, talkDir: p.talk, parentUnit: 'app' }, 'app#808')
+    const stopped = createEpicTeam({ epics: own, template, talkDir: p.talk, remote: noRemote, parentUnit: 'app' }, 'app#808')
     assert.equal(stopped.isOk, false)
     assert.match(stopped.text, /has not the unit epic-808 and the agent Epic808Worker/)
     assert.deepEqual(JSON.parse(readFileSync(join(own.dir, 'epic-808.org-apply.json'), 'utf8')), {
@@ -175,12 +177,104 @@ describe('scrum epic-team create', () => {
   it('asks only for the worker when the unit is there, and refuses what it cannot check: no definition, a template that is not a configuration', () => {
     const unitOnly = state([['lead', 'app']], ['app', 'epic-809'])
     const own = epicsIn()
-    assert.equal(createEpicTeam({ epics: own, template: unitOnly.template, talkDir: unitOnly.p.talk }, 'app#809').isOk, false)
+    assert.equal(createEpicTeam({ epics: own, template: unitOnly.template, talkDir: unitOnly.p.talk, remote: noRemote }, 'app#809').isOk, false)
     assert.deepEqual(JSON.parse(readFileSync(join(own.dir, 'epic-809.org-apply.json'), 'utf8')), { agents: [{ id: 'epic809worker', label: 'Epic809Worker', unit: 'epic-809' }] })
     const empty = paths(mkdtempSync(join(tmpdir(), 'scrum-epic-none-')))
-    assert.match(createEpicTeam({ epics: epicsIn(), template: unitOnly.template, talkDir: empty.talk }, 'app#810').text, /org definition cannot be read/)
-    assert.match(createEpicTeam({ epics: epicsIn(), template: 'nope', talkDir: empty.talk }, 'app#810').text, /not JSON/)
-    assert.match(createEpicTeam({ epics: epicsIn(), template: '{}', talkDir: empty.talk }, 'app#810').text, /not valid/)
-    assert.match(createEpicTeam({ epics: epicsIn(), template: unitOnly.template, talkDir: empty.talk }, 'nope').text, /not an Epic/)
+    assert.match(createEpicTeam({ epics: epicsIn(), template: unitOnly.template, talkDir: empty.talk, remote: noRemote }, 'app#810').text, /org definition cannot be read/)
+    assert.match(createEpicTeam({ epics: epicsIn(), template: 'nope', talkDir: empty.talk, remote: noRemote }, 'app#810').text, /not JSON/)
+    assert.match(createEpicTeam({ epics: epicsIn(), template: '{}', talkDir: empty.talk, remote: noRemote }, 'app#810').text, /not valid/)
+    assert.match(createEpicTeam({ epics: epicsIn(), template: unitOnly.template, talkDir: empty.talk, remote: noRemote }, 'nope').text, /not an Epic/)
+  })
+})
+
+describe('scrum epic-team create, on every machine the template reaches', () => {
+  const machines = { mac: { hostname: 'box' }, rack: { ssh: 'rack-host', command: ['env', 'SCRUM_STATE_DIR=/srv/teams/{team}', '/srv/scrum'] }, shed: { ssh: 'shed-host' } }
+  const setup = (agents: readonly (readonly [string, string])[] = [['epic808worker', 'epic-808']], units: readonly string[] = ['epic-808']) => {
+    const w = world()
+    const p = paths(mkdtempSync(join(tmpdir(), 'scrum-epic-multi-')))
+    writeDefinition(p.talk, 3, w.signedDefinition({ ...w.definition, units: units.map((id) => ({ id, label: id })), agents: agents.map(([id, unit]) => ({ id, label: id, unit })) }))
+    const template = JSON.stringify({
+      ...base, techlead: 'Lead', members: [],
+      runtime: { talk: { enabled: true, rootKey: w.root.publicKey, owner: 'owner', org: 'acme', team: '{team}' } },
+      launch: { tmuxSession: 'team', defaults: {}, members: {}, ticket: { ...ticket, agent: '{worker}', epics: undefined, machines } },
+    })
+    const own = { dir: mkdtempSync(join(tmpdir(), 'scrum-epic-multi-teams-')), name: 'epic-{number}', orphan: 'here' as const }
+    return { p, template, own }
+  }
+  const hostOf = (answer: (destination: string, command: readonly string[]) => boolean) => {
+    const calls: { destination: string; command: readonly string[]; input: string | undefined }[] = []
+    const remote: RemoteHost = { run: (destination, command, input) => { calls.push({ destination, command, input }); return answer(destination, command) ? { isOk: true, output: 'ok' } : { isOk: false, output: `${destination} refused` } } }
+    return { calls, remote }
+  }
+
+  it('makes the same configuration on each machine with an ssh, with the command that team runs there and the configuration on its standard input, and here last', () => {
+    const { p, template, own } = setup()
+    const host = hostOf(() => true)
+    const made = createEpicTeam({ epics: own, template, talkDir: p.talk, remote: host.remote }, 'app#808')
+    assert.equal(made.isOk, true, made.text)
+    assert.match(made.text, /: .*epic-808 and on rack, shed \(/)
+    assert.deepEqual(host.calls.map((call) => [call.destination, call.command]), [
+      ['rack-host', ['env', 'SCRUM_STATE_DIR=/srv/teams/epic-808', '/srv/scrum', 'epic-team', 'write']],
+      ['shed-host', ['scrum', 'epic-team', 'write']],
+    ])
+    const here = readFileSync(join(own.dir, 'epic-808', 'config.json'), 'utf8')
+    assert.deepEqual(host.calls.map((call) => call.input), [here, here])
+  })
+
+  it('makes it nowhere, and takes away what it made, when one machine cannot have it', () => {
+    const { p, template, own } = setup()
+    const host = hostOf((destination, command) => destination !== 'shed-host' || command.includes('remove'))
+    const made = createEpicTeam({ epics: own, template, talkDir: p.talk, remote: host.remote }, 'app#808')
+    assert.equal(made.isOk, false)
+    assert.match(made.text, /not made: it could not be made on shed \(shed-host\): shed-host refused; nothing was made$/)
+    assert.deepEqual(host.calls.map((call) => `${call.destination} ${call.command.at(-1)}`), ['rack-host write', 'shed-host write', 'rack-host remove'])
+    assert.equal(existsSync(join(own.dir, 'epic-808')), false)
+  })
+
+  it('says which machine kept the team when it could not take it away', () => {
+    const { p, template, own } = setup()
+    const host = hostOf((destination, command) => destination === 'rack-host' && !command.includes('remove'))
+    const made = createEpicTeam({ epics: own, template, talkDir: p.talk, remote: host.remote }, 'app#808')
+    assert.match(made.text, /could not be made on shed .*; it could not be taken away from rack: run `scrum epic-team remove` there$/)
+  })
+
+  it('asks no machine when the org has not the unit or the worker', () => {
+    const { p, template, own } = setup([['lead', 'app']], ['app'])
+    const host = hostOf(() => true)
+    assert.equal(createEpicTeam({ epics: own, template, talkDir: p.talk, remote: host.remote }, 'app#808').isOk, false)
+    assert.equal(host.calls.length, 0)
+  })
+})
+
+describe('what epic-team create runs on the other machines', () => {
+  const config = JSON.stringify({ ...base, techlead: 'Lead', members: [], launch: { tmuxSession: 'team', defaults: {}, members: {}, ticket } })
+
+  it('writes the configuration into the state directory the environment names, once, and refuses what is not a configuration', () => {
+    const dir = join(mkdtempSync(join(tmpdir(), 'scrum-epic-write-')), 'epic-9')
+    assert.equal(writeTeamConfig(dir, config).isOk, true)
+    assert.equal(readFileSync(join(dir, 'config.json'), 'utf8'), config)
+    assert.match(writeTeamConfig(dir, config).text, /has a configuration already/)
+    assert.match(writeTeamConfig(join(dir, '..', 'other'), '{}').text, /not valid/)
+    assert.match(writeTeamConfig(join(dir, '..', 'other'), 'nope').text, /not valid/)
+    assert.equal(existsSync(join(dir, '..', 'other')), false)
+  })
+
+  it('writes nowhere when the environment names no directory, since the default one is the state of a team that exists', () => {
+    assert.match(writeTeamConfig(undefined, config).text, /SCRUM_STATE_DIR is not set/)
+    assert.match(writeTeamConfig('', config).text, /SCRUM_STATE_DIR is not set/)
+    assert.match(removeTeamConfig(undefined).text, /SCRUM_STATE_DIR is not set/)
+  })
+
+  it('takes away only a directory that holds nothing but the configuration it wrote', () => {
+    const dir = join(mkdtempSync(join(tmpdir(), 'scrum-epic-remove-')), 'epic-9')
+    assert.equal(removeTeamConfig(dir).isOk, true, 'nothing there is nothing to take away')
+    writeTeamConfig(dir, config)
+    writeFileSync(join(dir, 'acks.json'), '{}')
+    assert.match(removeTeamConfig(dir).text, /holds more than the configuration/)
+    rmSync(join(dir, 'acks.json'))
+    mkdirSync(join(dir, 'cache'))
+    writeFileSync(join(dir, 'cache', 'board.json'), '{}')
+    assert.equal(removeTeamConfig(dir).isOk, true, 'the cache folder a run makes holds what can be made again')
+    assert.equal(existsSync(dir), false)
   })
 })

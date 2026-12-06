@@ -53,7 +53,7 @@ import { refreshFundingDirs } from './members/funding-dirs.ts'
 import { continueIdle } from './members/continue.ts'
 import { checkStuck } from './members/stuck.ts'
 import { endTicketSessions } from './tickets/refresh.ts'
-import { createEpicTeam } from './tickets/epic-team.ts'
+import { createEpicTeam, removeTeamConfig, writeTeamConfig } from './tickets/epic-team.ts'
 import { startRouted } from './tickets/route-start.ts'
 import { localMachine } from './tickets/start.ts'
 import { autoMove } from './members/move.ts'
@@ -82,7 +82,8 @@ const USAGE = `scrum: check the GitHub Project board and member activity
   scrum checkpoint                  record the last checkpoint not yet recorded (the watch also records it)
   scrum board <add|move>              Add an issue to the board, or hand an item to another team (when the board is shared). Run it with no arguments for the shape
   scrum epic-team create <repo>#<n> --template <file> [--parent <unit>]
-                                    the team of an Epic (its state directory and configuration, from the template); stops, and writes what to add, when the org lacks its unit or worker
+                                    the team of an Epic (its state directory and configuration, from the template), here and on every machine the template reaches over ssh; stops, and writes what to add, when the org lacks its unit or worker
+  scrum epic-team write|remove      what create runs on the other machines: the configuration on standard input into the SCRUM_STATE_DIR given, or that directory taken away
   scrum ticket start <repo>#<n>     a session for one ticket, in its own worktree on its own branch (the launch.ticket section); --dry-run shows what would start
   scrum member list|start|stop      the configured members, whether each runs, and what runs but is not listed; start or stop them from the launch section
   scrum request <add|list|show|reply|close>  Requests to the owner: a question or a proposal. Run it with no arguments for the shape. An answer reaches the lead as R-ANSWERED
@@ -272,14 +273,19 @@ async function main(argv: readonly string[]): Promise<number> {
           : 'usage: scrum ticket start <repo>#<n> [--dry-run]',
       )
     case 'epic-team':
-      return needConfig((cfg) => {
+      if (positional[0] === 'write' || positional[0] === 'remove') {
+        const done = positional[0] === 'write' ? writeTeamConfig(process.env.SCRUM_STATE_DIR, await readStdin()) : removeTeamConfig(process.env.SCRUM_STATE_DIR)
+        ;(done.isOk ? process.stdout : process.stderr).write(`${done.text}\n`)
+        return done.isOk ? 0 : 1
+      }
+      return needConfig((cfg, prt) => {
         const epics = cfg.launch?.ticket?.epics
         const template = flags['template']
         if (positional[0] !== 'create' || positional[1] === undefined || typeof template !== 'string') return 'usage: scrum epic-team create <repo>#<n> --template <file> [--parent <unit>]'
         if (epics === undefined) return 'launch.ticket.epics is not set: it says where the teams of the Epics are'
         if (!existsSync(template)) return `the template ${template} is not a file`
         const parentUnit = typeof flags['parent'] === 'string' ? flags['parent'] : undefined
-        return createEpicTeam({ epics, template: readFileSync(template, 'utf8'), talkDir: p.talk, ...(parentUnit === undefined ? {} : { parentUnit }) }, positional[1]).text
+        return createEpicTeam({ epics, template: readFileSync(template, 'utf8'), talkDir: p.talk, remote: prt.remote, ...(parentUnit === undefined ? {} : { parentUnit }) }, positional[1]).text
       })
     case 'request':
       return print(requestCli(p, positional, flags, positional[0] === 'add' ? await readStdin() : '', new Date(), addresseeCheckOf(p, config)))

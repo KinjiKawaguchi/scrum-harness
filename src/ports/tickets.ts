@@ -57,8 +57,8 @@ export type RemoteRun = { readonly isOk: boolean; readonly output: string }
 
 /** Another machine of the team. Reaching one is an external system, so a ticket's start is handed to it through here. */
 export type RemoteHost = {
-  /** Runs `command` (a program and its words, never a shell line) on `destination` and waits for it. Never throws: an unreachable machine is `isOk: false` with the reason. */
-  readonly run: (destination: string, command: readonly string[]) => RemoteRun
+  /** Runs `command` (a program and its words, never a shell line) on `destination`, with `input` on its standard input, and waits for it. Never throws: an unreachable machine is `isOk: false` with the reason. */
+  readonly run: (destination: string, command: readonly string[], input?: string) => RemoteRun
 }
 
 /** What is left in a worktree: nothing that would be lost when it is removed (`clean`), or work that is not committed and pushed (`unfinished`). */

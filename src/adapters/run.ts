@@ -1,12 +1,13 @@
 import { spawnSync } from 'node:child_process'
 
 /** Runs a program with an argument list (never a shell line). Tests pass a fake that records the calls. */
-export type Run = (command: string, args: readonly string[], timeoutMs?: number) => { readonly status: number | null; readonly stdout: string; readonly stderr: string }
+/** `input` is what the program reads on its standard input. */
+export type Run = (command: string, args: readonly string[], timeoutMs?: number, input?: string) => { readonly status: number | null; readonly stdout: string; readonly stderr: string }
 
 const TIMEOUT_MS = 30_000
 
-export const realRun: Run = (command, args, timeoutMs = TIMEOUT_MS) => {
-  const run = spawnSync(command, [...args], { encoding: 'utf8', timeout: timeoutMs })
+export const realRun: Run = (command, args, timeoutMs = TIMEOUT_MS, input) => {
+  const run = spawnSync(command, [...args], { encoding: 'utf8', timeout: timeoutMs, ...(input === undefined ? {} : { input }) })
   return { status: run.error === undefined ? run.status : null, stdout: run.stdout ?? '', stderr: run.stderr ?? run.error?.message ?? '' }
 }
 

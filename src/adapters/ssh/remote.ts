@@ -14,9 +14,9 @@ export const quoted = (word: string): string => `'${word.replaceAll("'", "'\\''"
  */
 export function sshRemote(run: Run = realRun): RemoteHost {
   return {
-    run: (destination, command) => {
+    run: (destination, command, input) => {
       const options = ['-o', 'BatchMode=yes', '-o', `ConnectTimeout=${CONNECT_TIMEOUT_SECONDS}`]
-      const result = run('ssh', [...options, '--', destination, command.map(quoted).join(' ')], REMOTE_TIMEOUT_MS)
+      const result = run('ssh', [...options, '--', destination, command.map(quoted).join(' ')], REMOTE_TIMEOUT_MS, input)
       const output = `${result.stdout}${result.stderr}`.trim()
       return { isOk: result.status === 0, output: result.status === 0 ? result.stdout.trim() : output }
     },
