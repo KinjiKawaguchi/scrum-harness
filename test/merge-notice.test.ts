@@ -6,15 +6,15 @@ import { parseMergeNotice } from '../src/notices/config.ts'
 import { noticeLine, ownerOf, parseGaveUp, pendingNotices, REASON_LIMIT, type CommentView, type OpenPullView } from '../src/notices/gave-up.ts'
 
 const SHA = 'abcdef0123456789abcdef0123456789abcdef01'
-const config = { logins: ['merge-bot'], label: 'merge-ready' }
+const config = { logins: ['merge-bot'], ids: [] as number[], label: 'merge-ready' }
 const members = ['alice', 'bob']
-const pull = (over: Partial<OpenPullView> = {}): OpenPullView => ({ repo: 'acme/app', number: 7, body: 'Owner of this change: alice\n\nWhy', labels: ['area:web'], headSha: SHA, ...over })
-const comment = (over: Partial<CommentView> = {}): CommentView => ({ id: 1, repo: 'acme/app', number: 7, author: 'merge-bot', body: `Merge train: gave up at ${SHA.slice(0, 8)}: checks failed`, createdAt: '2026-12-07T01:00:00Z', ...over })
+const pull = (over: Partial<OpenPullView> = {}): OpenPullView => ({ repo: 'acme/app', number: 7, body: 'Owner of this change: alice\n\nWhy', labels: ['area:web'], headSha: SHA, isSameRepo: true, ...over })
+const comment = (over: Partial<CommentView> = {}): CommentView => ({ id: 1, repo: 'acme/app', number: 7, author: 'merge-bot', authorId: 100, body: `Merge train: gave up at ${SHA.slice(0, 8)}: checks failed`, createdAt: '2026-12-07T01:00:00Z', ...over })
 
 describe('the first line of a gave-up comment', () => {
   it('reads the commit and the reason of exactly that line, and nothing from the lines after it', () => {
-    assert.deepEqual(parseGaveUp(`Merge train: gave up at ${SHA}: the check "build" failed\nmore text`), { sha: SHA, reason: 'the check "build" failed' })
-    assert.deepEqual(parseGaveUp('Merge train: gave up at abcdef01: x\r\nmore'), { sha: 'abcdef01', reason: 'x' })
+    assert.deepEqual(parseGaveUp(`Merge train: gave up at ${SHA}: the check "build" failed\nmore text`), { sha: SHA, reason: 'the check build failed', owner: null })
+    assert.deepEqual(parseGaveUp('Merge train: gave up at abcdef01: x\r\nmore'), { sha: 'abcdef01', reason: 'x', owner: null })
     assert.equal(parseGaveUp(`intro\nMerge train: gave up at abcdef01: x`), null)
   })
 
@@ -43,11 +43,28 @@ describe('the first line of a gave-up comment', () => {
     }
   })
 
-  it('cleans the reason: no control or invisible characters, trimmed, at most 200 characters counted as characters, and never empty', () => {
-    assert.equal(parseGaveUp('Merge train: gave up at abcdef01: a\u0007b​c‮d  ')?.reason, 'abcd')
+  it('keeps in the reason only letters and digits of ASCII, spaces and .,:;()#/_-, trimmed, at most 200 characters, and reads an empty one as a fixed phrase', () => {
+    assert.equal(parseGaveUp('Merge train: gave up at abcdef01: a\u0007b\u200bc\u202ed  ')?.reason, 'abcd')
+    assert.equal(parseGaveUp('Merge train: gave up at abcdef01: <b>"x" `y` [z](http://a.b) $(c) {d} | e & f \\ g\u00e9\u3042')?.reason, 'bx y z(http://a.b) (c) d  e  f  g')
     assert.equal(parseGaveUp(`Merge train: gave up at abcdef01: ${'x'.repeat(500)}`)?.reason.length, REASON_LIMIT)
-    assert.equal([...(parseGaveUp(`Merge train: gave up at abcdef01: ${'\u{1F600}'.repeat(300)}`)?.reason ?? '')].length, REASON_LIMIT)
-    assert.equal(parseGaveUp('Merge train: gave up at abcdef01: ​\u0007 '), null)
+    assert.equal(parseGaveUp(`Merge train: gave up at abcdef01: ${'\u{1F600}'.repeat(300)}`)?.reason, 'see the pull request')
+    assert.equal(parseGaveUp('Merge train: gave up at abcdef01: \u200b\u0007 ')?.reason, 'see the pull request')
+    assert.equal(parseGaveUp(`Merge train: gave up at abcdef01:      ${'x'.repeat(300)}`)?.reason, 'x'.repeat(200), 'the cut counts what is left after trimming')
+    assert.equal(parseGaveUp(`Merge train: gave up at abcdef01: ${'x'.repeat(199)} y`)?.reason, 'x'.repeat(199), 'a cut that ends in a space is trimmed')
+  })
+
+  it('property: whatever the line holds, the reason holds only the allowed characters and is never longer than the limit', () => {
+    const everything = Array.from({ length: 700 }, (_, code) => String.fromCodePoint(code)).join('') + '\u200b\u202e\u2028\u3042\u{1F600}'
+    for (let start = 0; start < everything.length; start += 7) {
+      const reason = parseGaveUp(`Merge train: gave up at abcdef01: a${everything.slice(start, start + 40).replace(/[\r\n\u2028\u2029]/g, '')}z`)?.reason
+      assert.match(reason ?? '', /^[A-Za-z0-9 .,:;()#/_-]{1,200}$/, JSON.stringify(everything.slice(start, start + 40)))
+    }
+  })
+
+  it('reads an owner only from the end of the line, as `(owner <name>)`', () => {
+    assert.deepEqual(parseGaveUp('Merge train: gave up at abcdef01: checks failed (owner alice)'), { sha: 'abcdef01', reason: 'checks failed', owner: 'alice' })
+    assert.deepEqual(parseGaveUp('Merge train: gave up at abcdef01: a (b) (owner alice.b-2)'), { sha: 'abcdef01', reason: 'a (b)', owner: 'alice.b-2' })
+    for (const line of ['x (owner alice) y', 'x (owner a b)', 'x (owner )', 'x (Owner alice)', 'x (owner a/b)', `x (owner ${'a'.repeat(65)})`]) assert.equal(parseGaveUp(`Merge train: gave up at abcdef01: ${line}`)?.owner, null, line)
   })
 })
 
@@ -76,9 +93,29 @@ describe('the notices that are pending', () => {
     }
   })
 
-  it('takes a login without case and without the [bot] suffix, and leaves another login alone', () => {
-    for (const author of ['Merge-Bot', 'merge-bot[bot]']) assert.equal(pendingNotices([pull()], [comment({ author })], config, members).length, 1, author)
-    assert.equal(pendingNotices([pull()], [comment({ author: 'merge-bot-2' })], config, members).length, 0)
+  it('takes the whole login without case, and leaves a login that differs in any character alone (a person is not the app of the same name)', () => {
+    assert.equal(pendingNotices([pull()], [comment({ author: 'Merge-Bot' })], config, members).length, 1)
+    for (const author of ['merge-bot[bot]', 'merge-bot-2', 'merge-bo', 'xmerge-bot']) assert.equal(pendingNotices([pull()], [comment({ author })], config, members).length, 0, author)
+    const app = { ...config, logins: ['merge-daemon[bot]'] }
+    assert.equal(pendingNotices([pull()], [comment({ author: 'merge-daemon' })], app, members).length, 0)
+    assert.equal(pendingNotices([pull()], [comment({ author: 'Merge-Daemon[BOT]' })], app, members).length, 1)
+  })
+
+  it('decides by the id alone when the configuration has ids', () => {
+    const withIds = { ...config, ids: [42, 43] }
+    assert.equal(pendingNotices([pull()], [comment({ authorId: 42, author: 'anyone' })], withIds, members).length, 1)
+    assert.equal(pendingNotices([pull()], [comment({ authorId: 100, author: 'merge-bot' })], withIds, members).length, 0, 'the login of another id is not enough')
+    assert.equal(pendingNotices([pull()], [comment({ authorId: 44, author: 'merge-bot' })], withIds, members).length, 0)
+  })
+
+  it('believes the owner line of the body only for a pull request from this repository, and prefers the owner the comment names, whatever the body says', () => {
+    const fork = pull({ isSameRepo: false })
+    assert.deepEqual(pendingNotices([fork], [comment()], config, members), [], 'a fork names no one')
+    const named = comment({ body: `Merge train: gave up at ${SHA.slice(0, 8)}: checks failed (owner bob)` })
+    assert.deepEqual(pendingNotices([fork], [named], config, members).map((notice) => notice.member), ['bob'])
+    assert.deepEqual(pendingNotices([pull({ body: 'Owner of this change: alice' })], [named], config, members).map((notice) => notice.member), ['bob'], 'the body is not read when the comment names the owner')
+    assert.deepEqual(pendingNotices([pull({ body: 'Owner of this change: bob' })], [comment({ body: `Merge train: gave up at ${SHA.slice(0, 8)}: x (owner alice)` })], config, members).map((notice) => notice.member), ['alice'], 'a body written later does not turn the notice to someone else')
+    assert.deepEqual(pendingNotices([pull({ body: 'Owner of this change: alice' })], [comment({ body: `Merge train: gave up at ${SHA.slice(0, 8)}: x (owner mallory)` })], config, members), [], 'a name the comment gives that is not a member makes nothing, and the body is not tried')
   })
 
   it('keeps the newest comment for a pull request and commit, and tells two commits and two repositories apart', () => {
@@ -90,16 +127,18 @@ describe('the notices that are pending', () => {
     assert.deepEqual(made.map((notice) => `${notice.repo}:${notice.member}`).sort(), ['acme/app:alice', 'acme/web:bob'])
   })
 
-  it('says nothing for a comment on another pull request, one that names a commit the head does not start with, or a reason that is empty', () => {
+  it('says nothing for a comment on another pull request, one that names a commit the head does not start with, or a reason that holds nothing that can be shown', () => {
     assert.equal(pendingNotices([pull()], [comment({ number: 8 })], config, members).length, 0)
     assert.equal(pendingNotices([pull()], [comment({ body: 'Merge train: gave up at 12345678: x' })], config, members).length, 0)
-    assert.equal(pendingNotices([pull()], [comment({ body: 'Merge train: gave up at abcdef01: ​' })], config, members).length, 0)
+    assert.deepEqual(pendingNotices([pull()], [comment({ body: 'Merge train: gave up at abcdef01: \u200b' })], config, members).map((notice) => notice.reason), ['see the pull request'])
   })
 })
 
 describe('the mergeNotice section of the configuration', () => {
   it('needs a login and a label, trims, drops blank and repeated logins, and is left out when it cannot be read', () => {
-    assert.deepEqual(parseMergeNotice({ logins: [' merge-bot ', '', 'merge-bot', 3], label: ' merge-ready ' }), { logins: ['merge-bot'], label: 'merge-ready' })
+    assert.deepEqual(parseMergeNotice({ logins: [' merge-bot ', '', 'merge-bot', 3], label: ' merge-ready ' }), { logins: ['merge-bot'], ids: [], label: 'merge-ready' })
+    assert.deepEqual(parseMergeNotice({ logins: ['a'], ids: [42, 42, 0, -1, 1.5, '7', null, 9007199254740993, 8], label: 'l' }), { logins: ['a'], ids: [42, 8], label: 'l' })
+    assert.deepEqual(parseMergeNotice({ logins: ['a'], ids: 'x', label: 'l' })?.ids, [])
     for (const raw of [undefined, null, 'x', {}, { logins: [], label: 'a' }, { logins: ['', ' '], label: 'a' }, { logins: ['a'] }, { logins: ['a'], label: ' ' }, { logins: 'a', label: 'a' }]) assert.equal(parseMergeNotice(raw), undefined, JSON.stringify(raw))
   })
 
