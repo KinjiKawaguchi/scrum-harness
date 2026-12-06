@@ -191,3 +191,40 @@ describe('the end of a ticket session at a refresh', () => {
     assert.equal(readTicketSessions(w.p.ticketSessions).length, 1)
   })
 })
+
+describe('imports of the instruction files', () => {
+  const trustingConfig = parseConfig({ ...base, techlead: 'Lead', members: ['Alice'], launch: { ...launch, ticket: { ...ticket, trustedImports: ['/rules'] } } }) as Config
+  const order: string[] = []
+  const withTrust = (outsideImports: readonly string[], approveFails = false) => {
+    order.length = 0
+    const w = world()
+    const projectTrust = { outsideImports: () => outsideImports, approveImports: (_configDir: string | undefined, project: string) => { order.push(`approve ${project}`); if (approveFails) throw new Error('no write') } }
+    const members = { ...w.ports.members, start: (session: string, plan: LaunchPlan) => { order.push('start'); w.ports.members.start(session, plan) } }
+    return { w, ports: { ...w.ports, projectTrust, members } }
+  }
+
+  it('approves the imports in the worktree before the session starts when all lie in a trusted folder', () => {
+    const { w, ports } = withTrust(['/rules/a.md'])
+    assert.match(startTicket(trustingConfig, ports, depsOf(state()), 'app#42', false), /^app-42: started/)
+    assert.deepEqual(order, [`approve ${join(worktrees, 'app-42')}`, 'start'])
+    assert.equal(w.started.length, 1)
+  })
+
+  it('leaves the question to the session when one import is outside the trusted folders', () => {
+    const { ports } = withTrust(['/rules/a.md', '/elsewhere/b.md'])
+    assert.match(startTicket(trustingConfig, ports, depsOf(state()), 'app#42', false), /^app-42: started/)
+    assert.deepEqual(order, ['start'])
+  })
+
+  it('starts the session when the approval cannot be written', () => {
+    const { w, ports } = withTrust(['/rules/a.md'], true)
+    assert.match(startTicket(trustingConfig, ports, depsOf(state()), 'app#42', false), /^app-42: started/)
+    assert.equal(w.started.length, 1)
+  })
+
+  it('does not look at the imports when the team lists no trusted folder', () => {
+    const { ports } = withTrust(['/rules/a.md'])
+    assert.match(startTicket(config, ports, depsOf(state()), 'app#42', false), /^app-42: started/)
+    assert.deepEqual(order, ['start'])
+  })
+})

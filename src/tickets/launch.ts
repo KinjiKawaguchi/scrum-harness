@@ -11,6 +11,7 @@ import { expandHome } from '../paths.ts'
 import type { Ports, TicketRead } from '../ports/index.ts'
 import type { TicketConfig } from './config.ts'
 import { firstPrompt, type PromptFacts } from './first-prompt.ts'
+import { approveTrustedImports } from './import-trust.ts'
 import { deniedToolsOf, keyScopeOf } from './key-scope.ts'
 import { labelOf } from './ref.ts'
 import { trustedComments, untrustedReason } from './trust.ts'
@@ -69,7 +70,9 @@ export function launchSession(config: Config, ports: Ports, deps: TicketDeps, re
   const account = outcome.kind === 'picked' ? `\n${name}: ${describePick(outcome.pick)}` : outcome.kind === 'failed' ? `\n${name}: the account could not be picked (${outcome.reason}); it starts on its own settings` : ''
   if (isDryRun) return `${name}: would start in ${dir} on ${branch} from ${from}${account}`
   const record = { name, ticket: ref, branch, base, worktree: dir, ...(outcome.kind === 'picked' && outcome.pick.source !== undefined ? { source: outcome.pick.source } : {}), startedAt: deps.now().toISOString() }
-  return begin({ config, ports, deps, repoPath: found.repoPath, dir, from, account, record }, makePlan)
+  const spec = specOf(config, name)
+  const configDir = spec.configDir === undefined ? (outcome.kind === 'picked' ? outcome.pick.env.CLAUDE_CONFIG_DIR : undefined) : expandHome(spec.configDir)
+  return begin({ config, ports, deps, repoPath: found.repoPath, dir, from, account, record, configDir }, makePlan)
 }
 
 type Begun = {
@@ -81,6 +84,8 @@ type Begun = {
   readonly from: string
   readonly account: string
   readonly record: Parameters<typeof withSession>[1]
+  /** The configuration folder of the login the session starts under; none when it starts under the home folder's */
+  readonly configDir: string | undefined
 }
 
 /** Makes the worktree unless it is there, starts the window, and keeps the record; a worktree made here is removed again when the window cannot be started. */
@@ -102,6 +107,7 @@ function begin(started: Begun, makePlan: () => ReturnType<typeof planMember>): s
     undo()
     return `${name}: ${planned.problem}`
   }
+  approveImports(ports, config.launch?.ticket, dir, started.configDir)
   try {
     const watchdog = watchdogOf(planned.spec)
     const result = watchdog === null ? (ports.members.start(session, planned.plan), { isStarted: true, text: `${name}: started in ${dir}` }) : startWatched(ports, session, planned.plan, planned.spec, watchdog, deps)
@@ -115,6 +121,16 @@ function begin(started: Begun, makePlan: () => ReturnType<typeof planMember>): s
   } catch (error) {
     undo()
     return `${name}: could not start: ${message(error)}`
+  }
+}
+
+/** Tells the product that the imports of the worktree's instruction files are approved, when the team lists the folders it trusts and all imports lie under them. A failure leaves the question to the session. */
+function approveImports(ports: Ports, ticket: TicketConfig | undefined, dir: string, configDir: string | undefined): void {
+  if (ticket?.trustedImports === undefined) return
+  try {
+    approveTrustedImports(ports.projectTrust, ticket.trustedImports.map(expandHome), dir, configDir)
+  } catch {
+    // The session asks about the imports itself.
   }
 }
 
