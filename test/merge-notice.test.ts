@@ -108,11 +108,12 @@ describe('the notices that are pending', () => {
     assert.equal(pendingNotices([pull()], [comment({ authorId: 44, author: 'merge-bot' })], withIds, members).length, 0)
   })
 
-  it('believes the owner line of the body only for a pull request from this repository, and prefers the owner the comment names, whatever the body says', () => {
+  it('makes no notice for a pull request from a fork, whoever the comment or the body names, and prefers the owner the comment names over the body for any other', () => {
     const fork = pull({ isSameRepo: false })
-    assert.deepEqual(pendingNotices([fork], [comment()], config, members), [], 'a fork names no one')
     const named = comment({ body: `Merge train: gave up at ${SHA.slice(0, 8)}: checks failed (owner bob)` })
-    assert.deepEqual(pendingNotices([fork], [named], config, members).map((notice) => notice.member), ['bob'])
+    for (const text of [comment().body, named.body, `Merge train: gave up at ${SHA.slice(0, 8)}: checks failed (owner alice)`]) assert.deepEqual(pendingNotices([fork], [comment({ body: text })], config, members), [], text)
+    assert.deepEqual(pendingNotices([pull({ isSameRepo: false, body: 'Owner of this change: alice' })], [comment()], config, members), [], 'a fork that names a member in its body')
+    assert.deepEqual(pendingNotices([pull({ isSameRepo: false }), pull({ number: 8 })], [named, comment({ id: 2, number: 8 })], config, members).map((notice) => notice.number), [8], 'a fork does not hide a pull request of this repository')
     assert.deepEqual(pendingNotices([pull({ body: 'Owner of this change: alice' })], [named], config, members).map((notice) => notice.member), ['bob'], 'the body is not read when the comment names the owner')
     assert.deepEqual(pendingNotices([pull({ body: 'Owner of this change: bob' })], [comment({ body: `Merge train: gave up at ${SHA.slice(0, 8)}: x (owner alice)` })], config, members).map((notice) => notice.member), ['alice'], 'a body written later does not turn the notice to someone else')
     assert.deepEqual(pendingNotices([pull({ body: 'Owner of this change: alice' })], [comment({ body: `Merge train: gave up at ${SHA.slice(0, 8)}: x (owner mallory)` })], config, members), [], 'a name the comment gives that is not a member makes nothing, and the body is not tried')
