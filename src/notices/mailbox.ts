@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, rmSync } from 'node:fs'
+import { existsSync, readdirSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { readJson, writeJson } from '../store.ts'
 import { isMergeNotice, noticeFrame, type MergeNotice, type OpenPullView } from './gave-up.ts'
@@ -9,9 +9,18 @@ export const NOTICE_TTL_MS = 6 * 3_600_000
 /** A notice in a member's mailbox. `isDone` is true once it was shown or expired; the record stays while the notice is pending, so the next read of the code host does not make it again. */
 type MailRecord = { readonly notice: MergeNotice; readonly queuedAt: string; readonly isDone: boolean }
 
-const MEMBER = /^[A-Za-z0-9_.-]{1,64}$/
+const MEMBER = /^[A-Za-z0-9_-]{1,64}$/
 const memberDir = (dir: string, member: string): string => join(dir, member)
 const fileOf = (dir: string, notice: MergeNotice): string => join(memberDir(dir, notice.member), `${notice.key.replace(/[/#@]/g, (char) => encodeURIComponent(char))}.json`)
+
+/** The names of the directories (`wantDirectories`) or of the files in a directory, or none when the path is not a directory: a stray file or directory in the wrong place must not stop the rest. */
+function namesIn(path: string, wantDirectories: boolean): readonly string[] {
+  try {
+    return statSync(path).isDirectory() ? readdirSync(path, { withFileTypes: true }).filter((entry) => (wantDirectories ? entry.isDirectory() : entry.isFile())).map((entry) => entry.name) : []
+  } catch {
+    return []
+  }
+}
 
 function readRecord(path: string): MailRecord | null {
   const record = readJson<Partial<MailRecord> | null>(path, null)
@@ -34,9 +43,9 @@ export function enqueueNotice(dir: string, notice: MergeNotice, now: Date): bool
  * waited longer than NOTICE_TTL_MS is marked done without being shown. A file that does not hold a notice of the shape is passed over.
  */
 export function takeNotices(dir: string, member: string, now: Date): string | null {
-  if (!MEMBER.test(member) || !existsSync(memberDir(dir, member))) return null
+  if (!MEMBER.test(member)) return null
   const taken: MergeNotice[] = []
-  for (const name of readdirSync(memberDir(dir, member))) {
+  for (const name of namesIn(memberDir(dir, member), false)) {
     const record = readRecord(join(memberDir(dir, member), name))
     if (record === null || record.isDone || record.notice.member !== member) continue
     const isExpired = now.getTime() - Date.parse(record.queuedAt) > NOTICE_TTL_MS
@@ -53,9 +62,8 @@ export function takeNotices(dir: string, member: string, now: Date): string | nu
  * made later, from a new comment, is shown anew.
  */
 export function settleMailboxes(dir: string, reads: ReadonlyMap<string, readonly OpenPullView[]>, label: string): void {
-  if (!existsSync(dir)) return
-  for (const member of readdirSync(dir)) {
-    for (const name of readdirSync(join(dir, member))) {
+  for (const member of namesIn(dir, true)) {
+    for (const name of namesIn(join(dir, member), false)) {
       const path = join(dir, member, name)
       const record = readRecord(path)
       if (record === null || record.notice.member !== member) {

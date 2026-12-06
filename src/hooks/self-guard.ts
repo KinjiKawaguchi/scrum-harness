@@ -71,11 +71,11 @@ function canonical(path: string): string {
   }
 }
 
-/** Whether a path is the configuration file or inside the message store, as a lexical path and as the file it really is. */
+/** Whether a path is the configuration file or inside the message store or the mailboxes of the notices, as a lexical path and as the file it really is. */
 function isProtected(path: string, p: Paths): boolean {
-  const talk = join(p.dir, 'talk')
+  const stores = [join(p.dir, 'talk'), p.notices]
   const inStore = (target: string, store: string): boolean => target === store || target.startsWith(`${store}${sep}`)
-  return [resolve(path), canonical(path)].some((target) => target === resolve(configPath(p.dir)) || target === canonical(configPath(p.dir)) || inStore(target, talk) || inStore(target, canonical(talk)))
+  return [resolve(path), canonical(path)].some((target) => target === resolve(configPath(p.dir)) || target === canonical(configPath(p.dir)) || stores.some((store) => inStore(target, store) || inStore(target, canonical(store))))
 }
 
 /** A word of a command as a path: `~`, `$HOME` and `$SCRUM_STATE_DIR` are what they stand for. A word with another variable in it is not read. */

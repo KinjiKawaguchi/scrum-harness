@@ -63,8 +63,8 @@ describe('the first line of a gave-up comment', () => {
 
   it('reads an owner only from the end of the line, as `(owner <name>)`', () => {
     assert.deepEqual(parseGaveUp('Merge train: gave up at abcdef01: checks failed (owner alice)'), { sha: 'abcdef01', reason: 'checks failed', owner: 'alice' })
-    assert.deepEqual(parseGaveUp('Merge train: gave up at abcdef01: a (b) (owner alice.b-2)'), { sha: 'abcdef01', reason: 'a (b)', owner: 'alice.b-2' })
-    for (const line of ['x (owner alice) y', 'x (owner a b)', 'x (owner )', 'x (Owner alice)', 'x (owner a/b)', `x (owner ${'a'.repeat(65)})`]) assert.equal(parseGaveUp(`Merge train: gave up at abcdef01: ${line}`)?.owner, null, line)
+    assert.deepEqual(parseGaveUp('Merge train: gave up at abcdef01: a (b) (owner alice_b-2)'), { sha: 'abcdef01', reason: 'a (b)', owner: 'alice_b-2' })
+    for (const line of ['x (owner alice) y', 'x (owner a b)', 'x (owner )', 'x (Owner alice)', 'x (owner a/b)', 'x (owner a.b)', `x (owner ${'a'.repeat(65)})`]) assert.equal(parseGaveUp(`Merge train: gave up at abcdef01: ${line}`)?.owner, null, line)
   })
 })
 
