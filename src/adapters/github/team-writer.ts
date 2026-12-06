@@ -84,5 +84,8 @@ export function addNewIssueToBoard(run: GhRun, config: Config, repo: string, num
   if (isThere) return 'on-board'
   setOption(run, config, itemId, requiredField(run, config, config.fields.status), config.fields.status, config.statuses.backlog)
   if (scope !== undefined) setOption(run, config, itemId, requiredField(run, config, scope.field), scope.field, scope.value)
+  // The board rules take an empty blocked reason as a finding, and the take rule as a block, so a new item starts with the reason None (where the board has the field as a choice).
+  const reason = singleSelectField(run, config, config.fields.reason)
+  if (reason !== null) setOption(run, config, itemId, reason, config.fields.reason, config.reasonNone)
   return { itemId, title: typeof issue.title === 'string' ? issue.title : '', author: typeof issue.user?.login === 'string' ? issue.user.login : null }
 }
