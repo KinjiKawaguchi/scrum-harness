@@ -1,3 +1,4 @@
+import { isAbsolute, relative, resolve } from 'node:path'
 import type { Config } from '../config.ts'
 import type { Ports, PullRequestRead, TicketRead } from '../ports/index.ts'
 import { daemonWords } from './daemon-words.ts'
@@ -48,12 +49,21 @@ function endRunning(config: Config, ports: Ports, session: TicketSession, found:
   return `${session.name}: ${labelOf(session.ticket)} is over (${reason}); ${isEmpty ? 'its window held no session and is closed' : 'the session is asked to exit'}`
 }
 
+/** Whether `dir` is a folder below `root` (never `root` itself), as paths are written. */
+export function isBelow(root: string, dir: string): boolean {
+  const way = relative(resolve(root), resolve(dir))
+  return way !== '' && !way.startsWith('..') && !isAbsolute(way)
+}
+
 /** The worktree of a session that is over: removed when it holds nothing that would be lost, else kept and named. The record goes with it unless `keepRecord`. */
-function clearWorktree(ports: Ports, deps: TicketDeps, repoPath: string, session: TicketSession, path: string, keepRecord: boolean): string | null {
+function clearWorktree(ports: Ports, deps: TicketDeps, repoPath: string, session: TicketSession, path: string, keepRecord: boolean, root: string): string | null {
   const state = ports.worktrees.state(session.worktree)
   if (state === 'unfinished') return keepUnfinished(deps, session, path)
+  let hasClearedLeftover = false
   try {
     if (state === 'clean') ports.worktrees.remove(repoPath, session.worktree)
+    // The folder is the one the harness made for the session, so what is left in it after the worktree went is the harness's to remove.
+    hasClearedLeftover = isBelow(root, session.worktree) && ports.worktrees.removeLeftover(session.worktree)
   } catch (error) {
     return `${session.name}: the worktree ${session.worktree} could not be removed: ${message(error)}`
   }
@@ -62,8 +72,11 @@ function clearWorktree(ports: Ports, deps: TicketDeps, repoPath: string, session
     return null
   }
   saveTicketSessions(path, withoutSession(readTicketSessions(path), session.name))
-  return `${session.name}: the session has ended; ${state === 'clean' ? 'its worktree is removed' : 'its worktree is already gone'}`
+  const gone = state === 'clean' ? 'its worktree is removed' : hasClearedLeftover ? 'what its worktree left behind is removed' : 'its worktree is already gone'
+  return `${session.name}: the session has ended; ${gone}`
 }
+
+const rootOf = (config: Config): string => config.launch?.ticket?.worktrees ?? ''
 
 /** The worktree of an ended session holds work that is not committed and pushed: it is kept, with the record, and the finding M-TICKET-WORKTREE stands. Told once, when it is first found. */
 function keepUnfinished(deps: TicketDeps, session: TicketSession, path: string): string | null {
@@ -83,9 +96,9 @@ function followHandOver(config: Config, ports: Ports, deps: TicketDeps, session:
   const reading = readingOf(ports, found, session)
   if (reading === null) return null
   const reason = reasonOf(reading, rule)
-  if (reason === 'merged' || reason === 'closed' || reason === 'ticket closed') return clearWorktree(ports, deps, found.repoPath, session, path, false)
+  if (reason === 'merged' || reason === 'closed' || reason === 'ticket closed') return clearWorktree(ports, deps, found.repoPath, session, path, false, rootOf(config))
   if (rule !== null && reading.pr !== 'none' && reading.pr.state === 'open' && !reading.pr.labels.includes(rule.handoffLabel)) return restart(config, ports, deps, session, found, reading, path)
-  return clearWorktree(ports, deps, found.repoPath, session, path, true)
+  return clearWorktree(ports, deps, found.repoPath, session, path, true, rootOf(config))
 }
 
 /** Starts a handed-over session again, for the pull request the daemon gave back; held back while the most sessions run. */
@@ -107,7 +120,7 @@ function endOne(config: Config, ports: Ports, deps: TicketDeps, session: TicketS
   const found = resolveTicket(config, ticket, labelOf(session.ticket))
   if ('problem' in found) return null
   if (ports.members.windows(launch.tmuxSession)?.includes(session.name) === true) return endRunning(config, ports, session, found, path, rule)
-  return session.isHandedOver === true ? followHandOver(config, ports, deps, session, found, path, rule) : clearWorktree(ports, deps, found.repoPath, session, path, false)
+  return session.isHandedOver === true ? followHandOver(config, ports, deps, session, found, path, rule) : clearWorktree(ports, deps, found.repoPath, session, path, false, ticket.worktrees)
 }
 
 /** The ticket sessions that are over, ended at a refresh, and the ones the daemon gave back, started again. The lines to tell; none when every session goes on. */

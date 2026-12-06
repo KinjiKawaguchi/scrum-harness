@@ -40,7 +40,7 @@ function world(read: TicketRead | null = open, windows: readonly string[] = ['ho
     launchers: LAUNCHERS,
     members: { windows: () => windows, start: (_s: string, plan: LaunchPlan) => void started.push(plan), stop: () => undefined, screen: () => null, say: () => undefined, press: () => undefined },
     tickets: { read: () => read, pullRequestOf: () => 'none' },
-    worktrees: { add: (request) => { mkdirSync(request.dir, { recursive: true }); made.add(request.dir); added.push(request) }, remove: () => undefined, state: (d) => (made.has(d) ? 'clean' : null) },
+    worktrees: { add: (request) => { mkdirSync(request.dir, { recursive: true }); made.add(request.dir); added.push(request) }, remove: () => undefined, state: (d) => (made.has(d) ? 'clean' : null), removeLeftover: () => false },
   })
   return { started, added, ports }
 }
@@ -153,7 +153,7 @@ describe('the end of a ticket session at a refresh', () => {
     const ports = fakePorts({
       members: { windows: () => windows, start: () => undefined, stop: (_s: string, name: string) => void stopped.push(name), screen: () => null, say: () => undefined, press: () => undefined },
       tickets: { read: () => read, pullRequestOf: () => pr },
-      worktrees: { add: () => undefined, remove: (_r: string, d: string) => void removed.push(d), state: () => worktreeState },
+      worktrees: { add: () => undefined, remove: (_r: string, d: string) => void removed.push(d), state: () => worktreeState, removeLeftover: () => false },
     })
     return { p, stopped, removed, lines: () => endTicketSessions(config, ports, depsOf(p)) }
   }

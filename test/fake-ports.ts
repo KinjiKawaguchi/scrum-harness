@@ -40,7 +40,7 @@ export function fakePorts(overrides: Partial<Ports> = {}): Ports {
     launchers: { 'claude-code': () => ['claude'], codex: () => ['codex'] },
     tickets: { read: () => null, pullRequestOf: () => 'none' },
     ticketTree: { parentOf: () => 'none' },
-    worktrees: { add: () => undefined, remove: () => undefined, state: () => 'clean' },
+    worktrees: { add: () => undefined, remove: () => undefined, state: () => 'clean', removeLeftover: () => false },
     grants: null,
     projectTrust: { outsideImports: () => [], approveImports: () => undefined, realPathOf: (path: string) => path },
     workerKeys: { make: () => 'PUB=', remove: () => true },

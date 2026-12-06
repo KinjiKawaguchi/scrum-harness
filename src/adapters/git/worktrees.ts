@@ -1,3 +1,5 @@
+import { existsSync, rmSync } from 'node:fs'
+import { join } from 'node:path'
 import { type Run, runOrThrow } from '../run.ts'
 import type { Worktrees } from '../../ports/index.ts'
 
@@ -17,6 +19,11 @@ export function gitWorktrees(run: Run): Worktrees {
       runOrThrow(run, 'git', ['-C', repoPath, 'worktree', 'add', '-b', branch, dir, from])
     },
     remove: (repoPath, dir) => void runOrThrow(run, 'git', ['-C', repoPath, 'worktree', 'remove', dir]),
+    removeLeftover: (dir) => {
+      if (!existsSync(dir) || existsSync(join(dir, '.git'))) return false
+      rmSync(dir, { recursive: true })
+      return true
+    },
     state: (dir) => {
       const changes = git(dir, 'status', '--porcelain')
       if (changes.status !== 0) return null

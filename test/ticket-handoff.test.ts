@@ -44,7 +44,7 @@ function setup(records: readonly TicketSession[], pr: PullRequestRead | 'none' |
     launchers: LAUNCHERS,
     members: { windows: () => windows, start: (_s: string, plan: LaunchPlan) => void started.push(plan), stop: (_s: string, name: string) => void stopped.push(name), screen: () => null, say: () => undefined, press: () => undefined },
     tickets: { read: () => (options.read === undefined ? open : options.read), pullRequestOf: () => pr },
-    worktrees: { add: (request) => { mkdirSync(request.dir, { recursive: true }); added.push(request) }, remove: (_r: string, d: string) => void removed.push(d), state: () => (options.existing === true || added.length > 0 ? 'clean' : null) },
+    worktrees: { add: (request) => { mkdirSync(request.dir, { recursive: true }); added.push(request) }, remove: (_r: string, d: string) => void removed.push(d), state: () => (options.existing === true || added.length > 0 ? 'clean' : null), removeLeftover: () => false },
   })
   return { p, stopped, removed, added, started, lines: () => endTicketSessions(options.useConfig ?? config, ports, depsOf(p)) }
 }

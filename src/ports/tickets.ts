@@ -92,4 +92,9 @@ export type Worktrees = {
   readonly remove: (repoPath: string, dir: string) => void
   /** null when it cannot be read */
   readonly state: (dir: string) => WorktreeState | null
+  /**
+   * Removes what a removed worktree left in `dir` (a process that still ran there, or a file that could not be deleted at the time): a folder that is there and holds
+   * no `.git`, so no work of git's. True when it removed one; false when there is none, or when `dir` is a worktree. Throws when it cannot remove it.
+   */
+  readonly removeLeftover: (dir: string) => boolean
 }
