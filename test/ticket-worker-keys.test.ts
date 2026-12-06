@@ -12,6 +12,7 @@ import { parseTicket } from '../src/tickets/config.ts'
 import { createEpicTeam, makeKeyHere, overlaid, removeTeamConfig, writeTeamConfig } from '../src/tickets/epic-team.ts'
 import { fingerprintOf, grantFileOf, parseGrantFile, revokeFileOf, revokeLinesOf } from '../src/tickets/grant-file.ts'
 import { lintOrphanGrants, lintWorkerKeys, readGrantRecord, refreshGrants, WARN_DAYS } from '../src/tickets/grants.ts'
+import { epicTeamNames } from '../src/tickets/epics.ts'
 import { parseMachines } from '../src/tickets/machines.ts'
 import { keyPlanOf } from '../src/tickets/worker-key.ts'
 import { writeDefinition } from '../src/talk/store.ts'
@@ -113,6 +114,23 @@ describe('M-WORKER-KEY-ORPHAN', () => {
     assert.deepEqual(lintOrphanGrants(record(grant('acme/cicd'), grant('other/epic-808'), grant('acme/epic-x')), config, []), [])
     assert.deepEqual(lintOrphanGrants(record(grant('acme/epic-808')), { ...config, launch: { ...config.launch, ticket: { ...config.launch?.ticket, epics: undefined } } } as Config, []), [])
     assert.deepEqual(lintOrphanGrants(null, config, []), [])
+  })
+
+  it('says nothing when the folder of the Epic teams is not on this machine, and names the grant once it is there without the team', () => {
+    const grants = record(grant('acme/epic-808', 'active', 'aaaaaaaaaaaaaaaa'), grant('acme/epic-809', 'active', 'bbbbbbbbbbbbbbbb'))
+    assert.deepEqual(lintOrphanGrants(grants, config, null), [])
+    assert.deepEqual(lintOrphanGrants(grants, config, []).map((finding) => finding.subject), ['aaaaaaaaaaaaaaaa', 'bbbbbbbbbbbbbbbb'])
+  })
+
+  it('reads a folder that is not there as not known, and one that is there as the teams in it', () => {
+    const epics = { dir: join(tmpdir(), `no-such-epics-${process.pid}`), name: 'epic-{number}', orphan: 'here' as const }
+    assert.equal(epicTeamNames(epics), null)
+    assert.equal(epicTeamNames(undefined), null)
+    const dir = mkdtempSync(join(tmpdir(), 'epics-'))
+    mkdirSync(join(dir, 'epic-808'))
+    writeFileSync(join(dir, 'epic-808', 'config.json'), '{}')
+    mkdirSync(join(dir, 'epic-900'))
+    assert.deepEqual(epicTeamNames({ ...epics, dir }), ['epic-808'])
   })
 })
 
