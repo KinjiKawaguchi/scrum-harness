@@ -20,9 +20,9 @@ import { world } from './talk-fixture.ts'
 
 const teams = mkdtempSync(join(tmpdir(), 'scrum-epic-teams-'))
 const epics: EpicsConfig = { dir: teams, name: 'epic-{number}', orphan: 'here' }
-const teamOf = (number: number): void => {
+const teamOf = (number: number, repo = 'acme/app'): void => {
   mkdirSync(epicTeamDir(epics, number), { recursive: true })
-  writeFileSync(join(epicTeamDir(epics, number), 'config.json'), '{}')
+  writeFileSync(join(epicTeamDir(epics, number), 'config.json'), JSON.stringify({ launch: { ticket: { epic: `${repo}#${number}` } } }))
 }
 /** A tracker whose tickets have the given parents (`app#2` is under `app#1`), by `repo#number`. */
 const treeOf = (parents: Record<string, ParentRead | 'none' | null>) => ({ parentOf: (repo: string, number: number) => (`${repo}#${number}` in parents ? (parents[`${repo}#${number}`] as ParentRead | 'none' | null) : 'none') })
@@ -61,6 +61,19 @@ describe('the team a ticket is started by', () => {
     assert.match((routeTicket(none, { ...epics, orphan: 'refuse' }, ref, 'acme/app') as { problem: string }).problem, /no parent Epic/)
   })
 
+  it('is refused when the parent is an issue of another repository than the Epic the team was made for, or when the team records none', () => {
+    teamOf(808)
+    const other = fakePorts({ ticketTree: treeOf({ 'acme/app#42': { repo: 'acme/other', number: 808 } }) })
+    const refused = routeTicket(other, epics, ref, 'acme/app') as { problem: string }
+    assert.match(refused.problem, /the team in .*epic-808 is the team of acme\/app#808, and the parent of the ticket is acme\/other#808/)
+    mkdirSync(epicTeamDir(epics, 812), { recursive: true })
+    writeFileSync(join(epicTeamDir(epics, 812), 'config.json'), '{}')
+    const unrecorded = fakePorts({ ticketTree: treeOf({ 'acme/app#42': { repo: 'acme/app', number: 812 } }) })
+    assert.match((routeTicket(unrecorded, epics, ref, 'acme/app') as { problem: string }).problem, /not recorded as the team of any Epic/)
+    const sameDifferentCase = fakePorts({ ticketTree: treeOf({ 'acme/app#42': { repo: 'Acme/App', number: 808 } }) })
+    assert.equal('where' in routeTicket(sameDifferentCase, epics, ref, 'acme/app'), true, 'a repository is named without regard to case')
+  })
+
   it('is refused, not given to the team asked, when it has a parent and no ancestor has a team', () => {
     const lonely = fakePorts({ ticketTree: treeOf({ 'acme/app#42': { repo: 'acme/app', number: 777 } }) })
     const route = routeTicket(lonely, epics, ref, 'acme/app') as { problem: string }
@@ -84,7 +97,7 @@ const deps = (extra: Partial<TicketDeps> = {}): TicketDeps => ({ startFailuresPa
 
 describe('scrum ticket start with a team for each Epic', () => {
   it('asks the team of the parent Epic to run the same command, marked as asked for, and says what it answered', () => {
-    teamOf(808)
+    teamOf(808, 'example-org/app')
     const calls: { stateDir: string; argv: readonly string[] }[] = []
     const ports = fakePorts({
       ticketTree: treeOf({ 'example-org/app#42': { repo: 'example-org/app', number: 808 } }),
@@ -96,7 +109,7 @@ describe('scrum ticket start with a team for each Epic', () => {
   })
 
   it('says why when the team could not be asked, and starts nothing', () => {
-    teamOf(808)
+    teamOf(808, 'example-org/app')
     const ports = fakePorts({ ticketTree: treeOf({ 'example-org/app#42': { repo: 'example-org/app', number: 808 } }), teams: { run: () => ({ isOk: false, output: 'exit 1: no such team' }) } })
     assert.match(startRouted(router, ports, deps(), 'app#42', false), /^app-42: not started: the team of example-org\/app#808 could not be asked: exit 1: no such team$/)
   })
@@ -156,17 +169,22 @@ describe('scrum epic-team create', () => {
   it('makes the state directory and the configuration, with the team, the unit and the worker named for the Epic', () => {
     const { p, template } = state([['epic808worker', 'epic-808']], ['epic-808'])
     const own = epicsIn()
-    const made = createEpicTeam({ epics: own, template, talkDir: p.talk, remote: noRemote, localMachine: 'box', keys: NO_KEYS }, 'app#808')
+    const made = createEpicTeam({ epics: own, template, talkDir: p.talk, remote: noRemote, localMachine: 'box', keys: NO_KEYS, repos: ['example-org/app'] }, 'app#808')
     assert.equal(made.isOk, true, made.text)
     const written = JSON.parse(readFileSync(join(own.dir, 'epic-808', 'config.json'), 'utf8')) as { runtime: { talk: { team: string } }; launch: { mcp: { team: string }; ticket: { agent: string } } }
     assert.deepEqual([written.runtime.talk.team, written.launch.mcp.team, written.launch.ticket.agent], ['epic-808', 'epic-808', 'Epic808Worker'])
-    assert.match(createEpicTeam({ epics: own, template, talkDir: p.talk, remote: noRemote, localMachine: 'box', keys: NO_KEYS }, 'app#808').text, /exists already/)
+    assert.equal((written.launch.ticket as { epic?: string }).epic, 'example-org/app#808', 'the team records the Epic it was made for, with the full name of the repository')
+    assert.equal(createEpicTeam({ epics: epicsIn(), template, talkDir: p.talk, remote: noRemote, localMachine: 'box', keys: NO_KEYS, repos: ['example-org/app', 'other/app'] }, 'app#808').isOk, false, 'a repository name two repositories share is not told apart')
+    assert.match(createEpicTeam({ epics: epicsIn(), template, talkDir: p.talk, remote: noRemote, localMachine: 'box', keys: NO_KEYS, repos: ['example-org/app'] }, 'other#808').text, /not of a repository of this team/)
+    assert.equal(parseTicket({ worktrees: '/w', repos: { app: '/a' }, agent: 'W', epic: 'acme/app#808' })?.epic, 'acme/app#808')
+    for (const bad of ['app#808', 'acme/app', 'acme/app#0', 7]) assert.equal(parseTicket({ worktrees: '/w', repos: { app: '/a' }, agent: 'W', epic: bad }), null, String(bad))
+    assert.match(createEpicTeam({ epics: own, template, talkDir: p.talk, remote: noRemote, localMachine: 'box', keys: NO_KEYS, repos: ['example-org/app'] }, 'app#808').text, /exists already/)
   })
 
   it('stops when the org has not the unit or the worker, and writes what to add, in the form org-apply takes, without making the team', () => {
     const { p, template } = state([['lead', 'app']], ['app'])
     const own = epicsIn()
-    const stopped = createEpicTeam({ epics: own, template, talkDir: p.talk, remote: noRemote, localMachine: 'box', keys: NO_KEYS, parentUnit: 'app' }, 'app#808')
+    const stopped = createEpicTeam({ epics: own, template, talkDir: p.talk, remote: noRemote, localMachine: 'box', keys: NO_KEYS, repos: ['example-org/app'], parentUnit: 'app' }, 'app#808')
     assert.equal(stopped.isOk, false)
     assert.match(stopped.text, /has not the unit epic-808 and the agent Epic808Worker/)
     assert.deepEqual(JSON.parse(readFileSync(join(own.dir, 'epic-808.org-apply.json'), 'utf8')), {
@@ -179,13 +197,13 @@ describe('scrum epic-team create', () => {
   it('asks only for the worker when the unit is there, and refuses what it cannot check: no definition, a template that is not a configuration', () => {
     const unitOnly = state([['lead', 'app']], ['app', 'epic-809'])
     const own = epicsIn()
-    assert.equal(createEpicTeam({ epics: own, template: unitOnly.template, talkDir: unitOnly.p.talk, remote: noRemote, localMachine: 'box', keys: NO_KEYS }, 'app#809').isOk, false)
+    assert.equal(createEpicTeam({ epics: own, template: unitOnly.template, talkDir: unitOnly.p.talk, remote: noRemote, localMachine: 'box', keys: NO_KEYS, repos: ['example-org/app'] }, 'app#809').isOk, false)
     assert.deepEqual(JSON.parse(readFileSync(join(own.dir, 'epic-809.org-apply.json'), 'utf8')), { agents: [{ id: 'epic809worker', label: 'Epic809Worker', unit: 'epic-809' }] })
     const empty = paths(mkdtempSync(join(tmpdir(), 'scrum-epic-none-')))
-    assert.match(createEpicTeam({ epics: epicsIn(), template: unitOnly.template, talkDir: empty.talk, remote: noRemote, localMachine: 'box', keys: NO_KEYS }, 'app#810').text, /org definition cannot be read/)
-    assert.match(createEpicTeam({ epics: epicsIn(), template: 'nope', talkDir: empty.talk, remote: noRemote, localMachine: 'box', keys: NO_KEYS }, 'app#810').text, /not JSON/)
-    assert.match(createEpicTeam({ epics: epicsIn(), template: '{}', talkDir: empty.talk, remote: noRemote, localMachine: 'box', keys: NO_KEYS }, 'app#810').text, /not valid/)
-    assert.match(createEpicTeam({ epics: epicsIn(), template: unitOnly.template, talkDir: empty.talk, remote: noRemote, localMachine: 'box', keys: NO_KEYS }, 'nope').text, /not an Epic/)
+    assert.match(createEpicTeam({ epics: epicsIn(), template: unitOnly.template, talkDir: empty.talk, remote: noRemote, localMachine: 'box', keys: NO_KEYS, repos: ['example-org/app'] }, 'app#810').text, /org definition cannot be read/)
+    assert.match(createEpicTeam({ epics: epicsIn(), template: 'nope', talkDir: empty.talk, remote: noRemote, localMachine: 'box', keys: NO_KEYS, repos: ['example-org/app'] }, 'app#810').text, /not JSON/)
+    assert.match(createEpicTeam({ epics: epicsIn(), template: '{}', talkDir: empty.talk, remote: noRemote, localMachine: 'box', keys: NO_KEYS, repos: ['example-org/app'] }, 'app#810').text, /not valid/)
+    assert.match(createEpicTeam({ epics: epicsIn(), template: unitOnly.template, talkDir: empty.talk, remote: noRemote, localMachine: 'box', keys: NO_KEYS, repos: ['example-org/app'] }, 'nope').text, /not an Epic/)
   })
 })
 
@@ -212,7 +230,7 @@ describe('scrum epic-team create, on every machine the template reaches', () => 
   it('makes the same configuration on each machine with an ssh, with the command that team runs there and the configuration on its standard input, and here last', () => {
     const { p, template, own } = setup()
     const host = hostOf(() => true)
-    const made = createEpicTeam({ epics: own, template, talkDir: p.talk, remote: host.remote, localMachine: 'box', keys: NO_KEYS }, 'app#808')
+    const made = createEpicTeam({ epics: own, template, talkDir: p.talk, remote: host.remote, localMachine: 'box', keys: NO_KEYS, repos: ['example-org/app'] }, 'app#808')
     assert.equal(made.isOk, true, made.text)
     assert.match(made.text, /: .*epic-808 and on rack, shed \(/)
     assert.deepEqual(host.calls.map((call) => [call.destination, call.command]), [
@@ -226,7 +244,7 @@ describe('scrum epic-team create, on every machine the template reaches', () => 
   it('makes it nowhere, and takes away what it made, when one machine cannot have it', () => {
     const { p, template, own } = setup()
     const host = hostOf((destination, command) => destination !== 'shed-host' || command.includes('remove'))
-    const made = createEpicTeam({ epics: own, template, talkDir: p.talk, remote: host.remote, localMachine: 'box', keys: NO_KEYS }, 'app#808')
+    const made = createEpicTeam({ epics: own, template, talkDir: p.talk, remote: host.remote, localMachine: 'box', keys: NO_KEYS, repos: ['example-org/app'] }, 'app#808')
     assert.equal(made.isOk, false)
     assert.match(made.text, /not made: it could not be made on shed \(shed-host\): shed-host refused; nothing was made$/)
     assert.deepEqual(host.calls.map((call) => `${call.destination} ${call.command.at(-1)}`), ['rack-host write', 'shed-host write', 'rack-host remove'])
@@ -236,14 +254,14 @@ describe('scrum epic-team create, on every machine the template reaches', () => 
   it('says which machine kept the team when it could not take it away', () => {
     const { p, template, own } = setup()
     const host = hostOf((destination, command) => destination === 'rack-host' && !command.includes('remove'))
-    const made = createEpicTeam({ epics: own, template, talkDir: p.talk, remote: host.remote, localMachine: 'box', keys: NO_KEYS }, 'app#808')
+    const made = createEpicTeam({ epics: own, template, talkDir: p.talk, remote: host.remote, localMachine: 'box', keys: NO_KEYS, repos: ['example-org/app'] }, 'app#808')
     assert.match(made.text, /could not be made on shed .*; 1 step could not be taken back: run `scrum epic-team remove` on the machines it was made on$/)
   })
 
   it('asks no machine when the org has not the unit or the worker', () => {
     const { p, template, own } = setup([['lead', 'app']], ['app'])
     const host = hostOf(() => true)
-    assert.equal(createEpicTeam({ epics: own, template, talkDir: p.talk, remote: host.remote, localMachine: 'box', keys: NO_KEYS }, 'app#808').isOk, false)
+    assert.equal(createEpicTeam({ epics: own, template, talkDir: p.talk, remote: host.remote, localMachine: 'box', keys: NO_KEYS, repos: ['example-org/app'] }, 'app#808').isOk, false)
     assert.equal(host.calls.length, 0)
   })
 })
