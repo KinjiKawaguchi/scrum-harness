@@ -9,7 +9,7 @@ import type { MemberHost } from './members.ts'
 import type { Product } from '../members/config.ts'
 import type { SessionDirectory } from './sessions.ts'
 import type { TicketMaker } from './ticket-maker.ts'
-import type { AgentGrants, RemoteHost, TeamHost, TicketSource, TicketTree, Worktrees } from './tickets.ts'
+import type { AgentGrants, RemoteHost, WorkerKeys, TeamHost, TicketSource, TicketTree, Worktrees } from './tickets.ts'
 import type { TranscriptSource } from './usage.ts'
 
 export type { ActionReader, BoardSource, BoardWriter, EarlierRead, GraphqlAllowance, GraphqlCost, ItemRelations, ToolCall, WholeBoard } from './board.ts'
@@ -23,7 +23,7 @@ export type { FundingLister, FundingPick, FundingPicker, FundingSource, FundingT
 export type { LaunchPlan, MemberHost } from './members.ts'
 export type { LaunchRequest, ProductLauncher } from './launcher.ts'
 export type { SessionDirectory, SessionEntry, TurnError } from './sessions.ts'
-export type { AgentGrants, GrantRead, PullRequestComment, ParentRead, PullRequestRead, RemoteHost, RemoteRun, TeamHost, TicketComment, TicketRead, TicketSource, TicketTree, WorktreeState, Worktrees } from './tickets.ts'
+export type { AgentGrants, GrantRead, WorkerKeyPlan, WorkerKeys, PullRequestComment, ParentRead, PullRequestRead, RemoteHost, RemoteRun, TeamHost, TicketComment, TicketRead, TicketSource, TicketTree, WorktreeState, Worktrees } from './tickets.ts'
 export type { SentMessage, Tokens, TranscriptFile, TranscriptScan, TranscriptSource, UsageRow } from './usage.ts'
 
 /** Notifies the owner. Throws on failure. */
@@ -62,6 +62,8 @@ export type Ports = {
   readonly ticketTree: TicketTree
   /** The worktrees of ticket sessions */
   readonly worktrees: Worktrees
+  /** The keys of Workers made on this machine */
+  readonly workerKeys: WorkerKeys
   /** Null when the team has no `launch.ticket.grants` */
   readonly grants: AgentGrants | null
   /** The other teams of this machine, which a ticket of their Epic is started by */

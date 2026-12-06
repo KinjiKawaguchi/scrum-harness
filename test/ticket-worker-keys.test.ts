@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { parseGrants } from '../src/adapters/agency/grants.ts'
+import { agencyWorkerKeys, publicKeyOf } from '../src/adapters/agency/worker-keys.ts'
 import { parseConfig, type Config } from '../src/config.ts'
 import type { RemoteHost } from '../src/ports/index.ts'
 import { paths } from '../src/store.ts'
@@ -11,7 +12,7 @@ import { parseTicket } from '../src/tickets/config.ts'
 import { createEpicTeam, makeKeyHere, removeTeamConfig, writeTeamConfig } from '../src/tickets/epic-team.ts'
 import { lintWorkerKeys, readGrantRecord, refreshGrants, WARN_DAYS } from '../src/tickets/grants.ts'
 import { parseMachines } from '../src/tickets/machines.ts'
-import { keyPlanOf, publicKeyOf } from '../src/tickets/worker-key.ts'
+import { keyPlanOf } from '../src/tickets/worker-key.ts'
 import { writeDefinition } from '../src/talk/store.ts'
 import { fakePorts } from './fake-ports.ts'
 import { config as base, NOW } from './helpers.ts'
@@ -120,7 +121,7 @@ describe('scrum epic-team create, with keys', () => {
     const { p, template, own } = setup(keysDir)
     const local = runOf()
     const host = hostOf((words) => (words[1] === 'key' ? { isOk: true, output: 'public-key PUB-RACK=' } : { isOk: true, output: 'ok' }))
-    const made = createEpicTeam({ epics: own, template, talkDir: p.talk, remote: host.remote, localMachine: 'box', run: local.run }, 'app#808')
+    const made = createEpicTeam({ epics: own, template, talkDir: p.talk, remote: host.remote, localMachine: 'box', keys: agencyWorkerKeys(local.run) }, 'app#808')
     assert.equal(made.isOk, true, made.text)
     assert.deepEqual(host.calls, ['epic-team write', 'epic-team key --machine rack'])
     assert.deepEqual(local.calls[0]?.args.slice(0, 8), ['agent-key', 'new', '--org', 'acme', '--team', 'epic-808', '--as', 'Epic808Worker'])
@@ -136,7 +137,7 @@ describe('scrum epic-team create, with keys', () => {
     const keysDir = mkdtempSync(join(tmpdir(), 'scrum-epic-keyfiles-'))
     const { p, template, own } = setup(keysDir)
     const host = hostOf((words) => (words[1] === 'key' ? { isOk: false, output: 'agency: cannot make it' } : { isOk: true, output: 'ok' }))
-    const made = createEpicTeam({ epics: own, template, talkDir: p.talk, remote: host.remote, localMachine: 'box', run: runOf().run }, 'app#808')
+    const made = createEpicTeam({ epics: own, template, talkDir: p.talk, remote: host.remote, localMachine: 'box', keys: agencyWorkerKeys(runOf().run) }, 'app#808')
     assert.equal(made.isOk, false)
     assert.match(made.text, /the key of the Worker could not be made on rack \(rack-host\): agency: cannot make it; nothing was made$/)
     assert.deepEqual(host.calls, ['epic-team write', 'epic-team key --machine rack', 'epic-team remove'])
@@ -149,12 +150,12 @@ describe('scrum epic-team create, with keys', () => {
     const { p, template, own } = setup(keysDir)
     const host = hostOf((words) => (words[1] === 'write' ? { isOk: false, output: 'refused' } : { isOk: true, output: 'ok' }))
     // remote machines are done first, so a failing remote leaves no local key to take away
-    const made = createEpicTeam({ epics: own, template, talkDir: p.talk, remote: host.remote, localMachine: 'box', run: runOf().run }, 'app#808')
+    const made = createEpicTeam({ epics: own, template, talkDir: p.talk, remote: host.remote, localMachine: 'box', keys: agencyWorkerKeys(runOf().run) }, 'app#808')
     assert.equal(made.isOk, false)
     assert.equal(existsSync(join(keysDir, 'acme-epic-808-Epic808Worker.key')), false)
     const existing = join(keysDir, 'acme-epic-808-Epic808Worker.key')
     writeFileSync(existing, 'someone\'s')
-    const failing = createEpicTeam({ epics: own, template, talkDir: p.talk, remote: hostOf(() => ({ isOk: true, output: 'public-key P=' })).remote, localMachine: 'box', run: runOf(true).run }, 'app#808')
+    const failing = createEpicTeam({ epics: own, template, talkDir: p.talk, remote: hostOf(() => ({ isOk: true, output: 'public-key P=' })).remote, localMachine: 'box', keys: agencyWorkerKeys(runOf(true).run) }, 'app#808')
     assert.match(failing.text, /the key of the Worker could not be made on desk: agency: cannot make it/)
     assert.equal(readFileSync(existing, 'utf8'), 'someone\'s', 'a key that was there before is not one this run made')
   })
@@ -166,11 +167,11 @@ describe('scrum epic-team create, with keys', () => {
     const text = JSON.stringify(JSON.parse(template.replaceAll('{team}', 'epic-808').replaceAll('{worker}', 'Epic808Worker')))
     assert.equal(writeTeamConfig(stateDir, text).isOk, true)
     const config = parseConfig(JSON.parse(text)) as Config
-    const made = makeKeyHere(config, 'desk', runOf().run)
+    const made = makeKeyHere(config, 'desk', agencyWorkerKeys(runOf().run))
     assert.deepEqual(made, { isOk: true, text: 'public-key PUB-HERE=' })
-    assert.match(makeKeyHere(config, 'nowhere').text, /keys is not set/)
+    assert.match(makeKeyHere(config, 'nowhere', agencyWorkerKeys(runOf().run)).text, /keys is not set/)
     mkdirSync(keysDir, { recursive: true })
-    assert.equal(removeTeamConfig(stateDir, 'desk').isOk, true)
+    assert.equal(removeTeamConfig(stateDir, agencyWorkerKeys(runOf().run), 'desk').isOk, true)
     assert.equal(existsSync(join(keysDir, 'acme-epic-808-Epic808Worker.key')), false)
     assert.equal(existsSync(stateDir), false)
   })

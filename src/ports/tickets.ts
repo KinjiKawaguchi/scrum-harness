@@ -55,6 +55,17 @@ export type AgentGrants = {
   readonly list: () => readonly GrantRead[]
 }
 
+/** What it takes to make the key of a team's ticket Worker on one machine. */
+export type WorkerKeyPlan = { readonly agency: string; readonly file: string; readonly org: string; readonly team: string; readonly worker: string }
+
+/** The key of a Worker on this machine: the private half in a file, the public half given back. */
+export type WorkerKeys = {
+  /** Makes the key, the file not there before; returns the public half. Throws, with the reason, when it cannot. */
+  readonly make: (plan: WorkerKeyPlan) => string
+  /** Takes the private half away; false when it is still there */
+  readonly remove: (plan: WorkerKeyPlan) => boolean
+}
+
 /** How tickets are nested in the tracker: which ticket holds a ticket as one of its sub-issues. */
 export type TicketTree = {
   /** The ticket's parent: 'none' when it has none, null when it cannot be read */

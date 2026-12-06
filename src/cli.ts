@@ -58,7 +58,7 @@ import { createEpicTeam, makeKeyHere, removeTeamConfig, writeTeamConfig } from '
 import { startRouted } from './tickets/route-start.ts'
 import { localMachine } from './tickets/start.ts'
 import { autoMove } from './members/move.ts'
-import { buildPorts, buildScheduler, checkBoardModule, settingsTargets } from './wiring.ts'
+import { buildPorts, buildScheduler, buildWorkerKeys, checkBoardModule, settingsTargets } from './wiring.ts'
 import { runRuntime } from './agency-runtime/handle.ts'
 import { metricsCommand } from './metrics/command.ts'
 import { forecastCommand } from './forecast/command.ts'
@@ -276,12 +276,12 @@ async function main(argv: readonly string[]): Promise<number> {
     case 'epic-team':
       if (positional[0] === 'write' || positional[0] === 'remove') {
         const machine = typeof flags['machine'] === 'string' ? flags['machine'] : undefined
-        const done = positional[0] === 'write' ? writeTeamConfig(process.env.SCRUM_STATE_DIR, await readStdin()) : removeTeamConfig(process.env.SCRUM_STATE_DIR, machine)
+        const done = positional[0] === 'write' ? writeTeamConfig(process.env.SCRUM_STATE_DIR, await readStdin()) : removeTeamConfig(process.env.SCRUM_STATE_DIR, buildWorkerKeys(), machine)
         ;(done.isOk ? process.stdout : process.stderr).write(`${done.text}\n`)
         return done.isOk ? 0 : 1
       }
       if (positional[0] === 'key') {
-        const made = config === null || typeof flags['machine'] !== 'string' ? { isOk: false, text: 'usage: scrum epic-team key --machine <name> (with SCRUM_STATE_DIR naming the new team)' } : makeKeyHere(config, flags['machine'])
+        const made = config === null || typeof flags['machine'] !== 'string' ? { isOk: false, text: 'usage: scrum epic-team key --machine <name> (with SCRUM_STATE_DIR naming the new team)' } : makeKeyHere(config, flags['machine'], buildWorkerKeys())
         ;(made.isOk ? process.stdout : process.stderr).write(`${made.text}\n`)
         return made.isOk ? 0 : 1
       }
@@ -292,7 +292,7 @@ async function main(argv: readonly string[]): Promise<number> {
         if (epics === undefined) return 'launch.ticket.epics is not set: it says where the teams of the Epics are'
         if (!existsSync(template)) return `the template ${template} is not a file`
         const parentUnit = typeof flags['parent'] === 'string' ? flags['parent'] : undefined
-        return createEpicTeam({ epics, template: readFileSync(template, 'utf8'), talkDir: p.talk, remote: prt.remote, localMachine: localMachine(), ...(parentUnit === undefined ? {} : { parentUnit }) }, positional[1]).text
+        return createEpicTeam({ epics, template: readFileSync(template, 'utf8'), talkDir: p.talk, remote: prt.remote, localMachine: localMachine(), keys: prt.workerKeys, ...(parentUnit === undefined ? {} : { parentUnit }) }, positional[1]).text
       })
     case 'request':
       return print(requestCli(p, positional, flags, positional[0] === 'add' ? await readStdin() : '', new Date(), addresseeCheckOf(p, config)))

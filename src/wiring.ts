@@ -1,6 +1,7 @@
 import { join } from 'node:path'
 import { claudeTranscriptIn } from './adapters/claude-code/transcript-in.ts'
 import { gitWorktrees } from './adapters/git/worktrees.ts'
+import { agencyWorkerKeys } from './adapters/agency/worker-keys.ts'
 import { agencyGrants } from './adapters/agency/grants.ts'
 import { sameProgramAsTeams } from './adapters/self/teams.ts'
 import { sshRemote } from './adapters/ssh/remote.ts'
@@ -32,7 +33,7 @@ import { stateDir, type Config } from './config.ts'
 import { readFundingDirs, type FundingDirs } from './members/funding-dirs.ts'
 import { expandHome } from './paths.ts'
 import { paths } from './store.ts'
-import type { Notifier, Ports, Scheduler } from './ports/index.ts'
+import type { Notifier, Ports, Scheduler, WorkerKeys } from './ports/index.ts'
 
 /** The login directories of the node's funding sources, as of the last time the node was asked (empty without a funding command). */
 function fundingDirsOf(config: Config): FundingDirs {
@@ -70,10 +71,13 @@ function adapterPorts(spec: AdaptersConfig, config: Config): ModulePorts {
   return isCommandConfig(spec) ? commandPorts(spec, config) : loadModulePorts(spec, config)
 }
 
+/** The Worker keys of this machine, which `scrum epic-team key|remove` use before any configuration is read. */
+export const buildWorkerKeys = (): WorkerKeys => agencyWorkerKeys(realRun)
+
 export function buildPorts(config: Config): Ports {
   const dirs = claudeDirsOf(config)
   const codexHomes = [...new Set([undefined, ...fundingDirsOf(config).codex.map(expandHome)])]
   // A board module, when the configuration names one, replaces the GitHub adapters it provides; the rest stays GitHub. A module that cannot be loaded throws: reading GitHub instead would read the wrong system.
   const board = { ...githubPorts(config), ...(config.adapters === undefined ? {} : adapterPorts(config.adapters, config)) }
-  return { ...board, ticketMaker: config.adapters === undefined ? board.ticketMaker : null, sessions: claudeCodeSessions(sessionsDirs(dirs), projectsDirs(dirs)), transcripts: composeTranscripts([claudeCodeTranscripts(projectsDirs(dirs), sessionsDirs(dirs)), ...codexHomes.map((home) => codexTranscripts(home))]), members: tmuxHost(), worktrees: gitWorktrees(realRun), remote: sshRemote(realRun), teams: sameProgramAsTeams(), grants: config.launch?.ticket?.grants === undefined ? null : agencyGrants(config.launch.ticket.grants.command, realRun), hasHooksIn: claudeHooksInstalled, hasTranscriptIn: claudeTranscriptIn, funding: config.launch?.funding === undefined ? null : agencyFundingPicker(config.launch.funding), budget: config.launch?.budget === undefined ? null : agencyBudgetReader(config.launch.budget), agentRecords: agencyAgentRecords(config), fundingSources: config.launch?.funding === undefined ? null : agencyFundingLister(config.launch.funding), launchers: { 'claude-code': claudeCodeLauncher, codex: codexLauncher }, notify: buildNotifier() }
+  return { ...board, ticketMaker: config.adapters === undefined ? board.ticketMaker : null, sessions: claudeCodeSessions(sessionsDirs(dirs), projectsDirs(dirs)), transcripts: composeTranscripts([claudeCodeTranscripts(projectsDirs(dirs), sessionsDirs(dirs)), ...codexHomes.map((home) => codexTranscripts(home))]), members: tmuxHost(), worktrees: gitWorktrees(realRun), remote: sshRemote(realRun), teams: sameProgramAsTeams(), workerKeys: buildWorkerKeys(), grants: config.launch?.ticket?.grants === undefined ? null : agencyGrants(config.launch.ticket.grants.command, realRun), hasHooksIn: claudeHooksInstalled, hasTranscriptIn: claudeTranscriptIn, funding: config.launch?.funding === undefined ? null : agencyFundingPicker(config.launch.funding), budget: config.launch?.budget === undefined ? null : agencyBudgetReader(config.launch.budget), agentRecords: agencyAgentRecords(config), fundingSources: config.launch?.funding === undefined ? null : agencyFundingLister(config.launch.funding), launchers: { 'claude-code': claudeCodeLauncher, codex: codexLauncher }, notify: buildNotifier() }
 }
