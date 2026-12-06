@@ -8,7 +8,7 @@ export function parseGrants(text: string): readonly GrantRead[] {
   return text.split('\n').flatMap((line) => {
     const [fingerprint, team, agent, state, expiresAt] = line.trim().split(/\s+/)
     return fingerprint !== undefined && FINGERPRINT.test(fingerprint) && team !== undefined && agent !== undefined && state !== undefined && expiresAt !== undefined && !Number.isNaN(Date.parse(expiresAt))
-      ? [{ team, agent, state, expiresAt }]
+      ? [{ fingerprint, team, agent, state, expiresAt }]
       : []
   })
 }

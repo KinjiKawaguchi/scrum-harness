@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { isConfigPath as isPath } from '../paths.ts'
 import type { Ports } from '../ports/index.ts'
@@ -36,6 +36,12 @@ export function parseEpics(raw: unknown): EpicsConfig | null {
 
 /** The state directory of the team of the Epic with this number. */
 export const epicTeamDir = (epics: EpicsConfig, number: number): string => join(epics.dir, epics.name.replace('{number}', String(number)))
+
+/** The names of the Epic teams that have a state directory in `epics.dir` (a folder with a configuration in it), or none when the team has no `epics`. */
+export function epicTeamNames(epics: EpicsConfig | undefined): readonly string[] {
+  if (epics === undefined || !existsSync(epics.dir)) return []
+  return readdirSync(epics.dir).filter((name) => hasTeam(join(epics.dir, name)))
+}
 
 /** A team has a state directory when it has a configuration there. */
 const hasTeam = (stateDir: string): boolean => existsSync(join(stateDir, 'config.json'))

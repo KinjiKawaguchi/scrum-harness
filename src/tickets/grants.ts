@@ -1,7 +1,10 @@
 import type { Config } from '../config.ts'
 import { makeFinding, type Finding } from '../findings/types.ts'
 import type { GrantRead, Ports } from '../ports/index.ts'
+import { talkOf } from '../agency-runtime/config.ts'
+import { orgUnitOf } from '../members/org-check.ts'
 import { readJson, writeJson } from '../store.ts'
+import type { MadeKey } from './grant-file.ts'
 
 /** What the node last listed of the grants of agent keys, and when. */
 export type GrantRecord = { readonly at: string; readonly grants: readonly GrantRead[] }
@@ -10,7 +13,7 @@ export type GrantRecord = { readonly at: string; readonly grants: readonly Grant
 export const WARN_DAYS = 14
 
 const isGrant = (value: unknown): value is GrantRead =>
-  typeof value === 'object' && value !== null && ['team', 'agent', 'state', 'expiresAt'].every((key) => typeof (value as Record<string, unknown>)[key] === 'string')
+  typeof value === 'object' && value !== null && ['fingerprint', 'team', 'agent', 'state', 'expiresAt'].every((key) => typeof (value as Record<string, unknown>)[key] === 'string')
 
 export function readGrantRecord(path: string): GrantRecord | null {
   const stored = readJson<unknown>(path, null) as { at?: unknown; grants?: unknown } | null
@@ -30,25 +33,55 @@ export function refreshGrants(ports: Ports, path: string, now: Date): string | n
 
 const DAY_MS = 86_400_000
 
+/** The team a grant is for, as the node lists it (`org/team`), and the Worker's name compared without case. */
+const isOfTeam = (grant: GrantRead, org: string | undefined, team: string | null, worker: string): boolean =>
+  org !== undefined && team !== null && grant.team === `${org}/${team}` && grant.agent.toLowerCase() === worker.toLowerCase()
+
 /**
- * M-WORKER-KEY-EXPIRES: the team's ticket Worker has a key that works and stops working within `WARN_DAYS` days, and no other key of it works for longer. Medium: the
- * sessions of the team can no longer reach the node's tools the day it stops, and a grant takes a person to make (a key, a check, the node owner's command).
+ * M-WORKER-KEY-EXPIRES: a key granted to the team's ticket Worker that works and stops working within `WARN_DAYS` days, one finding for each grant, named by its
+ * fingerprint and the machine it was made on when `create`'s grant file says. Medium: the sessions that use the key can no longer reach the node's tools the day it
+ * stops, and a grant takes a person to make (a key, a check, the node owner's command). A grant of the same agent name in another team is not this team's.
  */
-export function lintWorkerKeys(record: GrantRecord | null, config: Config, now: Date): readonly Finding[] {
+export function lintWorkerKeys(record: GrantRecord | null, config: Config, now: Date, made: readonly MadeKey[] = []): readonly Finding[] {
   const worker = config.launch?.ticket?.agent
   if (record === null || worker === undefined) return []
-  const working = record.grants.filter((grant) => grant.agent.toLowerCase() === worker.toLowerCase() && grant.state === 'active' && Date.parse(grant.expiresAt) > now.getTime())
-  if (working.length === 0) return []
-  const last = Math.max(...working.map((grant) => Date.parse(grant.expiresAt)))
-  const days = (last - now.getTime()) / DAY_MS
-  if (days > WARN_DAYS) return []
-  return [
-    makeFinding({
-      rule: 'M-WORKER-KEY-EXPIRES',
-      subject: worker,
-      severity: 'medium',
-      message: `The key of ${worker} stops working at ${new Date(last).toISOString()} (in ${Math.max(0, Math.floor(days))} days), and no other key of it is granted for longer`,
-      fix: `Make a new key with \`agency agent-key new\` on each machine its sessions run on and have the node's owner grant it with \`agency agent-key add\``,
-    }),
-  ]
+  const org = talkOf(config)?.org
+  const team = orgUnitOf(config)
+  return record.grants
+    .filter((grant) => isOfTeam(grant, org, team, worker) && grant.state === 'active' && (Date.parse(grant.expiresAt) - now.getTime()) / DAY_MS <= WARN_DAYS)
+    .map((grant) => {
+      const days = (Date.parse(grant.expiresAt) - now.getTime()) / DAY_MS
+      const machine = made.find((key) => key.fingerprint === grant.fingerprint)?.machine
+      return makeFinding({
+        rule: 'M-WORKER-KEY-EXPIRES',
+        subject: grant.fingerprint,
+        severity: 'medium',
+        message: `The key ${grant.fingerprint} of ${worker}${machine === undefined ? '' : `, made on ${machine},`} ${days <= 0 ? 'stopped working' : 'stops working'} at ${grant.expiresAt}${days <= 0 ? '' : ` (in ${Math.floor(days)} days)`}`,
+        fix: `Make a new key with \`agency agent-key new\` on ${machine ?? 'the machine'} and have the node's owner grant it with \`agency agent-key add\`; the old grant is ended with \`agency agent-key revoke ${grant.fingerprint}\``,
+      })
+    })
+}
+
+/**
+ * M-WORKER-KEY-ORPHAN: a grant that works for a Worker of an Epic's team (a team of this org named as `launch.ticket.epics.name` names them) whose state directory is
+ * gone. A grant should end with the team that used it; the node keeps accepting the key until it expires.
+ */
+export function lintOrphanGrants(record: GrantRecord | null, config: Config, teamsPresent: readonly string[]): readonly Finding[] {
+  const epics = config.launch?.ticket?.epics
+  const org = talkOf(config)?.org
+  if (record === null || epics === undefined || org === undefined) return []
+  const [before = '', after = ''] = epics.name.split('{number}')
+  const escape = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const shape = new RegExp(`^${escape(before)}[1-9][0-9]*${escape(after)}$`)
+  return record.grants
+    .filter((grant) => grant.state === 'active' && grant.team.startsWith(`${org}/`) && shape.test(grant.team.slice(org.length + 1)) && !teamsPresent.includes(grant.team.slice(org.length + 1)))
+    .map((grant) =>
+      makeFinding({
+        rule: 'M-WORKER-KEY-ORPHAN',
+        subject: grant.fingerprint,
+        severity: 'medium',
+        message: `The key ${grant.fingerprint} of ${grant.agent} is granted for the team ${grant.team}, which has no state directory in ${epics.dir}`,
+        fix: `Have the node's owner end the grant: \`agency agent-key revoke ${grant.fingerprint}\``,
+      }),
+    )
 }
