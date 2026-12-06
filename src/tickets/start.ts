@@ -2,6 +2,7 @@ import { hostname } from 'node:os'
 import type { Config } from '../config.ts'
 import type { Ports } from '../ports/index.ts'
 import { launchSession, type TicketDeps } from './launch.ts'
+import { isHere, placementOf, type Placement } from './machines.ts'
 import { labelOf } from './ref.ts'
 import { resolveTicket } from './resolve.ts'
 import { readTicketSessions } from './sessions.ts'
@@ -9,6 +10,17 @@ import { baseOf, runsOn } from './ticket-lines.ts'
 
 /** The name of this machine, as a ticket's `Runs on:` line is compared with it. */
 export const localMachine = (): string => hostname().split('.')[0] ?? ''
+
+/** A ticket for another machine: asked of it over ssh when the team says how to reach it and this is not already such a request, and refused with where to start it otherwise. */
+function startElsewhere(ports: Ports, deps: TicketDeps, request: { name: string; text: string; ref: string; placement: Placement; isDryRun: boolean }): string {
+  const { name, text, ref, placement, isDryRun } = request
+  const ssh = placement.machine?.ssh
+  if (ssh === undefined || deps.isForwarded === true) return `${name}: not started: ${ref} must run on ${placement.name}, and this is ${deps.machine}: start it there`
+  const command = [...(placement.machine?.command ?? ['scrum']), 'ticket', 'start', text, ...(isDryRun ? ['--dry-run'] : []), '--no-forward']
+  const result = ports.remote.run(ssh, command)
+  if (!result.isOk) return `${name}: not started: ${ref} must run on ${placement.name}, and asking ${ssh} over ssh failed: ${result.output.slice(0, 300)}`
+  return `${name}: asked ${placement.name} over ssh (${ssh}); it says:\n${result.output}`
+}
 
 /**
  * `scrum ticket start <repo>#<n> [--dry-run]`: a session for the ticket, named after it, in a new worktree on the ticket's branch from the base it names,
@@ -22,16 +34,18 @@ export function startTicket(config: Config, ports: Ports, deps: TicketDeps, text
   const found = resolveTicket(config, ticket, text)
   if ('problem' in found) return found.problem
   const { ref, name, repo, repoPath } = found
+  const read = ports.tickets.read(repo, ref.number)
+  if (read === null) return `${name}: not started: ${labelOf(ref)} could not be read`
+  if (!read.isOpen) return `${name}: not started: ${labelOf(ref)} is closed`
+  const where = runsOn(read.body)
+  const placement = where === null ? undefined : placementOf(where, ticket.machines ?? {})
+  // Another machine keeps its own sessions: whether one exists there, and how many run there, is for it to say.
+  if (placement !== undefined && !isHere(placement, deps.machine)) return startElsewhere(ports, deps, { name, text, ref: labelOf(ref), placement, isDryRun })
   const sessions = readTicketSessions(deps.paths.ticketSessions)
   if (sessions.some((one) => one.name === name) || ports.members.windows(launch.tmuxSession)?.includes(name) === true) return `${name}: not started: a session for ${labelOf(ref)} exists already`
   const running = sessions.filter((one) => one.isHandedOver !== true).length
   if (running >= ticket.maxSessions) return `${name}: not started: ${running} ticket sessions run already (launch.ticket.maxSessions is ${ticket.maxSessions})`
-  const read = ports.tickets.read(repo, ref.number)
-  if (read === null) return `${name}: not started: ${labelOf(ref)} could not be read`
-  if (!read.isOpen) return `${name}: not started: ${labelOf(ref)} is closed`
   const base = baseOf(read.body, read.defaultBranch)
   if ('problem' in base) return `${name}: not started: ${base.problem}`
-  const where = runsOn(read.body)
-  if (where !== null && where.toLowerCase() !== deps.machine.toLowerCase()) return `${name}: not started: ${labelOf(ref)} must run on ${where}, and this is ${deps.machine}: start it there`
   return launchSession(config, ports, deps, { found, branch: found.branch, read, base: base.branch, from: base.branch, isDryRun })
 }

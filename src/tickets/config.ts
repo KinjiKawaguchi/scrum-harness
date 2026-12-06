@@ -1,4 +1,5 @@
 import { isConfigPath as isPath } from '../paths.ts'
+import { MACHINE_WORDS, parseMachines, type Machines } from './machines.ts'
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
 
@@ -14,31 +15,36 @@ export type TicketConfig = {
   readonly branchPrefix: string
   /** The logins whose comments on a pull request count as the merge daemon's words. Anyone can comment on a public repository, so a session started again for a pull request the daemon gave back is shown the newest comment of one of these and no other; none listed, and it is shown none */
   readonly daemonLogins: readonly string[]
+  /** What the merge daemon's comment starts with (without case). The daemon and the sessions often write as one login, so the login alone cannot tell a comment of the daemon from a `head:` comment of a session. None: any text of a listed login */
+  readonly daemonStart?: string
   /** The most ticket sessions at once */
   readonly maxSessions: number
   /** The label that hands a pull request to the merge daemon. None: a pull request is never taken as handed over */
   readonly handoffLabel?: string
   /** The checks that must have succeeded at the pull request's head before it counts as handed over */
   readonly requiredChecks: readonly string[]
+  /** The machines a ticket's `Runs on:` line can name, and how to reach each. None: the line is compared with this machine's hostname only */
+  readonly machines?: Machines
 }
 
 export const DEFAULT_MAX_TICKET_SESSIONS = 6
 export const DEFAULT_BRANCH_PREFIX = 'ticket/'
 
-const KEYS = ['worktrees', 'repos', 'agent', 'branchPrefix', 'daemonLogins', 'maxSessions', 'handoffLabel', 'requiredChecks']
+const KEYS = ['worktrees', 'repos', 'agent', 'branchPrefix', 'daemonLogins', 'maxSessions', 'handoffLabel', 'requiredChecks', 'daemonStart', 'machines']
 const AGENT = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
 const PREFIX = /^(?:[A-Za-z0-9][A-Za-z0-9._-]*\/)*$/
 const LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38}[A-Za-z0-9])?(?:\[bot\])?$/
 const LABEL = /^[A-Za-z0-9][A-Za-z0-9 ._:-]{0,49}$/
+const START = /^[^\u0000-\u001f\u007f]{1,80}$/
 const REPO = /^(?:[A-Za-z0-9][A-Za-z0-9_.-]*\/)?[A-Za-z0-9][A-Za-z0-9_.-]*$/
 
 export const TICKET_WORDS =
-  'it takes worktrees (an absolute path), repos (an object of repository name to an absolute path), agent (a name), and optionally branchPrefix (folders ending in a slash, ticket/ by default), daemonLogins (a list of logins), maxSessions (1 to 50), handoffLabel (a label) and requiredChecks (a list of check names)'
+  'it takes worktrees (an absolute path), repos (an object of repository name to an absolute path), agent (a name), and optionally branchPrefix (folders ending in a slash, ticket/ by default), daemonLogins (a list of logins), maxSessions (1 to 50), handoffLabel (a label), requiredChecks (a list of check names), daemonStart (what the merge daemon\'s comment starts with) and machines (' + MACHINE_WORDS + ')'
 
 /** The section as a value of its own type, or null when a key is not known or a value is of the wrong shape. */
 export function parseTicket(raw: unknown): TicketConfig | null {
   if (!isObject(raw) || Object.keys(raw).some((key) => !KEYS.includes(key))) return null
-  const { worktrees, repos, agent, branchPrefix, daemonLogins, maxSessions, handoffLabel, requiredChecks } = raw
+  const { worktrees, repos, agent, branchPrefix, daemonLogins, maxSessions, handoffLabel, requiredChecks, daemonStart, machines } = raw
   if (!isPath(worktrees) || typeof agent !== 'string' || !AGENT.test(agent)) return null
   if (!isObject(repos) || Object.keys(repos).length === 0 || !Object.entries(repos).every(([name, path]) => REPO.test(name) && isPath(path))) return null
   if (branchPrefix !== undefined && !(typeof branchPrefix === 'string' && PREFIX.test(branchPrefix) && !branchPrefix.includes('..') && !branchPrefix.endsWith('.lock/'))) return null
@@ -46,6 +52,9 @@ export function parseTicket(raw: unknown): TicketConfig | null {
   if (handoffLabel !== undefined && !(typeof handoffLabel === 'string' && LABEL.test(handoffLabel))) return null
   const logins = daemonLogins ?? []
   if (!Array.isArray(logins) || !logins.every((login) => typeof login === 'string' && LOGIN.test(login))) return null
+  if (daemonStart !== undefined && !(typeof daemonStart === 'string' && START.test(daemonStart.trim()) && daemonStart.trim() !== '')) return null
+  const parsedMachines = machines === undefined ? undefined : parseMachines(machines)
+  if (parsedMachines === null) return null
   const checks = requiredChecks ?? []
   if (!Array.isArray(checks) || !checks.every((name) => typeof name === 'string' && LABEL.test(name))) return null
   return {
@@ -57,5 +66,7 @@ export function parseTicket(raw: unknown): TicketConfig | null {
     maxSessions: (maxSessions as number | undefined) ?? DEFAULT_MAX_TICKET_SESSIONS,
     ...(handoffLabel === undefined ? {} : { handoffLabel }),
     requiredChecks: checks as readonly string[],
+    ...(daemonStart === undefined ? {} : { daemonStart: (daemonStart as string).trim() }),
+    ...(parsedMachines === undefined ? {} : { machines: parsedMachines }),
   }
 }

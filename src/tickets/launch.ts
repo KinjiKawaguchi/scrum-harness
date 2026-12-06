@@ -16,8 +16,12 @@ import { isTrustedAssociation, trustedComments } from './trust.ts'
 import type { Resolved } from './resolve.ts'
 import { readTicketSessions, saveTicketSessions, withSession } from './sessions.ts'
 
-/** What a start needs besides the team's own: the machine it runs on (the name a ticket's `Runs on:` line is compared with). */
-export type TicketDeps = WatchdogDeps & { readonly machine: string }
+/** What a start needs besides the team's own: the machine it runs on (the first label of its hostname, which a ticket's `Runs on:` line is compared with). */
+export type TicketDeps = WatchdogDeps & {
+  readonly machine: string
+  /** Set on a machine that was asked over ssh to start the ticket: it starts the ticket or refuses it, and does not hand it on again */
+  readonly isForwarded?: boolean
+}
 
 /** One session to start for a ticket that was read and found fit: where its work builds on, and what it was given back with, if it was. */
 export type SessionRequest = {

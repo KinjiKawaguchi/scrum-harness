@@ -40,6 +40,7 @@ export function fakePorts(overrides: Partial<Ports> = {}): Ports {
     launchers: { 'claude-code': () => ['claude'], codex: () => ['codex'] },
     tickets: { read: () => null, pullRequestOf: () => 'none' },
     worktrees: { add: () => undefined, remove: () => undefined, state: () => 'clean' },
+    remote: { run: () => ({ isOk: false, output: 'no remote host in this test' }) },
     sessions: { find: () => ({ name: null, pid: null }), signals: (): readonly SessionSignal[] => [] },
     transcripts: { files: () => [], names: () => new Map(), scan: unused('transcripts.scan') as () => never },
     notify: () => undefined,

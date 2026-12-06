@@ -1,0 +1,58 @@
+/**
+ * The machines a team's tickets can run on: the name a ticket's `Runs on:` line uses, the name the machine's own hostname has when it differs, and (for a machine
+ * other than the one that starts the ticket) how to reach it. A name that is not listed is taken as a hostname, and a ticket for it is refused when it is not this machine.
+ */
+
+/** A machine the team's tickets name. */
+export type Machine = {
+  /** The first label of the machine's hostname, when it is not the name the tickets use */
+  readonly hostname?: string
+  /** Where `ssh` reaches it (a host of the ssh configuration, or `user@host`). None: a ticket for it is refused on any other machine */
+  readonly ssh?: string
+  /** The program and the words that come before `ticket start` there: an absolute path or a bare word, then its arguments (`env SCRUM_STATE_DIR=… /path/scrum`). Default: `scrum` */
+  readonly command?: readonly string[]
+}
+
+export type Machines = Readonly<Record<string, Machine>>
+
+export const MACHINE_WORDS =
+  'it takes names of machines (letters, digits and . _ -, up to 40) and for each hostname (the first label of its hostname), ssh (a host or user@host, not starting with -) and command (a list of words, the first an absolute path or a bare word)'
+
+const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$/
+const SSH = /^[A-Za-z0-9_][A-Za-z0-9._@:-]{0,99}$/
+const WORD = /^[^\u0000-\u001f\u007f]{1,500}$/
+const FIRST_WORD = /^(?:\/[^\u0000-\u001f\u007f]{1,499}|[A-Za-z0-9][A-Za-z0-9._-]{0,99})$/
+const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
+
+function parseMachine(raw: unknown): Machine | null {
+  if (!isObject(raw) || Object.keys(raw).some((key) => !['hostname', 'ssh', 'command'].includes(key))) return null
+  const { hostname, ssh, command } = raw
+  if (hostname !== undefined && !(typeof hostname === 'string' && NAME.test(hostname))) return null
+  if (ssh !== undefined && !(typeof ssh === 'string' && SSH.test(ssh))) return null
+  const isCommand = Array.isArray(command) && command.length >= 1 && command.length <= 20 && command.every((word) => typeof word === 'string' && WORD.test(word)) && FIRST_WORD.test(command[0] as string)
+  if (command !== undefined && !isCommand) return null
+  return { ...(hostname === undefined ? {} : { hostname: hostname as string }), ...(ssh === undefined ? {} : { ssh: ssh as string }), ...(command === undefined ? {} : { command: command as readonly string[] }) }
+}
+
+/** The machines as a value of their own type, or null when a name is not allowed or an entry is of the wrong shape. */
+export function parseMachines(raw: unknown): Machines | null {
+  if (!isObject(raw) || Object.keys(raw).some((name) => !NAME.test(name))) return null
+  const parsed = Object.entries(raw).map(([name, one]) => [name, parseMachine(one)] as const)
+  return parsed.some(([, machine]) => machine === null) ? null : Object.fromEntries(parsed as readonly (readonly [string, Machine])[])
+}
+
+/** Where a ticket that names `where` runs: the first label of the machine's hostname, its listed name, and what is listed about it. */
+export type Placement = { readonly hostname: string; readonly name: string; readonly machine?: Machine }
+
+const sameName = (one: string, other: string): boolean => one.toLowerCase() === other.toLowerCase()
+
+/** The machine a `Runs on:` value names: a listed name, or the hostname of a listed machine, or else a hostname as written. */
+export function placementOf(where: string, machines: Machines): Placement {
+  const entries = Object.entries(machines)
+  const found = entries.find(([name]) => sameName(name, where)) ?? entries.find(([, machine]) => machine.hostname !== undefined && sameName(machine.hostname, where))
+  if (found === undefined) return { hostname: where, name: where }
+  return { hostname: found[1].hostname ?? found[0], name: found[0], machine: found[1] }
+}
+
+/** Whether a placement is this machine, whose hostname's first label is `local`. */
+export const isHere = (placement: Placement, local: string): boolean => sameName(placement.hostname, local)

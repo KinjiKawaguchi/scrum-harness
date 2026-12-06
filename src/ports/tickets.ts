@@ -37,6 +37,15 @@ export type TicketSource = {
   readonly pullRequestOf: (repo: string, branch: string) => PullRequestRead | 'none' | null
 }
 
+/** A program run on another machine over `ssh`, and what it printed. */
+export type RemoteRun = { readonly isOk: boolean; readonly output: string }
+
+/** Another machine of the team. Reaching one is an external system, so a ticket's start is handed to it through here. */
+export type RemoteHost = {
+  /** Runs `command` (a program and its words, never a shell line) on `destination` and waits for it. Never throws: an unreachable machine is `isOk: false` with the reason. */
+  readonly run: (destination: string, command: readonly string[]) => RemoteRun
+}
+
 /** What is left in a worktree: nothing that would be lost when it is removed (`clean`), or work that is not committed and pushed (`unfinished`). */
 export type WorktreeState = 'clean' | 'unfinished'
 
