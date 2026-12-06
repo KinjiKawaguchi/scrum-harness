@@ -88,7 +88,7 @@ function selfGuard(input: HookInput, deps: HookDeps): HookResult | null {
   const { identity, config } = deps
   if (identity === null) return null
   const isTicketSession = config.launch?.ticket !== undefined && readTicketSessions(deps.p.ticketSessions).some((one) => one.name === identity.name)
-  const isStoreGuarded = talkOf(config) !== null && (roleOf(identity.name, config) !== null || isTicketSession)
+  const isStoreGuarded = (talkOf(config) !== null || config.mergeNotice !== undefined) && (roleOf(identity.name, config) !== null || isTicketSession)
   if (!isStoreGuarded && !isTicketSession) return null
   const reason = selfGuardReason(input, deps.p, { isStoreGuarded, keys: isTicketSession ? keyScopeOf(config) : null })
   return reason === null ? null : deny(`this is refused to an agent of the team: ${reason}. The owner's messages and decisions reach the team through the node; if the owner wants this done, they do it at their terminal.`)
