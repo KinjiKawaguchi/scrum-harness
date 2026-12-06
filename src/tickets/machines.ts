@@ -13,12 +13,14 @@ export type Machine = {
   readonly command?: readonly string[]
   /** Where the Worker's key is made on this machine: the `agency` program (an absolute path, a version whose `mcp` takes --key) and the folder of key files (outside any git work tree) */
   readonly keys?: { readonly agency: string; readonly dir: string }
+  /** What is laid over the team's configuration where `epic-team create` makes it on this machine (paths and programs that differ from machine to machine); objects are merged, other values replaced */
+  readonly config?: Readonly<Record<string, unknown>>
 }
 
 export type Machines = Readonly<Record<string, Machine>>
 
 export const MACHINE_WORDS =
-  'it takes names of machines (letters, digits and . _ -, up to 40) and for each hostname (the first label of its hostname), ssh (a host or user@host, not starting with -) command (a list of words, the first an absolute path or a bare word) and keys (agency: the absolute path of the agency program, dir: the absolute path of the folder of key files)'
+  'it takes names of machines (letters, digits and . _ -, up to 40) and for each hostname (the first label of its hostname), ssh (a host or user@host, not starting with -) command (a list of words, the first an absolute path or a bare word) config (an object laid over the configuration made there) and keys (agency: the absolute path of the agency program, dir: the absolute path of the folder of key files)'
 
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$/
 const SSH = /^[A-Za-z0-9_][A-Za-z0-9._@:-]{0,99}$/
@@ -34,13 +36,14 @@ export function isCommandWords(raw: unknown, isPathOnly = false): raw is readonl
 }
 
 function parseMachine(raw: unknown): Machine | null {
-  if (!isObject(raw) || Object.keys(raw).some((key) => !['hostname', 'ssh', 'command', 'keys'].includes(key))) return null
-  const { hostname, ssh, command, keys } = raw
+  if (!isObject(raw) || Object.keys(raw).some((key) => !['hostname', 'ssh', 'command', 'keys', 'config'].includes(key))) return null
+  const { hostname, ssh, command, keys, config } = raw
+  if (config !== undefined && !isObject(config)) return null
   if (hostname !== undefined && !(typeof hostname === 'string' && NAME.test(hostname))) return null
   if (ssh !== undefined && !(typeof ssh === 'string' && SSH.test(ssh))) return null
   if (command !== undefined && !isCommandWords(command)) return null
   if (keys !== undefined && !(isObject(keys) && Object.keys(keys).sort().join() === 'agency,dir' && [keys.agency, keys.dir].every((path) => typeof path === 'string' && path.startsWith('/') && WORD.test(path) && !path.includes('..')))) return null
-  return { ...(hostname === undefined ? {} : { hostname: hostname as string }), ...(ssh === undefined ? {} : { ssh: ssh as string }), ...(command === undefined ? {} : { command: command as readonly string[] }), ...(keys === undefined ? {} : { keys: keys as Machine['keys'] }) }
+  return { ...(hostname === undefined ? {} : { hostname: hostname as string }), ...(ssh === undefined ? {} : { ssh: ssh as string }), ...(command === undefined ? {} : { command: command as readonly string[] }), ...(keys === undefined ? {} : { keys: keys as Machine['keys'] }), ...(config === undefined ? {} : { config: config as Machine['config'] }) }
 }
 
 /** The machines as a value of their own type, or null when a name is not allowed or an entry is of the wrong shape. */
