@@ -263,7 +263,7 @@ async function main(argv: readonly string[]): Promise<number> {
     case 'ticket':
       return needConfig((cfg, prt) =>
         positional[0] === 'start' && positional[1] !== undefined
-          ? startTicket(cfg, prt, { startFailuresPath: p.startFailures, memberSourcesPath: p.memberSources, fundingDirsPath: p.fundingDirs, budgetPath: p.budget, paths: p, now: () => new Date(), sleep: sleepSync, signals: () => collectSignals(p, cfg, new Date(), prt.sessions), machine: localMachine() }, positional[1], flags['dry-run'] === true)
+          ? startTicket(cfg, prt, { startFailuresPath: p.startFailures, memberSourcesPath: p.memberSources, fundingDirsPath: p.fundingDirs, budgetPath: p.budget, paths: p, now: () => new Date(), sleep: sleepSync, signals: () => collectSignals(p, cfg, new Date(), prt.sessions), machine: localMachine(), isForwarded: flags['no-forward'] === true }, positional[1], flags['dry-run'] === true)
           : 'usage: scrum ticket start <repo>#<n> [--dry-run]',
       )
     case 'request':

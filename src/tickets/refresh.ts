@@ -92,7 +92,7 @@ function restart(config: Config, ports: Ports, deps: TicketDeps, session: Ticket
   if (ticket === undefined) return null
   const running = readTicketSessions(path).filter((one) => one.isHandedOver !== true).length
   if (running >= ticket.maxSessions) return `${session.name}: ${labelOf(session.ticket)} was given back by the merge daemon, and waits for a free session (${running} run, launch.ticket.maxSessions is ${ticket.maxSessions})`
-  const words = reading.pr === 'none' ? undefined : daemonWords(reading.pr.comments ?? [], ticket.daemonLogins)
+  const words = reading.pr === 'none' ? undefined : daemonWords(reading.pr.comments ?? [], ticket.daemonLogins, ticket.daemonStart)
   const text = launchSession(config, ports, deps, { found, branch: session.branch, read: reading.read, base: session.base, from: session.branch, returned: words === undefined ? {} : { words }, isDryRun: false })
   return `${session.name}: ${labelOf(session.ticket)} was given back by the merge daemon\n${text}`
 }

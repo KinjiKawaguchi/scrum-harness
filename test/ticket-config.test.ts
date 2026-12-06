@@ -75,3 +75,13 @@ describe('scrum team and the ticket sessions', () => {
     assert.deepEqual(ticketLines([{ ...session('app-42', '2026-12-05T00:10:00.000Z'), isHandedOver: true }], now).slice(2), ['app-42\tticket acme/app#42\tfeat/app-42\thanded over to the merge daemon'])
   })
 })
+
+describe('the daemonStart key', () => {
+  const valid = { worktrees: '/work/tickets', repos: { app: '/work/app' }, agent: 'AppWorker' }
+
+  it('takes the start of the daemon\'s comment, without the white space around it, and refuses one that is empty or has a line break', () => {
+    assert.equal(parseTicket({ ...valid, daemonStart: ' The merge daemon ' })?.daemonStart, 'The merge daemon')
+    assert.equal(parseTicket(valid)?.daemonStart, undefined)
+    for (const bad of ['', '  ', 'a\nb', 1, null, 'x'.repeat(81)]) assert.equal(parseTicket({ ...valid, daemonStart: bad }), null, JSON.stringify(bad))
+  })
+})
