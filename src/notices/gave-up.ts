@@ -42,8 +42,8 @@ function isFromTrain(comment: CommentView, config: MergeNoticeConfig): boolean {
 
 /**
  * The notices that are pending: a gave-up comment of a configured account on an open pull request whose head commit starts with the commit it names and which does not carry the
- * handoff label, for the owner the comment names, else the owner named in the pull request's body, when that owner is one of `members`. The body is read only when the comment names no
- * owner and the pull request is not from a fork. A newer gave-up comment for the same pull request and commit replaces an older one. A new commit of the author, the label back, a closed
+ * handoff label, for the owner the comment names, else the owner named in the pull request's body, when that owner is one of `members`. A pull request from a fork makes no notice, whoever
+ * the comment or the body names. The body is read only when the comment names no owner. A newer gave-up comment for the same pull request and commit replaces an older one. A new commit of the author, the label back, a closed
  * pull request, no owner or a stranger's name leave nothing.
  */
 export function pendingNotices(pulls: readonly OpenPullView[], comments: readonly CommentView[], config: MergeNoticeConfig, members: readonly string[]): readonly MergeNotice[] {
@@ -58,9 +58,9 @@ export function pendingNotices(pulls: readonly OpenPullView[], comments: readonl
 
 function noticeOf(comment: CommentView, pull: OpenPullView | undefined, config: MergeNoticeConfig, members: readonly string[]): MergeNotice | null {
   const gaveUp = isFromTrain(comment, config) ? parseGaveUp(comment.body) : null
-  if (gaveUp === null || pull === undefined) return null
+  if (gaveUp === null || pull === undefined || !pull.isSameRepo) return null
   if (!pull.headSha.toLowerCase().startsWith(gaveUp.sha) || pull.labels.includes(config.label)) return null
-  const member = gaveUp.owner ?? (pull.isSameRepo ? ownerOf(pull.body) : null)
+  const member = gaveUp.owner ?? ownerOf(pull.body)
   if (member === null || !members.includes(member)) return null
   return { key: `${pull.repo}#${pull.number}@${gaveUp.sha.slice(0, 8)}`, repo: pull.repo, number: pull.number, sha: gaveUp.sha.slice(0, 8), reason: gaveUp.reason, member, commentId: comment.id }
 }
