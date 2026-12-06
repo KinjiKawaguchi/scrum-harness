@@ -11,7 +11,7 @@ import { paths } from '../src/store.ts'
 import type { TicketDeps } from '../src/tickets/launch.ts'
 import { endTicketSessions } from '../src/tickets/refresh.ts'
 import { readTicketSessions, saveTicketSessions, type TicketSession } from '../src/tickets/sessions.ts'
-import { fakePorts } from './fake-ports.ts'
+import { fakePorts, fakeWorktrees } from './fake-ports.ts'
 import { config as base, NOW } from './helpers.ts'
 
 const dir = mkdtempSync(join(tmpdir(), 'scrum-handoff-work-'))
@@ -44,7 +44,7 @@ function setup(records: readonly TicketSession[], pr: PullRequestRead | 'none' |
     launchers: LAUNCHERS,
     members: { windows: () => windows, start: (_s: string, plan: LaunchPlan) => void started.push(plan), stop: (_s: string, name: string) => void stopped.push(name), screen: () => null, say: () => undefined, press: () => undefined },
     tickets: { read: () => (options.read === undefined ? open : options.read), pullRequestOf: () => pr },
-    worktrees: { add: (request) => { mkdirSync(request.dir, { recursive: true }); added.push(request) }, remove: (_r: string, d: string) => void removed.push(d), state: () => (options.existing === true || added.length > 0 ? 'clean' : null), removeLeftover: () => false, stopProcessesIn: () => [], removeMergedBranch: () => 'none' },
+    worktrees: fakeWorktrees({ add: (request) => { mkdirSync(request.dir, { recursive: true }); added.push(request) }, remove: (_r: string, d: string) => void removed.push(d), state: () => (options.existing === true || added.length > 0 ? 'clean' : null) }),
   })
   return { p, stopped, removed, added, started, lines: () => endTicketSessions(options.useConfig ?? config, ports, depsOf(p)) }
 }

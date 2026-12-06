@@ -13,7 +13,7 @@ import { parseTicket } from '../src/tickets/config.ts'
 import type { TicketDeps } from '../src/tickets/launch.ts'
 import { isHere, parseMachines, placementOf } from '../src/tickets/machines.ts'
 import { startTicket } from '../src/tickets/start.ts'
-import { fakePorts } from './fake-ports.ts'
+import { fakePorts, fakeWorktrees } from './fake-ports.ts'
 import { config as base, NOW } from './helpers.ts'
 
 const MACHINES = {
@@ -73,7 +73,7 @@ function world(body: string, remote: { isOk: boolean; output: string } = { isOk:
     launchers: LAUNCHERS,
     members: { windows: () => ['home'], start: (_s: string, plan: LaunchPlan) => void started.push(plan), stop: () => undefined, screen: () => null, say: () => undefined, press: () => undefined },
     tickets: { read: () => bodyOf(body), pullRequestOf: () => 'none' },
-    worktrees: { add: (request) => { mkdirSync(request.dir, { recursive: true }); made.add(request.dir) }, remove: () => undefined, state: (d) => (made.has(d) ? 'clean' : null), removeLeftover: () => false, stopProcessesIn: () => [], removeMergedBranch: () => 'none' },
+    worktrees: fakeWorktrees({ add: (request) => { mkdirSync(request.dir, { recursive: true }); made.add(request.dir) }, state: (d) => (made.has(d) ? 'clean' : null) }),
     remote: { run: (destination, command) => { calls.push({ destination, command }); return remote } },
   })
   return { started, calls, ports }

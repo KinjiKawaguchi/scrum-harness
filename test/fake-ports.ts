@@ -2,7 +2,7 @@ import { githubBoardWriter, type Exec } from '../src/adapters/github/board-write
 import type { GhRun } from '../src/adapters/github/gh.ts'
 import type { BoardItem, Snapshot } from '../src/board/types.ts'
 import type { Config } from '../src/config.ts'
-import type { Ports } from '../src/ports/index.ts'
+import type { Ports, Worktrees } from '../src/ports/index.ts'
 import type { SessionSignal } from '../src/team/types.ts'
 
 const unused = (name: string) => () => {
@@ -40,7 +40,7 @@ export function fakePorts(overrides: Partial<Ports> = {}): Ports {
     launchers: { 'claude-code': () => ['claude'], codex: () => ['codex'] },
     tickets: { read: () => null, pullRequestOf: () => 'none' },
     ticketTree: { parentOf: () => 'none' },
-    worktrees: { add: () => undefined, remove: () => undefined, state: () => 'clean', removeLeftover: () => false, stopProcessesIn: () => [], removeMergedBranch: () => 'none' },
+    worktrees: fakeWorktrees(),
     grants: null,
     projectTrust: { outsideImports: () => [], approveImports: () => undefined, realPathOf: (path: string) => path },
     workerKeys: { make: () => 'PUB=', remove: () => true },
@@ -51,6 +51,11 @@ export function fakePorts(overrides: Partial<Ports> = {}): Ports {
     notify: () => undefined,
     ...overrides,
   }
+}
+
+/** Worktrees that make and remove nothing and are clean, and answer nothing for what is left behind or running; a test gives what it looks at. */
+export function fakeWorktrees(overrides: Partial<Worktrees> = {}): Worktrees {
+  return { add: () => undefined, remove: () => undefined, state: () => 'clean', removeLeftover: () => false, stopProcessesIn: () => [], removeMergedBranch: () => 'none', ...overrides }
 }
 
 /**
