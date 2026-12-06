@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { quoted, sshRemote } from '../src/adapters/ssh/remote.ts'
+import { quoted, sshRemote, withoutTputLines } from '../src/adapters/ssh/remote.ts'
 import { claudeCodeLauncher } from '../src/adapters/claude-code/launch.ts'
 import { codexLauncher } from '../src/adapters/codex/launch.ts'
 import { parseConfig, type Config } from '../src/config.ts'
@@ -141,5 +141,20 @@ describe('the ssh adapter with an input', () => {
     const seen: (string | undefined)[] = []
     sshRemote((_command, _args, _timeout, input) => { seen.push(input); return { status: 0, stdout: '', stderr: '' } }).run('h', ['x'], '{"a":1}')
     assert.deepEqual(seen, ['{"a":1}'])
+  })
+})
+
+describe('the standard error of the other machine', () => {
+  const noise = 'tput: No value for $TERM and no -T specified\n'
+
+  it('loses the tput lines a login shell prints at its start, and nothing else', () => {
+    assert.equal(withoutTputLines(`${noise}${noise}ls: cannot access 'x'\n`), "ls: cannot access 'x'\n")
+    assert.equal(withoutTputLines(`first\n${noise}`), `first\n${noise}`, 'a tput line after the program has spoken is the program\'s')
+    assert.equal(withoutTputLines(noise), '')
+  })
+
+  it('says only why the program failed', () => {
+    const failed = sshRemote(() => ({ status: 1, stdout: '', stderr: `${noise}${noise}/tmp/x has a configuration already\n` }))
+    assert.deepEqual(failed.run('h', ['x']), { isOk: false, output: '/tmp/x has a configuration already' })
   })
 })
