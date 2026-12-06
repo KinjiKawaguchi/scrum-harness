@@ -2,7 +2,7 @@ import { lintBoard } from '../board/rules.ts'
 import { loadSnapshot } from '../board/snapshot.ts'
 import type { Snapshot } from '../board/types.ts'
 import { teamNamesOf, type Config } from '../config.ts'
-import type { SessionDirectory } from '../ports/index.ts'
+import type { SessionDirectory, WatchHookTimeout } from '../ports/index.ts'
 import { readJson, type Paths } from '../store.ts'
 import { readHeartbeats, recordSessionStates } from '../team/heartbeat.ts'
 import { lintReadyWaits } from '../team/ready.ts'
@@ -47,6 +47,7 @@ import { epicTeamNames } from '../tickets/epics.ts'
 import { lintRemovedAgents } from '../requests/removed-agents.ts'
 import { readBackgrounds, withBackgroundWork } from '../members/background.ts'
 import { lintStuck, readStuck, type Stuck } from '../members/stuck.ts'
+import { lintWatchHook } from '../members/watch-hook.ts'
 import { readRequests } from '../requests/store.ts'
 import type { OwnerRequest } from '../requests/types.ts'
 import { missingImportFolders } from '../tickets/import-trust.ts'
@@ -96,6 +97,8 @@ export type LintContext = {
   readonly budget?: BudgetStatus | null
   /** Members whose last reply was an API error (M-API-ERROR) */
   readonly turnErrors?: readonly MemberTurnError[]
+  /** What the settings files of this team's Claude Code directories say of the `scrum watch` hook (M-WATCH-HOOK-SHORT) */
+  readonly watchHooks?: readonly WatchHookTimeout[]
   /** Members whose window shows that they are stuck (M-STUCK) */
   readonly stuck?: Stuck
   /** Why the last refresh of the board failed, until one works (B-SNAPSHOT-STALE, B-TEAM-VALUE) */
@@ -146,6 +149,7 @@ export function lintAll(ctx: LintContext): LintResult {
     ...lintBudget(ctx.budget ?? null),
     ...lintTurnErrors(ctx.turnErrors ?? []),
     ...lintStuck(ctx.stuck ?? {}, ctx.now),
+    ...lintWatchHook(ctx.watchHooks ?? [], ctx.config),
     ...lintLaunchConfig(ctx.config),
     ...lintWorkerKeys(ctx.grants ?? null, ctx.config, ctx.now, ctx.madeKeys ?? []),
     ...lintOrphanGrants(ctx.grants ?? null, ctx.config, ctx.epicTeams ?? []),
@@ -218,6 +222,7 @@ export function loadContext(p: Paths, config: Config, now: Date, sessions: Sessi
     budget: currentBudget(readBudgetRecord(p.budget), now),
     turnErrors: findTurnErrors(signals, sessions, names, now),
     stuck: readStuck(p.memberStuck),
+    watchHooks: sessions.watchHookTimeouts?.() ?? [],
     org: readOrg(p.talk, config),
     grants: readGrantRecord(p.agentGrants),
     madeKeys: readGrantFile(p.dir),

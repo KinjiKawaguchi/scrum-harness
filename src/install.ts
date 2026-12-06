@@ -43,6 +43,12 @@ function groups(bin: string, tools: readonly string[], watchSeconds: number): Re
   }
 }
 
+/** The longest `timeout` among the `scrum watch` hooks of a settings file, in seconds; 0 when it has none. */
+function longestWatchTimeout(settings: Settings): number {
+  const entries = Object.values(settings.hooks ?? {}).flatMap((list) => list.flatMap((group) => group.hooks))
+  return Math.max(0, ...entries.filter((entry) => isOurCommand(entry.command) && entry.command?.endsWith(' watch') === true).map((entry) => (typeof entry.timeout === 'number' && Number.isFinite(entry.timeout) ? entry.timeout : 0)))
+}
+
 /** The group without the hooks the harness added; the group itself when it held none of them, and nothing when nothing else is left in it. A user's own hook stays, with the group's matcher. */
 function withoutOurEntries(group: HookGroup): HookGroup | null {
   const kept = group.hooks.filter((hook) => !isOurCommand(hook.command))
@@ -61,7 +67,8 @@ export function withoutHooks(settings: Settings): Settings {
 /** `tools` are names (regular expressions) of tools besides Bash whose calls the write guard also reads, for example the tools of an MCP server (`mcp__<server>__.*`). */
 export function withHooks(settings: Settings, bin: string, tools: readonly string[] = [], watchSeconds: number = WATCH_TIMEOUT_SECONDS): Settings {
   const base = withoutHooks(settings).hooks ?? {}
-  const ours: Readonly<Record<string, readonly HookGroup[]>> = groups(bin, tools, watchSeconds)
+  // Several teams can share a settings file while the watch's length is each team's own, so an install never lowers the timeout another team's install raised.
+  const ours: Readonly<Record<string, readonly HookGroup[]>> = groups(bin, tools, Math.max(watchSeconds, longestWatchTimeout(settings)))
   const events = [...new Set([...Object.keys(base), ...Object.keys(ours)])]
   const hooks = Object.fromEntries(events.map((event) => [event, [...(base[event] ?? []), ...(ours[event] ?? [])]]))
   return { ...settings, hooks }
