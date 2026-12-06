@@ -1,13 +1,14 @@
 import { beforeEach, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { parseRuntime } from '../src/agency-runtime/config.ts'
 import { writeShellPatterns } from '../src/cli-commands.ts'
-import type { Config } from '../src/config.ts'
+import { configPath, parseConfig, type Config } from '../src/config.ts'
 import { withHooks } from '../src/install.ts'
 import { createMessage, readMessage } from '../src/talk/store.ts'
+import { inboxFor } from '../src/talk/wait.ts'
 import { runMessageWatch } from '../src/talk/watch.ts'
 import { TALK_WATCH_MAX_MS, waitLooking, watchMaxMsOf, watchTimeoutSecondsOf, WATCH_MAX_MS } from '../src/talk/wait.ts'
 import { paths, type Paths } from '../src/store.ts'
@@ -119,5 +120,46 @@ describe('how long a watch lives while messages are on', () => {
     const messages = { ...off, runtime: on.runtime } as Config
     writeShellPatterns(p, messages, bashActionReader(messages))
     assert.equal(readFileSync(p.shellPatterns, 'utf8').split('\n')[2], '1')
+  })
+})
+
+describe('a watch that lives while the configuration changes', () => {
+  const talkWith = (w: World, custody: readonly string[]) => ({ ...baseConfig, runtime: { talk: { enabled: true, rootKey: w.root.publicKey, owner: 'owner', org: 'acme', team: 'app', custody } } })
+
+  it('checks the next message against the custody written since it started, and not the one it started with', () => {
+    const p = paths(mkdtempSync(join(tmpdir(), 'scrum-talk-config-')))
+    const w = world({ custody: 'browser' })
+    const write = (custody: readonly string[]): Config => {
+      writeFileSync(configPath(p.dir), JSON.stringify(talkWith(w, custody)))
+      return parseConfig(JSON.parse(readFileSync(configPath(p.dir), 'utf8'))) as Config
+    }
+    const started = write(['hardware'])
+    const inbox = inboxFor(p, started, 'SWE1', 'sid-1', null)
+    assert.ok(inbox !== undefined)
+    queue(w, p.talk, [{ at: fresh() }])
+    assert.equal(inbox(), null)
+    assert.deepEqual([readMessage(p.talk, ID)?.state, readMessage(p.talk, ID)?.refusedBecause], ['refused', 'custody'])
+
+    const later = '00112233445566778899aabbccddee01'
+    write(['hardware', 'browser'])
+    // The file's time moves on by the clock of the filesystem; make sure the write counts as a change.
+    const future = new Date(Date.now() + 5000)
+    utimesSync(configPath(p.dir), future, future)
+    createMessage(p.talk, stored(w, { id: later, at: fresh() }))
+    assert.match(inbox() ?? '', new RegExp(later))
+    assert.equal(readMessage(p.talk, later)?.state, 'delivered')
+  })
+
+  it('goes on with the last good configuration while the file cannot be read', () => {
+    const p = paths(mkdtempSync(join(tmpdir(), 'scrum-talk-config-')))
+    const w = world()
+    writeFileSync(configPath(p.dir), JSON.stringify(talkWith(w, ['hardware'])))
+    const started = parseConfig(JSON.parse(readFileSync(configPath(p.dir), 'utf8'))) as Config
+    const inbox = inboxFor(p, started, 'SWE1', 'sid-1', null)
+    writeFileSync(configPath(p.dir), '{ not json')
+    const future = new Date(Date.now() + 5000)
+    utimesSync(configPath(p.dir), future, future)
+    queue(w, p.talk, [{ at: fresh() }])
+    assert.match(inbox?.() ?? '', new RegExp(ID))
   })
 })
