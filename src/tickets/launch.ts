@@ -13,7 +13,7 @@ import type { TicketConfig } from './config.ts'
 import { firstPrompt, type PromptFacts } from './first-prompt.ts'
 import { deniedToolsOf, keyScopeOf } from './key-scope.ts'
 import { labelOf } from './ref.ts'
-import { isTrustedAssociation, trustedComments } from './trust.ts'
+import { trustedComments, untrustedReason } from './trust.ts'
 import type { Resolved } from './resolve.ts'
 import { readTicketSessions, saveTicketSessions, withSession } from './sessions.ts'
 
@@ -52,7 +52,8 @@ export function launchSession(config: Config, ports: Ports, deps: TicketDeps, re
   if (ticket === undefined || deps.paths === undefined) return 'the team has no launch.ticket in its configuration, so it makes no ticket sessions'
   const { found, branch, read, base, from, returned, isDryRun } = request
   const { ref, name } = found
-  if (!isTrustedAssociation(read.authorAssociation)) return `${name}: not started: ${labelOf(ref)} was written by someone who does not run the repository (the tracker says '${read.authorAssociation === '' ? 'nothing' : read.authorAssociation}', not OWNER, MEMBER or COLLABORATOR), and its text would steer a session that can change code: a person who runs the repository writes it again, or files the work as their own ticket`
+  const untrusted = untrustedReason(name, labelOf(ref), read.authorAssociation)
+  if (untrusted !== null) return untrusted
   const { kept: comments, others } = trustedComments(read.comments)
   const gate = budgetGate(config, ports, specOf(config, name), deps.budgetPath, deps.now())
   if (gate.refusal !== undefined) return `${name}: not started: ${gate.refusal}`

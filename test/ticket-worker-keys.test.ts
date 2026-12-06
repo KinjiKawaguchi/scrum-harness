@@ -81,8 +81,10 @@ const KEYS = { agency: '/opt/agency', dir: '/keys' }
 describe('the key of a Worker on a machine', () => {
   it('is made where the machine says, in a file named for the org, the team and the Worker', () => {
     const config = parseConfig({ ...base, techlead: 'Lead', members: [], runtime: { talk: { enabled: true, rootKey: world().root.publicKey, owner: 'o', org: 'acme', team: 'epic-808' } }, launch: { tmuxSession: 't', defaults: {}, members: {}, ticket: { worktrees: '/w', repos: { app: '/a' }, agent: 'Epic808Worker', machines: { desk: { keys: KEYS }, bare: {} } } } }) as Config
-    assert.deepEqual(keyPlanOf(config, 'desk'), { agency: '/opt/agency', file: '/keys/acme-epic-808-Epic808Worker.key', org: 'acme', team: 'epic-808', worker: 'Epic808Worker' })
+    assert.deepEqual(keyPlanOf(config, 'desk'), { agency: '/opt/agency', file: '/keys/acme@epic-808@Epic808Worker.key', org: 'acme', team: 'epic-808', worker: 'Epic808Worker' })
     assert.match((keyPlanOf(config, 'bare') as { problem: string }).problem, /keys is not set/)
+    const dashed = (org: string, team: string, worker: string) => (keyPlanOf(parseConfig({ ...base, techlead: 'Lead', members: [], runtime: { talk: { enabled: true, rootKey: world().root.publicKey, owner: 'o', org, team } }, launch: { tmuxSession: 't', defaults: {}, members: {}, ticket: { worktrees: '/w', repos: { app: '/a' }, agent: worker, machines: { desk: { keys: KEYS } } } } }) as Config, 'desk') as { file: string }).file
+    assert.notEqual(dashed('a-b', 'c', 'w'), dashed('a', 'b-c', 'w'), 'names with a hyphen in them do not make one file name')
     assert.equal(publicKeyOf('Wrote it.\nIts public key: AbC+/=\nThe owner grants it with:'), 'AbC+/=')
     assert.equal(publicKeyOf('nothing'), null)
   })
@@ -125,7 +127,7 @@ describe('scrum epic-team create, with keys', () => {
     assert.equal(made.isOk, true, made.text)
     assert.deepEqual(host.calls, ['epic-team write', 'epic-team key --machine rack'])
     assert.deepEqual(local.calls[0]?.args.slice(0, 8), ['agent-key', 'new', '--org', 'acme', '--team', 'epic-808', '--as', 'Epic808Worker'])
-    assert.ok(existsSync(join(keysDir, 'acme-epic-808-Epic808Worker.key')))
+    assert.ok(existsSync(join(keysDir, 'acme@epic-808@Epic808Worker.key')))
     const file = readFileSync(join(own.dir, 'epic-808.agent-keys.txt'), 'utf8')
     assert.match(file, /agency agent-key add --org acme --team epic-808 --as Epic808Worker --key PUB-HERE= --days 30\n/)
     assert.match(file, /--key PUB-RACK= --days 30\n/)
@@ -152,8 +154,8 @@ describe('scrum epic-team create, with keys', () => {
     // remote machines are done first, so a failing remote leaves no local key to take away
     const made = createEpicTeam({ epics: own, template, talkDir: p.talk, remote: host.remote, localMachine: 'box', repos: ['acme/app'], keys: agencyWorkerKeys(runOf().run) }, 'app#808')
     assert.equal(made.isOk, false)
-    assert.equal(existsSync(join(keysDir, 'acme-epic-808-Epic808Worker.key')), false)
-    const existing = join(keysDir, 'acme-epic-808-Epic808Worker.key')
+    assert.equal(existsSync(join(keysDir, 'acme@epic-808@Epic808Worker.key')), false)
+    const existing = join(keysDir, 'acme@epic-808@Epic808Worker.key')
     writeFileSync(existing, 'someone\'s')
     const failing = createEpicTeam({ epics: own, template, talkDir: p.talk, remote: hostOf(() => ({ isOk: true, output: 'public-key P=' })).remote, localMachine: 'box', repos: ['acme/app'], keys: agencyWorkerKeys(runOf(true).run) }, 'app#808')
     assert.match(failing.text, /the key of the Worker could not be made on desk: agency: cannot make it/)
@@ -172,7 +174,7 @@ describe('scrum epic-team create, with keys', () => {
     assert.match(makeKeyHere(config, 'nowhere', agencyWorkerKeys(runOf().run)).text, /keys is not set/)
     mkdirSync(keysDir, { recursive: true })
     assert.equal(removeTeamConfig(stateDir, agencyWorkerKeys(runOf().run), 'desk').isOk, true)
-    assert.equal(existsSync(join(keysDir, 'acme-epic-808-Epic808Worker.key')), false)
+    assert.equal(existsSync(join(keysDir, 'acme@epic-808@Epic808Worker.key')), false)
     assert.equal(existsSync(stateDir), false)
   })
 })
