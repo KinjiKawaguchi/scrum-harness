@@ -41,6 +41,8 @@ export function fakePorts(overrides: Partial<Ports> = {}): Ports {
     tickets: { read: () => null, pullRequestOf: () => 'none' },
     ticketTree: { parentOf: () => 'none' },
     worktrees: { add: () => undefined, remove: () => undefined, state: () => 'clean' },
+    grants: null,
+    workerKeys: { make: () => 'PUB=', remove: () => true },
     teams: { run: () => ({ isOk: false, output: 'no other team in this test' }) },
     remote: { run: () => ({ isOk: false, output: 'no remote host in this test' }) },
     sessions: { find: () => ({ name: null, pid: null }), signals: (): readonly SessionSignal[] => [] },

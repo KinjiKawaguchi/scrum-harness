@@ -11,12 +11,14 @@ export type Machine = {
   readonly ssh?: string
   /** The program and the words that come before `ticket start` there: an absolute path or a bare word, then its arguments (`env SCRUM_STATE_DIR=… /path/scrum`). Default: `scrum` */
   readonly command?: readonly string[]
+  /** Where the Worker's key is made on this machine: the `agency` program (an absolute path, a version whose `mcp` takes --key) and the folder of key files (outside any git work tree) */
+  readonly keys?: { readonly agency: string; readonly dir: string }
 }
 
 export type Machines = Readonly<Record<string, Machine>>
 
 export const MACHINE_WORDS =
-  'it takes names of machines (letters, digits and . _ -, up to 40) and for each hostname (the first label of its hostname), ssh (a host or user@host, not starting with -) and command (a list of words, the first an absolute path or a bare word)'
+  'it takes names of machines (letters, digits and . _ -, up to 40) and for each hostname (the first label of its hostname), ssh (a host or user@host, not starting with -) command (a list of words, the first an absolute path or a bare word) and keys (agency: the absolute path of the agency program, dir: the absolute path of the folder of key files)'
 
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$/
 const SSH = /^[A-Za-z0-9_][A-Za-z0-9._@:-]{0,99}$/
@@ -24,14 +26,21 @@ const WORD = /^[^\u0000-\u001f\u007f]{1,500}$/
 const FIRST_WORD = /^(?:\/[^\u0000-\u001f\u007f]{1,499}|[A-Za-z0-9][A-Za-z0-9._-]{0,99})$/
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
 
+/** A program and its words as a list: the first an absolute path (or, unless `isPathOnly`, a bare word), at most 20 words, none with a control character. */
+export function isCommandWords(raw: unknown, isPathOnly = false): raw is readonly string[] {
+  const first = Array.isArray(raw) ? (raw[0] as unknown) : undefined
+  const isFirstOk = typeof first === 'string' && (isPathOnly ? first.startsWith('/') && FIRST_WORD.test(first) : FIRST_WORD.test(first))
+  return Array.isArray(raw) && raw.length >= 1 && raw.length <= 20 && raw.every((word) => typeof word === 'string' && WORD.test(word)) && isFirstOk
+}
+
 function parseMachine(raw: unknown): Machine | null {
-  if (!isObject(raw) || Object.keys(raw).some((key) => !['hostname', 'ssh', 'command'].includes(key))) return null
-  const { hostname, ssh, command } = raw
+  if (!isObject(raw) || Object.keys(raw).some((key) => !['hostname', 'ssh', 'command', 'keys'].includes(key))) return null
+  const { hostname, ssh, command, keys } = raw
   if (hostname !== undefined && !(typeof hostname === 'string' && NAME.test(hostname))) return null
   if (ssh !== undefined && !(typeof ssh === 'string' && SSH.test(ssh))) return null
-  const isCommand = Array.isArray(command) && command.length >= 1 && command.length <= 20 && command.every((word) => typeof word === 'string' && WORD.test(word)) && FIRST_WORD.test(command[0] as string)
-  if (command !== undefined && !isCommand) return null
-  return { ...(hostname === undefined ? {} : { hostname: hostname as string }), ...(ssh === undefined ? {} : { ssh: ssh as string }), ...(command === undefined ? {} : { command: command as readonly string[] }) }
+  if (command !== undefined && !isCommandWords(command)) return null
+  if (keys !== undefined && !(isObject(keys) && Object.keys(keys).sort().join() === 'agency,dir' && [keys.agency, keys.dir].every((path) => typeof path === 'string' && path.startsWith('/') && WORD.test(path) && !path.includes('..')))) return null
+  return { ...(hostname === undefined ? {} : { hostname: hostname as string }), ...(ssh === undefined ? {} : { ssh: ssh as string }), ...(command === undefined ? {} : { command: command as readonly string[] }), ...(keys === undefined ? {} : { keys: keys as Machine['keys'] }) }
 }
 
 /** The machines as a value of their own type, or null when a name is not allowed or an entry is of the wrong shape. */

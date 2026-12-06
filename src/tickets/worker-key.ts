@@ -1,0 +1,24 @@
+import { join } from 'node:path'
+import type { Config } from '../config.ts'
+import type { WorkerKeyPlan } from '../ports/index.ts'
+import { talkOf } from '../agency-runtime/config.ts'
+import { orgUnitOf } from '../members/org-check.ts'
+
+const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
+
+/**
+ * Where the key of the team's Worker is made on the machine named `machine`: from the machine's `keys` in `launch.ticket.machines`, the org of `runtime.talk` and the team's unit.
+ * A problem says what is missing. The file is named for the org, the team and the Worker, as the MCP command that reads it names it.
+ */
+export function keyPlanOf(config: Config, machine: string): WorkerKeyPlan | { readonly problem: string } {
+  const worker = config.launch?.ticket?.agent
+  const keys = config.launch?.ticket?.machines?.[machine]?.keys
+  const org = talkOf(config)?.org
+  const team = orgUnitOf(config)
+  if (worker === undefined || keys === undefined) return { problem: `launch.ticket.machines.${machine}.keys is not set: it says where the key of the Worker is made on that machine` }
+  if (org === undefined || team === null || ![org, team, worker].every((name) => NAME.test(name))) return { problem: 'the org of runtime.talk, the team and the Worker must each be a name of letters, digits and . _ -' }
+  return { agency: keys.agency, file: join(keys.dir, `${org}-${team}-${worker}.key`), org, team, worker }
+}
+
+/** What the node's owner runs to grant the key (the public half only), for the default 90 days. */
+export const grantCommandOf = (plan: WorkerKeyPlan, publicKey: string): string => `agency agent-key add --org ${plan.org} --team ${plan.team} --as ${plan.worker} --key ${publicKey}`

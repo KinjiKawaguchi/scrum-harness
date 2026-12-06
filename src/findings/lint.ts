@@ -41,6 +41,7 @@ import { lintLaunchConfig } from '../members/launch-check.ts'
 import { lintFreshness, lintTeamValue, lintTeamValues } from '../board/freshness.ts'
 import { readRefreshFailure, type RefreshFailure } from '../board/refresh-failure.ts'
 import { lintOrg, readOrg, type OrgReading } from '../members/org-check.ts'
+import { lintWorkerKeys, readGrantRecord, type GrantRecord } from '../tickets/grants.ts'
 import { lintRemovedAgents } from '../requests/removed-agents.ts'
 import { readBackgrounds, withBackgroundWork } from '../members/background.ts'
 import { lintStuck, readStuck, type Stuck } from '../members/stuck.ts'
@@ -100,6 +101,8 @@ export type LintContext = {
   readonly teamsInUse?: readonly string[]
   /** What the harness read of the org definition, to compare the team's members with it (M-ORG-MEMBER-MISSING, M-ORG-AGENT-UNRUN, M-ORG-UNIT-MISSING, M-ORG-UNREAD) and the requests held for an agent it does not have (R-AGENT-REMOVED). If absent, nothing is compared */
   readonly org?: OrgReading
+  /** The keys granted to agents on the node, as it last listed them (M-WORKER-KEY-EXPIRES) */
+  readonly grants?: GrantRecord | null
 }
 
 export type LintResult = { readonly active: readonly Finding[]; readonly acked: readonly Finding[] }
@@ -134,6 +137,7 @@ export function lintAll(ctx: LintContext): LintResult {
     ...lintTurnErrors(ctx.turnErrors ?? []),
     ...lintStuck(ctx.stuck ?? {}, ctx.now),
     ...lintLaunchConfig(ctx.config),
+    ...lintWorkerKeys(ctx.grants ?? null, ctx.config, ctx.now),
     ...(ctx.org === undefined ? [] : [...lintOrg(ctx.org, ctx.config), ...lintRemovedAgents(ctx.requests ?? [], ctx.org)]),
   ]
   // While the weekly budget is used the harness holds back new work on purpose, so an idle member is no finding.
@@ -203,6 +207,7 @@ export function loadContext(p: Paths, config: Config, now: Date, sessions: Sessi
     turnErrors: findTurnErrors(signals, sessions, names, now),
     stuck: readStuck(p.memberStuck),
     org: readOrg(p.talk, config),
+    grants: readGrantRecord(p.agentGrants),
     refreshFailure: readRefreshFailure(p.refreshFailure),
     teamsInUse: teamsInUseOf(now),
   }
