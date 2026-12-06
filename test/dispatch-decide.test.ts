@@ -24,8 +24,14 @@ describe('ownDoingIssue', () => {
   })
 
   it('does not return an item that is stalled, assigned to someone else, closed, or a PR', () => {
-    const items = [doing(1, { reason: 'Needs decision' }), doing(2, { assignee: 'SWE2' }), doing(3, { state: 'CLOSED' }), doing(4, { reason: null })]
+    const items = [doing(1, { reason: 'Needs decision' }), doing(2, { assignee: 'SWE2' }), doing(3, { state: 'CLOSED' })]
     assert.equal(ownDoingIssue(snapshot(items), 'SWE1', enabled), null)
+  })
+
+  it('returns an In Progress issue with an empty reason: nothing says it is stalled, so the member is nudged and not handed a second issue', () => {
+    assert.equal(ownDoingIssue(snapshot([doing(4, { reason: null })]), 'SWE1', enabled)?.number, 4)
+    const action = decideAction(snapshot([doing(4, { reason: null }), next(11)]), idle, [], enabled, NOW)
+    assert.equal(action.kind, 'nudge')
   })
 })
 

@@ -1,6 +1,7 @@
 import type { Config } from '../config.ts'
 import type { BoardSource, BoardWriter } from '../ports/index.ts'
 import type { Paths } from '../store.ts'
+import { isBlocked } from './blocked.ts'
 import { checkGuard } from './commands.ts'
 import { label } from './rules.ts'
 import type { BoardItem, Snapshot } from './types.ts'
@@ -10,10 +11,6 @@ import { recordBoardWrite } from './write-through.ts'
 export type TakeDeps = { readonly p: Paths; readonly config: Config; readonly writer: BoardWriter; readonly now: Date; readonly board?: BoardSource }
 
 const isAssigned = (item: BoardItem): boolean => item.assignee !== null && item.assignee !== ''
-
-/** An empty blocked reason says nothing is known, not that the item is blocked, so taking it writes the reason None. Only a Status that the board has for blocked (`blockedStatus`, when it has one) says otherwise. */
-const isReasonToWrite = (item: BoardItem, config: Config): boolean =>
-  (item.reason === null || item.reason === '') && item.status !== config.blockedStatus
 
 /**
  * Why `member` may not take `item` (set it In Progress with themselves as its assignee), or null when they may. The one rule that `scrum board take`, the hand-over
@@ -26,7 +23,7 @@ export function takeProblem(snapshot: Snapshot, item: BoardItem, member: string,
   if (item.kind === 'pr') return `${name} is a pull request, which has no Status`
   if (item.kind !== 'issue' || item.state !== 'OPEN') return `${name} is not an open issue`
   if (isAssigned(item) && item.assignee !== member) return `${name} is assigned to ${item.assignee}`
-  if (item.reason !== config.reasonNone && !isReasonToWrite(item, config)) return `${name} is blocked (${item.reason ?? 'no reason'})`
+  if (isBlocked(item, config)) return `${name} is blocked (${item.reason ?? 'no reason'})`
   return checkGuard(snapshot, [{ kind: 'set-status', label: name, status: config.statuses.doing }], config)
 }
 
