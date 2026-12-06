@@ -17,7 +17,7 @@ export function startRouted(config: Config, ports: Ports, deps: TicketDeps, text
   const route = routeTicket(ports, ticket.epics, found.ref, found.repo)
   if ('problem' in route) return route.problem
   if (route.where === 'here') return startTicket(config, ports, deps, text, isDryRun)
-  const result = ports.teams.run(route.stateDir, ['ticket', 'start', text, ...(isDryRun ? ['--dry-run'] : []), '--routed'])
+  const result = ports.teams.run(route.stateDir, ['ticket', 'start', text, ...(isDryRun ? ['--dry-run'] : []), ...(deps.starter === undefined ? [] : ['--as', deps.starter]), '--routed'])
   if (!result.isOk) return `${found.name}: not started: the team of ${route.epic} could not be asked: ${result.output.slice(0, 300)}`
   return `${found.name}: asked the team of ${route.epic}; it says:\n${result.output}`
 }
