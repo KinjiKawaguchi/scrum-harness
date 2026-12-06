@@ -66,6 +66,14 @@ function configOf(request: EpicTeamRequest, number: number, epic: string): { con
   return { config, raw }
 }
 
+const isPlain = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
+
+/** The configuration with `overlay` laid over it: objects are merged key by key, any other value (a list too) replaces. Neither argument is changed. */
+export function overlaid(raw: unknown, overlay: unknown): unknown {
+  if (!isPlain(raw) || !isPlain(overlay)) return overlay === undefined ? raw : overlay
+  return { ...raw, ...Object.fromEntries(Object.entries(overlay).map(([key, value]) => [key, key in raw ? overlaid(raw[key], value) : value])) }
+}
+
 const configText = (raw: unknown): string => `${JSON.stringify(raw, null, 2)}\n`
 
 /**
@@ -225,14 +233,18 @@ export function createEpicTeam(request: EpicTeamRequest, ref: string): EpicTeamR
     writeFileSync(file, orgChangesFor(unit, worker, parsed.number, request.parentUnit, isUnitMissing, isWorkerMissing))
     return { isOk: false, text: `the org definition (version ${reading.definition.version}) has not ${isUnitMissing ? `the unit ${unit} and ` : ''}the agent ${worker} in it, so the team is not made. What to add is in ${file} (the owner signs the version that applies it: \`agency org-apply --org ${reading.definition.org} --file ${file}\`); make the team after that` }
   }
-  const text = configText(made.raw)
+  const machines = made.config.launch?.ticket?.machines ?? {}
+  const textFor = (name: string | undefined): string => configText(overlaid(made.raw, name === undefined ? undefined : machines[name]?.config))
+  const invalid = Object.keys(machines).find((name) => parseConfig(overlaid(made.raw, machines[name]?.config))?.launch?.ticket === undefined)
+  if (invalid !== undefined) return { isOk: false, text: `the configuration made for ${invalid} from the template and its \`config\` is not valid, so the team is not made` }
   const publicKeys = new Map<string, string>()
-  const names = Object.entries(made.config.launch?.ticket?.machines ?? {}).sort(([, left], [, right]) => Number(right.ssh !== undefined) - Number(left.ssh !== undefined)).map(([name]) => name)
+  const names = Object.entries(machines).sort(([, left], [, right]) => Number(right.ssh !== undefined) - Number(left.ssh !== undefined)).map(([name]) => name)
+  const text = textFor(names.find((name) => machines[name]?.ssh === undefined && isHere(placementOf(name, machines), request.localMachine)))
   const writeHere: Step = {
     run: () => { mkdirSync(dir, { recursive: true }); writeFileSync(join(dir, 'config.json'), text, { mode: 0o600 }); return null },
     undo: () => removeTeamConfig(dir, request.keys).isOk,
   }
-  const why = runSteps([...names.flatMap((name) => machineSteps(request, made, text, name, publicKeys)), writeHere])
+  const why = runSteps([...names.flatMap((name) => machineSteps(request, made, textFor(name), name, publicKeys)), writeHere])
   if (why !== null) return { isOk: false, text: `the team of ${ref} is not made: ${why}` }
   const grants = publicKeys.size === 0 ? '' : `; the commands that grant the keys (public halves only) are in ${grantsFile(request, made.config, publicKeys, request.epics.name.replace('{number}', String(parsed.number)))}`
   const where = names.filter((name) => made.config.launch?.ticket?.machines?.[name]?.ssh !== undefined)

@@ -9,7 +9,7 @@ import { parseConfig, type Config } from '../src/config.ts'
 import type { RemoteHost } from '../src/ports/index.ts'
 import { paths } from '../src/store.ts'
 import { parseTicket } from '../src/tickets/config.ts'
-import { createEpicTeam, makeKeyHere, removeTeamConfig, writeTeamConfig } from '../src/tickets/epic-team.ts'
+import { createEpicTeam, makeKeyHere, overlaid, removeTeamConfig, writeTeamConfig } from '../src/tickets/epic-team.ts'
 import { lintWorkerKeys, readGrantRecord, refreshGrants, WARN_DAYS } from '../src/tickets/grants.ts'
 import { parseMachines } from '../src/tickets/machines.ts'
 import { keyPlanOf } from '../src/tickets/worker-key.ts'
@@ -178,3 +178,43 @@ describe('scrum epic-team create, with keys', () => {
     assert.equal(existsSync(stateDir), false)
   })
 })
+
+describe('what is laid over the team\'s configuration on one machine', () => {
+  it('merges objects key by key and replaces any other value, changing neither side', () => {
+    const raw = { a: { b: 1, c: [1, 2], d: { e: 1 } }, f: 'x' }
+    const overlay = { a: { c: [3], d: { g: 2 } }, h: 1 }
+    assert.deepEqual(overlaid(raw, overlay), { a: { b: 1, c: [3], d: { e: 1, g: 2 } }, f: 'x', h: 1 })
+    assert.deepEqual(raw, { a: { b: 1, c: [1, 2], d: { e: 1 } }, f: 'x' })
+    assert.deepEqual(overlaid(raw, undefined), raw)
+    assert.equal(overlaid({ a: 1 }, 'text'), 'text')
+  })
+
+  it('is written to the machine it names and to no other, and an overlay that makes the configuration invalid stops the creation', () => {
+    const keysDir = mkdtempSync(join(tmpdir(), 'scrum-epic-overlay-keys-'))
+    const { p, template, own } = setupOverlay(keysDir, { launch: { ticket: { worktrees: '/srv/tickets' } } })
+    const sent: string[] = []
+    const remote: RemoteHost = { run: (_destination, _command, input) => { if (input !== undefined) sent.push(input); return { isOk: true, output: 'public-key P=' } } }
+    const made = createEpicTeam({ epics: own, template, talkDir: p.talk, remote, localMachine: 'box', repos: ['acme/app'], keys: { make: () => 'PUB=', remove: () => true } }, 'app#808')
+    assert.equal(made.isOk, true, made.text)
+    const there = JSON.parse(sent[0] ?? '{}') as { launch: { ticket: { worktrees: string } } }
+    const here = JSON.parse(readFileSync(join(own.dir, 'epic-808', 'config.json'), 'utf8')) as { launch: { ticket: { worktrees: string } } }
+    assert.equal(there.launch.ticket.worktrees, '/srv/tickets')
+    assert.equal(here.launch.ticket.worktrees, '/w')
+    const bad = setupOverlay(keysDir, { launch: { ticket: { maxSessions: 'many' } } })
+    const refused = createEpicTeam({ epics: bad.own, template: bad.template, talkDir: bad.p.talk, remote, localMachine: 'box', repos: ['acme/app'], keys: { make: () => 'PUB=', remove: () => true } }, 'app#808')
+    assert.match(refused.text, /the configuration made for rack from the template and its `config` is not valid/)
+  })
+})
+
+function setupOverlay(keysDir: string, overlay: Record<string, unknown>) {
+  const w = world()
+  const p = paths(mkdtempSync(join(tmpdir(), 'scrum-epic-overlay-')))
+  writeDefinition(p.talk, 3, w.signedDefinition({ ...w.definition, units: [{ id: 'epic-808', label: 'x' }], agents: [{ id: 'epic808worker', label: 'Epic808Worker', unit: 'epic-808' }] }))
+  const template = JSON.stringify({
+    ...base, techlead: 'Lead', members: [],
+    runtime: { talk: { enabled: true, rootKey: w.root.publicKey, owner: 'owner', org: 'acme', team: '{team}' } },
+    launch: { tmuxSession: 'team', defaults: {}, members: {}, ticket: { worktrees: '/w', repos: { app: '/a' }, agent: '{worker}', machines: { desk: { hostname: 'box' }, rack: { ssh: 'rack-host', command: ['/srv/scrum'], config: overlay } } } },
+  })
+  void keysDir
+  return { p, template, own: { dir: mkdtempSync(join(tmpdir(), 'scrum-epic-overlay-teams-')), name: 'epic-{number}', orphan: 'here' as const } }
+}

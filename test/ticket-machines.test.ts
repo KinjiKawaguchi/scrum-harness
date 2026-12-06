@@ -38,6 +38,8 @@ describe('the machines of a team', () => {
     assert.deepEqual(parseTicket({ ...valid, machines: MACHINES })?.machines, MACHINES)
     assert.equal(parseTicket(valid)?.machines, undefined)
     assert.equal(parseTicket({ ...valid, machines: { a: { ssh: '-x' } } }), null)
+    assert.deepEqual(parseTicket({ ...valid, machines: { a: { config: { launch: { tmuxSession: 't' } } } } })?.machines?.a?.config, { launch: { tmuxSession: 't' } })
+    for (const bad of [[], 'x', 7, null]) assert.equal(parseTicket({ ...valid, machines: { a: { config: bad } } }), null, JSON.stringify(bad))
   })
 
   it('names a machine by its listed name or by its hostname, without case, and any other name as a hostname', () => {
