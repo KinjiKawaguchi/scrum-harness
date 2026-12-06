@@ -68,12 +68,13 @@ export function addIssueToBoard(run: GhRun, config: Config, repo: string, number
 
 /**
  * Adds an open issue that is not on the board yet: Status Backlog and, when the board is shared, this team's value in the team field. An issue that is on the board
- * already (it has a Status or a team value there, whichever team's it is) is left as it is and answers 'on-board'; one that is not open answers 'not-open', and a pull request 'not-issue'; neither is
+ * already is left as it is and answers 'on-board' when it has a team value there (this team's or another's), and so is one that has a Status but no team value, except that this team's value is written
+ * and `existing` says what the board held of it; one that is not open answers 'not-open', and a pull request 'not-issue'; neither is
  * added. It is what lets a member take an issue the copy has not seen, without taking it from another team.
  */
 export function addNewIssueToBoard(run: GhRun, config: Config, repo: string, number: number): AddedIssue | 'on-board' | 'not-open' | 'not-issue' {
   if (!REPO.test(repo) || !Number.isInteger(number)) throw new Error(`not an issue: ${repo}#${number}`)
-  const issue = JSON.parse(run(['api', `repos/${repo}/issues/${number}`])) as { node_id?: unknown; title?: unknown; state?: unknown; user?: { login?: unknown } | null; pull_request?: unknown }
+  const issue = JSON.parse(run(['api', `repos/${repo}/issues/${number}`])) as { node_id?: unknown; title?: unknown; state?: unknown; user?: { login?: unknown } | null; assignees?: readonly ({ login?: unknown } | null)[]; pull_request?: unknown }
   if (typeof issue.node_id !== 'string') throw new Error(`cannot read ${repo}#${number}`)
   // The issues endpoint answers a pull request too (with a `pull_request` key); only an issue is added, and only an open one.
   if (issue.pull_request !== undefined) return 'not-issue'
@@ -82,12 +83,21 @@ export function addNewIssueToBoard(run: GhRun, config: Config, repo: string, num
   const itemId = JSON.parse(run(['api', 'graphql', '-f', `query=${mutation}`, '-f', `p=${config.projectId}`, '-f', `c=${issue.node_id}`])).data?.addProjectV2ItemById?.item?.id
   if (typeof itemId !== 'string') throw new Error(`could not add ${repo}#${number} to the board`)
   const scope = config.team
-  const isThere = currentValue(run, itemId, config.fields.status) !== null || (scope !== undefined && currentValue(run, itemId, scope.field) !== null)
-  if (isThere) return 'on-board'
+  const status = currentValue(run, itemId, config.fields.status)
+  const team = scope === undefined ? null : currentValue(run, itemId, scope.field)
+  const title = typeof issue.title === 'string' ? issue.title : ''
+  const author = typeof issue.user?.login === 'string' ? issue.user.login : null
+  // An item that has a Status but no team value is no team's: this team's value is written, and nothing else of it. A team value, this team's or another's, is never overwritten.
+  if (scope !== undefined && team === null && status !== null) {
+    setOption(run, config, itemId, requiredField(run, config, scope.field), scope.field, scope.value)
+    const assignee = issue.assignees?.find((one) => typeof one?.login === 'string')?.login
+    return { itemId, title, author, existing: { status, reason: currentValue(run, itemId, config.fields.reason), assignee: typeof assignee === 'string' ? assignee : null } }
+  }
+  if (status !== null || team !== null) return 'on-board'
   setOption(run, config, itemId, requiredField(run, config, config.fields.status), config.fields.status, config.statuses.backlog)
   if (scope !== undefined) setOption(run, config, itemId, requiredField(run, config, scope.field), scope.field, scope.value)
   // The board rules take an empty blocked reason as a finding, and the take rule as a block, so a new item starts with the reason None (where the board has the field as a choice).
   const reason = singleSelectField(run, config, config.fields.reason)
   if (reason !== null) setOption(run, config, itemId, reason, config.fields.reason, config.reasonNone)
-  return { itemId, title: typeof issue.title === 'string' ? issue.title : '', author: typeof issue.user?.login === 'string' ? issue.user.login : null }
+  return { itemId, title, author }
 }

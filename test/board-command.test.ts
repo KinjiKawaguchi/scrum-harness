@@ -104,16 +104,16 @@ describe('B-NO-TEAM and the off-board fix on a shared board', () => {
 })
 
 /** A fake gh for the GraphQL calls the writer makes: one answer per recognizable query. */
-function fakeGh(options: { status: string | null; team?: string | null; state?: string; isPullRequest?: boolean; fields?: Record<string, readonly string[]> }) {
+function fakeGh(options: { status: string | null; team?: string | null; reason?: string | null; assignees?: readonly string[]; state?: string; isPullRequest?: boolean; fields?: Record<string, readonly string[]> }) {
   const calls: string[][] = []
   const fields = options.fields ?? { Status: ['Backlog', 'Next'], Team: ['node', 'clients'] }
   const run = (args: readonly string[]): string => {
     calls.push([...args])
     const query = args.find((arg) => arg.startsWith('query='))?.slice(6) ?? ''
-    if (args[0] === 'api' && args[1]?.startsWith('repos/')) return JSON.stringify({ node_id: 'I_node', title: 'A title', state: options.state ?? 'open', user: { login: 'alice' }, ...(options.isPullRequest === true ? { pull_request: { url: 'x' } } : {}) })
+    if (args[0] === 'api' && args[1]?.startsWith('repos/')) return JSON.stringify({ node_id: 'I_node', title: 'A title', state: options.state ?? 'open', user: { login: 'alice' }, assignees: (options.assignees ?? []).map((login) => ({ login })), ...(options.isPullRequest === true ? { pull_request: { url: 'x' } } : {}) })
     if (query.includes('addProjectV2ItemById')) return JSON.stringify({ data: { addProjectV2ItemById: { item: { id: 'PVTI_new' } } } })
     if (query.includes('fieldValueByName')) {
-      const value = query.includes('fieldValueByName(name:"Team")') ? (options.team ?? null) : options.status
+      const value = query.includes('fieldValueByName(name:"Team")') ? (options.team ?? null) : query.includes('fieldValueByName(name:"Blocked reason")') ? (options.reason ?? null) : options.status
       return JSON.stringify({ data: { node: { status: value === null ? null : { name: value } } } })
     }
     const name = args[args.indexOf('-f', args.indexOf('-F') + 1) + 1]?.replace(/^name=/, '') ?? ''
@@ -165,16 +165,39 @@ describe('adding a new issue to the board with gh, for a member who takes it', (
     const without = fakeGh({ status: null })
     addNewIssueToBoard(without.run, config, REPO, 7)
     assert.deepEqual(without.edits(), ['F_Status=O_Backlog', 'F_Team=O_node'])
-    const there = fakeGh({ status: 'Next', fields: { Status: ['Backlog', 'Next'], Team: ['node'], 'Blocked reason': ['None'] } })
+    const there = fakeGh({ status: 'Next', team: 'node', fields: { Status: ['Backlog', 'Next'], Team: ['node'], 'Blocked reason': ['None'] } })
     assert.equal(addNewIssueToBoard(there.run, config, REPO, 7), 'on-board')
     assert.deepEqual(there.edits(), [])
   })
 
-  it('leaves an issue that is on the board already as it is, whether it has a Status or only a team value', () => {
-    for (const options of [{ status: 'Next', team: 'clients' }, { status: 'Next', team: null }, { status: null, team: 'clients' }]) {
+  it('leaves an issue that has a team value alone, this team\'s or another\'s, with a Status or without one', () => {
+    for (const options of [{ status: 'Next', team: 'clients' }, { status: 'Next', team: 'node' }, { status: null, team: 'clients' }, { status: null, team: 'node' }]) {
       const gh = fakeGh(options)
       assert.equal(addNewIssueToBoard(gh.run, config, REPO, 7), 'on-board', JSON.stringify(options))
       assert.deepEqual(gh.edits(), [], JSON.stringify(options))
+    }
+  })
+
+  it('writes this team\'s value, and only that, for an issue that has a Status and no team value, and says what the board held of it', () => {
+    const gh = fakeGh({ status: 'Next', team: null, reason: 'Waiting', assignees: ['bob'] })
+    assert.deepEqual(addNewIssueToBoard(gh.run, config, REPO, 7), { itemId: 'PVTI_new', title: 'A title', author: 'alice', existing: { status: 'Next', reason: 'Waiting', assignee: 'bob' } })
+    assert.deepEqual(gh.edits(), ['F_Team=O_node'])
+    const bare = fakeGh({ status: 'Backlog', team: null })
+    assert.deepEqual(addNewIssueToBoard(bare.run, config, REPO, 7), { itemId: 'PVTI_new', title: 'A title', author: 'alice', existing: { status: 'Backlog', reason: null, assignee: null } })
+  })
+
+  it('property: the team value is written only where there is none and the issue is on the board, and never over one', () => {
+    for (const status of [null, 'Backlog', 'Next', 'In Progress']) {
+      for (const team of [null, 'node', 'clients']) {
+        const gh = fakeGh({ status, team })
+        const answer = addNewIssueToBoard(gh.run, config, REPO, 7)
+        const teamEdits = gh.edits().filter((edit) => edit.startsWith('F_Team='))
+        const claimed = team === null && status !== null
+        const isNew = team === null && status === null
+        assert.deepEqual(teamEdits, claimed || isNew ? ['F_Team=O_node'] : [], `${status} ${team}`)
+        assert.equal(typeof answer === 'object' && answer.existing !== undefined, claimed, `${status} ${team}`)
+        assert.equal(answer === 'on-board', !claimed && !isNew, `${status} ${team}`)
+      }
     }
   })
 

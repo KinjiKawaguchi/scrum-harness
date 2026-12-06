@@ -57,7 +57,16 @@ export type BoardSource = {
 }
 
 /** An open issue that was just added to the board: its id there, its title and its author. */
-export type AddedIssue = { readonly itemId: string; readonly title: string; readonly author: string | null }
+/**
+ * An issue added to the board for a member who takes it. `existing` is there when the issue was on the board already with no team value (it was no team's yet, so
+ * this team's value was written): what the board held of it, which the row put into the copy is made from. Without it the issue is new: Backlog, no assignee, the reason None.
+ */
+export type AddedIssue = {
+  readonly itemId: string
+  readonly title: string
+  readonly author: string | null
+  readonly existing?: { readonly status: string | null; readonly reason: string | null; readonly assignee: string | null }
+}
 
 /** Writes to the board. Throws if it cannot write. */
 export type BoardWriter = {
