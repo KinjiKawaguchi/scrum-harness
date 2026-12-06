@@ -2,6 +2,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { isRefreshDue, refreshSnapshot } from '../board/snapshot.ts'
 import { hasCodeChanged, SOURCE_DIR } from '../code-change.ts'
 import type { Config } from '../config.ts'
+import { followConfig } from '../config-follow.ts'
 import { logError, releaseLock, tryLock, type Paths } from '../store.ts'
 import { alertsOf } from './config.ts'
 import type { Ports } from '../ports/index.ts'
@@ -32,18 +33,20 @@ export type LiaisonWatchOptions = { readonly maxMs: number; readonly intervalMs:
  */
 export async function runLiaisonWatch(
   p: Paths,
-  config: Config,
+  started: Config,
   name: string,
   options: LiaisonWatchOptions,
   ports: Ports,
 ): Promise<string | null> {
   const lock = p.memberWatchLock(name)
   if (!tryLock(lock)) return null
+  const current = followConfig(p.dir, started)
   const startedAt = Date.now()
   const deadline = startedAt + options.maxMs
   try {
     while (Date.now() < deadline && !hasCodeChanged(SOURCE_DIR, startedAt)) {
       const now = new Date()
+      const config = current()
       if (isRefreshDue(p, config, now)) refreshSnapshot(p, config, now, ports.board)
       const notices = alertStep(p, config, now, { notify: ports.notify, sessions: ports.sessions, isLiaison: true })
       if (notices.length > 0) return liaisonMessage(notices, config)

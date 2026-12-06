@@ -8,6 +8,7 @@ import { isRefreshDue, refreshSnapshot, saveSnapshot } from '../board/snapshot.t
 import { hasCodeChanged, SOURCE_DIR } from '../code-change.ts'
 import { isOnBudgetHold } from '../members/standby.ts'
 import { dispatchOf, type Config } from '../config.ts'
+import { followConfig } from '../config-follow.ts'
 import { loadContext } from '../findings/lint.ts'
 import type { LinkOutcome, Ports } from '../ports/index.ts'
 import { waitLooking, type Inbox } from '../talk/wait.ts'
@@ -116,13 +117,14 @@ export type MemberWatchOptions = { readonly maxMs: number; readonly intervalMs: 
  */
 export async function runMemberWatch(
   p: Paths,
-  config: Config,
+  started: Config,
   memberName: string,
   options: MemberWatchOptions,
   ports: Ports,
 ): Promise<string | null> {
   const lock = p.memberWatchLock(memberName)
   if (!tryLock(lock)) return null
+  const current = followConfig(p.dir, started)
   const startedAt = Date.now()
   const deadline = startedAt + options.maxMs
   try {
@@ -130,6 +132,7 @@ export async function runMemberWatch(
       const taken = options.inbox?.() ?? null
       if (taken !== null) return taken
       const now = new Date()
+      const config = current()
       if (isRefreshDue(p, config, now)) refreshSnapshot(p, config, now, ports.board)
       const outcome = dispatchStep(p, config, memberName, now, ports)
       alertStep(p, config, now, { notify: ports.notify, sessions: ports.sessions, isLiaison: false })

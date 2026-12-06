@@ -3,6 +3,7 @@ import { isRefreshDue, refreshSnapshot } from './board/snapshot.ts'
 import { alertStep } from './alerts/run.ts'
 import { hasCodeChanged, SOURCE_DIR } from './code-change.ts'
 import type { Config } from './config.ts'
+import { followConfig } from './config-follow.ts'
 import { runLinksIfDue } from './links/run.ts'
 import { runCheckpoint } from './sprint/checkpoint-run.ts'
 import { formatList } from './findings/format.ts'
@@ -65,15 +66,16 @@ function step(p: Paths, config: Config, ports: Ports): string | null {
  * Started with asyncRewake from the TechLead's Stop and SessionStart. Re-fetches the board periodically, and
  * when a finding not yet notified appears, returns its text and wakes the TechLead with exit 2. Only one runs.
  */
-export async function runWatch(p: Paths, config: Config, options: WatchOptions, ports: Ports): Promise<string | null> {
+export async function runWatch(p: Paths, started: Config, options: WatchOptions, ports: Ports): Promise<string | null> {
   if (!tryLock(p.watchLock)) return null
+  const current = followConfig(p.dir, started)
   const startedAt = Date.now()
   const deadline = startedAt + options.maxMs
   try {
     while (Date.now() < deadline && !hasCodeChanged(SOURCE_DIR, startedAt)) {
       const taken = options.inbox?.() ?? null
       if (taken !== null) return taken
-      const message = step(p, config, ports)
+      const message = step(p, current(), ports)
       if (message !== null) return message
       const arrived = await waitLooking(options.intervalMs, options.inbox)
       if (arrived !== null) return arrived
