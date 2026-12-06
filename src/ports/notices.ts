@@ -10,6 +10,9 @@ export type Conditional<T> = { readonly value: T; readonly etag: string | null }
 export type NoticeSource = {
   /** The open pull requests of a repository (full name), at most 100: more is an error, as a part of the list would make a notice wrongly end. */
   readonly openPulls: (repo: string, etag: string | null) => Conditional<readonly OpenPullView[]>
-  /** The comments on the repository's issues and pull requests changed since the time given (ISO 8601), oldest first, as many as the host gives in a few pages. */
+  /**
+   * The comments on the repository's issues and pull requests changed since the time given (ISO 8601), newest first, so that a new comment is on the first page, the one the tag
+   * is for. More than a few pages is an error: a part of the comments would leave a notice unseen.
+   */
   readonly commentsSince: (repo: string, since: string, etag: string | null) => Conditional<readonly CommentView[]>
 }

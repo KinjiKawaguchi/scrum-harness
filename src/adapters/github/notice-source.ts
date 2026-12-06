@@ -34,16 +34,26 @@ function listOf(body: string, path: string): readonly Record<string, unknown>[] 
 
 const text = (value: unknown): string => (typeof value === 'string' ? value : '')
 
+/** Whether the head of a pull request is in the repository it is opened against: a fork, or a head repository that was deleted, is not. */
+function isSameRepo(record: Record<string, unknown>): boolean {
+  const headRepo = text(((record.head as { repo?: { full_name?: unknown } | null } | null)?.repo)?.full_name).toLowerCase()
+  const baseRepo = text(((record.base as { repo?: { full_name?: unknown } | null } | null)?.repo)?.full_name).toLowerCase()
+  return headRepo !== '' && headRepo === baseRepo
+}
+
 function pullOf(repo: string, record: Record<string, unknown>): OpenPullView | null {
   const head = (record.head as { sha?: unknown } | null)?.sha
   const labels = Array.isArray(record.labels) ? record.labels.map((label) => text((label as { name?: unknown } | null)?.name)).filter((name) => name !== '') : []
-  return typeof record.number === 'number' && typeof head === 'string' ? { repo, number: record.number, body: text(record.body), labels, headSha: head } : null
+  return typeof record.number === 'number' && typeof head === 'string' ? { repo, number: record.number, body: text(record.body), labels, headSha: head, isSameRepo: isSameRepo(record) } : null
 }
 
 function commentOf(repo: string, record: Record<string, unknown>): CommentView | null {
   const number = /\/issues\/(\d+)$/.exec(text(record.issue_url))?.[1]
   const author = text((record.user as { login?: unknown } | null)?.login)
-  return typeof record.id === 'number' && number !== undefined && author !== '' && TIME.test(text(record.created_at)) ? { id: record.id, repo, number: Number(number), author, body: text(record.body), createdAt: text(record.created_at) } : null
+  const authorId = (record.user as { id?: unknown } | null)?.id
+  return typeof record.id === 'number' && typeof authorId === 'number' && number !== undefined && author !== '' && TIME.test(text(record.created_at))
+    ? { id: record.id, repo, number: Number(number), author, authorId, body: text(record.body), createdAt: text(record.created_at) }
+    : null
 }
 
 const isNotNull = <T>(value: T | null): value is T => value !== null
@@ -62,13 +72,14 @@ export function githubNoticeSource(run: GhRun): NoticeSource {
     commentsSince(repo, since, etag): Conditional<readonly CommentView[]> {
       if (!REPO.test(repo)) throw new Error(`not a repository name: ${repo}`)
       if (!TIME.test(since)) throw new Error(`not a time: ${since}`)
-      const path = (page: number): string => `repos/${repo}/issues/comments?since=${since}&sort=created&direction=asc&per_page=${PAGE}&page=${page}`
+      const path = (page: number): string => `repos/${repo}/issues/comments?since=${since}&sort=created&direction=desc&per_page=${PAGE}&page=${page}`
       const first = call(run, path(1), etag)
       if (first === 'unchanged') return first
       const records = [...listOf(first.body, path(1))]
-      for (let page = 2, more = first.hasNext; more && page <= COMMENT_PAGES; page++) {
+      for (let page = 2, more = first.hasNext; more; page++) {
+        if (page > COMMENT_PAGES) throw new Error(`${repo} has more than ${COMMENT_PAGES * PAGE} comments since ${since}`)
         const next = call(run, path(page), null)
-        if (next === 'unchanged') break
+        if (next === 'unchanged') throw new Error(`a page of comments of ${repo} answered 304 without a tag`)
         records.push(...listOf(next.body, path(page)))
         more = next.hasNext
       }
