@@ -41,6 +41,8 @@ export type ProjectConfig = {
   readonly statusFieldId: string
   readonly statuses: StatusNames
   readonly reasonNone: string
+  /** Optional, for a board that has a Status for blocked: an item with no blocked reason is given the reason `reasonNone` when it is taken, unless its Status is this one. Not set: the board has no such Status, and only a reason other than `reasonNone` says an item is blocked. */
+  readonly blockedStatus?: string
   readonly reasonJudge: string
   readonly ownerUser: string
   readonly excludeAuthors: readonly string[]
