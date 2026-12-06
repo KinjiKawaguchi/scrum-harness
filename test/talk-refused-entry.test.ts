@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Config } from '../src/config.ts'
-import { deliverQueued, isMemberId, isReasonWord } from '../src/talk/deliver.ts'
+import { deliverQueued, refusedEntry } from '../src/talk/deliver.ts'
 import { inboxOf, readFeed, readMessage, writeDefinition } from '../src/talk/store.ts'
 import { paths, type Paths } from '../src/store.ts'
 import { config as baseConfig } from './helpers.ts'
@@ -85,14 +85,25 @@ describe('a message that is refused when it comes to be delivered leaves a refus
   })
 })
 
-describe('the words of a refused entry, as the node reads them', () => {
-  it('a reason is one word of 1 to 32 letters a-z, and nothing else is kept', () => {
-    for (const word of ['signature', 'device', 'custody', 'owner', 'definition', 'malformed', 'participant', 'a', 'a'.repeat(32)]) assert.equal(isReasonWord(word), true, word)
-    for (const text of ['', 'a'.repeat(33), 'Signature', 'two words', 'sign-ature', 'sig1', 'it failed: rm -rf']) assert.equal(isReasonWord(text), false, text)
+describe('the entry of a refusal, as the node reads it', () => {
+  const record = (by: unknown) => ({ id: ID, to: 'SWE1', participant: 'SWE1', by, state: 'queued' }) as never
+
+  it('keeps a reason that is one word of 1 to 32 letters a-z, and leaves any other out, the entry still written', () => {
+    for (const word of ['signature', 'device', 'custody', 'owner', 'definition', 'malformed', 'participant', 'a', 'a'.repeat(32)]) assert.equal(refusedEntry(record('owner'), word, NOW)?.refusedBecause, word, word)
+    for (const text of ['', 'a'.repeat(33), 'Signature', 'custody hold', 'sign-ature', 'sig1', 'it failed: rm -rf']) {
+      const entry = refusedEntry(record('owner'), text, NOW)
+      assert.equal(entry?.kind, 'refused', text)
+      assert.equal(entry !== null && 'refusedBecause' in entry, false, text)
+      assert.equal(JSON.stringify(entry).includes(text) && text !== '', false, text)
+    }
   })
 
-  it('a member is an id: lowercase letters, digits and -, at most 40, not starting with -', () => {
-    for (const id of ['owner', 'a', 'a-b', '0a', 'a'.repeat(40)]) assert.equal(isMemberId(id), true, id)
-    for (const id of ['', '-a', 'A', 'a b', 'a_b', 'a'.repeat(41), 'Not An Id!', 7, null, undefined]) assert.equal(isMemberId(id), false, String(id))
+  it('writes an entry only for a member that is an id: lowercase letters, digits and -, at most 40, not starting with -', () => {
+    for (const id of ['owner', 'a', 'a-b', '0a', 'a'.repeat(40)]) assert.equal(refusedEntry(record(id), 'device', NOW)?.member, id, id)
+    for (const id of ['', '-a', 'A', 'a b', 'a_b', 'a'.repeat(41), 'Not An Id!', 7, null, undefined]) assert.equal(refusedEntry(record(id), 'device', NOW), null, String(id))
+  })
+
+  it('names the message, the member and the agent, at the time of the delivery', () => {
+    assert.deepEqual(refusedEntry(record('owner'), 'device', NOW), { id: `f-${ID}`, at: NOW.toISOString(), kind: 'refused', member: 'owner', participant: 'SWE1', message: ID, refusedBecause: 'device' })
   })
 })
