@@ -1,6 +1,6 @@
 import { parsePriority, type Priority } from '../../board/priority.ts'
 import type { BoardItem } from '../../board/types.ts'
-import type { AddedIssue } from '../../ports/index.ts'
+import type { AddedIssue, OnBoard } from '../../ports/index.ts'
 import type { Config } from '../../config.ts'
 import { optionIdOf, singleSelectField, type SingleSelectField } from './field-options.ts'
 import type { GhRun } from './gh.ts'
@@ -68,11 +68,11 @@ export function addIssueToBoard(run: GhRun, config: Config, repo: string, number
 
 /**
  * Adds an open issue that is not on the board yet: Status Backlog and, when the board is shared, this team's value in the team field. An issue that is on the board
- * already is left as it is and answers 'on-board' when it has a team value there (this team's or another's), and so is one that has a Status but no team value, except that this team's value is written
+ * already is left as it is and answers `onBoard`, with the team value it has, when it has a team value there (this team's or another's), and so is one that has a Status but no team value, except that this team's value is written
  * and `existing` says what the board held of it; one that is not open answers 'not-open', and a pull request 'not-issue'; neither is
  * added. It is what lets a member take an issue the copy has not seen, without taking it from another team.
  */
-export function addNewIssueToBoard(run: GhRun, config: Config, repo: string, number: number): AddedIssue | 'on-board' | 'not-open' | 'not-issue' {
+export function addNewIssueToBoard(run: GhRun, config: Config, repo: string, number: number): AddedIssue | OnBoard | 'not-open' | 'not-issue' {
   if (!REPO.test(repo) || !Number.isInteger(number)) throw new Error(`not an issue: ${repo}#${number}`)
   const issue = JSON.parse(run(['api', `repos/${repo}/issues/${number}`])) as { node_id?: unknown; title?: unknown; state?: unknown; user?: { login?: unknown } | null; assignees?: readonly ({ login?: unknown } | null)[]; pull_request?: unknown }
   if (typeof issue.node_id !== 'string') throw new Error(`cannot read ${repo}#${number}`)
@@ -93,7 +93,7 @@ export function addNewIssueToBoard(run: GhRun, config: Config, repo: string, num
     const assignee = issue.assignees?.find((one) => typeof one?.login === 'string')?.login
     return { itemId, title, author, existing: { status, reason: currentValue(run, itemId, config.fields.reason), assignee: typeof assignee === 'string' ? assignee : null } }
   }
-  if (status !== null || team !== null) return 'on-board'
+  if (status !== null || team !== null) return { onBoard: { team } }
   setOption(run, config, itemId, requiredField(run, config, config.fields.status), config.fields.status, config.statuses.backlog)
   if (scope !== undefined) setOption(run, config, itemId, requiredField(run, config, scope.field), scope.field, scope.value)
   // The board rules take an empty blocked reason as a finding, and the take rule as a block, so a new item starts with the reason None (where the board has the field as a choice).

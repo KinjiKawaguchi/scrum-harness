@@ -182,7 +182,7 @@ describe('scrum board take for an issue the board copy does not hold', () => {
     const held = withAdd({ itemId: 'x', title: 't', author: null })
     run(['take', 'app#1'], { as: 'Alice' }, held.on)
     assert.deepEqual(held.asked, [])
-    const other = withAdd('on-board')
+    const other = withAdd({ onBoard: { team: null } })
     assert.match(run(['take', 'app#9'], { as: 'Alice' }, other.on), /^not taken: app#9 is on the board already, but not in this team's part of the copy/)
     assert.equal(itemOf(9), undefined)
     assert.deepEqual(written.filter((line) => line.includes(' 9 ')), [])
@@ -212,8 +212,20 @@ describe('scrum board take for an issue the board copy does not hold', () => {
   })
 
   it('does not take an issue that has another team\'s value or this team\'s (the board says it is there already)', () => {
-    for (const _team of ['another', 'this']) assert.match(run(['take', 'app#9'], { as: 'Alice' }, withAdd('on-board').on), /^not taken: app#9 is on the board already/)
+    for (const team of ['another', config.team?.value ?? 'this']) assert.match(run(['take', 'app#9'], { as: 'Alice' }, withAdd({ onBoard: { team } }).on), /^not taken: app#9 is on the board already/)
     assert.deepEqual(written, [])
+    assert.equal(itemOf(9), undefined)
+  })
+
+  it('names the team value of an issue that is another team\'s, and how to hand it over; and says to refresh only for one that this team\'s copy may lack', () => {
+    const teamed = { ...config, team: { field: 'Team', value: 'Requests screens' } } as Config
+    const take = (team: string | null) => boardCommand(p, teamed, withAdd({ onBoard: { team } }).on, ['take', 'app#9'], { as: 'Alice' })
+    const another = take('Platforms')
+    assert.match(another, /^not taken: app#9 is on the board already, but not in this team's part of the copy: its Team is "Platforms", not this team's \("Requests screens"\)/)
+    assert.match(another, /a refresh does not change that/)
+    assert.ok(another.includes('board move app#9 --team "Requests screens"'), another)
+    assert.equal(another.includes('run '), false, another)
+    for (const team of [null, 'Requests screens']) assert.match(take(team), /\(added since the last read\): run .* refresh$/)
     assert.equal(itemOf(9), undefined)
   })
 
@@ -242,7 +254,7 @@ describe('take and release name the repository', () => {
   it('property: a bare number is refused for take and release, whatever the number, and nothing is written, added or put into the copy', () => {
     const added: string[] = []
     const base_ = ports()
-    const on = { ...base_, writer: { ...base_.writer, addNewToBoard: (repo: string, number: number) => { added.push(`${repo}#${number}`); return 'on-board' as const } } }
+    const on = { ...base_, writer: { ...base_.writer, addNewToBoard: (repo: string, number: number) => { added.push(`${repo}#${number}`); return { onBoard: { team: 'another' } } } } }
     for (const verb of ['take', 'release']) {
       for (const number of [1, 3, 9, 330, 2798]) {
         assert.match(run([verb, String(number)], { as: 'Alice' }, on), /^pass the repository with the number: <repo>#<number>, where the repository is one of: app, app-mobile/, `${verb} ${number}`)

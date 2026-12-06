@@ -61,6 +61,9 @@ export type BoardSource = {
  * An issue added to the board for a member who takes it. `existing` is there when the issue was on the board already with no team value (it was no team's yet, so
  * this team's value was written): what the board held of it, which the row put into the copy is made from. Without it the issue is new: Backlog, no assignee, the reason None.
  */
+/** An issue that is on the board already and was left as it is: its value in the team field, or null when it has none (it has a Status only). */
+export type OnBoard = { readonly onBoard: { readonly team: string | null } }
+
 export type AddedIssue = {
   readonly itemId: string
   readonly title: string
@@ -81,9 +84,9 @@ export type BoardWriter = {
   readonly addToBoard?: (repo: string, number: number) => void
   /**
    * Optional (a tracker may not have it). Adds an open issue that is not on the board yet, as `addToBoard` does, and says what it added; writes nothing and answers
-   * 'on-board' for an issue that is on the board already, 'not-open' (and does not add it) for one that is not open, and 'not-issue' for a pull request.
+   * `onBoard` (with the team value it has) for an issue that is on the board already, 'not-open' (and does not add it) for one that is not open, and 'not-issue' for a pull request.
    */
-  readonly addNewToBoard?: (repo: string, number: number) => AddedIssue | 'on-board' | 'not-open' | 'not-issue'
+  readonly addNewToBoard?: (repo: string, number: number) => AddedIssue | OnBoard | 'not-open' | 'not-issue'
   /** Optional (a tracker may have no teams on its board). Sets the team field of an item, handing it to that team. */
   readonly setTeam?: (item: BoardItem, team: string) => void
   /** Optional (a tracker may have no priority field). Sets the item's own priority on the board, or clears it with null so that the item takes its epic's again. Throws when the board has no such option. */

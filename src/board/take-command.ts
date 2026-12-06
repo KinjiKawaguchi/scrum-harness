@@ -23,6 +23,17 @@ const rowOf = (config: Config, repo: string, number: number, added: AddedIssue):
   ...(config.team === undefined ? {} : { team: config.team.value }),
 })
 
+/**
+ * What to say of an issue that is on the board but not in this team's part of the copy. One with another team's value is that team's, and a refresh does not change it: the text
+ * names the value and the way to hand it over. One with this team's value is not in a copy that is older than the board, which a refresh brings up to date.
+ */
+function onBoardText(config: Config, name: string, team: string | null): string {
+  const mine = config.team?.value
+  const head = `not taken: ${name} is on the board already, but not in this team's part of the copy`
+  if (team === null || team === mine) return `${head} (added since the last read): run ${SCRUM_CLI} refresh`
+  return `${head}: its ${config.team?.field ?? 'team'} is "${team}", not this team's${mine === undefined ? '' : ` ("${mine}")`}, and a refresh does not change that. Ask that team, or hand it over with ${SCRUM_CLI} board move ${name} --team "${mine ?? '<team>'}" and then take it`
+}
+
 /** The row to put in the copy for an issue the copy lacks: null when the board cannot add one from here; the text to print when the issue is on the board already or is not open. */
 function addedRow(config: Config, ports: Ports, ref: { readonly repo: string; readonly number: number }): BoardItem | string | null {
   const { addNewToBoard } = ports.writer
@@ -30,7 +41,7 @@ function addedRow(config: Config, ports: Ports, ref: { readonly repo: string; re
   const label_ = `${shortRepo(ref.repo)}#${ref.number}`
   try {
     const added = addNewToBoard(ref.repo, ref.number)
-    if (added === 'on-board') return `not taken: ${label_} is on the board already, but not in this team's part of the copy (another team's, or added since the last read): run ${SCRUM_CLI} refresh`
+    if (typeof added === 'object' && 'onBoard' in added) return onBoardText(config, label_, added.onBoard.team)
     if (added === 'not-open' || added === 'not-issue') return `not taken: ${label_} is ${added === 'not-issue' ? 'a pull request, not an issue' : 'not an open issue'}`
     return rowOf(config, ref.repo, ref.number, added)
   } catch (error) {
