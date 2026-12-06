@@ -34,7 +34,7 @@ import { initCommand } from './init/command.ts'
 import { jobsOf, scheduleCommand } from './schedule/command.ts'
 import { scheduleSetup } from './schedule/setup.ts'
 import { SCRUM_CLI } from './cli-path.ts'
-import { logError, paths, type Paths } from './store.ts'
+import { appendLine, logError, paths, type Paths } from './store.ts'
 import { resolveIdentity } from './team/identity.ts'
 import type { Ports } from './ports/index.ts'
 import { watchFor } from './watch-role.ts'
@@ -344,7 +344,7 @@ async function main(argv: readonly string[]): Promise<number> {
     case 'graphql':
       return needConfig((_c, ports) => graphqlCommand(ports.board, new Date()))
     case 'freeze':
-      return needConfig((cfg) => freezeCommand(p.freeze, cfg, { off: flags.off === true, reason: typeof flags.reason === 'string' ? flags.reason : undefined, until: typeof flags.until === 'string' ? flags.until : undefined, caller: process.env.SCRUM_NAME ?? '' }, new Date()))
+      return needConfig((cfg) => freezeCommand(p.freeze, cfg, { off: flags.off === true, reason: typeof flags.reason === 'string' ? flags.reason : undefined, until: typeof flags.until === 'string' ? flags.until : undefined, caller: process.env.SCRUM_NAME ?? '', record: (event) => appendLine(p.events, JSON.stringify(event)) }, new Date()))
     case 'ack':
       return print(ackCommand(p, positional, flags, config, new Date(), ports?.issues ?? null))
     case 'acks':
