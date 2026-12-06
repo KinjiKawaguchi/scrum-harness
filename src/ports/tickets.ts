@@ -84,6 +84,9 @@ export type RemoteHost = {
 /** What is left in a worktree: nothing that would be lost when it is removed (`clean`), or work that is not committed and pushed (`unfinished`). */
 export type WorktreeState = 'clean' | 'unfinished'
 
+/** A process that was stopped because it ran in the folder of an ended session. */
+export type StoppedProcess = { readonly pid: number; readonly name: string }
+
 /** The worktrees of ticket sessions, in the clones of their repositories. */
 export type Worktrees = {
   /** Makes `dir` a worktree of the clone at `repoPath` on `branch`: made from `base` when the branch is new, as it is when it exists. Throws when it cannot. */
@@ -92,4 +95,14 @@ export type Worktrees = {
   readonly remove: (repoPath: string, dir: string) => void
   /** null when it cannot be read */
   readonly state: (dir: string) => WorktreeState | null
+  /**
+   * Removes what a removed worktree left in `dir` (a process that still ran there, or a file that could not be deleted at the time): a folder that is there and holds
+   * no `.git`, so no work of git's. True when it removed one; false when there is none, or when `dir` is a worktree. Throws when it cannot remove it.
+   */
+  readonly removeLeftover: (dir: string) => boolean
+  /**
+   * Stops with TERM the processes of the user that run in `dir` or run a program from it, so that they do not hold the folder when it is removed. What it stopped, by
+   * name and process id. Never throws.
+   */
+  readonly stopProcessesIn: (dir: string) => readonly StoppedProcess[]
 }

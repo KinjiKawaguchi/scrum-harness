@@ -1,8 +1,11 @@
+import { existsSync, rmSync } from 'node:fs'
+import { join } from 'node:path'
 import { type Run, runOrThrow } from '../run.ts'
+import { realProcesses, stopProcessesIn, type OsProcesses } from './stop-processes.ts'
 import type { Worktrees } from '../../ports/index.ts'
 
 /** Worktrees through `git`. A branch that exists is checked out as it is; a new one is made from the base (the remote's, when the clone has it). */
-export function gitWorktrees(run: Run): Worktrees {
+export function gitWorktrees(run: Run, os: OsProcesses = realProcesses): Worktrees {
   const git = (cwd: string, ...args: readonly string[]) => run('git', ['-C', cwd, ...args])
   const has = (repoPath: string, ref: string): boolean => git(repoPath, 'rev-parse', '--verify', '--quiet', ref).status === 0
   return {
@@ -17,6 +20,12 @@ export function gitWorktrees(run: Run): Worktrees {
       runOrThrow(run, 'git', ['-C', repoPath, 'worktree', 'add', '-b', branch, dir, from])
     },
     remove: (repoPath, dir) => void runOrThrow(run, 'git', ['-C', repoPath, 'worktree', 'remove', dir]),
+    stopProcessesIn: (dir) => stopProcessesIn(run, dir, os),
+    removeLeftover: (dir) => {
+      if (!existsSync(dir) || existsSync(join(dir, '.git'))) return false
+      rmSync(dir, { recursive: true })
+      return true
+    },
     state: (dir) => {
       const changes = git(dir, 'status', '--porcelain')
       if (changes.status !== 0) return null
