@@ -1,5 +1,5 @@
 import { alertsOf } from '../../alerts/config.ts'
-import { shortRepo, type Config } from '../../config.ts'
+import { shortRepo, teamFieldOf, type Config } from '../../config.ts'
 import { parsePriority } from '../../board/priority.ts'
 import type { BoardItem, ContentState, ItemKind } from '../../board/types.ts'
 
@@ -132,7 +132,7 @@ export function itemNodeSelection(config: Config): string {
     ${single('status', config.fields.status)} ${single('reason', config.fields.reason)}
     ${single('owner', config.fields.owner)} ${single('assignee', config.fields.assignee)}
     ${single('priority', config.fields.priority ?? 'Priority')}
-    ${config.team === undefined ? '' : single('team', config.team.field)} ${config.fields.workType === undefined ? '' : single('workType', config.fields.workType)}
+    ${single('team', teamFieldOf(config))} ${config.fields.workType === undefined ? '' : single('workType', config.fields.workType)}
     since: fieldValueByName(name:"${config.fields.since}"){ ... on ProjectV2ItemFieldDateValue{ date } }
     ${sprintFields(config)} ${dispatchItemFields(config)}
     content{ ... on Issue{ ${issueContent}${issueExtra} } ... on PullRequest{ ${content} createdAt mergedAt closingIssuesReferences(first:3){ nodes{ number repository{ nameWithOwner } } } } ... on DraftIssue{ title } }`
