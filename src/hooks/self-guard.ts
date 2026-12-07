@@ -27,7 +27,7 @@ const PATH_KEYS = ['file_path', 'notebook_path', 'path'] as const
 
 const RUNTIME_COMMANDS = new Set(['runtime', 'runtime-serve', 'runtime-stop'])
 /** Subcommands of the `agency` CLI that sign with a key kept in a file. */
-const SIGNING_COMMANDS = new Set(['decide', 'device-add', 'device-remove', 'root-rotate', 'root-recover', 'root-recovery', 'message'])
+const SIGNING_COMMANDS = new Set(['decide', 'device-add', 'device-remove', 'device-reset', 'root-rotate', 'root-recover', 'root-recovery', 'message'])
 /** Options of the `agency` CLI that take a value, which a subcommand is looked for after. */
 const AGENCY_VALUE_OPTIONS = new Set(['--dir', '--config', '--node', '--org', '--data-dir'])
 /** What may stand in front of a command and run it, with the options of each that take a value (which are not the command). */
