@@ -49,6 +49,32 @@ describe('what the guard keeps an agent from while the owner\'s messages are on'
       assert.notEqual(selfGuardReason(bash(command), p), null, command)
   })
 
+  it('lets the help of a signing command through: the subcommand and one help flag, and nothing else', () => {
+    const commands = [
+      'agency device-add --help', 'agency decide -h', 'agency message --help', 'agency device-remove -h', 'agency root-rotate --help', 'agency root-recover -h', 'agency root-recovery --help',
+      'agency --org acme decide --help', 'agency --node home --dir /d message -h', 'sudo agency decide -h', 'env A=b agency device-add --help', '$(which agency) device-add --help',
+      'cd /tmp && agency decide -h',
+    ]
+    for (const command of commands) assert.equal(selfGuardReason(bash(command), p), null, command)
+  })
+
+  it('still refuses a signing command that is not only its help, however the help flag is joined to it', () => {
+    for (const command of [
+      'agency device-add', 'agency decide --org acme --target r-1', 'agency message send',
+      // another argument besides the flag, before it or after it
+      'agency device-add --help --org acme', 'agency decide 5 -h', 'agency decide -h 5', 'agency message send --help', 'agency decide --help --help',
+      // not the flag itself
+      'agency device-add --hel', 'agency device-add --help=x', 'agency device-add -help', 'agency device-add -hh', 'agency device-add -- --help', 'agency device-add "" --help',
+      // the flag before the subcommand, or as the value of an option
+      'agency --help device-add', 'agency -h decide', 'agency decide --text --help x',
+      // joined with a command that signs, or with one that the guard refuses today
+      'agency device-add --help && agency decide 5', 'agency device-add --help; agency decide 5', 'agency decide -h | agency message send', 'agency decide -h || agency device-add --org acme',
+      'agency decide -h $(agency decide 5)', 'agency decide -h `agency decide 5`', 'eval "agency decide 5 -h"',
+      `agency device-add --help > ${configPath(p.dir)}`, `agency decide -h > ${p.dir}/talk/inbox/a`, `agency decide -h && echo x > ${configPath(p.dir)}`, 'agency decide -h & scrum runtime',
+    ])
+      assert.notEqual(selfGuardReason(bash(command), p), null, command)
+  })
+
   it('refuses a write of the harness\'s configuration or its message store, by a command or by a file tool', () => {
     for (const command of [`echo '{}' > ${configPath(p.dir)}`, `sed -i s/a/b/ ${configPath(p.dir)}`, `cp /tmp/x ${p.dir}/talk/messages/${'0'.repeat(32)}.json`, `touch ${p.dir}/talk/inbox/x && echo > ${p.dir}/talk/queued`, `python3 -c "open('${configPath(p.dir)}','w')"`, `tee ${configPath(p.dir)} < /tmp/x`])
       assert.notEqual(selfGuardReason(bash(command), p), null, command)
