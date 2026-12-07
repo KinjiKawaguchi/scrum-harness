@@ -194,6 +194,23 @@ describe('the delivery', () => {
   })
 })
 
+describe('the delivery to a techlead that is also a member of its team', () => {
+  const asMember = { ...config, techlead: 'SWE1', members: [...config.members, ...(config.members.includes('SWE1') ? [] : ['SWE1'])] } as Config
+
+  it('wakes it through its watch for a notice of its own, and for none of another member', async () => {
+    enqueueNotice(dir, notice({ key: 'acme/app#8@abcdef01', number: 8, member: 'SWE2' }), new Date())
+    assert.equal(await watchFor(p, asMember, 'SWE1', { maxMs: 50, intervalMs: 10, sessionId: 'sid-SWE1' }, fakePorts()), null)
+    enqueueNotice(dir, notice(), new Date())
+    assert.match((await watchFor(p, asMember, 'SWE1', { maxMs: 3000, intervalMs: 10, sessionId: 'sid-SWE1' }, fakePorts())) ?? '', /\[Merge train\] acme\/app#7/)
+  })
+
+  it('does not wake a techlead that is not a member of its team', async () => {
+    const outside = { ...config, techlead: 'TL', members: config.members.filter((one) => one !== 'TL') } as Config
+    enqueueNotice(dir, notice({ member: 'TL' }), new Date())
+    assert.equal(await watchFor(p, outside, 'TL', { maxMs: 50, intervalMs: 10, sessionId: 'sid-TL' }, fakePorts()), null)
+  })
+})
+
 describe('what a team with notices starts', () => {
   it('lives for hours as a team with messages does, and starts a member\'s watch (line 3 of the shell patterns), and not without a mergeNotice section', () => {
     assert.equal(watchMaxMsOf(config), TALK_WATCH_MAX_MS)
