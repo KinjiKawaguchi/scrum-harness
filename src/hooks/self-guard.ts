@@ -141,19 +141,33 @@ function runsRuntime(words: readonly string[]): boolean {
   return script !== -1 && RUNTIME_COMMANDS.has(nonOptions(rest.slice(script + 1))[0] ?? '')
 }
 
-/** The first non-option argument of the `agency` CLI, skipping the options that take a value. */
-function agencySubcommand(rest: readonly string[]): string {
+/** Where the first non-option argument of the `agency` CLI is, skipping the options that take a value; -1 when there is none. */
+function agencySubcommandIndex(rest: readonly string[]): number {
   for (let index = 0; index < rest.length; index += 1) {
     const word = rest[index] as string
     if (AGENCY_VALUE_OPTIONS.has(word)) index += 1
-    else if (!word.startsWith('-')) return word
+    else if (!word.startsWith('-')) return index
   }
-  return ''
+  return -1
+}
+
+/** The first non-option argument of the `agency` CLI, skipping the options that take a value. */
+function agencySubcommand(rest: readonly string[]): string {
+  return rest[agencySubcommandIndex(rest)] ?? ''
+}
+
+const HELP_FLAGS = new Set(['--help', '-h'])
+
+/** Whether the subcommand is followed by one help flag and nothing else: the command prints its help and does nothing that signs. Any other argument keeps it refused. */
+function printsOnlyItsHelp(rest: readonly string[]): boolean {
+  const at = agencySubcommandIndex(rest)
+  return rest.length === at + 2 && HELP_FLAGS.has(rest[at + 1] as string)
 }
 
 const signs = (words: readonly string[]): boolean => {
   const name = basename(words[0] ?? '')
-  return (name === 'agency' || isSubstituted(words[0] ?? '')) && SIGNING_COMMANDS.has(agencySubcommand(words.slice(1)))
+  const rest = words.slice(1)
+  return (name === 'agency' || isSubstituted(words[0] ?? '')) && SIGNING_COMMANDS.has(agencySubcommand(rest)) && !printsOnlyItsHelp(rest)
 }
 
 /** Whether a command writes the configuration or the message store: a redirect whose target is one, a command that changes a file it is given, an interpreter with a write call. */
