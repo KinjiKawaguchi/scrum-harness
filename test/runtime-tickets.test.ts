@@ -10,6 +10,7 @@ import { effectivePriority, itemsByRef, parsePriority, priorityRank } from '../s
 import { chooseNext } from '../src/dispatch/choose.ts'
 import { saveSnapshot } from '../src/board/snapshot.ts'
 import { parseItemPages } from '../src/adapters/github/project-board.ts'
+import { parseConfig } from '../src/config.ts'
 import { paths } from '../src/store.ts'
 import type { BoardItem } from '../src/board/types.ts'
 import type { Config } from '../src/config.ts'
@@ -189,6 +190,43 @@ describe('the tickets of a team', () => {
     assert.match((ticketsOf(many(MOST_TICKETS + 1), config, 'acme', 'app', NOW.toISOString()) as { message: string }).message, /more than the 5000/)
     const epics = Array.from({ length: MOST_EPICS + 1 }, (_, i) => own(1 + i, { subIssues: 1 }))
     assert.match((ticketsOf(epics, config, 'acme', 'app', NOW.toISOString()) as { message: string }).message, /501 epics, more than the 500/)
+  })
+})
+
+describe('the tickets of teams that share a board', () => {
+  // One board: the items of the team Harness, of the team Web, and some that no team has. The team with no scope answers for the last.
+  const board = [
+    own(1, { title: 'An epic of Harness' }),
+    own(2, { epic: 'app#1' }),
+    issue(3, { epic: 'app#1', team: null }),
+    other(4, { title: 'An epic of Web' }),
+    other(5, { epic: 'app#4' }),
+    issue(6, { title: 'An epic of no team', team: null }),
+    other(7, { epic: 'app#6' }),
+    own(8),
+    other(9),
+    issue(10, { team: null }),
+    issue(11, { team: '' }),
+  ]
+  const web: Config = { ...base, team: { field: 'Team', value: 'Web', adoptsUnassigned: false } }
+  const refsOf = (tickets: Tickets): readonly string[] => [...tickets.epics.flatMap((epic) => [epic.ref, ...epic.children.map((child) => child.ref)]), ...tickets.withoutEpic.map((ticket) => ticket.ref)]
+
+  it('lists each item once across the teams: each scoped team its own, the team with no scope those no team has', () => {
+    const unscoped = answer(board, base)
+    assert.deepEqual(unscoped.epics.map((epic) => [epic.ref, epic.children.map((child) => child.ref)]), [['app#6', ['app#7']]])
+    assert.deepEqual(unscoped.withoutEpic.map((ticket) => ticket.ref), ['app#10', 'app#11'])
+    const listed = [answer(board), answer(board, web), unscoped].flatMap(refsOf)
+    assert.deepEqual(listed.toSorted(), board.map((item) => `app#${item.number}`).toSorted())
+  })
+
+  it('answers for the whole board when the board has no team field, as before: no item has a value', () => {
+    const fieldless = board.map(({ team: _team, ...item }) => item)
+    assert.deepEqual(refsOf(answer(fieldless, base)).toSorted(), board.map((item) => `app#${item.number}`).toSorted())
+  })
+
+  it('takes a `fields.team` that can go into a query, and nothing else', () => {
+    assert.equal(parseConfig({ ...base, fields: { ...base.fields, team: 'Squad' } })?.fields.team, 'Squad')
+    for (const bad of ['', ' ', 'Sq"uad', 'Sq\\uad', 'Sq\nuad', 3]) assert.equal(parseConfig({ ...base, fields: { ...base.fields, team: bad } }), null, String(bad))
   })
 })
 

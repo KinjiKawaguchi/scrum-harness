@@ -49,6 +49,9 @@ function pullRequestsOf(ref: string, openByIssue: ReadonlyMap<string, readonly B
     .slice(0, MOST_PULL_REQUESTS)
 }
 
+/** Whether the board's team field of an item is empty: no team's, or a board without the field. */
+const hasNoTeam = (item: BoardItem): boolean => item.team === undefined || item.team === null || item.team === ''
+
 /** Whether a ticket in no epic is listed: an open one always, a done one for `DONE_WITHOUT_EPIC_DAYS` after it closed (one whose close time is not known is kept, since it cannot be dated). */
 function isListedWithoutEpic(item: BoardItem, config: Config, now: Date): boolean {
   if (statusOf(item, config) !== 'done' || item.closedAt === undefined) return true
@@ -92,7 +95,8 @@ export function ticketsOf(items: readonly BoardItem[], config: Config, org: stri
     }
   }
   const byOrder = (a: Ticket, b: Ticket): number => priorityRank(a.effectivePriority ?? null) - priorityRank(b.effectivePriority ?? null) || compareRefs(a.ref, b.ref)
-  const owns = (item: BoardItem): boolean => config.team === undefined || isOwn(item, config.team)
+  // A team with no scope answers for the items no team has: teams that share a board each list their own, so an item is listed by one team.
+  const owns = (item: BoardItem): boolean => (config.team === undefined ? hasNoTeam(item) : isOwn(item, config.team))
   const children = Map.groupBy(
     tickets.filter((item) => rootOf(item) !== null),
     (item) => rootOf(item) as string,
