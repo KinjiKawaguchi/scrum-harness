@@ -35,6 +35,9 @@ describe('what the guard keeps an agent from while the owner\'s messages are on'
       'cd /tmp && agency device-add --org acme',
       'agency --node home message send',
       'agency root-rotate --org acme',
+      'agency device-reset --org o --member m --yes',
+      'agency --org o device-reset --member m --yes',
+      'agency device-reset',
       // spellings that read as the same command
       'scrum\truntime',
       'scrum  \t runtime < in.json',
@@ -51,7 +54,7 @@ describe('what the guard keeps an agent from while the owner\'s messages are on'
 
   it('lets the help of a signing command through: the subcommand and one help flag, and nothing else', () => {
     const commands = [
-      'agency device-add --help', 'agency decide -h', 'agency message --help', 'agency device-remove -h', 'agency root-rotate --help', 'agency root-recover -h', 'agency root-recovery --help',
+      'agency device-add --help', 'agency decide -h', 'agency device-reset --help', 'agency device-reset -h', 'agency message --help', 'agency device-remove -h', 'agency root-rotate --help', 'agency root-recover -h', 'agency root-recovery --help',
       'agency --org acme decide --help', 'agency --node home --dir /d message -h', 'sudo agency decide -h', 'env A=b agency device-add --help', '$(which agency) device-add --help',
       'cd /tmp && agency decide -h',
     ]
@@ -62,7 +65,7 @@ describe('what the guard keeps an agent from while the owner\'s messages are on'
     for (const command of [
       'agency device-add', 'agency decide --org acme --target r-1', 'agency message send',
       // another argument besides the flag, before it or after it
-      'agency device-add --help --org acme', 'agency decide 5 -h', 'agency decide -h 5', 'agency message send --help', 'agency decide --help --help',
+      'agency device-add --help --org acme', 'agency device-reset --yes -h', 'agency device-reset --help --yes', 'agency decide 5 -h', 'agency decide -h 5', 'agency message send --help', 'agency decide --help --help',
       // not the flag itself
       'agency device-add --hel', 'agency device-add --help=x', 'agency device-add -help', 'agency device-add -hh', 'agency device-add -- --help', 'agency device-add "" --help',
       // the flag before the subcommand, or as the value of an option
