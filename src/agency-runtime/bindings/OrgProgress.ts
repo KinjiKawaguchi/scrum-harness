@@ -49,9 +49,10 @@ members: Array<MemberProgress>,
 membersBusy: number, 
 /**
  * The period's cost: the token costs of the teams whose cost is known (`byTeam[].costUsd`), added up. A team
- * whose cost is not known is not in it, and is named in `effortUnavailable`.
+ * whose cost is not known is not in it: the figure is low by what it spent, and a reader says so. Left out
+ * when no team's cost is known, which is not a cost of 0.
  */
-costUsd: number, ratios: Ratios, 
+costUsd?: number, ratios: Ratios, 
 /**
  * The funding of every node the account works on, as `GET /api/funding` gives it.
  */

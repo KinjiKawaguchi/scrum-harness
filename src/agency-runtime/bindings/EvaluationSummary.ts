@@ -15,7 +15,8 @@ export type EvaluationSummary = { merged: MergedCounts, prLeadMedianSeconds?: nu
 longestRedSeconds: number, reverts: number, 
 /**
  * The period's cost divided by the pull requests merged in it (`merged` and `reverts`); the token
- * usage is per day, so there is no per-pull-request attribution. Left out when nothing merged.
+ * usage is per day, so there is no per-pull-request attribution. Left out when nothing merged, and when
+ * the team's runtime reports no token usage (a cost that is not known is not 0).
  */
 costPerMergedPrUsd?: number, 
 /**

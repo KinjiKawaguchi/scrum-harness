@@ -13,4 +13,9 @@ projectedAtReset: number,
 /**
  * When the window is full at that pace, when that is before its reset.
  */
-fullAt?: Timestamp, status: WindowStatus, };
+fullAt?: Timestamp, 
+/**
+ * Whether the projection is from a pace: at least 2% of the window has passed and some of it is used. Without a
+ * pace the window is taken to end where it stands. Left out by a node that does not say.
+ */
+hasPace?: boolean, status: WindowStatus, };

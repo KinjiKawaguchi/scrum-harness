@@ -15,9 +15,10 @@ reverts: number,
  */
 mainRedSeconds: number, 
 /**
- * Estimated cost of that day's tokens.
+ * Estimated cost of that day's tokens. Left out when the team's runtime reports no token usage: the cost
+ * is then not known, which is not a cost of 0 (a day of known usage with no cost says 0).
  */
-costUsd: number, 
+costUsd?: number, 
 /**
  * Pull request opened to merged, one for each pull request merged that day.
  */

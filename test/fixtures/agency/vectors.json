@@ -26,7 +26,18 @@
       "signer": "scout",
       "unit": "ops"
     },
-    "agentNodeSet": {
+    "agentNodeOtherPortRefused": {
+      "canonical": "{\"agents\":[{\"id\":\"lead\",\"label\":\"Lead\",\"unit\":\"dev\"},{\"id\":\"scout\",\"label\":\"Scout\",\"unit\":\"ops\"},{\"id\":\"watch\",\"label\":\"Watch\",\"unit\":\"night\"}],\"at\":\"2026-11-24T12:00:00Z\",\"departments\":[],\"externals\":[{\"id\":\"vendor\",\"label\":\"Vendor\",\"relays\":[\"bob\"]}],\"head\":\"lead\",\"label\":\"Acme\",\"org\":\"acme\",\"people\":[{\"account\":\"alice\",\"id\":\"owner\",\"label\":\"Alice\",\"publicKey\":\"6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw=\",\"role\":\"member\",\"unit\":\"dev\"},{\"account\":\"host\",\"id\":\"host\",\"kind\":\"node\",\"label\":\"Host\",\"publicKey\":\"Zr5+Myx6RTMyvZ0Kf32wVfXF7xoGraZtmLOftoEMRzo=\",\"role\":\"member\"},{\"account\":\"bob\",\"id\":\"bob\",\"label\":\"Bob\",\"publicKey\":\"Y1VpHBeKj/kQB6dHivuVXvc1LGPnslcDmEz3iybiGlY=\",\"role\":\"member\",\"unit\":\"dev\"},{\"account\":\"cara\",\"id\":\"cara\",\"label\":\"Cara\",\"publicKey\":\"7pOk9m+NFrgZu5vrn/zN/NwUEuh/7moyTCqZoeDmcUg=\",\"role\":\"member\",\"unit\":\"dev\"},{\"account\":\"erin\",\"id\":\"erin\",\"label\":\"Erin\",\"publicKey\":\"4oqJcHUzMr1y/vQT5rCy7xtKrdp6osFB8jNxKmh2s1E=\",\"role\":\"member\",\"unit\":\"ops\"}],\"prev\":\"f6597174a07bfb08828ba7e15aee0c7f25bf4279642768700be03822f71107bf\",\"revoked\":[],\"root\":{\"account\":\"alice\",\"agentDelegations\":[{\"agent\":\"scout\",\"agents\":[\"scout\",\"watch\"],\"externals\":[\"vendor\"],\"perDay\":50,\"perHour\":5,\"publicKey\":\"25lf4lFp0UHKubu6krqgH58uHs599MsqwFGQ83/MH50=\",\"removalsPerHour\":4,\"removalsPerVersion\":2,\"unit\":\"ops\",\"units\":[\"night\"],\"until\":\"2027-01-31T12:00:00Z\",\"weeklyBudgetCeilingUsd\":100},{\"agent\":\"watch\",\"agents\":[\"watch\"],\"externals\":[],\"perDay\":20,\"perHour\":2,\"publicKey\":\"11l5O7wTooGagnx2rbb7qKSa7gB/SfLQmS2ZuCWtLEg=\",\"removalsPerHour\":2,\"removalsPerVersion\":1,\"under\":\"ops\",\"unit\":\"night\",\"units\":[],\"until\":\"2027-01-31T12:00:00Z\",\"weeklyBudgetCeilingUsd\":50}],\"publicKey\":\"6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw=\",\"sequencer\":\"IVL40Zt5HSRFMkLhXy6rbLfP+ntqXtMAl5YOBpiB2xI=\"},\"seats\":[{\"id\":\"designer\",\"label\":\"Designer\",\"unit\":\"app\"}],\"shape\":2,\"teams\":[],\"units\":[{\"head\":\"owner\",\"id\":\"dev\",\"label\":\"開発\"},{\"head\":\"lead\",\"id\":\"app\",\"label\":\"app\",\"parent\":\"dev\",\"team\":{\"node\":\"https://alice.example\"}},{\"id\":\"ios\",\"label\":\"iOS\",\"parent\":\"app\",\"plan\":{\"allocation\":{\"debt\":15,\"improvement\":20,\"incident\":5,\"maintenance\":20,\"newFeature\":40},\"weeklyBudgetUsd\":200},\"team\":{\"node\":\"https://host.example\"}},{\"id\":\"ops\",\"label\":\"Operations\"},{\"id\":\"night\",\"label\":\"Night\",\"parent\":\"ops\",\"team\":{\"node\":\"https://host.example:8443\"}}],\"version\":5}",
+      "digest": "c9df3e60a84d2ef971240af2cacff5b9f051c13c62a1e524efe09d860a0b95a6",
+      "note": null,
+      "sequence": {
+        "signature": "9fDKKtfJ1W2K5Kd8jqchd/uTM1eFxCdSYD9kk9mr0cIgMxZxvNX48VEZKDw5mRqbTrkJZBnYt2yOnQW8elgsDA=="
+      },
+      "signature": "vaUH/XLeB6PQ7OpUUDZu2WIRUurcMUw/UGFZmg9n14T5CuDqdQsRBfZjIfRd9qK8LzLNAGQD8MBGnBTCkrLUCg==",
+      "signer": "scout",
+      "unit": "ops"
+    },
+    "agentNodeOutsideRefused": {
       "canonical": "{\"agents\":[{\"id\":\"lead\",\"label\":\"Lead\",\"unit\":\"dev\"},{\"id\":\"scout\",\"label\":\"Scout\",\"unit\":\"ops\"},{\"id\":\"watch\",\"label\":\"Watch\",\"unit\":\"night\"}],\"at\":\"2026-11-24T12:00:00Z\",\"departments\":[],\"externals\":[{\"id\":\"vendor\",\"label\":\"Vendor\",\"relays\":[\"bob\"]}],\"head\":\"lead\",\"label\":\"Acme\",\"org\":\"acme\",\"people\":[{\"account\":\"alice\",\"id\":\"owner\",\"label\":\"Alice\",\"publicKey\":\"6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw=\",\"role\":\"member\",\"unit\":\"dev\"},{\"account\":\"host\",\"id\":\"host\",\"kind\":\"node\",\"label\":\"Host\",\"publicKey\":\"Zr5+Myx6RTMyvZ0Kf32wVfXF7xoGraZtmLOftoEMRzo=\",\"role\":\"member\"},{\"account\":\"bob\",\"id\":\"bob\",\"label\":\"Bob\",\"publicKey\":\"Y1VpHBeKj/kQB6dHivuVXvc1LGPnslcDmEz3iybiGlY=\",\"role\":\"member\",\"unit\":\"dev\"},{\"account\":\"cara\",\"id\":\"cara\",\"label\":\"Cara\",\"publicKey\":\"7pOk9m+NFrgZu5vrn/zN/NwUEuh/7moyTCqZoeDmcUg=\",\"role\":\"member\",\"unit\":\"dev\"},{\"account\":\"erin\",\"id\":\"erin\",\"label\":\"Erin\",\"publicKey\":\"4oqJcHUzMr1y/vQT5rCy7xtKrdp6osFB8jNxKmh2s1E=\",\"role\":\"member\",\"unit\":\"ops\"}],\"prev\":\"f6597174a07bfb08828ba7e15aee0c7f25bf4279642768700be03822f71107bf\",\"revoked\":[],\"root\":{\"account\":\"alice\",\"agentDelegations\":[{\"agent\":\"scout\",\"agents\":[\"scout\",\"watch\"],\"externals\":[\"vendor\"],\"perDay\":50,\"perHour\":5,\"publicKey\":\"25lf4lFp0UHKubu6krqgH58uHs599MsqwFGQ83/MH50=\",\"removalsPerHour\":4,\"removalsPerVersion\":2,\"unit\":\"ops\",\"units\":[\"night\"],\"until\":\"2027-01-31T12:00:00Z\",\"weeklyBudgetCeilingUsd\":100},{\"agent\":\"watch\",\"agents\":[\"watch\"],\"externals\":[],\"perDay\":20,\"perHour\":2,\"publicKey\":\"11l5O7wTooGagnx2rbb7qKSa7gB/SfLQmS2ZuCWtLEg=\",\"removalsPerHour\":2,\"removalsPerVersion\":1,\"under\":\"ops\",\"unit\":\"night\",\"units\":[],\"until\":\"2027-01-31T12:00:00Z\",\"weeklyBudgetCeilingUsd\":50}],\"publicKey\":\"6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw=\",\"sequencer\":\"IVL40Zt5HSRFMkLhXy6rbLfP+ntqXtMAl5YOBpiB2xI=\"},\"seats\":[{\"id\":\"designer\",\"label\":\"Designer\",\"unit\":\"app\"}],\"shape\":2,\"teams\":[],\"units\":[{\"head\":\"owner\",\"id\":\"dev\",\"label\":\"開発\"},{\"head\":\"lead\",\"id\":\"app\",\"label\":\"app\",\"parent\":\"dev\",\"team\":{\"node\":\"https://alice.example\"}},{\"id\":\"ios\",\"label\":\"iOS\",\"parent\":\"app\",\"plan\":{\"allocation\":{\"debt\":15,\"improvement\":20,\"incident\":5,\"maintenance\":20,\"newFeature\":40},\"weeklyBudgetUsd\":200},\"team\":{\"node\":\"https://host.example\"}},{\"id\":\"ops\",\"label\":\"Operations\"},{\"id\":\"night\",\"label\":\"Night\",\"parent\":\"ops\",\"team\":{\"node\":\"https://night.example\"}}],\"version\":5}",
       "digest": "aab89573b4e028403d4e62e9dc080f225aa609f96d9806e98cb3de22fd31f5f5",
       "note": null,
@@ -34,6 +45,17 @@
         "signature": "ykkt2BI4w5C5bSm/X2E5Pj7AJdu+H0C3DoUWs17oE3sarFQ8wSuXSQwHhrjgxM/pcCicd36BN3mHG9fmc5C5DA=="
       },
       "signature": "EZiqeYi5oGwvl+5j5CqNo+WgnSUZGw3T02Cw1CFDQrUQpX0UcaZE1HMED3CPZKNx2L6MmuEoyLebkoqzQZq7Dw==",
+      "signer": "scout",
+      "unit": "ops"
+    },
+    "agentNodeSet": {
+      "canonical": "{\"agents\":[{\"id\":\"lead\",\"label\":\"Lead\",\"unit\":\"dev\"},{\"id\":\"scout\",\"label\":\"Scout\",\"unit\":\"ops\"},{\"id\":\"watch\",\"label\":\"Watch\",\"unit\":\"night\"}],\"at\":\"2026-11-24T12:00:00Z\",\"departments\":[],\"externals\":[{\"id\":\"vendor\",\"label\":\"Vendor\",\"relays\":[\"bob\"]}],\"head\":\"lead\",\"label\":\"Acme\",\"org\":\"acme\",\"people\":[{\"account\":\"alice\",\"id\":\"owner\",\"label\":\"Alice\",\"publicKey\":\"6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw=\",\"role\":\"member\",\"unit\":\"dev\"},{\"account\":\"host\",\"id\":\"host\",\"kind\":\"node\",\"label\":\"Host\",\"publicKey\":\"Zr5+Myx6RTMyvZ0Kf32wVfXF7xoGraZtmLOftoEMRzo=\",\"role\":\"member\"},{\"account\":\"bob\",\"id\":\"bob\",\"label\":\"Bob\",\"publicKey\":\"Y1VpHBeKj/kQB6dHivuVXvc1LGPnslcDmEz3iybiGlY=\",\"role\":\"member\",\"unit\":\"dev\"},{\"account\":\"cara\",\"id\":\"cara\",\"label\":\"Cara\",\"publicKey\":\"7pOk9m+NFrgZu5vrn/zN/NwUEuh/7moyTCqZoeDmcUg=\",\"role\":\"member\",\"unit\":\"dev\"},{\"account\":\"erin\",\"id\":\"erin\",\"label\":\"Erin\",\"publicKey\":\"4oqJcHUzMr1y/vQT5rCy7xtKrdp6osFB8jNxKmh2s1E=\",\"role\":\"member\",\"unit\":\"ops\"}],\"prev\":\"f6597174a07bfb08828ba7e15aee0c7f25bf4279642768700be03822f71107bf\",\"revoked\":[],\"root\":{\"account\":\"alice\",\"agentDelegations\":[{\"agent\":\"scout\",\"agents\":[\"scout\",\"watch\"],\"externals\":[\"vendor\"],\"perDay\":50,\"perHour\":5,\"publicKey\":\"25lf4lFp0UHKubu6krqgH58uHs599MsqwFGQ83/MH50=\",\"removalsPerHour\":4,\"removalsPerVersion\":2,\"unit\":\"ops\",\"units\":[\"night\"],\"until\":\"2027-01-31T12:00:00Z\",\"weeklyBudgetCeilingUsd\":100},{\"agent\":\"watch\",\"agents\":[\"watch\"],\"externals\":[],\"perDay\":20,\"perHour\":2,\"publicKey\":\"11l5O7wTooGagnx2rbb7qKSa7gB/SfLQmS2ZuCWtLEg=\",\"removalsPerHour\":2,\"removalsPerVersion\":1,\"under\":\"ops\",\"unit\":\"night\",\"units\":[],\"until\":\"2027-01-31T12:00:00Z\",\"weeklyBudgetCeilingUsd\":50}],\"publicKey\":\"6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw=\",\"sequencer\":\"IVL40Zt5HSRFMkLhXy6rbLfP+ntqXtMAl5YOBpiB2xI=\"},\"seats\":[{\"id\":\"designer\",\"label\":\"Designer\",\"unit\":\"app\"}],\"shape\":2,\"teams\":[],\"units\":[{\"head\":\"owner\",\"id\":\"dev\",\"label\":\"開発\"},{\"head\":\"lead\",\"id\":\"app\",\"label\":\"app\",\"parent\":\"dev\",\"team\":{\"node\":\"https://alice.example\"}},{\"id\":\"ios\",\"label\":\"iOS\",\"parent\":\"app\",\"plan\":{\"allocation\":{\"debt\":15,\"improvement\":20,\"incident\":5,\"maintenance\":20,\"newFeature\":40},\"weeklyBudgetUsd\":200},\"team\":{\"node\":\"https://host.example\"}},{\"id\":\"ops\",\"label\":\"Operations\"},{\"id\":\"night\",\"label\":\"Night\",\"parent\":\"ops\",\"team\":{\"node\":\"https://host.example\"}}],\"version\":5}",
+      "digest": "c0b14200f596e798255e0614dc3fcb046ce2ded18f4ae2f7808ff2f09e86c0ae",
+      "note": null,
+      "sequence": {
+        "signature": "A85Pszmp2NtsAu71A5YiDX+sCVNyNwQViWfYwaigCl4CPxW6sa5ZrNUZoPsd5P1cwEWFu3+ACDyExUdSFVKGDA=="
+      },
+      "signature": "I6Isoghzy1xvcamvoNIB5RmLQ8xfBfAxwd4sTs1Na49LSnz6TU2xmz2mD/t1yN7L5f6374OT6WOm4M/C6Hf1Cw==",
       "signer": "scout",
       "unit": "ops"
     },
@@ -202,6 +224,19 @@
       "signer": "d-a652124afda7"
     },
     "signerKey": "p256:BCCcMXtjeTXdPaHFT2NJXfsx+X0pPfCFcQMgWVyarLg/3eTGn8F6DHTCDMaSZi8EmJK6N6S6R9LHDNipmYY5H5s="
+  },
+  "deviceChangeRename": {
+    "ed25519": {
+      "canonical": "{\"account\":\"alice\",\"at\":\"2026-11-24T12:00:00Z\",\"device\":\"laptop\",\"label\":\"Work laptop\",\"op\":\"rename\",\"org\":\"acme\"}",
+      "signature": "T5jxNU3DxacE/YqNE19F/uGYkBU9kXsDw2ZGDBJUyeMC8qg1zK0omPkdiCVEeAp+wgZUkIRNhnBef/t3nqvUBA==",
+      "signer": "laptop"
+    },
+    "p256": {
+      "canonical": "{\"account\":\"alice\",\"at\":\"2026-11-24T12:00:00Z\",\"device\":\"tablet\",\"label\":\"Work tablet 日本語\",\"op\":\"rename\",\"org\":\"acme\"}",
+      "signature": "gIP5fsM0n/7p6IDdGUnX5YQlbWyQCA0G+24mE46LPMoeX3cZWJOKe+gpg8wWS+SqURagi00Dpf4Z0BXm6Kjp7Q==",
+      "signedText": "agency/v1/device\n{\"account\":\"alice\",\"at\":\"2026-11-24T12:00:00Z\",\"device\":\"tablet\",\"label\":\"Work tablet 日本語\",\"op\":\"rename\",\"org\":\"acme\"}",
+      "signer": "d-a652124afda7"
+    }
   },
   "envelope": {
     "canonical": "{\"account\":\"alice\",\"at\":\"2026-11-24T12:00:00Z\",\"id\":\"00112233445566778899aabbccddeeff\",\"kind\":\"answer\",\"org\":\"acme\",\"payload\":{\"choice\":\"ア\",\"text\":\"\"},\"target\":\"r-20260101-000000-abcd\",\"team\":\"app\"}",
@@ -492,12 +527,433 @@
     "publicKey": "p256:BCCcMXtjeTXdPaHFT2NJXfsx+X0pPfCFcQMgWVyarLg/3eTGn8F6DHTCDMaSZi8EmJK6N6S6R9LHDNipmYY5H5s=",
     "signedText": "agency/v1/envelope\n{\"account\":\"alice\",\"at\":\"2026-11-24T12:00:00Z\",\"id\":\"ffeeddccbbaa99887766554433221100\",\"kind\":\"answer\",\"org\":\"acme\",\"payload\":{\"text\":\"来週にしてください 🙏\\n\\\"理由\\\"は別途\"},\"target\":\"r-20260101-000000-abcd\",\"team\":\"app\"}"
   },
+  "partTones": {
+    "answers": [
+      {
+        "answer": "{\"parts\":[{\"type\":\"text\",\"text\":\"2 repos, 1 breaks a rule\",\"tone\":\"warn\"},{\"type\":\"table\",\"columns\":[\"\",\"Alerts\"],\"rows\":[[\"app\",\"2\"],[\"web\",\"0\"]],\"tones\":[{\"row\":0,\"column\":1,\"tone\":\"warn\"},{\"row\":1,\"column\":1,\"tone\":\"good\"}]}],\"measures\":[]}",
+        "result": {
+          "read": {
+            "measures": [],
+            "parts": [
+              {
+                "text": "2 repos, 1 breaks a rule",
+                "tone": "warn",
+                "type": "text"
+              },
+              {
+                "columns": [
+                  "",
+                  "Alerts"
+                ],
+                "rows": [
+                  [
+                    "app",
+                    "2"
+                  ],
+                  [
+                    "web",
+                    "0"
+                  ]
+                ],
+                "tones": [
+                  {
+                    "column": 1,
+                    "row": 0,
+                    "tone": "warn"
+                  },
+                  {
+                    "column": 1,
+                    "row": 1,
+                    "tone": "good"
+                  }
+                ],
+                "type": "table"
+              }
+            ]
+          }
+        },
+        "what": "a text tone and cell tones"
+      },
+      {
+        "answer": "{\"parts\":[{\"type\":\"text\",\"text\":\"x\"},{\"type\":\"table\",\"columns\":[\"\",\"A\"],\"rows\":[[\"a\",\"1\"]]}],\"measures\":[]}",
+        "result": {
+          "read": {
+            "measures": [],
+            "parts": [
+              {
+                "text": "x",
+                "type": "text"
+              },
+              {
+                "columns": [
+                  "",
+                  "A"
+                ],
+                "rows": [
+                  [
+                    "a",
+                    "1"
+                  ]
+                ],
+                "type": "table"
+              }
+            ]
+          }
+        },
+        "what": "no tone, as before"
+      },
+      {
+        "answer": "{\"parts\":[{\"type\":\"text\",\"text\":\"x\",\"tone\":\"red\"}],\"measures\":[]}",
+        "result": {
+          "bad": "malformed"
+        },
+        "what": "a word that is not good or warn"
+      },
+      {
+        "answer": "{\"parts\":[{\"type\":\"table\",\"columns\":[\"\",\"A\"],\"rows\":[[\"a\",\"1\"]],\"tones\":[{\"row\":1,\"column\":0,\"tone\":\"good\"}]}],\"measures\":[]}",
+        "result": {
+          "bad": "overLimit"
+        },
+        "what": "a tone of a cell the table does not have"
+      },
+      {
+        "answer": "{\"parts\":[{\"type\":\"table\",\"columns\":[\"\",\"A\"],\"rows\":[[\"a\",\"1\"]],\"tones\":[{\"row\":0,\"column\":1,\"tone\":\"good\"},{\"row\":0,\"column\":1,\"tone\":\"warn\"}]}],\"measures\":[]}",
+        "result": {
+          "bad": "overLimit"
+        },
+        "what": "a cell with two tones"
+      },
+      {
+        "answer": "{\"parts\":[{\"type\":\"text\",\"text\":\"x\",\"tone\":\"#ff0000\"}],\"measures\":[]}",
+        "result": {
+          "bad": "malformed"
+        },
+        "what": "a colour in place of a word"
+      }
+    ],
+    "key": "ghp_0123456789abcdef"
+  },
   "pluginKeptKey": {
     "answer": "{\"parts\":[{\"type\":\"source\",\"text\":\"see abcd\\tefgh\"}],\"measures\":[]}",
     "key": "abcd?efgh",
     "result": {
       "bad": "keyInAnswer"
     }
+  },
+  "pluginMalformedKnownPart": {
+    "answer": "{\"parts\":[{\"type\":\"table\",\"title\":\"t\",\"columns\":\"a\",\"rows\":[]}],\"measures\":[]}",
+    "result": {
+      "bad": "malformed"
+    }
+  },
+  "pluginRuleItems": {
+    "answers": [
+      {
+        "answer": "{\"parts\":[],\"measures\":[{\"id\":\"m\",\"value\":\"3\",\"items\":[{\"name\":\"acme/app\",\"value\":\"2\"},{\"name\":\"acme/\\u202eweb\",\"value\":\"1\"}]}]}",
+        "result": {
+          "read": {
+            "measures": [
+              {
+                "id": "m",
+                "items": [
+                  {
+                    "name": "acme/app",
+                    "value": "2"
+                  },
+                  {
+                    "name": "acme/?web",
+                    "value": "1"
+                  }
+                ],
+                "value": "3"
+              }
+            ],
+            "parts": []
+          }
+        },
+        "what": "items under a measure, a name made printable"
+      },
+      {
+        "answer": "{\"parts\":[],\"measures\":[{\"id\":\"m\",\"value\":\"3\"}]}",
+        "result": {
+          "read": {
+            "measures": [
+              {
+                "id": "m",
+                "value": "3"
+              }
+            ],
+            "parts": []
+          }
+        },
+        "what": "no items, the measure as before"
+      },
+      {
+        "answer": "{\"parts\":[],\"measures\":[{\"id\":\"m\",\"value\":\"3\",\"items\":[{\"name\":\"a\",\"value\":\"1\"},{\"name\":\"a\",\"value\":\"2\"}]}]}",
+        "result": {
+          "bad": "malformed"
+        },
+        "what": "an item given twice"
+      },
+      {
+        "answer": "{\"parts\":[],\"measures\":[{\"id\":\"m\",\"value\":\"1\",\"items\":[{\"name\":\"\",\"value\":\"1\"}]}]}",
+        "result": {
+          "bad": "overLimit"
+        },
+        "what": "an item with no name"
+      },
+      {
+        "answer": "{\"parts\":[],\"measures\":[{\"id\":\"m\",\"value\":\"1\",\"items\":[{\"name\":\"a\",\"value\":1}]}]}",
+        "result": {
+          "bad": "malformed"
+        },
+        "what": "an item whose value is not in the one form"
+      },
+      {
+        "answer": "{\"parts\":[],\"measures\":[{\"id\":\"m\",\"value\":\"1\",\"items\":[{\"name\":\"ghp_0123456789abcdef\",\"value\":\"1\"}]}]}",
+        "result": {
+          "bad": "keyInAnswer"
+        },
+        "what": "an item named like the key"
+      }
+    ],
+    "key": "ghp_0123456789abcdef",
+    "rules": [
+      {
+        "beyond": {
+          "count": 2,
+          "items": [
+            "repo-b",
+            "repo-c"
+          ]
+        },
+        "items": [
+          [
+            "repo-a",
+            "0"
+          ],
+          [
+            "repo-b",
+            "2"
+          ],
+          [
+            "repo-c",
+            "1"
+          ]
+        ],
+        "kind": "atMost",
+        "limit": "0"
+      },
+      {
+        "beyond": null,
+        "items": [
+          [
+            "repo-a",
+            "0"
+          ]
+        ],
+        "kind": "atMost",
+        "limit": "0"
+      },
+      {
+        "beyond": {
+          "count": 1,
+          "items": [
+            "svc-b"
+          ]
+        },
+        "items": [
+          [
+            "svc-a",
+            "99.95"
+          ],
+          [
+            "svc-b",
+            "99.89"
+          ]
+        ],
+        "kind": "atLeast",
+        "limit": "99.9"
+      },
+      {
+        "beyond": {
+          "count": 12,
+          "items": [
+            "repo-00",
+            "repo-01",
+            "repo-02",
+            "repo-03",
+            "repo-04",
+            "repo-05",
+            "repo-06",
+            "repo-07",
+            "repo-08",
+            "repo-09"
+          ]
+        },
+        "items": [
+          [
+            "repo-00",
+            "1"
+          ],
+          [
+            "repo-01",
+            "1"
+          ],
+          [
+            "repo-02",
+            "1"
+          ],
+          [
+            "repo-03",
+            "1"
+          ],
+          [
+            "repo-04",
+            "1"
+          ],
+          [
+            "repo-05",
+            "1"
+          ],
+          [
+            "repo-06",
+            "1"
+          ],
+          [
+            "repo-07",
+            "1"
+          ],
+          [
+            "repo-08",
+            "1"
+          ],
+          [
+            "repo-09",
+            "1"
+          ],
+          [
+            "repo-10",
+            "1"
+          ],
+          [
+            "repo-11",
+            "1"
+          ]
+        ],
+        "kind": "atMost",
+        "limit": "0"
+      }
+    ]
+  },
+  "pluginTranslations": {
+    "answers": [
+      {
+        "answer": "{\"parts\":[{\"type\":\"text\",\"text\":\"2 repositories\"}],\"translations\":{\"ja\":[{\"type\":\"text\",\"text\":\"2 リポジトリ\"}]},\"measures\":[{\"id\":\"high\",\"value\":\"1\"}]}",
+        "result": {
+          "read": {
+            "measures": [
+              {
+                "id": "high",
+                "value": "1"
+              }
+            ],
+            "parts": [
+              {
+                "text": "2 repositories",
+                "type": "text"
+              }
+            ],
+            "translations": {
+              "ja": [
+                {
+                  "text": "2 リポジトリ",
+                  "type": "text"
+                }
+              ]
+            }
+          }
+        },
+        "resultOfACommand": {
+          "bad": "malformed"
+        },
+        "what": "a rendering in Japanese, the measures given once"
+      },
+      {
+        "answer": "{\"parts\":[{\"type\":\"text\",\"text\":\"2 repositories\"}],\"measures\":[]}",
+        "result": {
+          "read": {
+            "measures": [],
+            "parts": [
+              {
+                "text": "2 repositories",
+                "type": "text"
+              }
+            ]
+          }
+        },
+        "resultOfACommand": {
+          "read": {
+            "measures": [],
+            "parts": [
+              {
+                "text": "2 repositories",
+                "type": "text"
+              }
+            ]
+          }
+        },
+        "what": "no rendering"
+      },
+      {
+        "answer": "{\"parts\":[],\"translations\":{\"fr\":[]},\"measures\":[]}",
+        "result": {
+          "bad": "malformed"
+        },
+        "resultOfACommand": {
+          "bad": "malformed"
+        },
+        "what": "a language this version does not have"
+      },
+      {
+        "answer": "{\"parts\":[],\"translations\":{\"ja\":\"x\"},\"measures\":[]}",
+        "result": {
+          "bad": "malformed"
+        },
+        "resultOfACommand": {
+          "bad": "malformed"
+        },
+        "what": "a rendering that is not a list of parts"
+      },
+      {
+        "answer": "{\"parts\":[],\"translations\":{\"ja\":[{\"type\":\"text\",\"text\":\"ghp_0123456789abcdef\"}]},\"measures\":[]}",
+        "result": {
+          "bad": "keyInAnswer"
+        },
+        "resultOfACommand": {
+          "bad": "keyInAnswer"
+        },
+        "what": "a rendering that holds the value of a key"
+      },
+      {
+        "answer": "{\"parts\":[],\"translations\":{\"ja\":[{\"type\":\"mock\",\"html\":\"<p>x</p>\"}]},\"measures\":[]}",
+        "result": {
+          "bad": "mock"
+        },
+        "resultOfACommand": {
+          "bad": "mock"
+        },
+        "what": "a rendering that is a mock"
+      }
+    ],
+    "keptKey": {
+      "answer": "{\"parts\":[{\"type\":\"source\",\"text\":\"see\"}],\"translations\":{\"ja\":[{\"type\":\"source\",\"text\":\"see abcd\\tefgh\"}]},\"measures\":[]}",
+      "key": "abcd?efgh",
+      "result": {
+        "bad": "keyInAnswer"
+      }
+    },
+    "key": "ghp_0123456789abcdef"
   },
   "plugins": {
     "answers": [
@@ -665,6 +1121,13 @@
     "signer": "laptop"
   },
   "publicKey": "6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw=",
+  "reasonCodes": [
+    "couldNotReach",
+    "refused",
+    "notServed",
+    "badAnswer",
+    "notAsked"
+  ],
   "richOrgMovedToUnits": {
     "before": {
       "canonical": "{\"at\":\"2026-11-24T12:00:00Z\",\"departments\":[{\"head\":\"owner\",\"id\":\"dev\",\"label\":\"開発\"},{\"head\":\"owner\",\"id\":\"mobile\",\"label\":\"Mobile\",\"parent\":\"dev\"}],\"externals\":[{\"id\":\"counsel\",\"label\":\"Counsel\",\"relays\":[\"owner\"]}],\"kpis\":[{\"goodWhen\":\"higher\",\"id\":\"activation\",\"kind\":\"business\",\"label\":\"Activation\",\"unit\":\"percent\"}],\"label\":\"Acme\",\"org\":\"acme\",\"people\":[{\"account\":\"alice\",\"department\":\"dev\",\"id\":\"owner\",\"label\":\"Alice\",\"publicKey\":\"6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw=\",\"role\":\"member\"}],\"prev\":\"4fc964ae7a88afca590badef4f367bae2c002aed7b42cc0986c70f434140a3d4\",\"revoked\":[\"C1E62bSSQBXKCQLtB5BE06xdvsIwbwaUjBDajrbjny0=\"],\"root\":{\"account\":\"alice\",\"publicKey\":\"6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw=\"},\"seats\":[{\"askAbout\":[\"screens\"],\"department\":\"mobile\",\"id\":\"designer\",\"label\":\"Designer\",\"relays\":[\"owner\"]}],\"teams\":[{\"department\":\"mobile\",\"id\":\"app\",\"label\":\"app\",\"node\":\"https://alice.example\",\"plan\":{\"aims\":[{\"epic\":\"app#10\",\"kpi\":\"activation\"}],\"allocation\":{\"debt\":15,\"improvement\":20,\"incident\":5,\"maintenance\":20,\"newFeature\":40},\"weeklyBudgetUsd\":500}}],\"version\":2}",
@@ -736,6 +1199,48 @@
       "canonical": "{\"at\":\"2026-11-24T12:00:00Z\",\"departments\":[{\"head\":\"owner\",\"id\":\"dev\",\"label\":\"開発\"}],\"label\":\"Acme\",\"org\":\"acme\",\"people\":[{\"account\":\"alice\",\"department\":\"dev\",\"id\":\"owner\",\"label\":\"Alice\",\"publicKey\":\"6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw=\",\"role\":\"member\"}],\"prev\":\"338f7e224d1196882ac38089521e7800121fe2ea8ef5118b45386155166125b4\",\"revoked\":[],\"root\":{\"account\":\"alice\",\"pending\":{\"publicKey\":\"2b8hSHSKhcidparY7gsPwtEF/TnUGkx5ZTY1TwrikAw=\"},\"publicKey\":\"6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw=\",\"recovery\":\"C+71qeZ55qPhNP4ng3v/MsfLX11E6gm8sOVCutakwMw=\"},\"teams\":[{\"department\":\"dev\",\"id\":\"app\",\"label\":\"app\",\"node\":\"https://alice.example\"}],\"version\":3}",
       "digest": "77c28f718940ac7fc3d5866991b1bb09a4d16cfcd9a5b167392d3f2365daf803",
       "signature": "x/H/3KIDYCO7GGOCiYhiF3iFDw0Wiw51GqvZfe2vruBn/Q4S6stjzShSSZZiZNK1Yj1rxNgY5+j6RoCN8t9uAA=="
+    }
+  },
+  "rootRecoveryNode": {
+    "addingTheRecoveryKey": {
+      "canonical": "{\"at\":\"2026-11-24T12:00:00Z\",\"departments\":[{\"head\":\"owner\",\"id\":\"dev\",\"label\":\"開発\"}],\"label\":\"Acme\",\"org\":\"acme\",\"people\":[{\"account\":\"alice\",\"department\":\"dev\",\"id\":\"owner\",\"label\":\"Alice\",\"publicKey\":\"6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw=\",\"role\":\"member\"}],\"prev\":\"4fc964ae7a88afca590badef4f367bae2c002aed7b42cc0986c70f434140a3d4\",\"revoked\":[],\"root\":{\"account\":\"alice\",\"publicKey\":\"6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw=\",\"recovery\":\"C+71qeZ55qPhNP4ng3v/MsfLX11E6gm8sOVCutakwMw=\"},\"teams\":[{\"department\":\"dev\",\"id\":\"app\",\"label\":\"app\",\"node\":\"https://alice.example\"}],\"version\":2}",
+      "digest": "338f7e224d1196882ac38089521e7800121fe2ea8ef5118b45386155166125b4",
+      "signature": "If4F94Vz8gQIi/NtX6+AlHBFuBgM2fPOEAcN/U4Tk37AClKJCMLSaHeqLxx4GA2WNhXR7d7MBmdSjYaGtdhnAg=="
+    },
+    "cancel": {
+      "canonical": "{\"at\":\"2026-11-24T12:00:00Z\",\"departments\":[{\"head\":\"owner\",\"id\":\"dev\",\"label\":\"開発\"}],\"label\":\"Acme\",\"org\":\"acme\",\"people\":[{\"account\":\"alice\",\"department\":\"dev\",\"id\":\"owner\",\"label\":\"Alice\",\"publicKey\":\"6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw=\",\"role\":\"member\"}],\"prev\":\"67c25127bf43fb3d6fd6c6e1e1b80f63a068caaa285308c69438e69f6c548b63\",\"revoked\":[],\"root\":{\"account\":\"alice\",\"publicKey\":\"6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw=\",\"recovery\":\"C+71qeZ55qPhNP4ng3v/MsfLX11E6gm8sOVCutakwMw=\"},\"teams\":[{\"department\":\"dev\",\"id\":\"app\",\"label\":\"app\",\"node\":\"https://alice.example\"}],\"version\":4}",
+      "digest": "9f2e788d9c02f1cadb31130fc1d539d9e3beda5ff964d73190a99cddb6091f21",
+      "signature": "/8UtvDfn5GwtvTP9VG+4k2eJval1HbdrXkwgRbshc5MyE+DjEAzqmZ7vBJmlouLP7sNOXJjnvP+FqlI4riDuAg=="
+    },
+    "finish": {
+      "canonical": "{\"at\":\"2026-11-24T12:00:00Z\",\"departments\":[{\"head\":\"owner\",\"id\":\"dev\",\"label\":\"開発\"}],\"label\":\"Acme\",\"org\":\"acme\",\"people\":[{\"account\":\"alice\",\"department\":\"dev\",\"id\":\"owner\",\"label\":\"Alice\",\"publicKey\":\"6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw=\",\"role\":\"member\"}],\"prev\":\"67c25127bf43fb3d6fd6c6e1e1b80f63a068caaa285308c69438e69f6c548b63\",\"revoked\":[],\"root\":{\"account\":\"alice\",\"publicKey\":\"2b8hSHSKhcidparY7gsPwtEF/TnUGkx5ZTY1TwrikAw=\",\"recovery\":\"C+71qeZ55qPhNP4ng3v/MsfLX11E6gm8sOVCutakwMw=\"},\"teams\":[{\"department\":\"dev\",\"id\":\"app\",\"label\":\"app\",\"node\":\"https://alice.example\"}],\"version\":4}",
+      "digest": "2ba954c2ad612f52f4d77db882b2b0efab64ca608ff77ec82128e56d7d4241bd",
+      "signature": "O0vKo4sC/Vg0t7aMLVsHkmzzRj0AzAljBhfYU3ZI8Qc7vu4yMmCYrLB6d2DGhGgixhP6rzWicc6kSL8eqBy0Bg=="
+    },
+    "refused": {
+      "finishSignedByAStranger": {
+        "after": 3,
+        "canonical": "{\"at\":\"2026-11-24T12:00:00Z\",\"departments\":[{\"head\":\"owner\",\"id\":\"dev\",\"label\":\"開発\"}],\"label\":\"Acme\",\"org\":\"acme\",\"people\":[{\"account\":\"alice\",\"department\":\"dev\",\"id\":\"owner\",\"label\":\"Alice\",\"publicKey\":\"6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw=\",\"role\":\"member\"}],\"prev\":\"67c25127bf43fb3d6fd6c6e1e1b80f63a068caaa285308c69438e69f6c548b63\",\"revoked\":[],\"root\":{\"account\":\"alice\",\"publicKey\":\"2b8hSHSKhcidparY7gsPwtEF/TnUGkx5ZTY1TwrikAw=\",\"recovery\":\"C+71qeZ55qPhNP4ng3v/MsfLX11E6gm8sOVCutakwMw=\"},\"teams\":[{\"department\":\"dev\",\"id\":\"app\",\"label\":\"app\",\"node\":\"https://alice.example\"}],\"version\":4}",
+        "signature": "fApEKgboGm7Jp/L1AfuAVqGdWFjJFvNyjGfhEQk+8rcAqCVnks01cpTxj8LXAP8IEtW5z7Iu9fNtHYqRPaHWBA==",
+        "why": "not signed by the current root key"
+      },
+      "nodeThatIsNotAnOrigin": {
+        "after": 2,
+        "canonical": "{\"at\":\"2026-11-24T12:00:00Z\",\"departments\":[{\"head\":\"owner\",\"id\":\"dev\",\"label\":\"開発\"}],\"label\":\"Acme\",\"org\":\"acme\",\"people\":[{\"account\":\"alice\",\"department\":\"dev\",\"id\":\"owner\",\"label\":\"Alice\",\"publicKey\":\"6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw=\",\"role\":\"member\"}],\"prev\":\"338f7e224d1196882ac38089521e7800121fe2ea8ef5118b45386155166125b4\",\"revoked\":[],\"root\":{\"account\":\"alice\",\"pending\":{\"node\":\"https://new.example/path\",\"publicKey\":\"2b8hSHSKhcidparY7gsPwtEF/TnUGkx5ZTY1TwrikAw=\"},\"publicKey\":\"6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw=\",\"recovery\":\"C+71qeZ55qPhNP4ng3v/MsfLX11E6gm8sOVCutakwMw=\"},\"teams\":[{\"department\":\"dev\",\"id\":\"app\",\"label\":\"app\",\"node\":\"https://alice.example\"}],\"version\":3}",
+        "signature": "Ws+TK9Hy95Fxg6NC9Oi8pBLoBTzaANK5+XU6CuPsdbinddZ9CVHCr41U0N/bwp9xQK6rIGnNo8Lcc5fnAnnrAw==",
+        "why": "the node a started recovery names is not an origin, or there is no new root key to go with it"
+      },
+      "nodeWithoutANewRoot": {
+        "after": 2,
+        "canonical": "{\"at\":\"2026-11-24T12:00:00Z\",\"departments\":[{\"head\":\"owner\",\"id\":\"dev\",\"label\":\"開発\"}],\"label\":\"Acme\",\"org\":\"acme\",\"people\":[{\"account\":\"alice\",\"department\":\"dev\",\"id\":\"owner\",\"label\":\"Alice\",\"publicKey\":\"6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw=\",\"role\":\"member\"}],\"prev\":\"338f7e224d1196882ac38089521e7800121fe2ea8ef5118b45386155166125b4\",\"revoked\":[],\"root\":{\"account\":\"alice\",\"pending\":{\"node\":\"https://new.example\",\"recovery\":\"XJxt8mHJy4QEdXdqrvzZRLQFMo+rKPmzqV70BJDT3oQ=\"},\"publicKey\":\"6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw=\",\"recovery\":\"C+71qeZ55qPhNP4ng3v/MsfLX11E6gm8sOVCutakwMw=\"},\"teams\":[{\"department\":\"dev\",\"id\":\"app\",\"label\":\"app\",\"node\":\"https://alice.example\"}],\"version\":3}",
+        "signature": "uLdP15eQ6jJ24hRAPqIGyBt60oNvbxq2+i5ZlAxsDZeiNWhum+To0kqCkDpVd6kIBqbq1x9C02tv/Q206+oyCQ==",
+        "why": "the node a started recovery names is not an origin, or there is no new root key to go with it"
+      }
+    },
+    "start": {
+      "canonical": "{\"at\":\"2026-11-24T12:00:00Z\",\"departments\":[{\"head\":\"owner\",\"id\":\"dev\",\"label\":\"開発\"}],\"label\":\"Acme\",\"org\":\"acme\",\"people\":[{\"account\":\"alice\",\"department\":\"dev\",\"id\":\"owner\",\"label\":\"Alice\",\"publicKey\":\"6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw=\",\"role\":\"member\"}],\"prev\":\"338f7e224d1196882ac38089521e7800121fe2ea8ef5118b45386155166125b4\",\"revoked\":[],\"root\":{\"account\":\"alice\",\"pending\":{\"node\":\"https://new.example\",\"publicKey\":\"2b8hSHSKhcidparY7gsPwtEF/TnUGkx5ZTY1TwrikAw=\"},\"publicKey\":\"6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw=\",\"recovery\":\"C+71qeZ55qPhNP4ng3v/MsfLX11E6gm8sOVCutakwMw=\"},\"teams\":[{\"department\":\"dev\",\"id\":\"app\",\"label\":\"app\",\"node\":\"https://alice.example\"}],\"version\":3}",
+      "digest": "67c25127bf43fb3d6fd6c6e1e1b80f63a068caaa285308c69438e69f6c548b63",
+      "signature": "kdie23+dC0u6ECgrQTSr26VPLkDiLiG2mdv7dcVdGty8ZBb0hWzdZ5A7hYMPJc8Z8KDWzstriHnliaeq2VHeBg=="
     }
   },
   "rootRotation": {
