@@ -13,8 +13,10 @@ import { hasLooseToken, hasUrlCredentials } from './secret-loose.ts'
  * reply also names a place such a key is kept (`account.key`, `cli-device.key`, `root-keys/`, `sequencer-keys/`, `agent-keys/`, a keychain read), or the word that names it
  * stands next to it. A 64-hex string is never an Agency key (it is a digest) and is never held. Every pattern is read again on the text with its whitespace and
  * invisible characters taken out, and a long run of base64 or hex is held (see `isLongToken`). A text is read as it was written and with its escapes undone (`%XX` up to three
- * times, then JSON and hex escapes and HTML character references), and each of these in NFKC and with the letters that look Latin read as Latin (`secret-lookalikes.ts`). A token's
- * start is also read with up to 3 signs between the groups of its value (`secret-loose.ts`), and a URL with a user and a password is held.
+ * times, then JSON and hex escapes and HTML character references), once with each escape that stands for no character kept as written and once with it taken out, and each of
+ * these in NFKC and with the letters that look Latin read as Latin (`secret-lookalikes.ts`). A token's start is also read with up to 3 signs between the groups of its value
+ * (`secret-loose.ts`), and a URL with a user and a password is held. A letter with a mark on it (an accent, a line under it) is not read as the plain letter, and an escape of a kind
+ * not named here (`\U0000XXXX`, `\x{…}`, an octal one, `%uXXXX`), or one cut in two by another put inside it, is not read as what it stands for.
  */
 const SECRET_PATTERNS: readonly RegExp[] = [
   /-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----/,
@@ -70,10 +72,11 @@ const BARE_KEY_LINE = /^\s*[A-Za-z0-9+/]{43}=\s*$/m
 
 /**
  * The text with whitespace and the characters that show nothing taken out, which is how a token split over lines, spaced out or broken with invisible characters is
- * read whole again. What shows nothing is every character Unicode marks as ignorable by default (zero-width characters, joiners, variation selectors, tags, the fillers of
- * Hangul), every format character (`Cf`: bidirectional marks, soft hyphen, the invisible operators) and the blank of Braille.
+ * read whole again. What shows nothing is every control character (`Cc`: U+0000 to U+001F and U+007F to U+009F), every character Unicode marks as ignorable by default
+ * (zero-width characters, joiners, variation selectors, tags, the fillers of Hangul), every format character (`Cf`: bidirectional marks, soft hyphen, the invisible operators)
+ * and the blank of Braille.
  */
-const INVISIBLE = /[\s\p{Default_Ignorable_Code_Point}\p{Cf}\u2800]/gu
+const INVISIBLE = /[\s\p{Cc}\p{Default_Ignorable_Code_Point}\p{Cf}\u2800]/gu
 export const withoutBreaks = (text: string): string => text.replace(INVISIBLE, '')
 
 /**
@@ -145,17 +148,17 @@ function utf8End(bytes: readonly number[], at: number): number | undefined {
 }
 
 /**
- * The text with each run of `%XX` read once as UTF-8: a token written as escapes is the token. A byte of a run that is no part of a character stays as written (`%FF`, or `%C3` with no byte
- * after it), as `decodeURIComponent` refuses it; the escapes before and after it are still read. A `%` of another width (U+FF05) starts no escape.
+ * The text with each run of `%XX` read once as UTF-8: a token written as escapes is the token. A byte of a run that is no part of a character (`%FF`, or `%C3` with no byte after it),
+ * which `decodeURIComponent` refuses, stays as written, or is taken out when `isDropping`; the escapes before and after it are still read. A `%` of another width (U+FF05) starts no escape.
  */
-export const percentDecoded = (text: string): string =>
+export const percentDecoded = (text: string, isDropping = false): string =>
   text.replace(/(?:%[0-9A-Fa-f]{2})+/g, (run) => {
     const bytes = Array.from({ length: run.length / 3 }, (_, index) => Number.parseInt(run.slice(index * 3 + 1, index * 3 + 3), 16))
     let decoded = ''
     for (let at = 0; at < bytes.length; ) {
       const end = utf8End(bytes, at)
       if (end === undefined) {
-        decoded += run.slice(at * 3, at * 3 + 3)
+        decoded += isDropping ? '' : run.slice(at * 3, at * 3 + 3)
         at += 1
       } else {
         decoded += Buffer.from(bytes.slice(at, end)).toString('utf8')
@@ -166,19 +169,20 @@ export const percentDecoded = (text: string): string =>
   })
 
 /**
- * Whether a text looks as if it holds a secret, as it is written and as it reads once its escapes (`%XX`) are decoded, each in its compatibility form (NFKC), so that a
- * token in full-width or mathematical letters is the token in plain ones.
+ * Whether a text looks as if it holds a secret, as it is written and as it reads once its escapes are undone (with an escape that stands for no character kept as written, and
+ * taken out), each also in its compatibility form (NFKC), so that a token in full-width or mathematical letters is the token in plain ones, and as `shown` reads it.
  */
 export const looksSecret = (text: string): boolean => {
-  const written = [text, unescaped(text)]
+  const written = [text, unescaped(text), unescaped(text, true)]
   return [...new Set([...written, ...written.map((one) => one.normalize('NFKC')), ...written.map(shown)])].some(holdsSecret)
 }
 
 /**
  * The text with its escapes undone, in at most three rounds: each round percent-decodes once, then reads `\uXXXX`, `\u{…}`, `\xXX` and an HTML character reference once each. So an escape
- * written in escapes, of the same kind (`%255F` is `_`) or of another (`&#37;5F`, `\u00255F`), is read as what it stands for, to three levels.
+ * written in escapes, of the same kind (`%255F` is `_`) or of another (`&#37;5F`, `\u00255F`), is read as what it stands for, to three levels. An escape that stands for no
+ * character stays as written, or is taken out when `isDropping`, so that one put inside a token (`%FF`, `\uD800`, `&#xD800;`) does not keep the token from being read whole.
  */
-const unescaped = (text: string): string => [0, 1, 2].reduce((one) => escapesDecoded(percentDecoded(one)), text)
+const unescaped = (text: string, isDropping = false): string => [0, 1, 2].reduce((one) => escapesDecoded(percentDecoded(one, isDropping), isDropping), text)
 
 /** Whether `bare`, a text with its breaks taken out, holds one of the marker patterns. */
 const holdsMarker = (bare: string): boolean => UNBROKEN_PATTERNS.some((pattern) => pattern.test(bare))

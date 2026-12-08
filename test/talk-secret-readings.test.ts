@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { looksSecret } from '../src/talk/secrets.ts'
+import { looksSecret, percentDecoded } from '../src/talk/secrets.ts'
 import { escapesDecoded } from '../src/talk/secret-escapes.ts'
 import { LOOKALIKES, shown } from '../src/talk/secret-lookalikes.ts'
 
@@ -53,6 +53,26 @@ describe('a token written with escapes', () => {
     for (const text of ['&#xD800;', '&#1114112;', '&#99999999;', '&nosuch;', '\\u12', '\\xZZ', '&amp', '\\uDC00', '\\uDC00\\uDC00', '\\uDBFF']) assert.equal(escapesDecoded(text), text, text)
     assert.equal(escapesDecoded('&#1000000;'), String.fromCodePoint(1000000))
     assert.equal(escapesDecoded('&amp; &lt;&#65;&#x42;\\x43\\u0044'), '& <ABCD')
+  })
+
+  it('holds a token whose escapes have one that stands for no character among them, which is read as taken out', () => {
+    const key = 'AKIAIOSFODNN7EXAMPLQ'
+    const each = (text: string, escape: (one: string) => string): string[] => [...text].map(escape)
+    const percents = each(key, percent)
+    const units = each(key, (one) => `\\u${one.charCodeAt(0).toString(16).padStart(4, '0')}`)
+    const references = each(key, (one) => `&#${one.charCodeAt(0)};`)
+    const among = (escapes: string[], none: string): string => [...escapes.slice(0, 8), none, ...escapes.slice(8)].join('')
+    for (const none of ['%FF', '%C3', '%C0%AF', '%ED%A0%80', '%F5%80%80%80']) assert.equal(looksSecret(among(percents, none)), true, none)
+    for (const none of ['\\uD800', '\\uDFFF', '\\u{110000}']) assert.equal(looksSecret(among(units, none)), true, none)
+    for (const none of ['&#xD800;', '&#1114112;']) assert.equal(looksSecret(among(references, none)), true, none)
+    assert.equal(looksSecret([...references.slice(0, 2), '&#0;', ...references.slice(2)].join('')), true, 'a NUL in the start')
+    assert.equal(escapesDecoded('a\\uD800b\\u{110000}c&#xDFFF;d', true), 'abcd')
+    assert.equal(escapesDecoded('\\uD835\\u0067', true), 'g')
+    assert.equal(percentDecoded('%61%FF%62%C3', true), 'ab')
+  })
+
+  it('reads a control character as one that shows nothing', () => {
+    for (const control of ['\u0000', '\u0007', '\u001B', '\u007F', '\u0085', '\u009F']) assert.equal(looksSecret(`AK${control}IAIOSFODNN7EXAMPLQ`), true, JSON.stringify(control))
   })
 
   it('does not hold prose for having an escape in it', () => {
