@@ -2,4 +2,4 @@
 import type { Device } from "./Device.js";
 import type { Id } from "./Id.js";
 
-export type DeviceOp = { "op": "add", device: Device, } | { "op": "remove", device: Id, };
+export type DeviceOp = { "op": "add", device: Device, } | { "op": "remove", device: Id, } | { "op": "rename", device: Id, label: string, };

@@ -10,4 +10,4 @@ export type DeviceChange = { org: Id,
 /**
  * The person's account.
  */
-account: Id, at: Timestamp, } & ({ "op": "add", device: Device, } | { "op": "remove", device: Id, });
+account: Id, at: Timestamp, } & ({ "op": "add", device: Device, } | { "op": "remove", device: Id, } | { "op": "rename", device: Id, label: string, });

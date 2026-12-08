@@ -4,4 +4,4 @@
  * Why a request was refused with a 400 or a 409. `Invalid` and `Conflict` are the codes of every refusal that
  * has no reason of its own in this list; the others are the reasons the clients' screens show today.
  */
-export type RefusalCode = "invalid" | "envelopeElsewhere" | "envelopeExpired" | "envelopeBeforeTeamHere" | "newerDecisionApplied" | "numberDateOutOfRange" | "budgetAboveLimit" | "conflict" | "observationsFull" | "budgetAlreadySet" | "budgetNotSet" | "kpiExists" | "kpiUnchanged" | "kpiStillAimed" | "kpiStillTargeted" | "planMissing" | "aimMissing" | "aimExists" | "aimsFull" | "kpiUnlisted" | "targetExists" | "targetsFull" | "targetMissing";
+export type RefusalCode = "invalid" | "envelopeElsewhere" | "envelopeExpired" | "envelopeBeforeTeamHere" | "newerDecisionApplied" | "numberDateOutOfRange" | "budgetAboveLimit" | "conflict" | "observationsFull" | "budgetAlreadySet" | "budgetNotSet" | "kpiExists" | "kpiUnchanged" | "kpiStillAimed" | "kpiStillTargeted" | "planMissing" | "aimMissing" | "aimExists" | "aimsFull" | "kpiUnlisted" | "targetExists" | "targetsFull" | "targetMissing" | "deviceKeyRevoked" | "teamMovedAway";
