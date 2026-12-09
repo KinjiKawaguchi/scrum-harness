@@ -54,6 +54,23 @@ export const isSameName = (left: string, right: string): boolean => left.toLower
 
 const hasUnit = (reading: Extract<OrgReading, { kind: 'read' }>): boolean => reading.definition.units.some((unit) => unit.id === reading.unit)
 
+/**
+ * Whether an agent in the unit `agentUnit` is one the team that is the unit `team` speaks for: the agents of the team's own unit, and those of every unit below it
+ * that has no team of its own, up to a unit that has one (the node reads the same reach: `OrgDefinition::team_of` of agency). An agent in no unit, or in a unit the
+ * definition does not have, belongs to no team.
+ */
+export function isInReach(definition: Definition, team: string, agentUnit: string | null): boolean {
+  let at = agentUnit
+  // A definition is signed and checked for a cycle; the bound keeps a malformed copy from looping all the same.
+  for (let steps = 0; at !== null && steps <= definition.units.length; steps += 1) {
+    if (at === team) return true
+    const unit = definition.units.find((one) => one.id === at)
+    if (unit === undefined || unit.hasTeam) return false
+    at = unit.parent
+  }
+  return false
+}
+
 /** The agent entry that adds `name` to the unit: what goes into `agents` of the next definition version. */
 export const agentEntryFor = (name: string, unit: string): string => JSON.stringify({ id: name.toLowerCase(), label: name, unit })
 
@@ -64,7 +81,7 @@ export const agentEntryFor = (name: string, unit: string): string => JSON.string
 export function whyNotInOrg(reading: OrgReading, name: string): string | null {
   if (reading.kind !== 'read' || !hasUnit(reading)) return null
   const own = reading.definition.agents.find((agent) => isSameName(agent.id, name))
-  if (own?.unit === reading.unit) return null
+  if (own !== undefined && isInReach(reading.definition, reading.unit, own.unit)) return null
   const where = own === undefined ? 'is not an agent of the org' : own.unit === null ? 'is an agent in no unit' : `is an agent of the unit ${own.unit}`
   return `${name} ${where}, not of the unit ${reading.unit} (definition version ${reading.definition.version}). The next definition version needs the agent ${agentEntryFor(name, reading.unit)}`
 }
@@ -100,7 +117,7 @@ export function lintOrg(reading: OrgReading, config: Config): readonly Finding[]
   }
   // The worker identity of the team's ticket sessions is run by the harness, though it is not a member: the sessions count as it.
   const members = [...teamNamesOf(config), ...(config.launch?.ticket === undefined ? [] : [config.launch.ticket.agent])]
-  const agents = definition.agents.filter((agent) => agent.unit === unit)
+  const agents = definition.agents.filter((agent) => isInReach(definition, unit, agent.unit))
   const missing = members.filter((name) => !agents.some((agent) => isSameName(agent.id, name)))
   const unrun = agents.filter((agent) => !members.some((name) => isSameName(agent.id, name)))
   return [
@@ -118,7 +135,10 @@ export function lintOrg(reading: OrgReading, config: Config): readonly Finding[]
         rule: 'M-ORG-AGENT-UNRUN',
         subject: agent.id,
         severity: 'high',
-        message: `${agent.id} is an agent of the unit ${unit} in the org definition (version ${definition.version}) that the harness does not run`,
+        message:
+          agent.unit === unit
+            ? `${agent.id} is an agent of the unit ${unit} in the org definition (version ${definition.version}) that the harness does not run`
+            : `${agent.id} is an agent of the unit ${agent.unit}, which the team ${unit} speaks for, in the org definition (version ${definition.version}) that the harness does not run`,
         fix: `Remove ${agent.id} from the next definition version (the owner signs it) if it is retired, or add it to the members of the configuration and start it`,
       }),
     ),

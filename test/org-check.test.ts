@@ -20,16 +20,23 @@ const dir = mkdtempSync(join(tmpdir(), 'scrum-org-work-'))
 const launch = { tmuxSession: 'team', defaults: { model: 'model-a' }, members: { Lead: { dir }, Alice: { dir }, Bob: { dir } } }
 const parsed = parseConfig({ ...base, techlead: 'Lead', members: ['Alice', 'Bob'], launch }) as Config
 
+/** A unit of a test definition: its id alone, or with the unit it is in and whether it has a team of its own. */
+type UnitSpec = string | { readonly id: string; readonly parent?: string; readonly team?: true }
+const unitOf = (spec: UnitSpec): Record<string, unknown> =>
+  typeof spec === 'string'
+    ? { id: spec, label: spec }
+    : { id: spec.id, label: spec.id, ...(spec.parent === undefined ? {} : { parent: spec.parent }), ...(spec.team === true ? { team: { node: 'https://app.example.com' } } : {}) }
+
 /** The org `acme` with the unit `app` and the given agents (an agent is `[id, unit]`). */
-const definitionOf = (w: World, agents: readonly (readonly [string, string | null])[], units: readonly string[] = ['app', 'other']): Record<string, unknown> => ({
+const definitionOf = (w: World, agents: readonly (readonly [string, string | null])[], units: readonly UnitSpec[] = ['app', 'other']): Record<string, unknown> => ({
   ...w.definition,
-  units: units.map((id) => ({ id, label: id })),
+  units: units.map(unitOf),
   agents: agents.map(([id, unit]) => ({ id, label: id, ...(unit === null ? {} : { unit }) })),
 })
 const AGENTS = [['lead', 'app'], ['alice', 'app'], ['bob', 'app']] as const
 
 /** A state directory that holds the given definition, as the op would keep it, and the configuration that pins the world's root key. */
-function kept(agents: readonly (readonly [string, string | null])[], units?: readonly string[], extra: Partial<Config> = {}) {
+function kept(agents: readonly (readonly [string, string | null])[], units?: readonly UnitSpec[], extra: Partial<Config> = {}) {
   const w = world()
   const p = paths(mkdtempSync(join(tmpdir(), 'scrum-org-state-')))
   writeDefinition(p.talk, 3, w.signedDefinition(definitionOf(w, agents, units)))
@@ -62,6 +69,58 @@ describe('the members the harness runs against the agents of the unit in the org
     const none = kept([['lead', 'app'], ['alice', 'app'], ['bob', null]])
     assert.match(whyNotInOrg(read(none), 'Bob') ?? '', /^Bob is an agent in no unit, not of the unit app/)
     assert.match(whyNotInOrg(read(kept([['lead', 'app']])), 'Bob') ?? '', /^Bob is not an agent of the org, not of the unit app/)
+  })
+
+  describe('the reach of the team: its unit, and the units below it with no team of their own', () => {
+    // `app` is the team; `tools` and `lint` (under `tools`) have no team; `mobile` has one, and `ios` is under it.
+    const UNITS: readonly UnitSpec[] = [
+      { id: 'app', team: true },
+      { id: 'tools', parent: 'app' },
+      { id: 'lint', parent: 'tools' },
+      { id: 'mobile', parent: 'app', team: true },
+      { id: 'ios', parent: 'mobile' },
+      'other',
+    ]
+    const withBob = (unit: string | null, ...more: readonly (readonly [string, string | null])[]) => kept([['lead', 'app'], ['alice', 'app'], ['bob', unit], ...more], UNITS)
+
+    it('takes an agent of the team\'s own unit', () => {
+      assert.deepEqual(rules(withBob('app')), [])
+      assert.equal(whyNotInOrg(read(withBob('app')), 'Bob'), null)
+    })
+
+    it('takes a member whose unit has no team and is under the team\'s, and names no member missing for it', () => {
+      assert.deepEqual(rules(withBob('tools')), [])
+      assert.equal(whyNotInOrg(read(withBob('tools')), 'Bob'), null)
+    })
+
+    it('takes a member two units down with no team on the way', () => {
+      assert.deepEqual(rules(withBob('lint')), [])
+      assert.equal(whyNotInOrg(read(withBob('lint')), 'Bob'), null)
+    })
+
+    it('names an agent of a unit with no team below the team\'s that the harness does not run, and says which unit it is in', () => {
+      const state = withBob('app', ['carol', 'tools'], ['dave', 'lint'])
+      assert.deepEqual(rules(state), ['M-ORG-AGENT-UNRUN high carol', 'M-ORG-AGENT-UNRUN high dave'])
+      const [carol] = lintOrg(read(state), state.config)
+      assert.match(carol?.message ?? '', /^carol is an agent of the unit tools, which the team app speaks for, in the org definition \(version 3\) that the harness does not run$/)
+    })
+
+    it('leaves out the agents of a unit that has a team of its own, and those below it', () => {
+      assert.deepEqual(rules(withBob('app', ['carol', 'mobile'], ['dave', 'ios'])), [])
+      assert.deepEqual(rules(withBob('mobile')), ['M-ORG-MEMBER-MISSING high Bob'])
+      assert.match(whyNotInOrg(read(withBob('ios')), 'Bob') ?? '', /^Bob is an agent of the unit ios, not of the unit app/)
+    })
+
+    it('takes no agent in no unit, in a unit the definition does not have, or in a unit that does not lead up to the team', () => {
+      assert.deepEqual(rules(withBob('app', ['carol', null], ['dave', 'nowhere'], ['erin', 'other'])), [])
+      assert.deepEqual(rules(withBob(null)), ['M-ORG-MEMBER-MISSING high Bob'])
+      assert.deepEqual(rules(withBob('nowhere')), ['M-ORG-MEMBER-MISSING high Bob'])
+    })
+
+    it('does not loop on units that are each in the other', () => {
+      const loop: readonly UnitSpec[] = [{ id: 'app', team: true }, { id: 'x', parent: 'y' }, { id: 'y', parent: 'x' }]
+      assert.deepEqual(rules(kept([['lead', 'app'], ['alice', 'app'], ['bob', 'x']], loop)), ['M-ORG-MEMBER-MISSING high Bob'])
+    })
   })
 
   describe('with sessions made for tickets', () => {

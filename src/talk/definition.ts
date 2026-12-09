@@ -11,6 +11,10 @@ export type PersonEntry = { readonly id: string; readonly label: string; readonl
 /** A unit of the org (`units`), and an agent of the org (`agents`) with the unit it is in, when it is in one. A definition written without units has neither. */
 export type UnitEntry = {
   readonly id: string
+  /** The unit this one is in; null for a unit at the top */
+  readonly parent: string | null
+  /** Whether the unit has a team of its own (`team`): the agents of a unit below it are its team's, not those of a team above */
+  readonly hasTeam: boolean
   /** The kinds of key custody a device may have to write to the unit's team (`team.talk.custody`); null while the definition says nothing of it */
   readonly talkCustody: readonly string[] | null
 }
@@ -66,7 +70,9 @@ function definitionOf(body: Record<string, unknown>): Definition | null {
     version: body.version,
     people: people.filter((person): person is PersonEntry => person !== null),
     revoked: new Set(body.revoked),
-    units: entriesOf(body.units, (entry) => (isText(entry.id) ? { id: entry.id, talkCustody: talkCustodyOf(entry) } : null)),
+    units: entriesOf(body.units, (entry) =>
+      isText(entry.id) ? { id: entry.id, parent: isText(entry.parent) ? entry.parent : null, hasTeam: isRecord(entry.team), talkCustody: talkCustodyOf(entry) } : null,
+    ),
     agents: entriesOf(body.agents, (entry) => (isText(entry.id) ? { id: entry.id, unit: isText(entry.unit) ? entry.unit : null } : null)),
   }
 }
