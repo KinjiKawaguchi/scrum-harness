@@ -5,7 +5,7 @@ import type { MemberState } from '../team/types.ts'
 import { EMPTY_DONE_TIMES, type DoneTimes } from './done-at.ts'
 import { epicForecasts, epicRefsOf } from './epics.ts'
 import { peopleOf } from './people.ts'
-import { requestsOf } from './requests.ts'
+import { waitingRequestsOf } from './requests.ts'
 import type { TeamView } from './types.ts'
 import { workItems } from './work.ts'
 
@@ -27,15 +27,15 @@ export type ViewInput = {
 
 /**
  * The team as a TeamView. `generatedAt` is when the board was read, so a client can tell that a quiet harness is stale.
- * People and requests are from the same board; the work list leaves out finished items that are closed.
+ * People and the work list are from the board (the work list leaves out finished items that are closed); the requests are the ones the team filed.
  */
 export function buildTeamView(input: ViewInput): TeamView {
   const { config, snapshot, members, stored, now } = input
   const doneTimes = input.doneTimes ?? EMPTY_DONE_TIMES
   const items: readonly BoardItem[] = snapshot.items
   // What waits for an answer is all that the people's states and the owner's line are about, whichever requests the view lists.
-  const waiting = requestsOf(items, config, snapshot.fetchedAt, stored)
-  const requests = input.teamTurn === true ? requestsOf(items, config, snapshot.fetchedAt, stored, true) : waiting
+  const waiting = waitingRequestsOf(stored)
+  const requests = input.teamTurn === true ? waitingRequestsOf(stored, true) : waiting
   return {
     org: input.org,
     team: input.team,

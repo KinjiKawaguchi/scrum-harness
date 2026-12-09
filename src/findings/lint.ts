@@ -1,4 +1,5 @@
 import { lintBoard } from '../board/rules.ts'
+import { lintDecisionsWithoutRequest } from '../board/judge-requests.ts'
 import { loadSnapshot } from '../board/snapshot.ts'
 import type { Snapshot } from '../board/types.ts'
 import { teamNamesOf, type Config } from '../config.ts'
@@ -137,6 +138,7 @@ export function lintAll(ctx: LintContext): LintResult {
     ...lintDispatch(ctx.dispatches ?? [], ctx.config, ctx.now, subordinates, ctx.snapshot, ctx.seen ?? {}),
     ...evaluateAlerts({ ...ctx, dispatches: ctx.dispatches ?? [], alerts: ctx.alerts ?? EMPTY_ALERT_STATE }).findings,
     ...lintRequests(ctx.requests ?? [], ctx.config),
+    ...lintDecisionsWithoutRequest(snapshot, ctx.requests ?? [], ctx.config),
     ...lintStartFailures(ctx.startFailures ?? [], ctx.members),
     ...lintRefusedStarts(ctx.memberSources ?? [], ctx.members),
     ...lintTicketWorktrees(ctx.ticketSessions ?? []),
