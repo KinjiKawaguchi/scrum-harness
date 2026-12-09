@@ -1,13 +1,15 @@
-import { label } from '../board/rules.ts'
 import type { BoardItem } from '../board/types.ts'
 import type { Config } from '../config.ts'
 import { authorOf, isOpen } from '../requests/model.ts'
 import { isExplanation } from '../requests/explanation.ts'
 import type { OwnerRequest } from '../requests/types.ts'
-import { blockedReasonOf, blockedSince } from './work.ts'
+import { blockedReasonOf } from './work.ts'
 import type { Request } from './types.ts'
 
-/** Items blocked on a decision of the owner: the open issues whose blocked reason is the configured "needs a decision" reason. */
+/**
+ * Items blocked on a decision of the owner: the open issues whose blocked reason is the configured "needs a decision" reason. The view does not list them as requests
+ * (a request is what the team filed, with its explanation); they are what a `judge` answer is looked up in.
+ */
 export function pendingDecisionItems(items: readonly BoardItem[], config: Config): readonly BoardItem[] {
   return items.filter(
     (item) =>
@@ -47,32 +49,8 @@ export function storedRequestOf(request: OwnerRequest): Request {
 /**
  * The open requests the team filed, newest first. Those that wait for the owner (or the addressee) are always listed; those the owner has answered, whose turn is
  * the team's, only with `teamTurn`, which the node asks for. A node that does not ask, or an older one, is never sent them: they would reach the owner's inbox
- * as if they waited. A closed request is never listed.
+ * as if they waited. A closed request is never listed. A board item blocked on a decision is not a request: only a stored one is listed.
  */
 export function waitingRequestsOf(stored: readonly OwnerRequest[], teamTurn = false): Request[] {
   return stored.filter((request) => isOpen(request) && (teamTurn || request.waiting === 'owner')).map(storedRequestOf)
-}
-
-/**
- * The requests of the owner: what the team filed, then the board items blocked on a decision (`pendingDecision`).
- * A request addressed to nobody goes to the owner.
- */
-export function requestsOf(items: readonly BoardItem[], config: Config, fetchedAt: string, stored: readonly OwnerRequest[], teamTurn = false): Request[] {
-  const decisions = pendingDecisionItems(items, config).map((item): Request => {
-    const ref = label(item)
-    const since = blockedSince(item, fetchedAt)
-    return {
-      id: ref,
-      kind: 'pendingDecision',
-      title: item.title,
-      context: `Blocked on a decision since ${since}.`,
-      from: 'board',
-      createdAt: `${since}T00:00:00Z`,
-      issue: ref,
-      blocks: [ref],
-      options: [],
-      answerWith: { kind: 'judge', target: ref },
-    }
-  })
-  return [...waitingRequestsOf(stored, teamTurn), ...decisions]
 }

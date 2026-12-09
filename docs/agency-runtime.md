@@ -54,7 +54,7 @@ The node calls `scrum runtime` for every read of a team (a view for each desk sc
 | TeamView | From |
 |---|---|
 | `people` | The lead (`techlead`), the `members`, and the owner. |
-| `requests` | The questions and proposals the team filed that wait for the owner (`scrum request`, below), then one `pendingDecision` for each open issue whose blocked reason is `reasonJudge`. With `teamTurn` (below), also the open requests the owner has answered. |
+| `requests` | The questions and proposals the team filed that wait for the owner (`scrum request`, below), and nothing else: an issue whose blocked reason is `reasonJudge` is not listed, and no request of the kind `pendingDecision` is made (a decision reaches the inbox because a request was filed for it). With `teamTurn` (below), also the open requests the owner has answered. |
 | `work` | Open issues whose status is one of the configured `statuses`, without parents of other items, issues by `excludeAuthors`, and closed items. |
 | `epics` | Items that other items name as their parent, while a child is unfinished (finished means `release` or `done`). Parents are read only when `dispatch` or `alerts` is enabled. |
 
@@ -71,7 +71,7 @@ The owner is `owner`, a human, with state `unknown` and a one-line count of wait
 
 A question or a proposal keeps its id (`r-<date>-<time>-<4 characters>`), its options (`isRecommended` is always present; `detail` only when given), its `document` (a proposal's Markdown), and `answerWith` of `{"kind":"answer","target":"<id>"}`. The owner's words appear in a thread as `owner` only when they came through a verified `decide`, which records the decider's id. `scrum request add` and `reply` refuse the names `owner`, `board`, and `unverified` for `--from`, and a stored message that claims to be the owner's without a recorded decider is reported as `unverified`. Once the owner has answered, it is no longer reported until the team replies and the turn returns to the owner; then `thread` carries the earlier messages, oldest first. A request that is closed is not reported.
 
-A pending decision uses the issue's ref (`app#14`) as its id, `from` is `board`, `createdAt` is the day the block began, and `answerWith` is `{"kind":"judge","target":"app#14"}`.
+The view lists this team's stored requests only, once, whether or not the team has a `team` filter. An issue blocked on a decision that no open request names in its `issue` is not shown to the owner; B-JUDGE-NO-REQUEST (`docs/rules.md`) tells the lead to file one or clear the reason. The kind `pendingDecision` stays in the contract so that a client that still knows it reads a view, and a `judge` answer for an issue blocked on a decision (below) is still applied.
 
 Work items: `blocked.reason` is `needsDecision` for `reasonJudge`. Other reasons map through `runtime.blockedReasons` (below); a reason that is not listed is `external`. A block without a start date counts from the day the board was read. `points` appears only for whole numbers.
 
@@ -126,7 +126,7 @@ The node calls `decide` only after it has verified the decision. The harness che
   1. It posts a comment on the issue: a first line `<!-- agency-runtime:decision by=<person> -->`, then a line saying the rest is quoted data relayed by the node, then the choice (if there is one) and the text inside a fenced block, so no mention, link, image, or HTML in it takes effect. If the same comment is already there (a retry), it does not post it again.
   2. It clears the blocked reason with the configured `scripts.setReason` script (`<number> <reasonNone>`), and updates its board copy.
 
-  The comment comes first, so a failure in between is retried without losing the answer. `judge` needs `scripts.setReason`; without it the answer is 503. An id that is not a pending decision is 404.
+  The comment comes first, so a failure in between is retried without losing the answer. `judge` needs `scripts.setReason`; without it the answer is 503. An id that is not an open issue blocked on a decision is 404.
 
 ## `tokenUsage`: token use by day and person
 

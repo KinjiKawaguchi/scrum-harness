@@ -8,6 +8,7 @@ import { label, lintBoard } from '../src/board/rules.ts'
 import { saveSnapshot } from '../src/board/snapshot.ts'
 import type { BoardItem } from '../src/board/types.ts'
 import { runRuntime } from '../src/agency-runtime/handle.ts'
+import { pendingDecisionItems } from '../src/agency-runtime/requests.ts'
 import type { TeamView } from '../src/agency-runtime/types.ts'
 import { paths } from '../src/store.ts'
 import { board as sampleBoard, config as runtimeConfig } from './agency-runtime-board.ts'
@@ -30,7 +31,7 @@ describe('an item\'s reference', () => {
     assert.match(findings[0]?.message ?? '', /^ENG-123 has no Status/)
   })
 
-  it('is the id of a work item and the target of a decision in the team view', () => {
+  it('is the id of a work item in the team view, and the target a decision names, which is not a request', () => {
     const p = paths(mkdtempSync(join(tmpdir(), 'scrum-item-ref-')))
     const blocked = tracked({ title: 'Drop the old export?', status: 'Next', reason: runtimeConfig.reasonJudge, since: '2026-10-07' })
     saveSnapshot(p, { ...sampleBoard(), items: [blocked] })
@@ -38,8 +39,8 @@ describe('an item\'s reference', () => {
     const output = runRuntime(input, { p, config: runtimeConfig, now: NOW, ports: fakePorts(), spawnRefresh: () => undefined, spawnUsageIndex: () => undefined })
     const view = (JSON.parse(output.stdout) as { result: TeamView }).result
     assert.deepEqual(view.work.map((one) => one.ref), ['ENG-123'])
-    const request = view.requests.find((one) => one.kind === 'pendingDecision')
-    assert.deepEqual([request?.id, request?.issue, request?.answerWith], ['ENG-123', 'ENG-123', { kind: 'judge', target: 'ENG-123' }])
+    assert.deepEqual(view.requests, [])
+    assert.deepEqual(pendingDecisionItems([blocked], runtimeConfig).map((one) => label(one)), ['ENG-123'])
   })
 
   it('finds an item again by the label a command names, also when the item is new to the board copy', () => {
