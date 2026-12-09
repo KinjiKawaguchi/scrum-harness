@@ -1,7 +1,7 @@
-import { readdirSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { SessionDirectory } from '../../ports/index.ts'
-import { isPidAlive, readJson } from '../../store.ts'
+import { isPidAlive } from '../../store.ts'
 import type { ActivityState, SessionSignal } from '../../team/types.ts'
 import { claudeConfigDirs, projectsDirs, sessionsDirs, settingsPaths } from './config-dirs.ts'
 import { commandLineOf, hasAgencyEntry } from './process-args.ts'
@@ -15,14 +15,51 @@ export function findSessionName(records: readonly SessionRecord[], sessionId: st
   return typeof record?.name === 'string' ? record.name : null
 }
 
+/**
+ * Parses the first complete JSON object of a record and ignores whatever follows it. Claude Code overwrites a record in place, so when the new text is
+ * shorter than the old one the tail of the old text is left behind (a stray `}`), and the record as a whole is not valid JSON.
+ */
+export function parseRecordText(text: string): SessionRecord | null {
+  let depth = 0
+  let isInString = false
+  let isEscaped = false
+  for (let index = 0; index < text.length; index += 1) {
+    const char = text[index]
+    if (isInString) {
+      if (isEscaped) isEscaped = false
+      else if (char === '\\') isEscaped = true
+      else if (char === '"') isInString = false
+      continue
+    }
+    if (char === '"') isInString = true
+    if (char === '{') depth += 1
+    if (char === '}') depth -= 1
+    if (char === '}' && depth === 0) return parseObject(text.slice(0, index + 1))
+  }
+  return null
+}
+
+function parseObject(text: string): SessionRecord | null {
+  try {
+    const value: unknown = JSON.parse(text)
+    return typeof value === 'object' && value !== null ? (value as SessionRecord) : null
+  } catch {
+    return null
+  }
+}
+
 /** Reads ~/.claude/sessions/<pid>.json. It is Claude Code's internal record, so anything unreadable is discarded. */
 export function readSessionRecords(dir: string): readonly SessionRecord[] {
   try {
     return readdirSync(dir)
       .filter((name) => name.endsWith('.json'))
       .flatMap((name) => {
-        const record = readJson<SessionRecord | null>(join(dir, name), null)
-        return record === null ? [] : [record]
+        try {
+          const record = parseRecordText(readFileSync(join(dir, name), 'utf8'))
+          return record === null ? [] : [record]
+        } catch {
+          return []
+        }
       })
   } catch {
     return []
