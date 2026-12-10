@@ -48,8 +48,8 @@ function stateOf(member: MemberState, role: 'lead' | 'member', holding: readonly
   return { state: 'away', status: 'No live session' }
 }
 
-/** The lead and the members as agents, then the owner as a human. */
-export function peopleOf(members: readonly MemberState[], items: readonly BoardItem[], requests: readonly Request[], config: Config, now: Date): PersonStatus[] {
+/** The lead and the members as agents, then `extra` (the team's ticket worker), then the owner as a human. */
+export function peopleOf(members: readonly MemberState[], items: readonly BoardItem[], requests: readonly Request[], config: Config, now: Date, extra: readonly PersonStatus[] = []): PersonStatus[] {
   const isTalking = talkOf(config) !== null
   const agents = members.map((member): PersonStatus => {
     const role = member.name === config.techlead ? 'lead' : 'member'
@@ -60,5 +60,5 @@ export function peopleOf(members: readonly MemberState[], items: readonly BoardI
   })
   const waiting = requests.length === 0 ? 'No requests are waiting for an answer' : `${plural(requests.length, 'request is', 'requests are')} waiting for an answer`
   const owner: PersonStatus = { id: OWNER_ID, label: config.ownerLabel, kind: 'human', role: 'member', state: 'unknown', status: waiting, holding: [] }
-  return [...agents, owner]
+  return [...agents, ...extra, owner]
 }
