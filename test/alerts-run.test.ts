@@ -315,3 +315,23 @@ describe('a red main of a watched repository', () => {
     assert.equal(sent.filter(([, body]) => body.includes('acme/app')).length, 1)
   })
 })
+
+describe('ready tickets that wait while the machine has room', () => {
+  const dispatching = { ...enabled, launch: { tmuxSession: 't', members: {}, defaults: {}, ticket: { worktrees: '/w', repos: {}, agent: 'W', dispatch: { machine: 'box', as: 'A', stallLeadMinutes: 30, stallOwnerMinutes: 60 } } } } as unknown as Config
+  const stalled = (minutes: number) => writeJson(p.ticketCapacity, { at: NOW.toISOString(), machine: 'box', since: new Date(NOW.getTime() - minutes * 60_000).toISOString(), startable: 2, working: 1, capacity: 4, why: null })
+  const findings = (config: Config) => lintAll(loadContext(p, config, NOW, sessions)).active.filter((finding) => finding.rule === 'M-TICKET-STALLED')
+
+  it('is a finding for the lead after the lead time, and is gone when the record says sessions start', () => {
+    stalled(31)
+    assert.equal(findings(dispatching).length, 1)
+    writeJson(p.ticketCapacity, { at: NOW.toISOString(), machine: 'box', since: null, startable: 2, working: 2, capacity: 4, why: null })
+    assert.equal(findings(dispatching).length, 0)
+  })
+
+  it('reaches the owner as one desktop notice after the owner time, once', () => {
+    stalled(61)
+    step(NOW, false, dispatching)
+    step(NOW, false, dispatching)
+    assert.equal(sent.filter(([, body]) => body.includes('box')).length, 1)
+  })
+})

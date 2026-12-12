@@ -1,10 +1,13 @@
 import type { Snapshot } from '../board/types.ts'
 import type { Config } from '../config.ts'
 import { expandHome } from '../paths.ts'
+import type { Paths } from '../store.ts'
 import type { Ports } from '../ports/index.ts'
 import type { TicketDispatch } from './dispatch-config.ts'
 import { readyTickets, type ReadyTicket } from './dispatch-ready.ts'
 import { heldBack, readRefused, saveRefused, withRefusal } from './dispatch-refused.ts'
+import { nextCapacity, readCapacity, saveCapacity } from './capacity.ts'
+import type { TicketConfig } from './config.ts'
 import { routeTicket } from './epics.ts'
 import { watchOrphans } from './orphans.ts'
 import type { TicketDeps } from './launch.ts'
@@ -48,39 +51,54 @@ function heldReason(config: Config, ports: Ports, ready: ReadyTicket): string | 
   return route.where === 'there' ? `it belongs to the team of ${route.epic}, which starts it` : null
 }
 
+/** What one look of the dispatch found: the lines to print, and what the stall watch needs of it. */
+type Look = { readonly lines: readonly string[]; readonly startable: number; readonly working: number; readonly why: string | null; readonly hasStarted: boolean }
+
+/** The look of a run that may start one session (see `dispatchTicket`), with the number of tickets that could start and what held a start back. */
+function look(config: Config, ports: Ports, deps: TicketDeps, snapshot: Snapshot, exists: (path: string) => boolean, ticket: TicketConfig, dispatch: TicketDispatch, paths: Paths): Look {
+  const sessions = readTicketSessions(paths.ticketSessions)
+  const windows = ports.members.windows(config.launch?.tmuxSession ?? '') ?? []
+  watchOrphans(config, snapshot, sessions, windows, paths.ticketOrphans, deps.now())
+  const working = sessions.filter((one) => one.isHandedOver !== true).length
+  const refused = readRefused(paths.ticketDispatch)
+  const held = heldBack(refused, deps.now())
+  const candidates = readyTickets(snapshot, config, ticket, dispatch.as, sessions, windows).filter((one) => !held.has(one.found.name))
+  const base = { startable: candidates.length, working, hasStarted: false }
+  if (working >= ticket.maxSessions || candidates.length === 0) return { ...base, lines: [], why: null }
+  const limit = overLimit(dispatch, ports, ticket.worktrees, exists)
+  if (limit !== null) return { ...base, lines: [`ticket dispatch: nothing started: ${limit}`], why: limit }
+  const lines: string[] = []
+  const reasons: string[] = []
+  let record = refused
+  let hasStarted = false
+  for (const ready of candidates.slice(0, MOST_TRIES)) {
+    const { name, ref } = ready.found
+    const reason = heldReason(config, ports, ready)
+    const text = reason === null ? startTicket(config, ports, { ...deps, starter: dispatch.as }, `${ready.item.repo}#${ready.item.number}`, false) : `${name}: not started: ${reason}`
+    hasStarted = reason === null && readTicketSessions(paths.ticketSessions).some((one) => one.name === name)
+    if (hasStarted) {
+      lines.push(text)
+      break
+    }
+    record = withRefusal(record, name, text, deps.now())
+    reasons.push(`${labelOf(ref)}: ${text.replace(`${name}: not started: `, '').slice(0, 120)}`)
+    lines.push(`${labelOf(ref)}: not started by the ticket dispatch: ${text.slice(0, 300)}`)
+  }
+  if (record !== refused) saveRefused(paths.ticketDispatch, record)
+  return { ...base, lines, hasStarted, why: hasStarted ? null : `${reasons.length} ticket${reasons.length === 1 ? '' : 's'} refused (${reasons.join('; ').slice(0, 300)})` }
+}
+
 /**
  * One start for a ticket that is ready, when this machine is the one the team names, a session may still run, and the machine has the memory, the disk and
  * the load for it. At most one session is started in a run, by the same path as `scrum ticket start`, for the first ticket of the board's order that nobody
- * holds. Returns the lines to print: nothing when there was nothing to do.
+ * holds. Keeps what the look found for the stall watch (`cache/ticket-capacity.json`). Returns the lines to print: nothing when there was nothing to do.
  */
 export function dispatchTicket(config: Config, ports: Ports, deps: TicketDeps, snapshot: Snapshot, exists: (path: string) => boolean): readonly string[] {
   const ticket = config.launch?.ticket
   const dispatch = ticket?.dispatch
   if (ticket === undefined || dispatch === undefined || deps.paths === undefined || deps.machine !== dispatch.machine) return []
-  const sessions = readTicketSessions(deps.paths.ticketSessions)
-  watchOrphans(config, snapshot, sessions, ports.members.windows(config.launch?.tmuxSession ?? '') ?? [], deps.paths.ticketOrphans, deps.now())
-  if (sessions.filter((one) => one.isHandedOver !== true).length >= ticket.maxSessions) return []
-  const windows = ports.members.windows(config.launch?.tmuxSession ?? '') ?? []
-  const refused = readRefused(deps.paths.ticketDispatch)
-  const held = heldBack(refused, deps.now())
-  const candidates = readyTickets(snapshot, config, ticket, dispatch.as, sessions, windows).filter((one) => !held.has(one.found.name))
-  if (candidates.length === 0) return []
-  const limit = overLimit(dispatch, ports, ticket.worktrees, exists)
-  if (limit !== null) return [`ticket dispatch: nothing started: ${limit}`]
-  const lines: string[] = []
-  let record = refused
-  for (const ready of candidates.slice(0, MOST_TRIES)) {
-    const { name, ref } = ready.found
-    const reason = heldReason(config, ports, ready)
-    const text = reason === null ? startTicket(config, ports, { ...deps, starter: dispatch.as }, `${ready.item.repo}#${ready.item.number}`, false) : `${name}: not started: ${reason}`
-    const isStarted = reason === null && readTicketSessions(deps.paths.ticketSessions).some((one) => one.name === name)
-    if (isStarted) {
-      lines.push(text)
-      break
-    }
-    record = withRefusal(record, name, text, deps.now())
-    lines.push(`${labelOf(ref)}: not started by the ticket dispatch: ${text.slice(0, 300)}`)
-  }
-  if (record !== refused) saveRefused(deps.paths.ticketDispatch, record)
-  return lines
+  const found = look(config, ports, deps, snapshot, exists, ticket, dispatch, deps.paths)
+  const previous = readCapacity(deps.paths.ticketCapacity)
+  saveCapacity(deps.paths.ticketCapacity, nextCapacity(previous, { machine: dispatch.machine, startable: found.startable, working: found.working, capacity: ticket.maxSessions, why: found.why, hasStarted: found.hasStarted }, deps.now()))
+  return found.lines
 }
