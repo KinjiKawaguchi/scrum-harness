@@ -86,6 +86,15 @@ describe('which tickets are ready, and in which order', () => {
     assert.deepEqual(found.map((one) => one.item.number), [14, 6, 5, 7, 8])
   })
 
+  it('leaves out an Epic: one with sub-issues, one another item names as its parent, and the Epic the team was made for', () => {
+    const team = configOf({ epic: 'example-org/app#20' })
+    const teamTicket = team.launch?.ticket as typeof ticket
+    const items = [ready(5), ready(6, { subIssues: 2 }), ready(7), ready(8, { epic: 'app#7' }), ready(20), ready(21, { repo: 'example-org/app', number: 21 })]
+    const found = readyTickets(snapshot(items), team, teamTicket, 'Alice', [], [])
+    assert.deepEqual(found.map((one) => one.item.number), [5, 8, 21])
+    assert.deepEqual(readyTickets(snapshot(items), config, ticket, 'Alice', [], []).map((one) => one.item.number), [5, 8, 20, 21])
+  })
+
   it('leaves out a ticket that has a session or a window, and one of a repository the team has no clone of', () => {
     const session = { name: 'app-5', ticket: { repo: 'app', number: 5 }, branch: 'ticket/app-5', base: 'main', worktree: '/w', startedAt: NOW.toISOString() }
     const items = [ready(5), ready(6), ready(7), ready(8, { repo: 'example-org/app-mobile' })]
