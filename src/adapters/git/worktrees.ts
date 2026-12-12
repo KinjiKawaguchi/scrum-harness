@@ -1,5 +1,6 @@
 import { existsSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
+import { removeScratch } from './scratch.ts'
 import { type Run, runOrThrow } from '../run.ts'
 import { realProcesses, stopProcessesIn, type OsProcesses } from './stop-processes.ts'
 import type { Worktrees } from '../../ports/index.ts'
@@ -27,6 +28,7 @@ export function gitWorktrees(run: Run, os: OsProcesses = realProcesses): Worktre
       return tip.stdout.trim() === mergedHead && git(repoPath, 'branch', '-D', branch).status === 0 ? 'removed' : 'kept'
     },
     stopProcessesIn: (dir) => stopProcessesIn(run, dir, os),
+    removeScratch,
     removeLeftover: (dir) => {
       if (!existsSync(dir) || existsSync(join(dir, '.git'))) return false
       rmSync(dir, { recursive: true })
