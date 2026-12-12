@@ -5,8 +5,8 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { canonicalJson } from '../src/talk/canonical.ts'
-import { verifiedDefinition } from '../src/talk/definition.ts'
-import { readDefinitions, readLatestDefinition, writeDefinition } from '../src/talk/store.ts'
+import { MAX_DEFINITION_CHARACTERS, verifiedDefinition } from '../src/talk/definition.ts'
+import { MAX_KEPT_VERSIONS, readDefinitions, readLatestDefinition, writeDefinition } from '../src/talk/store.ts'
 
 type Pair = { readonly publicKey: string; readonly privateKey: KeyObject }
 const pairOf = (): Pair => {
@@ -145,6 +145,40 @@ describe('a delegation that is not what a version claims', () => {
     delete body.root.sequencer
     const first = rootSigned(body)
     assert.equal(verifiedDefinition(delegated(first), ROOT, 1, [first]), null)
+  })
+})
+
+describe('what bounds a delegated version', () => {
+  it('is refused when it is larger than a definition may be', () => {
+    const large = delegated(v1, (body) => { body.padding = 'x'.repeat(MAX_DEFINITION_CHARACTERS) })
+    assert.equal(verifiedDefinition(large, ROOT, 1, [v1]), null)
+  })
+  it('is refused when the sequencer key is not an Ed25519 key, though it marked the version', () => {
+    const { publicKey, privateKey } = generateKeyPairSync('ec', { namedCurve: 'prime256v1' })
+    const point = publicKey.export({ format: 'der', type: 'spki' }).subarray(-65).toString('base64')
+    const body = baseBody(1)
+    body.root.sequencer = `p256:${point}`
+    const first = rootSigned(body)
+    const { sequence: _mark, ...unmarked } = delegated(first)
+    const mark = `agency/v1/org-sequence\n${canonicalJson({ org: 'acme', version: 2, digest: digestOf(unmarked) })}`
+    const signature = sign('sha256', Buffer.from(mark, 'utf8'), { key: privateKey, dsaEncoding: 'ieee-p1363' }).toString('base64')
+    assert.equal(verifiedDefinition({ ...unmarked, sequence: { signature } }, ROOT, 1, [first]), null)
+  })
+  it('does not start from a version that carries the marks of a delegated one, though the root key signed its body', () => {
+    const marked = { ...v1, unit: 'app' }
+    assert.equal(verifiedDefinition(delegated(marked), ROOT, 1, [marked]), null)
+  })
+  it('keeps no more than the bound of versions from the newest one the root key signed, so that a longer chain stops reaching the root', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'scrum-definitions-'))
+    writeDefinition(dir, 1, v1)
+    let last = v1
+    for (let step = 0; step < MAX_KEPT_VERSIONS + 1; step += 1) {
+      last = delegated(last)
+      writeDefinition(dir, last.body.version, last)
+    }
+    assert.ok(readDefinitions(dir).length <= MAX_KEPT_VERSIONS, 'no more than the bound are kept')
+    assert.equal(verifiedDefinition(last, ROOT, 0, readDefinitions(dir)), null)
+    assert.equal(verifiedDefinition(delegated(v1), ROOT, 0, [v1])?.version, 2)
   })
 })
 

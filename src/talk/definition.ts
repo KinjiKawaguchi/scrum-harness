@@ -78,7 +78,11 @@ function definitionOf(body: Record<string, unknown>): Definition | null {
   }
 }
 
-/** A version signed by the pinned root key: the body names that key as the org's root, and the signature is its own over the `org` text. */
+/**
+ * A version signed by the pinned root key: the body names that key as the org's root, and the signature is its own over the `org` text. A document that carries
+ * the marks of a delegated version (`unit`, `sequence`, `note`) is never one, whatever signature it holds: the store keeps the chain from the newest version
+ * without those marks, so both must tell the two kinds apart in the same way.
+ */
 function isSignedByRoot(signed: Record<string, unknown>, pinnedRoot: string): boolean {
   if (!isRecord(signed.body) || typeof signed.signature !== 'string' || isDelegatedVersion(signed)) return false
   const root = signed.body.root

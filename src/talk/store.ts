@@ -191,9 +191,12 @@ export function raiseHighestVersion(dir: string, version: number): void {
   })
 }
 
-/** The org definition versions the harness has verified, as the node passed them, kept so that delivery can check a message again. The newest is kept, and with it the versions it is checked from (see `writeDefinition`). */
+/** The most versions kept from the newest one the root key signed. */
+export const MAX_KEPT_VERSIONS = 100
+
 const definitionsDir = (dir: string): string => join(dir, 'definitions')
 
+/** The org definition versions the harness has verified, as the node passed them, kept so that delivery can check a message again. The newest is kept, and with it the versions it is checked from (see `writeDefinition`). */
 export function writeDefinition(dir: string, version: number, signed: unknown): void {
   withStoreLock(dir, () => {
     const folder = definitionsDir(dir)
@@ -209,6 +212,9 @@ export function writeDefinition(dir: string, version: number, signed: unknown): 
     const kept = definitionFiles(folder)
     const anchor = kept.findLast((file) => file.version <= version && !isDelegatedVersion(file.signed))?.version ?? version
     kept.filter((file) => file.version < anchor).forEach((file) => rmSync(file.path, { force: true }))
+    // The org's own signatures make each version after the anchor, so the chain grows only as fast as the org writes; past the bound the oldest go, the chain
+    // no longer reaches the root, and the harness stays on the version it has until the root key signs one.
+    kept.filter((file) => file.version >= anchor).slice(0, -MAX_KEPT_VERSIONS).forEach((file) => rmSync(file.path, { force: true }))
   })
 }
 
