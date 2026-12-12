@@ -88,6 +88,12 @@ const queuedIdsIn = (dir: string, folder: string): readonly string[] => {
 /** The ids waiting in an inbox: the owner's messages, and the messages of agents of other teams (agent-store.ts), which share the marker. */
 const queuedIds = (dir: string): readonly string[] => [...queuedIdsIn(dir, 'inbox'), ...queuedIdsIn(dir, 'agent-inbox')]
 
+/** The owner's messages that wait in the members' inboxes. */
+export const readQueuedMessages = (dir: string): readonly StoredMessage[] => queuedIdsIn(dir, 'inbox').flatMap((id) => {
+  const message = readMessage(dir, id)
+  return message?.state === 'queued' ? [message] : []
+})
+
 /** Makes the marker say whether anything is queued. A marker left behind by a crash costs one extra start of node and is put right by the next pass. */
 export function syncQueuedMarker(dir: string): void {
   if (queuedIds(dir).length === 0) rmSync(queuedMarker(dir), { force: true })
