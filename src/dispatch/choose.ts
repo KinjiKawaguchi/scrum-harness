@@ -33,7 +33,7 @@ export function isReleaseIssue(item: BoardItem): boolean {
   return RELEASE_TITLE.test(item.title)
 }
 
-function hasSkipLabel(item: BoardItem, config: Config): boolean {
+export function hasSkipLabel(item: BoardItem, config: Config): boolean {
   const skip = dispatchOf(config).skipLabels
   return (item.labels ?? []).some((name) => skip.includes(name))
 }
@@ -62,7 +62,7 @@ export function ownDoingIssue(snapshot: Snapshot, member: string, config: Config
 }
 
 /** How to compare the "order" field. Smaller comes first, and those with an empty field go last. */
-function compare(a: number | null | undefined, b: number | null | undefined): number {
+export function compareOrder(a: number | null | undefined, b: number | null | undefined): number {
   if (a == null && b == null) return 0
   if (a == null) return 1
   if (b == null) return -1
@@ -86,7 +86,7 @@ export function candidatesFor(snapshot: Snapshot, member: string, config: Config
       (a, b) =>
         a.tier - b.tier ||
         a.rank - b.rank ||
-        compare(a.item.order, b.item.order) ||
+        compareOrder(a.item.order, b.item.order) ||
         (load.get(a.item.epic ?? '') ?? 0) - (load.get(b.item.epic ?? '') ?? 0) ||
         (a.item.number ?? 0) - (b.item.number ?? 0),
     )

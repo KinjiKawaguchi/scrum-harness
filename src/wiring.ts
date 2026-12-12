@@ -24,7 +24,11 @@ import { checkBoardModule } from './adapters/module/check.ts'
 import { loadModulePorts, type ModulePorts } from './adapters/module/load.ts'
 import { isCommandConfig, type AdaptersConfig } from './adapter-module.ts'
 import { tmuxHost } from './adapters/tmux/host.ts'
+import { linuxFreeMemoryMB } from './adapters/linux/memory.ts'
 import { linuxNotifier } from './adapters/linux/notify.ts'
+import { macosFreeMemoryMB } from './adapters/macos/memory.ts'
+import { machineProbe } from './adapters/system/machine-load.ts'
+import type { MachineProbe } from './ports/machine-load.ts'
 import { realRun } from './adapters/run.ts'
 import { systemdScheduler } from './adapters/linux/systemd.ts'
 import { launchdScheduler } from './adapters/macos/launchd.ts'
@@ -75,10 +79,17 @@ function adapterPorts(spec: AdaptersConfig, config: Config): ModulePorts {
 /** The Worker keys of this machine, which `scrum epic-team key|remove` use before any configuration is read. */
 export const buildWorkerKeys = (): WorkerKeys => agencyWorkerKeys(realRun)
 
+/** The probe of this machine's load: the free memory is read as the system tells it. Reads nothing on a system that is neither. */
+export function buildMachineProbe(platform: NodeJS.Platform = process.platform): MachineProbe {
+  if (platform === 'darwin') return machineProbe(() => macosFreeMemoryMB(realRun))
+  if (platform === 'linux') return machineProbe(() => linuxFreeMemoryMB())
+  return { read: () => null }
+}
+
 export function buildPorts(config: Config): Ports {
   const dirs = claudeDirsOf(config)
   const codexHomes = [...new Set([undefined, ...fundingDirsOf(config).codex.map(expandHome)])]
   // A board module, when the configuration names one, replaces the GitHub adapters it provides; the rest stays GitHub. A module that cannot be loaded throws: reading GitHub instead would read the wrong system.
   const board = { ...githubPorts(config), ...(config.adapters === undefined ? {} : adapterPorts(config.adapters, config)) }
-  return { ...board, ticketMaker: config.adapters === undefined ? board.ticketMaker : null, sessions: claudeCodeSessions(sessionsDirs(dirs), projectsDirs(dirs), settingsPaths(dirs)), transcripts: composeTranscripts([claudeCodeTranscripts(projectsDirs(dirs), sessionsDirs(dirs)), ...codexHomes.map((home) => codexTranscripts(home))]), members: tmuxHost(), worktrees: gitWorktrees(realRun), remote: sshRemote(realRun), teams: sameProgramAsTeams(), projectTrust: claudeCodeProjectTrust(), workerKeys: buildWorkerKeys(), grants: config.launch?.ticket?.grants === undefined ? null : agencyGrants(config.launch.ticket.grants.command, realRun), hasHooksIn: claudeHooksInstalled, hasTranscriptIn: claudeTranscriptIn, funding: config.launch?.funding === undefined ? null : agencyFundingPicker(config.launch.funding), budget: config.launch?.budget === undefined ? null : agencyBudgetReader(config.launch.budget), agentRecords: agencyAgentRecords(config), fundingSources: config.launch?.funding === undefined ? null : agencyFundingLister(config.launch.funding), launchers: { 'claude-code': claudeCodeLauncher, codex: codexLauncher }, notify: buildNotifier() }
+  return { ...board, ticketMaker: config.adapters === undefined ? board.ticketMaker : null, sessions: claudeCodeSessions(sessionsDirs(dirs), projectsDirs(dirs), settingsPaths(dirs)), transcripts: composeTranscripts([claudeCodeTranscripts(projectsDirs(dirs), sessionsDirs(dirs)), ...codexHomes.map((home) => codexTranscripts(home))]), members: tmuxHost(), worktrees: gitWorktrees(realRun), remote: sshRemote(realRun), machine: buildMachineProbe(), teams: sameProgramAsTeams(), projectTrust: claudeCodeProjectTrust(), workerKeys: buildWorkerKeys(), grants: config.launch?.ticket?.grants === undefined ? null : agencyGrants(config.launch.ticket.grants.command, realRun), hasHooksIn: claudeHooksInstalled, hasTranscriptIn: claudeTranscriptIn, funding: config.launch?.funding === undefined ? null : agencyFundingPicker(config.launch.funding), budget: config.launch?.budget === undefined ? null : agencyBudgetReader(config.launch.budget), agentRecords: agencyAgentRecords(config), fundingSources: config.launch?.funding === undefined ? null : agencyFundingLister(config.launch.funding), launchers: { 'claude-code': claudeCodeLauncher, codex: codexLauncher }, notify: buildNotifier() }
 }

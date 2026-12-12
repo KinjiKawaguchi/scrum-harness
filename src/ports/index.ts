@@ -7,6 +7,7 @@ import type { BudgetReader } from './budget.ts'
 import type { FundingLister, FundingPicker } from './funding.ts'
 import type { ProductLauncher } from './launcher.ts'
 import type { ProjectTrust } from './project-trust.ts'
+import type { MachineProbe } from './machine-load.ts'
 import type { MemberHost } from './members.ts'
 import type { Product } from '../members/config.ts'
 import type { SessionDirectory } from './sessions.ts'
@@ -24,6 +25,7 @@ export type { AgentRecordReader, NodeRecord, RecordAnswer } from './agent-record
 export type { BudgetLine, BudgetReader, BudgetState, BudgetStatus } from './budget.ts'
 export type { FundingLister, FundingPick, FundingPicker, FundingSource, FundingTool } from './funding.ts'
 export type { LaunchPlan, MemberHost } from './members.ts'
+export type { MachineLoad, MachineProbe } from './machine-load.ts'
 export type { LaunchRequest, ProductLauncher } from './launcher.ts'
 export type { ProjectTrust } from './project-trust.ts'
 export type { SessionDirectory, WatchHookTimeout, SessionEntry, TurnError } from './sessions.ts'
@@ -78,6 +80,8 @@ export type Ports = {
   readonly teams: TeamHost
   /** The other machines of the team, which a ticket that must run there is started on */
   readonly remote: RemoteHost
+  /** How loaded this machine is, which decides whether another ticket session is started on it */
+  readonly machine: MachineProbe
   readonly transcripts: TranscriptSource
   readonly notify: Notifier
 }
