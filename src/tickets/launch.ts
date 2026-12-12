@@ -41,6 +41,8 @@ export type SessionRequest = {
   readonly from: string
   /** The words of the merge daemon that took the pull request back; the session goes on with the branch as it is */
   readonly returned?: { readonly words?: string }
+  /** The session before it stopped before it finished: the session is told to go on from the branch as it is */
+  readonly restarted?: boolean
   readonly isDryRun: boolean
 }
 
@@ -53,7 +55,7 @@ const handoffOf = (ticket: TicketConfig): PromptFacts['handoff'] => (ticket.hand
 export function launchSession(config: Config, ports: Ports, deps: TicketDeps, request: SessionRequest): string {
   const ticket = config.launch?.ticket
   if (ticket === undefined || deps.paths === undefined) return 'the team has no launch.ticket in its configuration, so it makes no ticket sessions'
-  const { found, branch, read, base, from, returned, isDryRun } = request
+  const { found, branch, read, base, from, returned, restarted, isDryRun } = request
   const { ref, name } = found
   const untrusted = untrustedReason(name, labelOf(ref), read.authorAssociation)
   if (untrusted !== null) return untrusted
@@ -67,7 +69,7 @@ export function launchSession(config: Config, ports: Ports, deps: TicketDeps, re
   const makePlan = () => planMember(config, name, stateDir(), process.env.PATH, ports.launchers, {
     pickedEnv: outcome.kind === 'picked' ? outcome.pick.env : {},
     ...(gate.model === undefined ? {} : { model: gate.model }),
-    ticket: { dir, agent: ticket.agent, message: firstPrompt({ ticket: { ref, title: read.title, body: read.body, comments, othersLeftOut: others }, branch, base, handoff: handoffOf(ticket), ...(returned === undefined ? {} : { returned }) }), denied: deniedToolsOf(keyScopeOf(config)) },
+    ticket: { dir, agent: ticket.agent, message: firstPrompt({ ticket: { ref, title: read.title, body: read.body, comments, othersLeftOut: others }, branch, base, handoff: handoffOf(ticket), ...(returned === undefined ? {} : { returned }), ...(restarted === true ? { restarted } : {}) }), denied: deniedToolsOf(keyScopeOf(config)) },
   })
   const account = outcome.kind === 'picked' ? `\n${name}: ${describePick(outcome.pick)}` : outcome.kind === 'failed' ? `\n${name}: the account could not be picked (${outcome.reason}); it starts on its own settings` : ''
   if (isDryRun) return `${name}: would start in ${dir} on ${branch} from ${from}${account}`

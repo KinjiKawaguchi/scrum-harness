@@ -6,6 +6,7 @@ import type { TicketDispatch } from './dispatch-config.ts'
 import { readyTickets, type ReadyTicket } from './dispatch-ready.ts'
 import { heldBack, readRefused, saveRefused, withRefusal } from './dispatch-refused.ts'
 import { routeTicket } from './epics.ts'
+import { watchOrphans } from './orphans.ts'
 import type { TicketDeps } from './launch.ts'
 import { labelOf } from './ref.ts'
 import { readTicketSessions } from './sessions.ts'
@@ -22,7 +23,7 @@ function existingFolder(path: string, exists: (path: string) => boolean): string
 }
 
 /** Why this machine takes no more work now, or null: the limits the team set for memory, disk and load. */
-function overLimit(dispatch: TicketDispatch, ports: Ports, worktrees: string, exists: (path: string) => boolean): string | null {
+export function overLimit(dispatch: TicketDispatch, ports: Ports, worktrees: string, exists: (path: string) => boolean): string | null {
   const reads = (dispatch.diskPaths ?? [worktrees]).map((path) => ({ path, load: ports.machine.read(existingFolder(expandHome(path), exists)) }))
   const first = reads[0]?.load
   if (first === null || first === undefined || reads.some((one) => one.load === null)) return 'the load of this machine could not be read'
@@ -57,6 +58,7 @@ export function dispatchTicket(config: Config, ports: Ports, deps: TicketDeps, s
   const dispatch = ticket?.dispatch
   if (ticket === undefined || dispatch === undefined || deps.paths === undefined || deps.machine !== dispatch.machine) return []
   const sessions = readTicketSessions(deps.paths.ticketSessions)
+  watchOrphans(config, snapshot, sessions, ports.members.windows(config.launch?.tmuxSession ?? '') ?? [], deps.paths.ticketOrphans, deps.now())
   if (sessions.filter((one) => one.isHandedOver !== true).length >= ticket.maxSessions) return []
   const windows = ports.members.windows(config.launch?.tmuxSession ?? '') ?? []
   const refused = readRefused(deps.paths.ticketDispatch)

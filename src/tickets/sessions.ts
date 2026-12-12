@@ -18,7 +18,17 @@ export type TicketSession = {
   readonly isHandedOver?: boolean
   /** When a refresh first found the worktree of this ended session holding work that is not committed and pushed: the finding M-TICKET-WORKTREE stands while it is set */
   readonly keptWorktreeSince?: string
+  /** When a refresh started this session again after it had stopped (the last hour's only): no more than a few starts an hour are made */
+  readonly restarts?: readonly string[]
+  /** When a refresh first found the session stopped and could not start it again (or would not start it a fourth time in an hour), and why: the finding M-TICKET-DEAD stands while it is set */
+  readonly deadSince?: string
+  readonly deadReason?: string
+  /** The question the session's window has shown without change since `since` (as `fingerprint` tells), for the watch of prompts */
+  readonly waiting?: SessionWait
 }
+
+/** A window that shows a question and does not change. `isAnswered`: the harness pressed the keys the team set for it. `isReported`: it is still there after that, or no answer is set for it: the finding M-TICKET-PROMPT stands. */
+export type SessionWait = { readonly since: string; readonly fingerprint: string; readonly isAnswered?: boolean; readonly isReported?: boolean }
 
 export const readTicketSessions = (path: string): readonly TicketSession[] => readJson<readonly TicketSession[]>(path, [])
 

@@ -48,6 +48,7 @@ export function paths(dir: string = stateDir()) {
     memberStuck: join(dir, 'cache', 'member-stuck.json'),
     memberBackground: join(dir, 'cache', 'member-background.json'),
     ticketSessions: join(dir, 'cache', 'ticket-sessions.json'),
+    ticketOrphans: join(dir, 'cache', 'ticket-orphans.json'),
     ticketDispatch: join(dir, 'cache', 'ticket-dispatch.json'),
     /** What other machines last said of the ticket sessions that run there, one file for each machine (see tickets/remote-report.ts) */
     remoteTicketSessions: join(dir, 'cache', 'remote-ticket-sessions'),

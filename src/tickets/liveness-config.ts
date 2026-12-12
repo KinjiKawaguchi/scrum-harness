@@ -1,0 +1,45 @@
+const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
+
+/** What to press when a session's window shows a question that contains `contains` (read from its last lines, case and spacing as the program prints them). */
+export type PromptAnswer = { readonly contains: string; readonly keys: readonly string[] }
+
+/** The `launch.ticket.liveness` section: how long a window may show a question before the harness acts, and which questions it answers by itself. */
+export type TicketLiveness = {
+  /** Minutes a window shows the same question before it is answered (when an answer is set for it) or reported (when not) */
+  readonly promptMinutes?: number
+  /** Answers set by the team, besides the ones the harness knows */
+  readonly answers?: readonly PromptAnswer[]
+}
+
+export const DEFAULT_PROMPT_MINUTES = 10
+
+/** The questions the harness answers without being told, with the safe choice for each: the one that changes nothing. */
+export const KNOWN_ANSWERS: readonly PromptAnswer[] = [{ contains: 'Teach auto mode about your environment?', keys: ['2', 'Enter'] }]
+
+const KEYS = ['promptMinutes', 'answers']
+const KEY = /^(?:Enter|Escape|Tab|Up|Down|Space|[A-Za-z0-9])$/
+const MOST_ANSWERS = 20
+const MOST_KEYS = 5
+
+export const LIVENESS_WORDS =
+  'it takes optionally promptMinutes (1 to 1440, 10 by default: how long a window shows a question before the harness answers or reports it) and answers (a list of objects with contains: words of the question as the window shows them, 3 to 120 characters, and keys: up to 5 keys to press, each Enter, Escape, Tab, Up, Down, Space, or one letter or digit)'
+
+/** The section as a value of its own type, or null when a key is not known or a value is of the wrong shape. */
+export function parseLiveness(raw: unknown): TicketLiveness | null {
+  if (!isObject(raw) || Object.keys(raw).some((key) => !KEYS.includes(key))) return null
+  const { promptMinutes, answers } = raw
+  if (promptMinutes !== undefined && !(typeof promptMinutes === 'number' && Number.isInteger(promptMinutes) && promptMinutes >= 1 && promptMinutes <= 1440)) return null
+  if (answers !== undefined) {
+    if (!Array.isArray(answers) || answers.length > MOST_ANSWERS) return null
+    const isAnswer = (one: unknown): one is PromptAnswer =>
+      isObject(one) && Object.keys(one).every((key) => key === 'contains' || key === 'keys') && typeof one.contains === 'string' && one.contains.length >= 3 && one.contains.length <= 120 && !/[\u0000-\u001f\u007f]/.test(one.contains) &&
+      Array.isArray(one.keys) && one.keys.length >= 1 && one.keys.length <= MOST_KEYS && one.keys.every((key) => typeof key === 'string' && KEY.test(key))
+    if (!answers.every(isAnswer)) return null
+  }
+  return { ...(promptMinutes === undefined ? {} : { promptMinutes }), ...(answers === undefined ? {} : { answers: answers as readonly PromptAnswer[] }) }
+}
+
+/** The settings with the defaults applied: the minutes, and the answers the team set before the ones the harness knows. */
+export function livenessOf(section: TicketLiveness | undefined): { readonly promptMinutes: number; readonly answers: readonly PromptAnswer[] } {
+  return { promptMinutes: section?.promptMinutes ?? DEFAULT_PROMPT_MINUTES, answers: [...(section?.answers ?? []), ...KNOWN_ANSWERS] }
+}
