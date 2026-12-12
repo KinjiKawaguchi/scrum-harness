@@ -115,6 +115,39 @@ describe('a definition version that a delegated key signed', () => {
   })
 })
 
+describe('a delegation that is not what a version claims', () => {
+  it('is refused when the person who signed is not the one the delegation names', () => {
+    assert.equal(verifiedDefinition(delegated(v1, undefined, { unit: 'tools', signer: 'someone' }), ROOT, 1, [v1]), null)
+  })
+  it('is refused when a version a person signed carries a note, which only an agent signs', () => {
+    const { sequence: _mark, ...unmarked } = delegated(v1, undefined, { unit: 'tools' })
+    const noted = { ...unmarked, note: 'staffing' }
+    const mark = `agency/v1/org-sequence\n${canonicalJson({ org: 'acme', version: 2, digest: digestOf(noted) })}`
+    assert.equal(verifiedDefinition({ ...noted, sequence: { signature: signText(sequencerKey, mark) } }, ROOT, 1, [v1]), null)
+  })
+  it('is refused when the delegation key is not an Ed25519 key, though it signed the text', () => {
+    const { publicKey, privateKey } = generateKeyPairSync('ec', { namedCurve: 'prime256v1' })
+    const point = publicKey.export({ format: 'der', type: 'spki' }).subarray(-65).toString('base64')
+    const body = baseBody(1)
+    body.root.agentDelegations = [{ unit: 'app', agent: 'lead', publicKey: `p256:${point}` }]
+    const first = rootSigned(body)
+    const next = structuredClone(first.body) as Doc
+    next.version = 2
+    next.prev = digestOf(first)
+    next.units.push({ id: 'sub-2' })
+    const text = `agency/v1/org-agent-unit\napp\n\n${canonicalJson(next)}`
+    const unmarked = { body: next, signer: 'lead', unit: 'app', signature: sign('sha256', Buffer.from(text, 'utf8'), { key: privateKey, dsaEncoding: 'ieee-p1363' }).toString('base64') }
+    const mark = `agency/v1/org-sequence\n${canonicalJson({ org: 'acme', version: 2, digest: digestOf(unmarked) })}`
+    assert.equal(verifiedDefinition({ ...unmarked, sequence: { signature: signText(sequencerKey, mark) } }, ROOT, 1, [first]), null)
+  })
+  it('is refused, and does not fail, when the root names no sequencer', () => {
+    const body = baseBody(1)
+    delete body.root.sequencer
+    const first = rootSigned(body)
+    assert.equal(verifiedDefinition(delegated(first), ROOT, 1, [first]), null)
+  })
+})
+
 describe('the kept definitions', () => {
   const dirOf = (): string => mkdtempSync(join(tmpdir(), 'scrum-definitions-'))
   it('keep the version the root key signed, and everything after it, and drop what is before that one', () => {
