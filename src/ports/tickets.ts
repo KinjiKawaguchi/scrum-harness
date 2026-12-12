@@ -109,6 +109,11 @@ export type Worktrees = {
    * Stops with TERM the processes of the user that run in `dir` or run a program from it, so that they do not hold the folder when it is removed. What it stopped, by
    * name and process id. Never throws.
    */
+  /**
+   * Removes the folder `path` and each sibling that is named like it with `-` and a letter after it (`agency-42` and `agency-42-mutants`, not `agency-42-7`), which
+   * a session left (a build cache). Returns what it removed. Never throws: a folder that cannot be removed is left, and the next call tries again.
+   */
+  readonly removeScratch: (path: string) => readonly string[]
   readonly removeMergedBranch: (repoPath: string, branch: string, mergedHead: string) => BranchRemoval
   readonly stopProcessesIn: (dir: string) => readonly StoppedProcess[]
 }

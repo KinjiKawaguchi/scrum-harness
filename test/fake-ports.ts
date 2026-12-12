@@ -58,7 +58,7 @@ export function fakePorts(overrides: Partial<Ports> = {}): Ports {
 
 /** Worktrees that make and remove nothing and are clean, and answer nothing for what is left behind or running; a test gives what it looks at. */
 export function fakeWorktrees(overrides: Partial<Worktrees> = {}): Worktrees {
-  return { add: () => undefined, remove: () => undefined, state: () => 'clean', removeLeftover: () => false, stopProcessesIn: () => [], removeMergedBranch: () => 'none', ...overrides }
+  return { add: () => undefined, remove: () => undefined, state: () => 'clean', removeLeftover: () => false, removeScratch: () => [], stopProcessesIn: () => [], removeMergedBranch: () => 'none', ...overrides }
 }
 
 /**

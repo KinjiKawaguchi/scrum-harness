@@ -1,10 +1,12 @@
 import { isAbsolute, relative, resolve } from 'node:path'
+import { expandHome } from '../paths.ts'
 import type { Config } from '../config.ts'
 import type { Ports, PullRequestRead, StoppedProcess, TicketRead } from '../ports/index.ts'
 import { daemonWords } from './daemon-words.ts'
 import { endReason, type EndReason, type HandoffRule, type PullRequestState } from './end.ts'
 import { launchSession, type TicketDeps } from './launch.ts'
 import { watchPrompt } from './prompt-wait.ts'
+import { scratchFolders } from './build-config.ts'
 import { labelOf } from './ref.ts'
 import { revive, type ReviveBudget } from './revive.ts'
 import { resolveTicket, type Resolved } from './resolve.ts'
@@ -87,7 +89,7 @@ const stoppedClause = (stopped: readonly StoppedProcess[]): string =>
  * The worktree of a session that is over: removed when it holds nothing that would be lost, else kept and named. The record goes with it unless `keepRecord`.
  * What still runs in its folder is stopped first (it would hold the files), and told.
  */
-function clearWorktree(ports: Ports, deps: TicketDeps, repoPath: string, session: TicketSession, path: string, keepRecord: boolean, root: string): string | null {
+function clearWorktree(ports: Ports, deps: TicketDeps, repoPath: string, session: TicketSession, path: string, keepRecord: boolean, root: string, scratch: readonly string[] | undefined): string | null {
   const state = ports.worktrees.state(session.worktree)
   if (state === 'unfinished') return keepUnfinished(deps, session, path)
   // The folder is the one the harness made for the session, so what runs in it and what is left in it after the worktree went are the harness's to clear.
@@ -100,13 +102,16 @@ function clearWorktree(ports: Ports, deps: TicketDeps, repoPath: string, session
   } catch (error) {
     return `${session.name}: the worktree ${session.worktree} could not be removed: ${message(error)}${told}`
   }
+  // What the session's builds left (`launch.ticket.scratch`) goes with its worktree: a build cache is large and of no use once the session is over.
+  const cleared = scratchFolders(scratch, session.name).flatMap((folder) => ports.worktrees.removeScratch(expandHome(folder)))
+  const cache = cleared.length === 0 ? '' : `; removed ${cleared.length} build folder${cleared.length === 1 ? '' : 's'} of it`
   if (keepRecord) {
     if (session.keptWorktreeSince !== undefined) saveTicketSessions(path, withSession(readTicketSessions(path), withoutKept(session)))
-    return told === '' ? null : `${session.name}: its worktree is removed${told}`
+    return told === '' && cache === '' ? null : `${session.name}: its worktree is removed${told}${cache}`
   }
   saveTicketSessions(path, withoutSession(readTicketSessions(path), session.name))
   const gone = state === 'clean' ? 'its worktree is removed' : hasClearedLeftover ? 'what its worktree left behind is removed' : 'its worktree is already gone'
-  return `${session.name}: the session has ended; ${gone}${told}`
+  return `${session.name}: the session has ended; ${gone}${told}${cache}`
 }
 
 const rootOf = (config: Config): string => config.launch?.ticket?.worktrees ?? ''
@@ -143,12 +148,12 @@ function followHandOver(config: Config, ports: Ports, deps: TicketDeps, session:
   if (reading === null) return null
   const reason = reasonOf(reading, rule)
   if (reason === 'merged' || reason === 'closed' || reason === 'ticket closed') {
-    const line = clearWorktree(ports, deps, found.repoPath, session, path, false, rootOf(config))
+    const line = clearWorktree(ports, deps, found.repoPath, session, path, false, rootOf(config), config.launch?.ticket?.scratch)
     const branchLine = reason === 'merged' ? dropMergedBranch(ports, found, session, path, reading) : null
     return branchLine === null ? line : `${line ?? `${session.name}: the session has ended`}; ${branchLine}`
   }
   if (rule !== null && reading.pr !== 'none' && reading.pr.state === 'open' && !reading.pr.labels.includes(rule.handoffLabel)) return restart(config, ports, deps, session, found, reading, path)
-  return clearWorktree(ports, deps, found.repoPath, session, path, true, rootOf(config))
+  return clearWorktree(ports, deps, found.repoPath, session, path, true, rootOf(config), config.launch?.ticket?.scratch)
 }
 
 /** Starts a handed-over session again, for the pull request the daemon gave back; held back while the most sessions run. */
@@ -174,7 +179,7 @@ function endOne(config: Config, ports: Ports, deps: TicketDeps, budget: ReviveBu
   // The window is gone and nothing was handed over: the session is over when its ticket or pull request says so, and has stopped before it finished otherwise.
   const reading = readingOf(ports, found, session)
   if (reading === null) return null
-  return reasonOf(reading, rule) === null ? revive(config, ports, deps, session, found, reading.read, budget) : clearWorktree(ports, deps, found.repoPath, session, path, false, ticket.worktrees)
+  return reasonOf(reading, rule) === null ? revive(config, ports, deps, session, found, reading.read, budget) : clearWorktree(ports, deps, found.repoPath, session, path, false, ticket.worktrees, ticket.scratch)
 }
 
 /** The ticket sessions that are over, ended at a refresh, and the ones the daemon gave back, started again. The lines to tell; none when every session goes on. */
