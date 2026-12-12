@@ -43,7 +43,7 @@ export type PlanOptions = {
    * A session made for one ticket: it runs in its own worktree (`dir`), which the harness made, so that folder's trust question is answered; its first message is
    * `message` (the ticket), and no member's brief or handoff is carried over; the node's MCP server is the one of the unit's worker identity `agent`.
    */
-  readonly ticket?: { readonly dir: string; readonly message: string; readonly agent: string; readonly denied?: readonly string[] }
+  readonly ticket?: { readonly dir: string; readonly message: string; readonly agent: string; readonly denied?: readonly string[]; /** What the team sets for its sessions (see `launch.ticket.env`): under the account's and the harness's own variables */ readonly env?: Readonly<Record<string, string>> }
 }
 
 /**
@@ -64,6 +64,7 @@ export function planMember(config: Config, name: string, stateDir: string, path:
   const mcp = mcpServerOf(config, ticket?.agent ?? name)
   const argv = launchers[spec.product ?? 'claude-code']({ name, spec, brief, ...(resume === undefined ? {} : { resume: resume.sessionId }), ...(mcp === null ? {} : { mcp }), ...(ticket?.denied === undefined ? {} : { denied: ticket.denied }) })
   const env = {
+    ...(ticket?.env ?? {}),
     SCRUM_STATE_DIR: stateDir,
     SCRUM_NAME: name,
     // The account the node picked, unless the member is pinned to its own configuration directory.
