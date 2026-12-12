@@ -1,4 +1,5 @@
 import { canonicalJson } from './canonical.ts'
+import { isDelegatedSuccessor, isDelegatedVersion } from './delegated.ts'
 import { isSignedBy, parsePublicKey } from './keys.ts'
 
 /**
@@ -77,25 +78,51 @@ function definitionOf(body: Record<string, unknown>): Definition | null {
   }
 }
 
+/** A version signed by the pinned root key: the body names that key as the org's root, and the signature is its own over the `org` text. */
+function isSignedByRoot(signed: Record<string, unknown>, pinnedRoot: string): boolean {
+  if (!isRecord(signed.body) || typeof signed.signature !== 'string' || isDelegatedVersion(signed)) return false
+  const root = signed.body.root
+  if (!isRecord(root) || root.publicKey !== pinnedRoot) return false
+  if (signed.signer !== undefined && signed.signer !== root.account) return false
+  const key = parsePublicKey(pinnedRoot)
+  if (key === null || key.kind !== 'ed25519') return false
+  try {
+    const text = `agency/v1/org\n${canonicalJson(signed.body)}`
+    return text.length <= MAX_DEFINITION_CHARACTERS && isSignedBy(key, text, signed.signature)
+  } catch {
+    return false
+  }
+}
+
+const versionOf = (signed: unknown): number => (isRecord(signed) && isRecord(signed.body) && typeof signed.body.version === 'number' ? signed.body.version : 0)
+
+/**
+ * Whether `signed`, a version a delegated key signed, follows from the pinned root through `earlier`, the versions kept before it: the newest of them that the
+ * root key signed, then each next version in turn, every one a good successor of the one before and the last one the one before `signed`.
+ */
+function followsFromRoot(signed: unknown, pinnedRoot: string, earlier: readonly unknown[]): boolean {
+  const before = earlier.filter((one) => versionOf(one) < versionOf(signed)).toSorted((a, b) => versionOf(a) - versionOf(b))
+  const anchor = before.findLastIndex((one) => isRecord(one) && isSignedByRoot(one, pinnedRoot))
+  if (anchor < 0) return false
+  const chain = [...before.slice(anchor), signed]
+  return chain.every((next, index) => {
+    const current = chain[index - 1]
+    return index === 0 || (isRecord(current) && isDelegatedSuccessor(current, next))
+  })
+}
+
 /**
  * The definition a signed version holds, when the pinned root key signed it, it names that key as the org's root, and it is not older than `highest`, the
  * highest version the harness has verified. Null for anything else, so a version a removed device still appears in can not be played back, and a version
  * signed by another key (a root rotated, or a made-up one) is refused until the owner updates the pin.
+ *
+ * A version that a delegated key signed (the node marks it with the sequencer's key) is taken too when it follows from the pinned root through `earlier`, the
+ * versions the harness kept: without that the harness stays on the last version the root key signed, and refuses every message the owner signs under a newer one.
  */
-export function verifiedDefinition(signed: unknown, pinnedRoot: string, highest: number): Definition | null {
-  if (!isRecord(signed) || !isRecord(signed.body) || typeof signed.signature !== 'string') return null
-  const root = signed.body.root
-  if (!isRecord(root) || root.publicKey !== pinnedRoot) return null
-  if (signed.signer !== undefined && signed.signer !== root.account) return null
-  const key = parsePublicKey(pinnedRoot)
-  if (key === null || key.kind !== 'ed25519') return null
-  let text: string
-  try {
-    text = `agency/v1/org\n${canonicalJson(signed.body)}`
-  } catch {
-    return null
-  }
-  if (text.length > MAX_DEFINITION_CHARACTERS || !isSignedBy(key, text, signed.signature)) return null
+export function verifiedDefinition(signed: unknown, pinnedRoot: string, highest: number, earlier: readonly unknown[] = []): Definition | null {
+  if (!isRecord(signed) || !isRecord(signed.body)) return null
+  const isAuthentic = isDelegatedVersion(signed) ? followsFromRoot(signed, pinnedRoot, earlier) : isSignedByRoot(signed, pinnedRoot)
+  if (!isAuthentic || JSON.stringify(signed).length > MAX_DEFINITION_CHARACTERS) return null
   const definition = definitionOf(signed.body)
   return definition === null || definition.version < highest ? null : definition
 }

@@ -3,7 +3,7 @@ import { teamNamesOf } from '../config.ts'
 import { runtimeOf, talkOf } from '../agency-runtime/config.ts'
 import { makeFinding, type Finding } from '../findings/types.ts'
 import { verifiedDefinition, type Definition } from '../talk/definition.ts'
-import { readLatestDefinition } from '../talk/store.ts'
+import { readDefinitions, readLatestDefinition } from '../talk/store.ts'
 
 /**
  * A team's members are written in two places: the configuration (who the harness runs) and the org definition (the agents of the team's unit, which the org chart,
@@ -25,7 +25,7 @@ export function readOrg(talkDir: string, config: Config): OrgReading {
   if (unit === null) return { kind: 'unread', why: 'the team has no unit: set `orgUnit`, or `runtime.talk.team`' }
   const kept = readLatestDefinition(talkDir)
   if (kept === null) return { kind: 'unread', why: 'no definition is kept yet: the node passes it on its next `view` call' }
-  const definition = verifiedDefinition(kept, talk.rootKey, 0)
+  const definition = verifiedDefinition(kept, talk.rootKey, 0, readDefinitions(talkDir))
   if (definition === null || definition.org !== talk.org) return { kind: 'unread', why: 'the definition that is kept is not signed by the pinned root key for this org' }
   return { kind: 'read', unit, definition }
 }
