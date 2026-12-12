@@ -81,6 +81,13 @@ describe('a session that stopped before its ticket was done', () => {
     assert.equal(saved[0]?.deadSince, undefined)
   })
 
+  it('is not brought back once its record is removed by hand: only a record is started again', () => {
+    const w = world([record(1)], { windows: [] })
+    saveTicketSessions(w.p.ticketSessions, [])
+    assert.deepEqual(w.run(), [])
+    assert.equal(w.started.length, 0)
+  })
+
   it('is forgotten as before when its pull request is merged, its ticket is closed, or it was handed over', () => {
     const merged: PullRequestRead = { number: 9, state: 'merged', labels: [], checks: {} }
     const w = world([record(42)], { windows: [], pr: merged })
