@@ -57,6 +57,7 @@ import { readCapacity, type Capacity } from '../tickets/capacity.ts'
 import { readOrphans, type Orphans } from '../tickets/orphans.ts'
 import { lintImportFolders, lintTicketDead, lintTicketOrphans, lintTicketPrompt, lintTicketWorktrees } from '../tickets/rules.ts'
 import { readTicketSessions, type TicketSession } from '../tickets/sessions.ts'
+import { lintTalkUnclaimed, readWaitingMessages, type WaitingMessage } from '../talk/unclaimed.ts'
 import { applyAcks, type Ack } from './acks.ts'
 import { bySeverity, makeFinding, type Finding } from './types.ts'
 
@@ -122,6 +123,8 @@ export type LintContext = {
   readonly madeKeys?: readonly MadeKey[]
   /** The names of the Epic teams whose state directory is there, for M-WORKER-KEY-ORPHAN */
   readonly epicTeams?: readonly string[] | null
+  /** The owner's messages that wait to be handed to a session (M-TALK-UNCLAIMED) */
+  readonly talkWaiting?: readonly WaitingMessage[]
   /** The folders of `launch.ticket.trustedImports` that are not on this machine (M-TICKET-IMPORT-FOLDER) */
   readonly missingImportFolders?: readonly string[]
 }
@@ -154,6 +157,7 @@ export function lintAll(ctx: LintContext): LintResult {
     ...lintTicketPrompt(ctx.ticketSessions ?? []),
     ...lintTicketOrphans(ctx.ticketOrphans ?? {}, ctx.now),
     ...lintImportFolders(ctx.missingImportFolders ?? []),
+    ...lintTalkUnclaimed(ctx.talkWaiting ?? [], ctx.now),
     ...lintContinued(ctx.continued ?? {}, ctx.now),
     ...lintGraphqlAllowance(ctx.graphqlCost ?? null, ctx.now, ctx.graphqlCounted),
     ...(ctx.graphqlUse === undefined ? [] : lintGraphqlUse(ctx.graphqlUse, ctx.graphqlCost?.cost?.limit ?? null)),
@@ -244,6 +248,7 @@ export function loadContext(p: Paths, config: Config, now: Date, sessions: Sessi
     madeKeys: readGrantFile(p.dir),
     epicTeams: epicTeamNames(config.launch?.ticket?.epics),
     missingImportFolders: missingImportFolders(config),
+    talkWaiting: readWaitingMessages(p.talk),
     refreshFailure: readRefreshFailure(p.refreshFailure),
     teamsInUse: teamsInUseOf(now),
   }
