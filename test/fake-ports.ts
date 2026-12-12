@@ -41,6 +41,7 @@ export function fakePorts(overrides: Partial<Ports> = {}): Ports {
     launchers: { 'claude-code': () => ['claude'], codex: () => ['codex'] },
     tickets: { read: () => null, pullRequestOf: () => 'none' },
     ticketTree: { parentOf: () => 'none' },
+    mainChecks: { read: () => null, rerunFailed: () => false },
     worktrees: fakeWorktrees(),
     grants: null,
     projectTrust: { outsideImports: () => [], approveImports: () => undefined, realPathOf: (path: string) => path },

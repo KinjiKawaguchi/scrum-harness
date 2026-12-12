@@ -9,6 +9,7 @@ import type { ProductLauncher } from './launcher.ts'
 import type { ProjectTrust } from './project-trust.ts'
 import type { MemberHost } from './members.ts'
 import type { Product } from '../members/config.ts'
+import type { MainChecks } from './main-checks.ts'
 import type { SessionDirectory } from './sessions.ts'
 import type { TicketMaker } from './ticket-maker.ts'
 import type { AgentGrants, RemoteHost, WorkerKeys, TeamHost, TicketSource, TicketTree, Worktrees } from './tickets.ts'
@@ -25,6 +26,7 @@ export type { BudgetLine, BudgetReader, BudgetState, BudgetStatus } from './budg
 export type { FundingLister, FundingPick, FundingPicker, FundingSource, FundingTool } from './funding.ts'
 export type { LaunchPlan, MemberHost } from './members.ts'
 export type { LaunchRequest, ProductLauncher } from './launcher.ts'
+export type { MainCheck, MainChecks, MainRead } from './main-checks.ts'
 export type { ProjectTrust } from './project-trust.ts'
 export type { SessionDirectory, WatchHookTimeout, SessionEntry, TurnError } from './sessions.ts'
 export type { AgentGrants, BranchRemoval, GrantRead, WorkerKeyPlan, WorkerKeys, PullRequestComment, ParentRead, PullRequestRead, RemoteHost, RemoteRun, StoppedProcess, TeamHost, TicketComment, TicketRead, TicketSource, TicketTree, WorktreeState, Worktrees } from './tickets.ts'
@@ -64,6 +66,8 @@ export type Ports = {
   readonly launchers: Readonly<Record<Product, ProductLauncher>>
   /** The tickets and pull requests that ticket sessions are made for and ended by */
   readonly tickets: TicketSource
+  /** The checks of a repository's main branch */
+  readonly mainChecks: MainChecks
   /** Which ticket a ticket is a sub-issue of */
   readonly ticketTree: TicketTree
   /** The worktrees of ticket sessions */
