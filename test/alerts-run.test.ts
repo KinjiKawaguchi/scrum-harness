@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path'
 import { alertStep } from '../src/alerts/run.ts'
 import { readAlertState } from '../src/alerts/state.ts'
 import { saveSnapshot } from '../src/board/snapshot.ts'
+import type { Config } from '../src/config.ts'
 import type { Ack } from '../src/findings/acks.ts'
 import { lintAll, loadContext } from '../src/findings/lint.ts'
 import { paths, writeJson, type Paths } from '../src/store.ts'
@@ -285,5 +286,32 @@ describe('runLiaisonWatch', async () => {
     mkdirSync(dirname(p.memberWatchLock('Liaison')), { recursive: true })
     writeFileSync(p.memberWatchLock('Liaison'), String(process.ppid))
     assert.equal(await runLiaisonWatch(p, enabled, 'Liaison', options, fakePorts({ notify })), null)
+  })
+})
+
+describe('a red main of a watched repository', () => {
+  const watching = { ...enabled, alerts: { ...(enabled.alerts as NonNullable<typeof enabled.alerts>), mainWatch: { repos: ['acme/app'], requiredChecks: [], leadMinutes: 30, ownerMinutes: 120 } } }
+  const red = (minutes: number) => writeJson(p.mainChecks, { at: NOW.toISOString(), repos: { 'acme/app': { sha: 'a'.repeat(40), redSince: new Date(NOW.getTime() - minutes * 60_000).toISOString(), failing: [{ name: 'e2e', failedStep: 'Install tools', url: null, runId: 900 }] } } })
+  const ruleFindings = (config: Config) => lintAll(loadContext(p, config, NOW, sessions)).active.filter((finding) => finding.rule === 'M-MAIN-RED')
+
+  it('is a finding for the lead once it has lasted the lead time, and is gone when main is green again', () => {
+    red(31)
+    assert.equal(ruleFindings(watching).length, 1)
+    writeJson(p.mainChecks, { at: NOW.toISOString(), repos: { 'acme/app': { sha: 'b'.repeat(40), redSince: null, failing: [] } } })
+    assert.equal(ruleFindings(watching).length, 0)
+  })
+
+  it('is no finding before the lead time, or when the team does not watch main', () => {
+    red(20)
+    assert.equal(ruleFindings(watching).length, 0)
+    red(500)
+    assert.equal(ruleFindings(enabled).length, 0)
+  })
+
+  it('reaches the owner as one desktop notice after the owner time, once', () => {
+    red(121)
+    step(NOW, false, watching)
+    step(NOW, false, watching)
+    assert.equal(sent.filter(([, body]) => body.includes('acme/app')).length, 1)
   })
 })

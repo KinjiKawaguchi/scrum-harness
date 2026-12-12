@@ -58,6 +58,8 @@ export function paths(dir: string = stateDir()) {
     budgetAsked: join(dir, 'cache', 'budget-asked.json'),
     /** The keys granted to agents on the node, as the node last listed them (see tickets/grants.ts) */
     agentGrants: join(dir, 'cache', 'agent-grants.json'),
+    /** What the last refresh found of the watched main branches (see mainwatch/refresh.ts) */
+    mainChecks: join(dir, 'cache', 'main-checks.json'),
     heartbeats: join(dir, 'team'),
     /** Each session's state changes, one per line, for the time a member was busy or idle (see team/state-log.ts) */
     memberStates: join(dir, 'log', 'member-states.jsonl'),
