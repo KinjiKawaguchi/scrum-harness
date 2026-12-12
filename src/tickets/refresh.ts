@@ -4,7 +4,9 @@ import type { Ports, PullRequestRead, StoppedProcess, TicketRead } from '../port
 import { daemonWords } from './daemon-words.ts'
 import { endReason, type EndReason, type HandoffRule, type PullRequestState } from './end.ts'
 import { launchSession, type TicketDeps } from './launch.ts'
+import { watchPrompt } from './prompt-wait.ts'
 import { labelOf } from './ref.ts'
+import { revive, type ReviveBudget } from './revive.ts'
 import { resolveTicket, type Resolved } from './resolve.ts'
 import { readTicketSessions, saveTicketSessions, withoutSession, withSession, type TicketSession } from './sessions.ts'
 
@@ -29,13 +31,13 @@ const reasonOf = (reading: Reading, rule: HandoffRule | null): EndReason | null 
  * A session that is going: ended when its ticket or pull request says so. It is asked to exit, and the record marks a hand-over, so that the pull request is
  * taken back if the daemon gives it back. A hand-over that was undone while the session was still going leaves it going.
  */
-function endRunning(config: Config, ports: Ports, session: TicketSession, found: Resolved, path: string, rule: HandoffRule | null): string | null {
+function endRunning(config: Config, ports: Ports, deps: TicketDeps, budget: ReviveBudget, session: TicketSession, found: Resolved, path: string, rule: HandoffRule | null): string | null {
   const reading = readingOf(ports, found, session)
   if (reading === null) return null
   const reason = reasonOf(reading, rule)
   if (reason === null) {
     if (session.isHandedOver === true) saveTicketSessions(path, withSession(readTicketSessions(path), { ...session, isHandedOver: false }))
-    return null
+    return watchRunning(config, ports, deps, budget, session, found, reading, path)
   }
   const session_ = config.launch?.tmuxSession ?? ''
   // The session ended on its own and only a sidebar or a shell is left in the window: nothing can be asked to exit, so the window is closed.
@@ -47,6 +49,28 @@ function endRunning(config: Config, ports: Ports, session: TicketSession, found:
   }
   if (reason === 'handed over') saveTicketSessions(path, withSession(readTicketSessions(path), { ...session, isHandedOver: true }))
   return `${session.name}: ${labelOf(session.ticket)} is over (${reason}); ${isEmpty ? 'its window held no session and is closed' : 'the session is asked to exit'}`
+}
+
+const withoutDead = ({ deadSince: _since, deadReason: _reason, ...rest }: TicketSession): TicketSession => rest
+
+/**
+ * A session whose ticket goes on, with its window there: a window that holds only a shell is closed and the session started again; a window that holds the
+ * session is left alone, except that a question it shows and does not answer is dealt with (see prompt-wait.ts). A session that was marked stopped and is
+ * running again loses the mark.
+ */
+function watchRunning(config: Config, ports: Ports, deps: TicketDeps, budget: ReviveBudget, session: TicketSession, found: Resolved, reading: Reading, path: string): string | null {
+  const tmux = config.launch?.tmuxSession ?? ''
+  if (ports.members.holdsMember?.(tmux, session.name) === false) {
+    try {
+      ports.members.stop(tmux, session.name, 'kill')
+    } catch (error) {
+      return `${session.name}: ${labelOf(session.ticket)} holds only a shell, and its window could not be closed: ${message(error)}`
+    }
+    return revive(config, ports, deps, session, found, reading.read, budget)
+  }
+  if (session.deadSince !== undefined) saveTicketSessions(path, withSession(readTicketSessions(path), withoutDead(session)))
+  const current = readTicketSessions(path).find((one) => one.name === session.name) ?? session
+  return watchPrompt(config, ports, current, path, deps.now())
 }
 
 /** Whether `dir` is a folder below `root` (never `root` itself), as paths are written. */
@@ -139,14 +163,18 @@ function restart(config: Config, ports: Ports, deps: TicketDeps, session: Ticket
 }
 
 /** One session at a refresh: the line to tell, or null when there is nothing to tell. */
-function endOne(config: Config, ports: Ports, deps: TicketDeps, session: TicketSession, path: string, rule: HandoffRule | null): string | null {
+function endOne(config: Config, ports: Ports, deps: TicketDeps, budget: ReviveBudget, session: TicketSession, path: string, rule: HandoffRule | null): string | null {
   const launch = config.launch
   const ticket = launch?.ticket
   if (launch === undefined || ticket === undefined) return null
   const found = resolveTicket(config, ticket, labelOf(session.ticket))
   if ('problem' in found) return null
-  if (ports.members.windows(launch.tmuxSession)?.includes(session.name) === true) return endRunning(config, ports, session, found, path, rule)
-  return session.isHandedOver === true ? followHandOver(config, ports, deps, session, found, path, rule) : clearWorktree(ports, deps, found.repoPath, session, path, false, ticket.worktrees)
+  if (ports.members.windows(launch.tmuxSession)?.includes(session.name) === true) return endRunning(config, ports, deps, budget, session, found, path, rule)
+  if (session.isHandedOver === true) return followHandOver(config, ports, deps, session, found, path, rule)
+  // The window is gone and nothing was handed over: the session is over when its ticket or pull request says so, and has stopped before it finished otherwise.
+  const reading = readingOf(ports, found, session)
+  if (reading === null) return null
+  return reasonOf(reading, rule) === null ? revive(config, ports, deps, session, found, reading.read, budget) : clearWorktree(ports, deps, found.repoPath, session, path, false, ticket.worktrees)
 }
 
 /** The ticket sessions that are over, ended at a refresh, and the ones the daemon gave back, started again. The lines to tell; none when every session goes on. */
@@ -155,8 +183,9 @@ export function endTicketSessions(config: Config, ports: Ports, deps: TicketDeps
   const path = deps.paths?.ticketSessions
   if (ticket === undefined || path === undefined) return []
   const rule = ticket.handoffLabel === undefined ? null : { handoffLabel: ticket.handoffLabel, requiredChecks: ticket.requiredChecks }
+  const budget: ReviveBudget = { revived: 0 }
   return readTicketSessions(path).flatMap((session) => {
-    const line = endOne(config, ports, deps, session, path, rule)
+    const line = endOne(config, ports, deps, budget, session, path, rule)
     return line === null ? [] : [line]
   })
 }
