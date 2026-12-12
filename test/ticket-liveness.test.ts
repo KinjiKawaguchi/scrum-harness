@@ -30,8 +30,8 @@ const configOf = (extra: object = {}) =>
 const config = configOf()
 
 const open: TicketRead = { title: 'Speed up the list', body: 'It is slow.', isOpen: true, authorAssociation: 'OWNER', comments: [], defaultBranch: 'main' }
-const TEACH = ['Teach auto mode about your environment?', 'Auto mode works better when it knows your environment. Takes about a minute.', '❯ 1. Yes', '  2. Not now', "  3. Don't show again", 'enter to confirm · esc to cancel'].join('\n')
-const UNKNOWN = ['Allow this tool to run?', '❯ 1. Yes', '  2. No', 'enter to confirm · esc to cancel'].join('\n')
+const TEACH = ['Teach auto mode about your environment?', 'Auto mode works better when it knows your environment. Takes about a minute.', '\u276f 1. Yes', '  2. Not now', "  3. Don't show again", 'enter to confirm \u00b7 esc to cancel'].join('\n')
+const UNKNOWN = ['Allow this tool to run?', '\u276f 1. Yes', '  2. No', 'enter to confirm \u00b7 esc to cancel'].join('\n')
 
 const record = (number: number, extra: Partial<TicketSession> = {}): TicketSession => ({ name: `app-${number}`, ticket: { repo: 'app', number }, branch: `ticket/app-${number}`, base: 'main', worktree: join(worktrees, `app-${number}`), startedAt: '2026-10-07T00:00:00.000Z', ...extra })
 
@@ -158,8 +158,8 @@ describe('a window that shows a question', () => {
   it('tells a question to choose from from a window at work or at rest', () => {
     assert.equal(showsChoice(TEACH), true)
     assert.equal(showsChoice(UNKNOWN), true)
-    assert.equal(showsChoice('working\nesc to interrupt\n❯ 1. next'), false)
-    assert.equal(showsChoice('done\n❯ '), false)
+    assert.equal(showsChoice('working\nesc to interrupt\n\u276f 1. next'), false)
+    assert.equal(showsChoice('done\n\u276f '), false)
   })
 
   it('presses the keys of the known question after ten minutes of the same screen, and only once', () => {
