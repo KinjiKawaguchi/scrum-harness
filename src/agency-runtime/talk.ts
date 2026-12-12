@@ -4,7 +4,7 @@ import type { ConversationFeed, ConversationRequest, MessageRequest, RuntimeErro
 import { verifiedDefinition } from '../talk/definition.ts'
 import { participantOf } from '../talk/target.ts'
 import { readAgentMessage } from '../talk/agent-store.ts'
-import { createMessage, expireDue, isMessageId, prune, raiseHighestVersion, readFeed, readHighestVersion, readMessage, withStoreLock, writeDefinition, type StoredMessage } from '../talk/store.ts'
+import { createMessage, expireDue, isMessageId, prune, raiseHighestVersion, readDefinitions, readFeed, readHighestVersion, readMessage, withStoreLock, writeDefinition, type StoredMessage } from '../talk/store.ts'
 import { MESSAGE_LIFETIME_MS, verifyMessage } from '../talk/verify.ts'
 
 /** A member id, as it is printed in the frame an agent reads. */
@@ -46,7 +46,7 @@ export function message(request: MessageRequest, deps: RuntimeDeps): Answer<Reco
   const id = idOf(request.signed)
   if (id !== null && readMessage(dir, id) !== null) return { result: {} }
   const verdict = verifyMessage(request.signed, request.definition, {
-    rootKey: talk.rootKey, owner: talk.owner, custody: talk.custody ?? DEFAULT_TALK_CUSTODY, org: talk.org, team: talk.team, highestVersion: readHighestVersion(dir), now: deps.now,
+    rootKey: talk.rootKey, owner: talk.owner, custody: talk.custody ?? DEFAULT_TALK_CUSTODY, org: talk.org, team: talk.team, highestVersion: readHighestVersion(dir), earlier: readDefinitions(dir), now: deps.now,
   })
   if (!verdict.ok) return { error: refusal(400, verdict.reason) }
   const { message: verified } = verdict
@@ -98,7 +98,7 @@ export function noteDefinition(request: RuntimeInput, deps: RuntimeDeps): void {
   const talk = talkOf(deps.config)
   if (talk === null || request.op !== 'view' || !('definition' in request) || request.definition === undefined) return
   try {
-    const definition = verifiedDefinition(request.definition, talk.rootKey, readHighestVersion(deps.p.talk))
+    const definition = verifiedDefinition(request.definition, talk.rootKey, readHighestVersion(deps.p.talk), readDefinitions(deps.p.talk))
     if (definition === null || definition.org !== talk.org) return
     keepDefinition(deps.p.talk, request.definition, definition.version)
     raiseHighestVersion(deps.p.talk, definition.version)

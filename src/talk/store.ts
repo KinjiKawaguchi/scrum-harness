@@ -2,6 +2,7 @@ import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readdirSync
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import { withLock } from '../store.ts'
+import { isDelegatedVersion } from './delegated.ts'
 import { talkWithOf } from './target.ts'
 
 /**
@@ -196,9 +197,12 @@ export function raiseHighestVersion(dir: string, version: number): void {
   })
 }
 
-/** The org definition versions the harness has verified, as the node passed them, kept so that delivery can check a message again. Only the newest is kept. */
+/** The most versions kept from the newest one the root key signed. */
+export const MAX_KEPT_VERSIONS = 100
+
 const definitionsDir = (dir: string): string => join(dir, 'definitions')
 
+/** The org definition versions the harness has verified, as the node passed them, kept so that delivery can check a message again. The newest is kept, and with it the versions it is checked from (see `writeDefinition`). */
 export function writeDefinition(dir: string, version: number, signed: unknown): void {
   withStoreLock(dir, () => {
     const folder = definitionsDir(dir)
@@ -210,16 +214,43 @@ export function writeDefinition(dir: string, version: number, signed: unknown): 
       writeFileSync(`${path}.tmp`, text, { mode: 0o600 })
       renameSync(`${path}.tmp`, path)
     }
-    readdirSync(folder).filter((name) => /^\d+\.json$/.test(name) && Number.parseInt(name, 10) < version).forEach((name) => rmSync(join(folder, name), { force: true }))
+    // Versions that a delegated key signed are checked against the ones before them, back to the newest one the root key signed: that one and everything after it stays.
+    const kept = definitionFiles(folder)
+    const anchor = kept.findLast((file) => file.version <= version && !isDelegatedVersion(file.signed))?.version ?? version
+    kept.filter((file) => file.version < anchor).forEach((file) => rmSync(file.path, { force: true }))
+    // The org's own signatures make each version after the anchor, so the chain grows only as fast as the org writes; past the bound the oldest go, the chain
+    // no longer reaches the root, and the harness stays on the version it has until the root key signs one.
+    kept.filter((file) => file.version >= anchor).slice(0, -MAX_KEPT_VERSIONS).forEach((file) => rmSync(file.path, { force: true }))
   })
 }
+
+type DefinitionFile = { readonly version: number; readonly path: string; readonly signed: unknown }
+
+/** The kept definition files, oldest first. A file that cannot be read is left out. */
+function definitionFiles(folder: string): readonly DefinitionFile[] {
+  try {
+    return readdirSync(folder)
+      .filter((name) => /^\d+\.json$/.test(name))
+      .flatMap((name): DefinitionFile[] => {
+        try {
+          return [{ version: Number.parseInt(name, 10), path: join(folder, name), signed: JSON.parse(readFileSync(join(folder, name), 'utf8')) as unknown }]
+        } catch {
+          return []
+        }
+      })
+      .toSorted((a, b) => a.version - b.version)
+  } catch {
+    return []
+  }
+}
+
+/** Every definition kept, oldest first: the one the root key signed that the newest are checked from, and each version after it. They are only text until they are verified against the pinned key. */
+export const readDefinitions = (dir: string): readonly unknown[] => definitionFiles(definitionsDir(dir)).map((file) => file.signed)
 
 /** The newest definition kept, as it was written. It is only text until it is verified against the pinned key. */
 export function readLatestDefinition(dir: string): unknown {
   try {
-    const names = readdirSync(definitionsDir(dir)).filter((name) => /^\d+\.json$/.test(name))
-    const newest = names.toSorted((a, b) => Number.parseInt(b, 10) - Number.parseInt(a, 10))[0]
-    return newest === undefined ? null : JSON.parse(readFileSync(join(definitionsDir(dir), newest), 'utf8'))
+    return definitionFiles(definitionsDir(dir)).at(-1)?.signed ?? null
   } catch {
     return null
   }
