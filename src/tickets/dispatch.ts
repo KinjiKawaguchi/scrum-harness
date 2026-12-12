@@ -27,10 +27,13 @@ function existingFolder(path: string, exists: (path: string) => boolean): string
 
 /** Why this machine takes no more work now, or null: the limits the team set for memory, disk and load. */
 export function overLimit(dispatch: TicketDispatch, ports: Ports, worktrees: string, exists: (path: string) => boolean): string | null {
-  const load = ports.machine.read(existingFolder(expandHome(worktrees), exists))
-  if (load === null) return 'the load of this machine could not be read'
+  const reads = (dispatch.diskPaths ?? [worktrees]).map((path) => ({ path, load: ports.machine.read(existingFolder(expandHome(path), exists)) }))
+  const first = reads[0]?.load
+  if (first === null || first === undefined || reads.some((one) => one.load === null)) return 'the load of this machine could not be read'
+  const load = first
   if (load.freeMemoryMB < dispatch.minFreeMemoryMB) return `${load.freeMemoryMB} MiB of memory is free (launch.ticket.dispatch.minFreeMemoryMB is ${dispatch.minFreeMemoryMB})`
-  if (load.freeDiskMB < dispatch.minFreeDiskMB) return `${load.freeDiskMB} MiB of disk is free (launch.ticket.dispatch.minFreeDiskMB is ${dispatch.minFreeDiskMB})`
+  const short = reads.find((one) => (one.load?.freeDiskMB ?? 0) < dispatch.minFreeDiskMB)
+  if (short !== undefined) return `${short.load?.freeDiskMB} MiB of disk is free at ${short.path} (launch.ticket.dispatch.minFreeDiskMB is ${dispatch.minFreeDiskMB})`
   if (load.loadPerCpu > dispatch.maxLoadPerCpu) return `the load is ${load.loadPerCpu.toFixed(1)} per CPU (launch.ticket.dispatch.maxLoadPerCpu is ${dispatch.maxLoadPerCpu})`
   return null
 }

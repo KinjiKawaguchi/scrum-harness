@@ -139,7 +139,7 @@ describe('the ticket dispatch', () => {
   it('says why it starts nothing when the machine is short of memory, disk or time, or cannot be read', () => {
     const cases: readonly [MachineLoad | null, RegExp][] = [
       [{ ...plenty, freeMemoryMB: 1000 }, /1000 MiB of memory is free \(launch.ticket.dispatch.minFreeMemoryMB is 2048\)/],
-      [{ ...plenty, freeDiskMB: 500 }, /500 MiB of disk is free \(launch.ticket.dispatch.minFreeDiskMB is 10240\)/],
+      [{ ...plenty, freeDiskMB: 500 }, /500 MiB of disk is free at .*tickets \(launch.ticket.dispatch.minFreeDiskMB is 10240\)/],
       [{ ...plenty, loadPerCpu: 3 }, /the load is 3.0 per CPU/],
       [null, /could not be read/],
     ]
@@ -148,6 +148,17 @@ describe('the ticket dispatch', () => {
       assert.match(w.run().join('\n'), expected)
       assert.deepEqual([names(w.p), w.started.length], [[], 0])
     }
+  })
+
+  it('measures every disk it is told of, and names the one that is short', () => {
+    const spread = configOf({ dispatch: { ...dispatch, diskPaths: [worktrees, '/var/tmp'] } })
+    const w = world([ready(5)])
+    const reads: string[] = []
+    const ports = { ...w.ports, machine: { read: (path: string) => (reads.push(path), { ...plenty, freeDiskMB: path === '/var/tmp' ? 500 : 100_000 }) } }
+    const lines = dispatchTicket(spread, ports, depsOf(w.p), snapshot([ready(5)]), () => true)
+    assert.match(lines.join('\n'), /500 MiB of disk is free at \/var\/tmp/)
+    assert.deepEqual(reads, [worktrees, '/var/tmp'])
+    assert.deepEqual(names(w.p), [])
   })
 
   it('says nothing when no ticket is ready, whatever the machine is like', () => {
@@ -231,6 +242,11 @@ describe('launch.ticket.dispatch in the configuration', () => {
   it('takes the machine and the member, with defaults for the limits', () => {
     assert.deepEqual(parseTicket({ ...raw, dispatch: { machine: 'box', as: 'Alice' } })?.dispatch, { machine: 'box', as: 'Alice', stallLeadMinutes: 30, stallOwnerMinutes: 60, minFreeMemoryMB: 2048, minFreeDiskMB: 10_240, maxLoadPerCpu: 2 })
     assert.deepEqual(parseTicket({ ...raw, dispatch: { machine: 'box', as: 'Alice', minFreeMemoryMB: 512, minFreeDiskMB: 1024, maxLoadPerCpu: 1.5 } })?.dispatch, { machine: 'box', as: 'Alice', stallLeadMinutes: 30, stallOwnerMinutes: 60, minFreeMemoryMB: 512, minFreeDiskMB: 1024, maxLoadPerCpu: 1.5 })
+  })
+
+  it('takes the folders whose disks are measured, and refuses an empty list, a relative path, or the same folder twice', () => {
+    assert.deepEqual(parseTicket({ ...raw, dispatch: { machine: 'box', as: 'Alice', diskPaths: ['/w', '/var/tmp'] } })?.dispatch?.diskPaths, ['/w', '/var/tmp'])
+    for (const diskPaths of [[], ['rel'], ['/w', '/w'], '/w']) assert.equal(parseTicket({ ...raw, dispatch: { machine: 'box', as: 'Alice', diskPaths } }), null)
   })
 
   it('refuses a missing machine or member, an unknown key, and a limit of the wrong kind', () => {
