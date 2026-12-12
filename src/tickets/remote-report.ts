@@ -29,7 +29,7 @@ const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/
 const TICKET = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}#[1-9][0-9]{0,8}$/
 const STATES: readonly string[] = ['busy', 'idle', 'waiting', 'unknown']
 /** More than the team's most sessions at once (`launch.ticket.maxSessions` is at most 50) */
-const MOST_SESSIONS = 50
+export const MOST_SESSIONS = 50
 const MOST_BYTES = 64 * 1024
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
