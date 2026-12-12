@@ -219,9 +219,22 @@ export function readLatestDefinition(dir: string): unknown {
   }
 }
 
+/**
+ * The entries with each `at` no earlier than the one before it. A node refuses a whole conversation whose entries are not oldest first, and a reply can be
+ * stamped before a message that a hook delivered meanwhile and written after it, so a feed that holds such a pair is answered in order without being rewritten.
+ */
+export function inTimeOrder(entries: readonly FeedEntry[]): readonly FeedEntry[] {
+  let latest = ''
+  return entries.map((entry) => {
+    const isEarlier = latest !== '' && Date.parse(entry.at) < Date.parse(latest)
+    latest = isEarlier ? latest : entry.at
+    return isEarlier ? { ...entry, at: latest } : entry
+  })
+}
+
 export function readFeed(dir: string): readonly FeedEntry[] {
   try {
-    return readFileSync(feedPath(dir), 'utf8').split('\n').flatMap((line): FeedEntry[] => {
+    const entries = readFileSync(feedPath(dir), 'utf8').split('\n').flatMap((line): FeedEntry[] => {
       try {
         const entry = JSON.parse(line) as FeedEntry
         return Number.isSafeInteger(entry.seq) && typeof entry.id === 'string' ? [entry] : []
@@ -229,6 +242,7 @@ export function readFeed(dir: string): readonly FeedEntry[] {
         return []
       }
     })
+    return inTimeOrder(entries)
   } catch {
     return []
   }
@@ -239,7 +253,9 @@ export function appendFeedHeld(dir: string, entry: Omit<FeedEntry, 'seq'>): Feed
   const seqPath = join(dir, 'feed-seq')
   const last = Number(existsSync(seqPath) ? readFileSync(seqPath, 'utf8').trim() : '0')
   // The feed names the agent by its `talkWith`, which is its name when the name fits the rule and `m-` and a hash otherwise.
-  const written: FeedEntry = { seq: (Number.isSafeInteger(last) ? last : 0) + 1, ...entry, participant: talkWithOf(entry.participant) }
+  const newest = readFeed(dir).at(-1)?.at
+  const at = newest !== undefined && Date.parse(entry.at) < Date.parse(newest) ? newest : entry.at
+  const written: FeedEntry = { seq: (Number.isSafeInteger(last) ? last : 0) + 1, ...entry, at, participant: talkWithOf(entry.participant) }
   appendFileSync(feedPath(dir), `${JSON.stringify(written)}\n`, { mode: 0o600 })
   writeFileSync(seqPath, `${written.seq}\n`, { mode: 0o600 })
   return written
