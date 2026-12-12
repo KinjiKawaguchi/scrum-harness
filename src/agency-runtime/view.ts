@@ -6,7 +6,7 @@ import { EMPTY_DONE_TIMES, type DoneTimes } from './done-at.ts'
 import { epicForecasts, epicRefsOf } from './epics.ts'
 import { peopleOf } from './people.ts'
 import { waitingRequestsOf } from './requests.ts'
-import type { TeamView } from './types.ts'
+import type { PersonStatus, TeamView } from './types.ts'
 import { workItems } from './work.ts'
 
 export type ViewInput = {
@@ -16,6 +16,8 @@ export type ViewInput = {
   readonly config: Config
   readonly snapshot: Snapshot
   readonly members: readonly MemberState[]
+  /** The team's ticket worker, when it runs ticket sessions (`launch.ticket`) */
+  readonly ticketWorker?: PersonStatus
   /** The requests the team filed (see src/requests) */
   readonly stored: readonly OwnerRequest[]
   readonly now: Date
@@ -41,7 +43,7 @@ export function buildTeamView(input: ViewInput): TeamView {
     team: input.team,
     label: input.label,
     generatedAt: new Date(snapshot.fetchedAt).toISOString(),
-    people: peopleOf(members, items, waiting, config, now),
+    people: peopleOf(members, items, waiting, config, now, input.ticketWorker === undefined ? [] : [input.ticketWorker]),
     requests,
     work: workItems(items, config, snapshot.fetchedAt, epicRefsOf(items), doneTimes),
     epics: epicForecasts(items, config, doneTimes, now),

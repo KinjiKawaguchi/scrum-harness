@@ -27,6 +27,8 @@ import { tokenUsage } from './token-usage.ts'
 import { RUNTIME_VERSION, type Describe, type RuntimeError, type RuntimeInput, type RuntimeResponse } from './types.ts'
 import { teamViewProblem } from './validate.ts'
 import { buildTeamView } from './view.ts'
+import { ticketWorkerOf } from './ticket-worker.ts'
+import { readTicketSessions } from '../tickets/sessions.ts'
 
 export type RuntimeDeps = {
   readonly p: Paths
@@ -69,8 +71,11 @@ function view(request: RuntimeInput, deps: RuntimeDeps): RuntimeResponse<unknown
   if (isRefreshDue(p, config, now)) deps.spawnRefresh()
   if (snapshot === null) return fail(503, 'the board has not been read yet; a refresh was started')
   const names = teamNamesOf(config)
-  const members = aggregateMembers(collectSignals(p, config, now, ports.sessions), names)
-  const teamView = buildTeamView({ org: request.org, team: request.team, label: labelOf(request, config), config, snapshot, members, stored: readRequests(p), now, doneTimes: readDoneTimes(p.doneTimes), teamTurn: request.op === 'view' && request.teamTurn === true })
+  const signals = collectSignals(p, config, now, ports.sessions)
+  const members = aggregateMembers(signals, names)
+  const ticket = config.launch?.ticket
+  const ticketWorker = ticket === undefined ? undefined : ticketWorkerOf(ticket.agent, readTicketSessions(p.ticketSessions), signals)
+  const teamView = buildTeamView({ org: request.org, team: request.team, label: labelOf(request, config), config, snapshot, members, ...(ticketWorker === undefined ? {} : { ticketWorker }), stored: readRequests(p), now, doneTimes: readDoneTimes(p.doneTimes), teamTurn: request.op === 'view' && request.teamTurn === true })
   const problem = teamViewProblem(teamView)
   return problem === null ? { result: teamView } : fail(503, `the team view is not valid: ${problem}`)
 }
