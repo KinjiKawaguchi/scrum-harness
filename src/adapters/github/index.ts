@@ -11,10 +11,11 @@ import { githubIssueThread } from './issues.ts'
 import { projectBoardSource } from './project-board.ts'
 import { githubTicketMaker } from './ticket-maker.ts'
 import { githubTicketTree } from './ticket-tree.ts'
+import { githubMainChecks } from './main-checks.ts'
 import { githubTicketSource } from './tickets.ts'
 
 /** Handles the GitHub Project board, issues, and PRs with gh and the configured scripts. */
-export function githubPorts(config: Config): Pick<Ports, 'board' | 'writer' | 'actions' | 'issues' | 'code' | 'notices' | 'ticketMaker' | 'tickets' | 'ticketTree'> {
+export function githubPorts(config: Config): Pick<Ports, 'board' | 'writer' | 'actions' | 'issues' | 'code' | 'notices' | 'ticketMaker' | 'tickets' | 'ticketTree' | 'mainChecks'> {
   const { run, within } = ghFor(config.host, (raw) => limitGuard({ directory: sharedDir(), team: config.team?.value ?? '', raw }))
   return {
     board: projectBoardSource(run, config),
@@ -26,5 +27,6 @@ export function githubPorts(config: Config): Pick<Ports, 'board' | 'writer' | 'a
     ticketMaker: githubTicketMaker(config, run),
     tickets: githubTicketSource(run),
     ticketTree: githubTicketTree(run),
+    mainChecks: githubMainChecks(run),
   }
 }

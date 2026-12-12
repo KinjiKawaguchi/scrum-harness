@@ -43,6 +43,7 @@ import { lintFreshness, lintTeamValue, lintTeamValues } from '../board/freshness
 import { readRefreshFailure, type RefreshFailure } from '../board/refresh-failure.ts'
 import { lintOrg, lintUnitSplit, readOrg, type OrgReading } from '../members/org-check.ts'
 import { readGrantFile, type MadeKey } from '../tickets/grant-file.ts'
+import { readMainRecord, type MainRecord } from '../mainwatch/record.ts'
 import { lintOrphanGrants, lintWorkerKeys, readGrantRecord, type GrantRecord } from '../tickets/grants.ts'
 import { epicTeamNames } from '../tickets/epics.ts'
 import { lintRemovedAgents } from '../requests/removed-agents.ts'
@@ -110,6 +111,7 @@ export type LintContext = {
   readonly org?: OrgReading
   /** The keys granted to agents on the node, as it last listed them (M-WORKER-KEY-EXPIRES) */
   readonly grants?: GrantRecord | null
+  readonly mainChecks?: MainRecord | null
   /** The keys `epic-team create` made for this team, with the machine of each (the file beside the state directory) */
   readonly madeKeys?: readonly MadeKey[]
   /** The names of the Epic teams whose state directory is there, for M-WORKER-KEY-ORPHAN */
@@ -227,6 +229,7 @@ export function loadContext(p: Paths, config: Config, now: Date, sessions: Sessi
     watchHooks: sessions.watchHookTimeouts?.() ?? [],
     org: readOrg(p.talk, config),
     grants: readGrantRecord(p.agentGrants),
+    mainChecks: readMainRecord(p.mainChecks),
     madeKeys: readGrantFile(p.dir),
     epicTeams: epicTeamNames(config.launch?.ticket?.epics),
     missingImportFolders: missingImportFolders(config),

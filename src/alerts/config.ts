@@ -1,4 +1,5 @@
 import type { Config } from '../config.ts'
+import { parseMainWatch, type MainWatchConfig } from '../mainwatch/config.ts'
 
 /**
  * Stall detection (E-STALL, Q-EMPTY) and notifications to the liaison and the owner. If it is absent or enabled is not true, it does not run.
@@ -20,6 +21,8 @@ export type AlertsConfig = {
   readonly epicPushMinutes: number
   /** Lower bound (minutes) on the interval for notifying the owner about the same member with no issue to hand over (Q-EMPTY-OWNER) */
   readonly emptyPushMinutes: number
+  /** The main branches watched for a red check (M-MAIN-RED). None: not watched */
+  readonly mainWatch?: MainWatchConfig
 }
 
 export const DEFAULT_ALERTS: AlertsConfig = {
@@ -42,7 +45,7 @@ const isPositiveNumber = (value: unknown): value is number => typeof value === '
 /** Reads the alerts config. If the shape differs, only this feature is stopped (undefined). Missing items are filled with defaults. */
 export function parseAlerts(raw: unknown): AlertsConfig | undefined {
   if (typeof raw !== 'object' || raw === null) return undefined
-  const { enabled, liaison, epicStallMinutes, emptyEscalateMinutes, isDesktopEnabled, parkedLabels, epicPushMinutes, emptyPushMinutes } = raw as Record<string, unknown>
+  const { enabled, liaison, epicStallMinutes, emptyEscalateMinutes, isDesktopEnabled, parkedLabels, epicPushMinutes, emptyPushMinutes, mainWatch } = raw as Record<string, unknown>
   const isValid =
     typeof enabled === 'boolean' &&
     (liaison === undefined || (typeof liaison === 'string' && liaison !== '')) &&
@@ -51,7 +54,8 @@ export function parseAlerts(raw: unknown): AlertsConfig | undefined {
     (isDesktopEnabled === undefined || typeof isDesktopEnabled === 'boolean') &&
     (parkedLabels === undefined || isStringList(parkedLabels)) &&
     (epicPushMinutes === undefined || isPositiveNumber(epicPushMinutes)) &&
-    (emptyPushMinutes === undefined || isPositiveNumber(emptyPushMinutes))
+    (emptyPushMinutes === undefined || isPositiveNumber(emptyPushMinutes)) &&
+    (mainWatch === undefined || parseMainWatch(mainWatch) !== null)
   if (!isValid) return undefined
   return {
     enabled,
@@ -62,5 +66,6 @@ export function parseAlerts(raw: unknown): AlertsConfig | undefined {
     parkedLabels: (parkedLabels as readonly string[] | undefined) ?? DEFAULT_ALERTS.parkedLabels,
     epicPushMinutes: (epicPushMinutes as number | undefined) ?? DEFAULT_ALERTS.epicPushMinutes,
     emptyPushMinutes: (emptyPushMinutes as number | undefined) ?? DEFAULT_ALERTS.emptyPushMinutes,
+    ...(mainWatch === undefined ? {} : { mainWatch: parseMainWatch(mainWatch) as MainWatchConfig }),
   }
 }

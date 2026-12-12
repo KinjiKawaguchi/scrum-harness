@@ -8,6 +8,8 @@ import { emptyChoices } from './empty.ts'
 import { evaluateEmpty } from './empty-findings.ts'
 import { epicViews } from './epic.ts'
 import { evaluateEpicStalls } from './epic-findings.ts'
+import { evaluateMainRed } from '../mainwatch/evaluate.ts'
+import type { MainRecord } from '../mainwatch/record.ts'
 import type { AlertEvaluation, AlertState } from './types.ts'
 
 export type AlertInput = {
@@ -17,6 +19,8 @@ export type AlertInput = {
   readonly acks: readonly Ack[]
   readonly dispatches: readonly DispatchRecord[]
   readonly alerts: AlertState
+  /** What the last refresh found of the watched main branches */
+  readonly mainChecks?: MainRecord | null
   readonly config: Config
   readonly now: Date
 }
@@ -32,5 +36,6 @@ export function evaluateAlerts(input: AlertInput): AlertEvaluation {
   if (!alertsOf(config).enabled || snapshot === null) return NOTHING
   const stalls = evaluateEpicStalls(epicViews(snapshot, members, config), alerts.epics, config, now)
   const empties = evaluateEmpty(emptyChoices(snapshot, members, acks, dispatches, config, now), alerts.empty, config, now)
-  return { findings: [...stalls.findings, ...empties.findings], owner: [...stalls.owner, ...empties.owner] }
+  const red = evaluateMainRed(input.mainChecks ?? null, config, now)
+  return { findings: [...stalls.findings, ...empties.findings, ...red.findings], owner: [...stalls.owner, ...empties.owner, ...red.owner] }
 }
