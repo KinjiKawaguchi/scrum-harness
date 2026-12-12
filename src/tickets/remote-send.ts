@@ -1,0 +1,48 @@
+import type { Config } from '../config.ts'
+import type { Ports } from '../ports/index.ts'
+import { aggregateMembers } from '../team/state.ts'
+import type { SessionSignal } from '../team/types.ts'
+import { isHere, placementOf } from './machines.ts'
+import { MOST_SESSIONS, type RemoteReport, type RemoteSession } from './remote-report.ts'
+import { readTicketSessions, type TicketSession } from './sessions.ts'
+
+/** What sending the report takes: this machine (the first label of its hostname), the clock, the sessions' activity, and the record of the sessions. */
+export type ReportDeps = {
+  readonly machine: string
+  readonly now: () => Date
+  readonly signals: () => readonly SessionSignal[]
+  readonly ticketSessionsPath: string
+}
+
+const message = (text: string): string => text.replace(/\s+/g, ' ').trim().slice(0, 200)
+
+/**
+ * What this machine says of its ticket sessions: for each live one its name, its ticket and its state, as the team view of this machine would count it. A session whose
+ * state is unknown is left out, as the view leaves it out; the report is sent even with none, so that the node learns the sessions it was told of have ended.
+ */
+export function reportOf(machine: string, sessions: readonly TicketSession[], signals: readonly SessionSignal[], now: Date): RemoteReport {
+  const states = aggregateMembers(signals, sessions.map((one) => one.name))
+  const live = sessions.flatMap((session): readonly RemoteSession[] => {
+    const state = states.find((one) => one.name === session.name)
+    return state === undefined || state.state === 'unknown' ? [] : [{ name: session.name, ticket: `${session.ticket.repo}#${session.ticket.number}`, state: state.state, since: state.since }]
+  })
+  return { machine, sentAt: now.toISOString(), sessions: live.slice(0, MOST_SESSIONS) }
+}
+
+/**
+ * Tells the machine of the team's node (`launch.ticket.nodeMachine`) what this machine's ticket sessions do, by running `scrum ticket report` there over ssh, once at
+ * each refresh. Nothing is sent when the team names no such machine or this is that machine (the node reads the sessions here itself). The line to tell when it could
+ * not be sent, else null: the node shows the sessions as unknown once the last report is too old, never as stopped.
+ */
+export function sendRemoteReport(config: Config, ports: Ports, deps: ReportDeps): string | null {
+  const ticket = config.launch?.ticket
+  const nodeName = ticket?.nodeMachine
+  if (ticket === undefined || nodeName === undefined) return null
+  const machines = ticket.machines ?? {}
+  const node = placementOf(nodeName, machines)
+  const ssh = node.machine?.ssh
+  if (isHere(node, deps.machine) || ssh === undefined) return null
+  const report = reportOf(placementOf(deps.machine, machines).name, readTicketSessions(deps.ticketSessionsPath), deps.signals(), deps.now())
+  const result = ports.remote.run(ssh, [...(node.machine?.command ?? ['scrum']), 'ticket', 'report'], JSON.stringify(report))
+  return result.isOk ? null : `the ticket sessions of this machine could not be reported to ${node.name}, the machine of the team's node: ${message(result.output)}`
+}
