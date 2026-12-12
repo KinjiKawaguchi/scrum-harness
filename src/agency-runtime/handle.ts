@@ -28,6 +28,8 @@ import { RUNTIME_VERSION, type Describe, type RuntimeError, type RuntimeInput, t
 import { teamViewProblem } from './validate.ts'
 import { buildTeamView } from './view.ts'
 import { ticketWorkerOf } from './ticket-worker.ts'
+import { DEFAULT_REMOTE_REPORT_MINUTES } from '../tickets/config.ts'
+import { readRemoteReports } from '../tickets/remote-report.ts'
 import { readTicketSessions } from '../tickets/sessions.ts'
 
 export type RuntimeDeps = {
@@ -74,7 +76,7 @@ function view(request: RuntimeInput, deps: RuntimeDeps): RuntimeResponse<unknown
   const signals = collectSignals(p, config, now, ports.sessions)
   const members = aggregateMembers(signals, names)
   const ticket = config.launch?.ticket
-  const ticketWorker = ticket === undefined ? undefined : ticketWorkerOf(ticket.agent, readTicketSessions(p.ticketSessions), signals)
+  const ticketWorker = ticket === undefined ? undefined : ticketWorkerOf(ticket.agent, readTicketSessions(p.ticketSessions), signals, { reports: readRemoteReports(p.remoteTicketSessions), now, staleMs: (ticket.remoteReportMinutes ?? DEFAULT_REMOTE_REPORT_MINUTES) * 60_000 })
   const teamView = buildTeamView({ org: request.org, team: request.team, label: labelOf(request, config), config, snapshot, members, ...(ticketWorker === undefined ? {} : { ticketWorker }), stored: readRequests(p), now, doneTimes: readDoneTimes(p.doneTimes), teamTurn: request.op === 'view' && request.teamTurn === true })
   const problem = teamViewProblem(teamView)
   return problem === null ? { result: teamView } : fail(503, `the team view is not valid: ${problem}`)

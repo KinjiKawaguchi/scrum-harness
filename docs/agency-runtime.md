@@ -53,7 +53,7 @@ The node calls `scrum runtime` for every read of a team (a view for each desk sc
 
 | TeamView | From |
 |---|---|
-| `people` | The lead (`techlead`), the `members`, the team's ticket worker (`launch.ticket.agent`) when it runs ticket sessions, and the owner. The worker is working while any of its ticket sessions works, holds the tickets of its live sessions (one item each), and is away when none is live. |
+| `people` | The lead (`techlead`), the `members`, the team's ticket worker (`launch.ticket.agent`) when it runs ticket sessions, and the owner. The worker is working while any of its ticket sessions works, holds the tickets of its live sessions (one item each), and is away when none is live. Sessions that run on another machine count by the report that machine last sent (`scrum ticket report`, see the README); when a machine that had sessions has not reported within `launch.ticket.remoteReportMinutes` (10 by default), they are not taken as stopped: with nothing else live the worker is `unknown`, "No recent report from <machine>". |
 | `requests` | The questions and proposals the team filed that wait for the owner (`scrum request`, below), and nothing else: an issue whose blocked reason is `reasonJudge` is not listed, and no request of the kind `pendingDecision` is made (a decision reaches the inbox because a request was filed for it). With `teamTurn` (below), also the open requests the owner has answered. |
 | `work` | Open issues whose status is one of the configured `statuses`, without parents of other items, issues by `excludeAuthors`, and closed items. |
 | `epics` | Items that other items name as their parent, while a child is unfinished (finished means `release` or `done`). Parents are read only when `dispatch` or `alerts` is enabled. |
