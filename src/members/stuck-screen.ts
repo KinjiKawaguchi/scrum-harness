@@ -47,6 +47,12 @@ const BACKGROUND_WORK = /\b\d+ (?:shells?|monitors?)\b.*(?:to manage|\u2193)|\b\
 
 export const showsBackgroundWork = (screen: string | null): boolean => tailOf(screen).some((line) => BACKGROUND_WORK.test(line))
 
+/** What a program prints under a question it waits to have answered: a list of choices to pick from, or a yes or no. */
+const CHOICE = /enter to confirm|esc to cancel|press enter to continue|\(y\/n\)|\[y\/n\]|^[ \t]*\u276f[ \t]*\d+\.[ \t]/i
+
+/** Whether the window shows a question that waits for a choice, with the program not working. */
+export const showsChoice = (screen: string | null): boolean => !looksBusy(screen) && tailOf(screen).some((line) => CHOICE.test(line))
+
 /** A line the program prints when its working directory is gone. */
 const CWD_GONE = /invalid cwd|working directory .*(no longer exists|does not exist)|cannot (access|find) .*working directory/i
 
