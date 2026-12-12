@@ -3,7 +3,7 @@ import { minutesSince, ownerNotice, spanText } from '../alerts/text.ts'
 import type { AlertEvaluation } from '../alerts/types.ts'
 import type { Config } from '../config.ts'
 import { makeFinding } from '../findings/types.ts'
-import type { Failing, MainRecord } from './record.ts'
+import type { Failing, MainRecord, MainState } from './record.ts'
 
 const NOTHING: AlertEvaluation = { findings: [], owner: [] }
 
@@ -12,6 +12,9 @@ export function failingText(failing: readonly Failing[]): string {
   const shown = failing.slice(0, 3).map((one) => (one.failedStep === null ? one.name : `${one.name} (step "${one.failedStep}")`))
   return `${shown.join(', ')}${failing.length > 3 ? ` and ${failing.length - 3} more` : ''}`
 }
+
+/** A sentence for a red main whose failed jobs the harness has already run again, so the reader does not start by doing the same. */
+const rerunText = (state: MainState): string => (state.failing.some((one) => one.runId !== null && (state.rerun ?? []).includes(one.runId)) ? 'The harness already ran the failed jobs again once, and they failed again. ' : '')
 
 /**
  * M-MAIN-RED: a repository's main has had a failing check that counts for `leadMinutes` minutes. High: every pull request merges on top of a main that is red, and
@@ -34,7 +37,7 @@ export function evaluateMainRed(record: MainRecord | null, config: Config, now: 
         severity: 'high',
         minutes,
         message: `The main branch of ${repo} has had a failing check for ${spanText(minutes)}: ${failingText(state.failing)}`,
-        fix: `Read the failing job${state.failing[0]?.url == null ? '' : ` (${state.failing[0].url})`}. If it failed on something outside the code (a download, a runner), run it again; otherwise fix or revert the commit that broke it`,
+        fix: `Read the failing job${state.failing[0]?.url == null ? '' : ` (${state.failing[0].url})`}. ${rerunText(state)}If it failed on something outside the code (a download, a runner), run it again; otherwise fix or revert the commit that broke it`,
       }),
     ),
     owner: red

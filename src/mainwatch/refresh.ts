@@ -4,6 +4,7 @@ import type { MainRead, Ports } from '../ports/index.ts'
 import { writeJson } from '../store.ts'
 import type { MainWatchConfig } from './config.ts'
 import { readMainRecord, type MainRecord, type MainState } from './record.ts'
+import { rerunInstallFailures } from './rerun.ts'
 
 const counts = (watch: MainWatchConfig, name: string): boolean => watch.requiredChecks.length === 0 || watch.requiredChecks.includes(name)
 
@@ -16,13 +17,14 @@ export function mainStateOf(read: MainRead, watch: MainWatchConfig, before: Main
   const relevant = read.checks.filter((check) => counts(watch, check.name))
   const failing = relevant.filter((check) => check.result === 'failure')
   const wasRed = before?.redSince != null
+  const rerun = before?.rerun === undefined || before.redSince === null ? {} : { rerun: before.rerun }
   if (failing.length === 0) {
     const isRunning = relevant.some((check) => check.result === 'pending')
     return wasRed && isRunning ? { ...before, sha: read.sha } : { sha: read.sha, redSince: null, failing: [] }
   }
   const finished = failing.flatMap((check) => (check.completedAt === null ? [] : [check.completedAt])).sort()[0]
   const redSince = wasRed ? before.redSince : (finished ?? now.toISOString())
-  return { sha: read.sha, redSince, failing: failing.map(({ name, failedStep, url, runId }) => ({ name, failedStep, url, runId })) }
+  return { sha: read.sha, redSince, failing: failing.map(({ name, failedStep, url, runId }) => ({ name, failedStep, url, runId })), ...rerun }
 }
 
 /**
@@ -41,7 +43,7 @@ export function refreshMainWatch(config: Config, ports: Ports, path: string, now
       const kept = before?.repos[repo]
       return kept === undefined ? [] : [[repo, kept] as const]
     }
-    return [[repo, mainStateOf(read, watch, before?.repos[repo], now)] as const]
+    return [[repo, rerunInstallFailures(mainStateOf(read, watch, before?.repos[repo], now), watch, repo, ports.mainChecks)] as const]
   })
   writeJson(path, { at: now.toISOString(), repos: Object.fromEntries(entries) } satisfies MainRecord)
   return unread.length === 0 ? null : `the main branch of ${unread.join(', ')} could not be read`
