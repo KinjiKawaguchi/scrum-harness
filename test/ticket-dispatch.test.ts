@@ -16,6 +16,7 @@ import { paths } from '../src/store.ts'
 import { parseTicket } from '../src/tickets/config.ts'
 import { dispatchTicket } from '../src/tickets/dispatch.ts'
 import { readyTickets } from '../src/tickets/dispatch-ready.ts'
+import { readCapacity } from '../src/tickets/capacity.ts'
 import { RETRY_MS } from '../src/tickets/dispatch-refused.ts'
 import type { TicketDeps } from '../src/tickets/launch.ts'
 import { readTicketSessions, type TicketSession } from '../src/tickets/sessions.ts'
@@ -191,11 +192,45 @@ describe('the ticket dispatch', () => {
   })
 })
 
+describe('the capacity the dispatch keeps for the stall watch', () => {
+  const read = (w: ReturnType<typeof world>) => readCapacity(w.p.ticketDispatch.replace('ticket-dispatch.json', 'ticket-capacity.json'))
+
+  it('starts counting when a ticket is ready, nothing starts, and says what held it back', () => {
+    const w = world([ready(5)], { load: { ...plenty, freeDiskMB: 500 } })
+    w.run()
+    const kept = read(w)
+    assert.deepEqual([kept?.since, kept?.startable, kept?.working, kept?.capacity], [NOW.toISOString(), 1, 0, 2])
+    assert.match(kept?.why ?? '', /500 MiB of disk is free/)
+  })
+
+  it('counts from the start when a session starts, and not at all when nothing is ready', () => {
+    const w = world([ready(5), ready(6)])
+    w.run()
+    assert.equal(read(w)?.why, null)
+    assert.equal(read(w)?.since, NOW.toISOString())
+    const none = world([issue(5, { status: 'In Progress' })])
+    none.run()
+    assert.equal(read(none)?.since, null)
+  })
+
+  it('names the refusals when every ticket tried was refused', () => {
+    const w = world([ready(5)], { pr: () => ({ number: 9, state: 'open', labels: [], checks: {} }) })
+    w.run()
+    assert.match(read(w)?.why ?? '', /1 ticket refused \(example-org\/app#5: pull request #9 of its branch is open\)/)
+  })
+
+  it('keeps nothing on another machine than the one the team names', () => {
+    const w = world([ready(5)])
+    w.run(config, depsOf(w.p, 'other'))
+    assert.equal(read(w), null)
+  })
+})
+
 describe('launch.ticket.dispatch in the configuration', () => {
   const raw = { worktrees: '/w', repos: { app: '/r' }, agent: 'AppWorker' }
   it('takes the machine and the member, with defaults for the limits', () => {
-    assert.deepEqual(parseTicket({ ...raw, dispatch: { machine: 'box', as: 'Alice' } })?.dispatch, { machine: 'box', as: 'Alice', minFreeMemoryMB: 2048, minFreeDiskMB: 10_240, maxLoadPerCpu: 2 })
-    assert.deepEqual(parseTicket({ ...raw, dispatch: { machine: 'box', as: 'Alice', minFreeMemoryMB: 512, minFreeDiskMB: 1024, maxLoadPerCpu: 1.5 } })?.dispatch, { machine: 'box', as: 'Alice', minFreeMemoryMB: 512, minFreeDiskMB: 1024, maxLoadPerCpu: 1.5 })
+    assert.deepEqual(parseTicket({ ...raw, dispatch: { machine: 'box', as: 'Alice' } })?.dispatch, { machine: 'box', as: 'Alice', stallLeadMinutes: 30, stallOwnerMinutes: 60, minFreeMemoryMB: 2048, minFreeDiskMB: 10_240, maxLoadPerCpu: 2 })
+    assert.deepEqual(parseTicket({ ...raw, dispatch: { machine: 'box', as: 'Alice', minFreeMemoryMB: 512, minFreeDiskMB: 1024, maxLoadPerCpu: 1.5 } })?.dispatch, { machine: 'box', as: 'Alice', stallLeadMinutes: 30, stallOwnerMinutes: 60, minFreeMemoryMB: 512, minFreeDiskMB: 1024, maxLoadPerCpu: 1.5 })
   })
 
   it('refuses a missing machine or member, an unknown key, and a limit of the wrong kind', () => {

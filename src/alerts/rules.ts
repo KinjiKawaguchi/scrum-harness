@@ -9,6 +9,7 @@ import { evaluateEmpty } from './empty-findings.ts'
 import { epicViews } from './epic.ts'
 import { evaluateEpicStalls } from './epic-findings.ts'
 import { evaluateMainRed } from '../mainwatch/evaluate.ts'
+import { evaluateCapacity, type Capacity } from '../tickets/capacity.ts'
 import type { MainRecord } from '../mainwatch/record.ts'
 import type { AlertEvaluation, AlertState } from './types.ts'
 
@@ -21,6 +22,8 @@ export type AlertInput = {
   readonly alerts: AlertState
   /** What the last refresh found of the watched main branches */
   readonly mainChecks?: MainRecord | null
+  /** What the last refresh of the machine that dispatches tickets found of its capacity */
+  readonly ticketCapacity?: Capacity | null
   readonly config: Config
   readonly now: Date
 }
@@ -37,5 +40,6 @@ export function evaluateAlerts(input: AlertInput): AlertEvaluation {
   const stalls = evaluateEpicStalls(epicViews(snapshot, members, config), alerts.epics, config, now)
   const empties = evaluateEmpty(emptyChoices(snapshot, members, acks, dispatches, config, now), alerts.empty, config, now)
   const red = evaluateMainRed(input.mainChecks ?? null, config, now)
-  return { findings: [...stalls.findings, ...empties.findings, ...red.findings], owner: [...stalls.owner, ...empties.owner, ...red.owner] }
+  const capacity = evaluateCapacity(input.ticketCapacity ?? null, config, now)
+  return { findings: [...stalls.findings, ...empties.findings, ...red.findings, ...capacity.findings], owner: [...stalls.owner, ...empties.owner, ...red.owner, ...capacity.owner] }
 }

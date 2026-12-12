@@ -53,6 +53,7 @@ import { lintWatchHook } from '../members/watch-hook.ts'
 import { readRequests } from '../requests/store.ts'
 import type { OwnerRequest } from '../requests/types.ts'
 import { missingImportFolders } from '../tickets/import-trust.ts'
+import { readCapacity, type Capacity } from '../tickets/capacity.ts'
 import { readOrphans, type Orphans } from '../tickets/orphans.ts'
 import { lintImportFolders, lintTicketDead, lintTicketOrphans, lintTicketPrompt, lintTicketWorktrees } from '../tickets/rules.ts'
 import { readTicketSessions, type TicketSession } from '../tickets/sessions.ts'
@@ -98,6 +99,8 @@ export type LintContext = {
   readonly ticketSessions?: readonly TicketSession[]
   /** The items In Progress that no ticket session works on (M-TICKET-ORPHAN) */
   readonly ticketOrphans?: Orphans
+  /** What the last refresh of the dispatching machine found of its capacity (M-TICKET-STALLED, through the alerts) */
+  readonly ticketCapacity?: Capacity | null
   /** The team's weekly budget as the node last said, when it is fresh (B-BUDGET-OVER, B-BUDGET-WARNING) */
   readonly budget?: BudgetStatus | null
   /** Members whose last reply was an API error (M-API-ERROR) */
@@ -230,6 +233,7 @@ export function loadContext(p: Paths, config: Config, now: Date, sessions: Sessi
     memberSources: readMemberSources(p.memberSources),
     ticketSessions: readTicketSessions(p.ticketSessions),
     ticketOrphans: readOrphans(p.ticketOrphans),
+    ticketCapacity: readCapacity(p.ticketCapacity),
     budget: currentBudget(readBudgetRecord(p.budget), now),
     turnErrors: findTurnErrors(signals, sessions, names, now),
     stuck: readStuck(p.memberStuck),

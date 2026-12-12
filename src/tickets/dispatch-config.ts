@@ -4,6 +4,10 @@ const isObject = (value: unknown): value is Record<string, unknown> => typeof va
 export type TicketDispatch = {
   /** The machine this team's sessions run on (the first label of its hostname): the refresh of every other machine starts nothing. The team names it, so that where work runs is set and not looked for across machines. */
   readonly machine: string
+  /** Minutes with ready tickets, room for more sessions and no session started before the lead is told (the finding M-TICKET-STALLED) */
+  readonly stallLeadMinutes: number
+  /** Minutes before the owner is told too; not less than the lead's */
+  readonly stallOwnerMinutes: number
   /** The member the item is taken for when its session starts (the board item goes to In Progress, assigned to them) */
   readonly as: string
   /** No session is started while less memory than this (MiB) can be given to it */
@@ -17,22 +21,28 @@ export type TicketDispatch = {
 export const DEFAULT_MIN_FREE_MEMORY_MB = 2048
 export const DEFAULT_MIN_FREE_DISK_MB = 10_240
 export const DEFAULT_MAX_LOAD_PER_CPU = 2
+export const DEFAULT_STALL_LEAD_MINUTES = 30
+export const DEFAULT_STALL_OWNER_MINUTES = 60
 
-const KEYS = ['machine', 'as', 'minFreeMemoryMB', 'minFreeDiskMB', 'maxLoadPerCpu']
+const KEYS = ['machine', 'as', 'minFreeMemoryMB', 'minFreeDiskMB', 'maxLoadPerCpu', 'stallLeadMinutes', 'stallOwnerMinutes']
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
 
 export const DISPATCH_WORDS =
-  'it takes machine (the name of the machine the sessions run on, the first label of its hostname), as (the member the board item is taken for), and optionally minFreeMemoryMB (2048 by default), minFreeDiskMB (10240 by default) and maxLoadPerCpu (2 by default)'
+  'it takes machine (the name of the machine the sessions run on, the first label of its hostname), as (the member the board item is taken for), and optionally minFreeMemoryMB (2048 by default), minFreeDiskMB (10240 by default) maxLoadPerCpu (2 by default), stallLeadMinutes (30 by default) and stallOwnerMinutes (60 by default: how long ready tickets may wait with room for sessions before the lead, and then the owner, is told)'
 
 const isWhole = (value: unknown, least: number, most: number): value is number => typeof value === 'number' && Number.isInteger(value) && value >= least && value <= most
 
 /** The section as a value of its own type, or null when a key is not known or a value is of the wrong shape. */
 export function parseTicketDispatch(raw: unknown): TicketDispatch | null {
   if (!isObject(raw) || Object.keys(raw).some((key) => !KEYS.includes(key))) return null
-  const { machine, as, minFreeMemoryMB, minFreeDiskMB, maxLoadPerCpu } = raw
+  const { machine, as, minFreeMemoryMB, minFreeDiskMB, maxLoadPerCpu, stallLeadMinutes, stallOwnerMinutes } = raw
   if (typeof machine !== 'string' || !NAME.test(machine) || typeof as !== 'string' || !NAME.test(as)) return null
   if (minFreeMemoryMB !== undefined && !isWhole(minFreeMemoryMB, 0, 1_048_576)) return null
   if (minFreeDiskMB !== undefined && !isWhole(minFreeDiskMB, 0, 1_073_741_824)) return null
   if (maxLoadPerCpu !== undefined && !(typeof maxLoadPerCpu === 'number' && maxLoadPerCpu > 0 && maxLoadPerCpu <= 1000)) return null
-  return { machine, as, minFreeMemoryMB: minFreeMemoryMB ?? DEFAULT_MIN_FREE_MEMORY_MB, minFreeDiskMB: minFreeDiskMB ?? DEFAULT_MIN_FREE_DISK_MB, maxLoadPerCpu: maxLoadPerCpu ?? DEFAULT_MAX_LOAD_PER_CPU }
+  if ((stallLeadMinutes !== undefined && !isWhole(stallLeadMinutes, 1, 10_080)) || (stallOwnerMinutes !== undefined && !isWhole(stallOwnerMinutes, 1, 10_080))) return null
+  const lead = stallLeadMinutes ?? DEFAULT_STALL_LEAD_MINUTES
+  const owner = stallOwnerMinutes ?? DEFAULT_STALL_OWNER_MINUTES
+  if (owner < lead) return null
+  return { machine, as, stallLeadMinutes: lead, stallOwnerMinutes: owner, minFreeMemoryMB: minFreeMemoryMB ?? DEFAULT_MIN_FREE_MEMORY_MB, minFreeDiskMB: minFreeDiskMB ?? DEFAULT_MIN_FREE_DISK_MB, maxLoadPerCpu: maxLoadPerCpu ?? DEFAULT_MAX_LOAD_PER_CPU }
 }
