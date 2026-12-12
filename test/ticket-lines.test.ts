@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { endReason, isHandedOver, type HandoffRule, type PullRequestState } from '../src/tickets/end.ts'
-import { COMMENT_CHARACTERS, firstPrompt } from '../src/tickets/first-prompt.ts'
+import { COMMENT_CHARACTERS, RESTORED_FILES_SENTENCE, firstPrompt } from '../src/tickets/first-prompt.ts'
 import { labelOf, parseTicketRef, sessionNameOf } from '../src/tickets/ref.ts'
 import { baseOf, isSafeBranch, runsOn } from '../src/tickets/ticket-lines.ts'
 
@@ -59,6 +59,11 @@ describe('the first message of a ticket session', () => {
     assert.match(text, /merged or closed, or the ticket is closed, this session ends/)
   })
 
+  it('tells every session to touch a file it restored from a copy, before it trusts a test', () => {
+    const text = firstPrompt({ ticket: { ref, title: 't', body: 'b', comments: [] }, branch: 'b', base: 'main' })
+    assert.ok(text.includes(RESTORED_FILES_SENTENCE))
+    assert.match(RESTORED_FILES_SENTENCE, /`touch`/)
+  })
   it('keeps the ticket whole, and the newest comments that fit, saying how many were left out', () => {
     const long = 'x'.repeat(COMMENT_CHARACTERS - 5)
     const text = firstPrompt({ ticket: { ref, title: 't', body: 'b', comments: [comment('older', 1), comment(long, 2), comment('new', 3)] }, branch: 'b', base: 'main' })
