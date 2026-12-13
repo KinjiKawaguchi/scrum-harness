@@ -189,7 +189,9 @@ function lintWip(items: readonly BoardItem[], config: Config): readonly Finding[
  * for each such person names the items and gives, for each, the command that puts it back to Next; which one the person keeps is theirs to say.
  */
 function lintDoingMany(items: readonly BoardItem[], config: Config): readonly Finding[] {
-  const doing = items.filter((item) => isOpenIssue(item) && item.status === config.statuses.doing && item.assignee !== null && !isEpic(item, items))
+  // The ticket sessions share one assignee (the team's ticket agent), and each works on its own item: they are judged by M-TICKET-STATE, one session at a time.
+  const ticketAgent = config.launch?.ticket?.agent
+  const doing = items.filter((item) => isOpenIssue(item) && item.status === config.statuses.doing && item.assignee !== null && item.assignee !== ticketAgent && !isEpic(item, items))
   const byPerson = new Map<string, BoardItem[]>()
   for (const item of doing) byPerson.set(item.assignee ?? '', [...(byPerson.get(item.assignee ?? '') ?? []), item])
   return [...byPerson.entries()]

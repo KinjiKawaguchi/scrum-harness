@@ -1,5 +1,6 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
+import type { Config } from '../src/config.ts'
 import { lintBoard } from '../src/board/rules.ts'
 import { config, issue, NOW, snapshot } from './helpers.ts'
 
@@ -27,6 +28,15 @@ describe('B-DOING-MANY', () => {
     assert.deepEqual(doingMany([doing(1, 'SWE1'), doing(2, 'SWE1', { subIssues: 3 })]), [])
     assert.deepEqual(doingMany([doing(1, 'SWE1'), doing(2, 'SWE1', { state: 'CLOSED' })]), [])
     assert.deepEqual(doingMany([doing(1, 'SWE1'), issue(2, { status: 'Next', assignee: 'SWE1' })]), [])
+  })
+
+  it('does not count the ticket agent that all ticket sessions share', () => {
+    const withAgent = { ...config, launch: { ticket: { agent: 'AppWorker' } } } as unknown as Config
+    const lintWith = (cfg: Config, items: Parameters<typeof snapshot>[0]) => lintBoard(snapshot(items), cfg, NOW).filter((finding) => finding.rule === 'B-DOING-MANY')
+    const items = [doing(1, 'AppWorker'), doing(2, 'AppWorker'), doing(3, 'AppWorker')]
+    assert.deepEqual(lintWith(withAgent, items), [])
+    assert.equal(lintWith(config, items).length, 1)
+    assert.equal(lintWith(withAgent, [...items, doing(4, 'SWE1'), doing(5, 'SWE1')]).length, 1)
   })
 
   it('does not count an epic that others name as their parent', () => {
