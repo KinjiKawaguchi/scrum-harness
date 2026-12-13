@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { dirname, join, resolve, sep } from 'node:path'
+import { basename, dirname, join, resolve, sep } from 'node:path'
 import type { ProjectTrust } from '../../ports/project-trust.ts'
 
 const MAX_DEPTH = 5
@@ -115,11 +115,32 @@ function approveImports(configDir: string | undefined, project: string): void {
   throw new Error(`${file} kept changing while the approval was written`)
 }
 
+/**
+ * The folder of the repository a worktree belongs to: its `.git` is a file that names the worktree's folder inside the repository's `.git`, which names the
+ * repository's own `.git` by its `commondir`. Null for a folder that is not a linked worktree. Claude Code keeps what it was approved for a worktree under this
+ * folder, since a worktree is part of the repository.
+ */
+export function repositoryOf(project: string): string | null {
+  try {
+    const gitFile = join(project, '.git')
+    if (!statSync(gitFile).isFile()) return null
+    const named = /^gitdir:\s*(.+)$/m.exec(readFileSync(gitFile, 'utf8'))?.[1]?.trim()
+    if (named === undefined) return null
+    const worktreeGit = resolve(project, named)
+    const common = readFileSync(join(worktreeGit, 'commondir'), 'utf8').trim()
+    const gitDir = realpathSync(resolve(worktreeGit, common))
+    return basename(gitDir) === '.git' ? dirname(gitDir) : null
+  } catch {
+    return null
+  }
+}
+
 /** False when the file was written by someone else between the read and the rename, and nothing was written. */
 function writeApproval(file: string, project: string): boolean {
   const before = statSync(file)
   const config = JSON.parse(readFileSync(file, 'utf8')) as { projects?: Record<string, ProjectEntry> }
-  const keys = [...new Set([project, realpathSync(project)])]
+  const root = repositoryOf(project)
+  const keys = [...new Set([project, realpathSync(project), ...(root === null ? [] : [root, realpathSync(root)])])]
   const approved = Object.fromEntries(keys.map((key) => [key, { ...config.projects?.[key], hasClaudeMdExternalIncludesApproved: true, hasClaudeMdExternalIncludesWarningShown: true }]))
   const next = { ...config, projects: { ...config.projects, ...approved } }
   const temporary = `${file}.scrum-harness.tmp`
