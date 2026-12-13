@@ -72,7 +72,7 @@ function watchRunning(config: Config, ports: Ports, deps: TicketDeps, budget: Re
   }
   if (session.deadSince !== undefined) saveTicketSessions(path, withSession(readTicketSessions(path), withoutDead(session)))
   const current = readTicketSessions(path).find((one) => one.name === session.name) ?? session
-  return watchPrompt(config, ports, current, path, deps.now())
+  return watchPrompt(config, ports, current, path, deps.now(), deps.machine)
 }
 
 /** Whether `dir` is a folder below `root` (never `root` itself), as paths are written. */

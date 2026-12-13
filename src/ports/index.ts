@@ -3,6 +3,7 @@ import type { CodeHost } from './code-host.ts'
 import type { IssueThread } from './issue-thread.ts'
 import type { NoticeSource } from './notices.ts'
 import type { AgentRecordReader } from './agent-record.ts'
+import type { AgentMessenger } from './agent-messages.ts'
 import type { BudgetReader } from './budget.ts'
 import type { FundingLister, FundingPicker } from './funding.ts'
 import type { ProductLauncher } from './launcher.ts'
@@ -23,6 +24,7 @@ export type { BodyThread, IssueBody, IssueComment, IssueThread } from './issue-t
 export type { ScheduledJob, ScheduleFile, Scheduler, ScheduleSetup } from './scheduler.ts'
 export type { IssueRef, Placement, TicketMaker } from './ticket-maker.ts'
 export type { AgentRecordReader, NodeRecord, RecordAnswer } from './agent-record.ts'
+export type { AgentMessageOutcome, AgentMessenger, AgentMessageSend } from './agent-messages.ts'
 export type { BudgetLine, BudgetReader, BudgetState, BudgetStatus } from './budget.ts'
 export type { FundingLister, FundingPick, FundingPicker, FundingSource, FundingTool } from './funding.ts'
 export type { LaunchPlan, MemberHost } from './members.ts'
@@ -78,6 +80,8 @@ export type Ports = {
   readonly projectTrust: ProjectTrust
   /** The keys of Workers made on this machine */
   readonly workerKeys: WorkerKeys
+  /** Agent messages the harness writes as the team's Worker, with its key on this machine */
+  readonly agentMessages: AgentMessenger
   /** Null when the team has no `launch.ticket.grants` */
   readonly grants: AgentGrants | null
   /** The other teams of this machine, which a ticket of their Epic is started by */
