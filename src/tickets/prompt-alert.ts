@@ -10,7 +10,7 @@ const REPEAT_MINUTES = 60
 
 /**
  * The owner's notice of a ticket session that waits at a question nothing answers. The finding M-TICKET-PROMPT (the lead's) stands from `promptMinutes` on; this tells the
- * owner, and the liaison with it, once the question has stood for `ownerMinutes` (30), at most once an hour for a session. The notice carries the finding's key, so it goes
+ * owner, and the liaison with it, once the question has stood for `ownerMinutes` (60: the lead has had the finding since `promptMinutes`, 10), at most once an hour for a session. The notice carries the finding's key, so it goes
  * when the finding does (the window shows something else), and the next question of the session is told again.
  */
 export function evaluateTicketPrompts(sessions: readonly TicketSession[], config: Config, now: Date): AlertEvaluation {

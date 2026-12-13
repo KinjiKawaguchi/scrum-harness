@@ -343,25 +343,31 @@ describe('a ticket session that waits at a question', () => {
     waiting: { since: minutesAgo(minutes), fingerprint: 'f', isReported: true, ...extra },
   })
   const keep = (...sessionsOfTeam: object[]) => writeJson(p.ticketSessions, sessionsOfTeam)
+  const leadFindings = (config: Config) => lintAll(loadContext(p, config, NOW, sessions)).active.filter((finding) => finding.rule === 'M-TICKET-PROMPT')
   const told = (name: string) => sent.filter(([, body]) => body.includes(name)).length
 
-  it('tells the owner once the question has stood for ownerMinutes, and not before', () => {
-    keep(session('app-42', 25))
+  it('tells the lead first, from promptMinutes on, and the owner only once the question has stood for ownerMinutes', () => {
+    keep(session('app-42', 10))
     step(NOW, false, ticketing)
+    assert.equal(leadFindings(ticketing).length, 1)
     assert.equal(told('app#42'), 0)
-    keep(session('app-42', 31))
+    keep(session('app-42', 59))
+    step(NOW, false, ticketing)
+    assert.equal(leadFindings(ticketing).length, 1)
+    assert.equal(told('app#42'), 0)
+    keep(session('app-42', 61))
     step(NOW, false, ticketing)
     assert.equal(told('app#42'), 1)
   })
 
   it('tells it once while the question stands, and again for a later question of the same session', () => {
-    keep(session('app-42', 40))
+    keep(session('app-42', 70))
     step(NOW, false, ticketing)
     step(NOW, false, ticketing)
     assert.equal(told('app#42'), 1)
-    keep({ ...session('app-42', 40), waiting: undefined })
+    keep({ ...session('app-42', 70), waiting: undefined })
     step(NOW, false, ticketing)
-    keep(session('app-42', 40, { fingerprint: 'g' }))
+    keep(session('app-42', 70, { fingerprint: 'g' }))
     step(minutesLater(61), false, ticketing)
     assert.equal(told('app#42'), 2)
   })
@@ -379,7 +385,7 @@ describe('a ticket session that waits at a question', () => {
   })
 
   it('says which session in the line to the liaison', () => {
-    keep(session('app-42', 40))
+    keep(session('app-42', 70))
     const lines = step(NOW, true, ticketing).map((notice) => notice.text).join('\n')
     assert.match(lines, /app#42/)
     assert.match(lines, /tmux window app-42/)

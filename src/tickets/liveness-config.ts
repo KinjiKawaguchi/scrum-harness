@@ -7,14 +7,14 @@ export type PromptAnswer = { readonly contains: string; readonly keys: readonly 
 export type TicketLiveness = {
   /** Minutes a window shows the same question before it is answered (when an answer is set for it) or reported (when not) */
   readonly promptMinutes?: number
-  /** Minutes a question that nothing answers has stood before the owner is told (the lead's finding stands from `promptMinutes` on) */
+  /** Minutes a question that nothing answers has stood before the owner is told: the lead's finding stands from `promptMinutes` on, so the lead is told first */
   readonly ownerMinutes?: number
   /** Answers set by the team, besides the ones the harness knows */
   readonly answers?: readonly PromptAnswer[]
 }
 
 export const DEFAULT_PROMPT_MINUTES = 10
-export const DEFAULT_OWNER_MINUTES = 30
+export const DEFAULT_OWNER_MINUTES = 60
 
 /** The questions the harness answers without being told, with the safe choice for each: the one that changes nothing. */
 export const KNOWN_ANSWERS: readonly PromptAnswer[] = [{ contains: 'Teach auto mode about your environment?', keys: ['2', 'Enter'] }]
@@ -26,7 +26,7 @@ const MOST_ANSWERS = 20
 const MOST_KEYS = 5
 
 export const LIVENESS_WORDS =
-  'it takes optionally promptMinutes (1 to 1440, 10 by default: how long a window shows a question before the harness answers or reports it), ownerMinutes (1 to 1440, 30 by default: how long a question that nothing answers stands before the owner is told) and answers (a list of objects with contains: words of the question as the window shows them, 3 to 120 characters, and keys: up to 5 keys to press, each Enter, Escape, Tab, Up, Down, Space, or one letter or digit)'
+  'it takes optionally promptMinutes (1 to 1440, 10 by default: how long a window shows a question before the harness answers or reports it), ownerMinutes (1 to 1440, 60 by default: how long a question that nothing answers stands before the owner is told; the lead has the finding from promptMinutes on) and answers (a list of objects with contains: words of the question as the window shows them, 3 to 120 characters, and keys: up to 5 keys to press, each Enter, Escape, Tab, Up, Down, Space, or one letter or digit)'
 
 /** The section as a value of its own type, or null when a key is not known or a value is of the wrong shape. */
 export function parseLiveness(raw: unknown): TicketLiveness | null {

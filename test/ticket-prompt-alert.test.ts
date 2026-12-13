@@ -10,16 +10,16 @@ const session = (waiting: TicketSession['waiting']): TicketSession => ({ name: '
 const since = (minutes: number): string => new Date(NOW.getTime() - minutes * 60_000).toISOString()
 
 describe('the owner notice of a session that waits at a question', () => {
-  it('is made for a reported question after 30 minutes, with the finding\'s key, once an hour at most', () => {
-    const [notice, ...rest] = evaluateTicketPrompts([session({ since: since(30), fingerprint: 'f', isReported: true })], config(), NOW).owner
+  it('is made for a reported question after 60 minutes, with the finding\'s key, once an hour at most', () => {
+    const [notice, ...rest] = evaluateTicketPrompts([session({ since: since(60), fingerprint: 'f', isReported: true })], config(), NOW).owner
     assert.equal(rest.length, 0)
     assert.equal(notice?.key, 'M-TICKET-PROMPT:app-42')
     assert.equal(notice?.throttle?.minutes, 60)
-    assert.match(notice?.desktop?.body ?? '', /app#42.*30 min/)
+    assert.match(notice?.desktop?.body ?? '', /app#42.*1 h/)
   })
 
   it('is not made before the minutes, for a question that is not reported, or when no window waits', () => {
-    assert.deepEqual(evaluateTicketPrompts([session({ since: since(29), fingerprint: 'f', isReported: true })], config(), NOW).owner, [])
+    assert.deepEqual(evaluateTicketPrompts([session({ since: since(59), fingerprint: 'f', isReported: true })], config(), NOW).owner, [])
     assert.deepEqual(evaluateTicketPrompts([session({ since: since(90), fingerprint: 'f' })], config(), NOW).owner, [])
     assert.deepEqual(evaluateTicketPrompts([session({ since: since(90), fingerprint: 'f', isAnswered: true })], config(), NOW).owner, [])
     assert.deepEqual(evaluateTicketPrompts([session(undefined)], config(), NOW).owner, [])

@@ -236,7 +236,7 @@ describe('launch.ticket.liveness in the configuration', () => {
     assert.equal(settings.promptMinutes, 5)
     assert.deepEqual(settings.answers.map((one) => one.contains), ['Continue?', 'Teach auto mode about your environment?'])
     assert.equal(livenessOf(undefined).promptMinutes, 10)
-    assert.equal(settings.ownerMinutes, 30)
+    assert.equal(settings.ownerMinutes, 60)
   })
 
   it('takes the minutes after which the owner is told, from 1 to 1440', () => {
