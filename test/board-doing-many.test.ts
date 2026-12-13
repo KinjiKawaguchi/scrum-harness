@@ -1,0 +1,35 @@
+import { describe, it } from 'node:test'
+import assert from 'node:assert/strict'
+import { lintBoard } from '../src/board/rules.ts'
+import { config, issue, NOW, snapshot } from './helpers.ts'
+
+const doingMany = (items: Parameters<typeof snapshot>[0]) => lintBoard(snapshot(items), config, NOW).filter((finding) => finding.rule === 'B-DOING-MANY')
+const doing = (number: number, assignee: string | null, overrides: Parameters<typeof issue>[1] = {}) => issue(number, { status: 'In Progress', assignee, ...overrides })
+
+describe('B-DOING-MANY', () => {
+  it('names a person who holds two or more In Progress items, and lets them say which one stays', () => {
+    const found = doingMany([doing(1, 'SWE1'), doing(2, 'SWE1'), doing(3, 'SWE1'), doing(4, 'SWE2')])
+    assert.equal(found.length, 1)
+    assert.equal(found[0]?.subject, 'SWE1')
+    assert.match(found[0]?.message ?? '', /SWE1 holds 3 In Progress items: app#1 app#2 app#3/)
+    for (const number of [1, 2, 3]) assert.match(found[0]?.fix ?? '', new RegExp(`app#${number}: set-status ${number} Next`))
+    assert.match(found[0]?.fix ?? '', /^Keep the one SWE1 is working on and put each other back/)
+  })
+
+  it('makes one finding for each such person', () => {
+    const found = doingMany([doing(1, 'SWE1'), doing(2, 'SWE1'), doing(3, 'alice'), doing(4, 'alice'), doing(5, 'SWE2')])
+    assert.deepEqual(found.map((one) => one.subject).sort(), ['SWE1', 'alice'])
+  })
+
+  it('is silent for one item each, for items with no assignee, for epics, and for closed or other-status items', () => {
+    assert.deepEqual(doingMany([doing(1, 'SWE1'), doing(2, 'SWE2')]), [])
+    assert.deepEqual(doingMany([doing(1, null), doing(2, null)]), [])
+    assert.deepEqual(doingMany([doing(1, 'SWE1'), doing(2, 'SWE1', { subIssues: 3 })]), [])
+    assert.deepEqual(doingMany([doing(1, 'SWE1'), doing(2, 'SWE1', { state: 'CLOSED' })]), [])
+    assert.deepEqual(doingMany([doing(1, 'SWE1'), issue(2, { status: 'Next', assignee: 'SWE1' })]), [])
+  })
+
+  it('does not count an epic that others name as their parent', () => {
+    assert.deepEqual(doingMany([doing(1, 'SWE1'), doing(2, 'SWE1'), doing(3, null, { epic: 'app#2' })]), [])
+  })
+})

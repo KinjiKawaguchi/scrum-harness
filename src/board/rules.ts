@@ -184,6 +184,28 @@ function lintWip(items: readonly BoardItem[], config: Config): readonly Finding[
   ]
 }
 
+/**
+ * B-DOING-MANY: one person holds two or more open In Progress items that are not epics. Work in progress has one owner who is working on it, so one finding
+ * for each such person names the items and gives, for each, the command that puts it back to Next; which one the person keeps is theirs to say.
+ */
+function lintDoingMany(items: readonly BoardItem[], config: Config): readonly Finding[] {
+  const doing = items.filter((item) => isOpenIssue(item) && item.status === config.statuses.doing && item.assignee !== null && !isEpic(item, items))
+  const byPerson = new Map<string, BoardItem[]>()
+  for (const item of doing) byPerson.set(item.assignee ?? '', [...(byPerson.get(item.assignee ?? '') ?? []), item])
+  return [...byPerson.entries()]
+    .filter(([, held]) => held.length >= 2)
+    .map(([person, held]) => {
+      const back = held.map((item) => `${label(item)}: ${fixWith(config, item, 'setStatus', config.statuses.next, `Set Status to ${config.statuses.next}`)}`).join(' | ')
+      return makeFinding({
+        rule: 'B-DOING-MANY',
+        subject: person,
+        severity: 'medium',
+        message: `${person} holds ${held.length} In Progress items: ${held.map(label).join(' ')}. Work in progress has one owner who is working on it`,
+        fix: `Keep the one ${person} is working on and put each other back (${back})`,
+      })
+    })
+}
+
 function lintOffBoard(snapshot: Snapshot, config: Config): readonly Finding[] {
   const onBoard = new Set(snapshot.items.map(label))
   return snapshot.openIssues
@@ -221,5 +243,5 @@ export function lintBoard(snapshot: Snapshot, config: Config, now: Date): readon
   const unreadable = items.filter(isUnreadable).length
   const readable = items.filter((item) => !isUnreadable(item))
   const offBoard = unreadable > 0 ? [unreadableFinding(unreadable)] : lintOffBoard(snapshot, config)
-  return [...lintWip(readable, config), ...readable.flatMap((item) => lintItem(item, config, now)), ...offBoard]
+  return [...lintWip(readable, config), ...lintDoingMany(readable, config), ...readable.flatMap((item) => lintItem(item, config, now)), ...offBoard]
 }
