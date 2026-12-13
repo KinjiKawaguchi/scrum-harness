@@ -9,26 +9,26 @@ function rulesOf(items: Parameters<typeof snapshot>[0], openIssues?: Parameters<
 
 describe('lintBoard', () => {
   it('emits B-WIP-OVER when In Progress exceeds the limit', () => {
-    const doing = Array.from({ length: 11 }, (_, i) => issue(i + 1, { status: 'In Progress', assignee: 'SWE1' }))
+    const doing = Array.from({ length: 11 }, (_, i) => issue(i + 1, { status: 'In Progress', assignee: `SWE${i}` }))
     assert.deepEqual(rulesOf(doing), ['B-WIP-OVER board'])
   })
 
   it('emits nothing when In Progress is exactly at the limit', () => {
-    const doing = Array.from({ length: 10 }, (_, i) => issue(i + 1, { status: 'In Progress', assignee: 'SWE1' }))
+    const doing = Array.from({ length: 10 }, (_, i) => issue(i + 1, { status: 'In Progress', assignee: `SWE${i}` }))
     assert.deepEqual(rulesOf(doing), [])
   })
 
   it('does not count an epic (an issue with sub-issues, or one that others name as their parent) toward the limit, so ten real items and three epics are not over it', () => {
-    const real = Array.from({ length: 10 }, (_, i) => issue(i + 10, { status: 'In Progress', assignee: 'SWE1' }))
-    const epics = [issue(1, { status: 'In Progress', assignee: 'SWE1', subIssues: 4 }), issue(2, { status: 'In Progress', assignee: 'SWE1' }), issue(3, { status: 'In Progress', assignee: 'SWE1', subIssues: 1 })]
+    const real = Array.from({ length: 10 }, (_, i) => issue(i + 10, { status: 'In Progress', assignee: `SWE${i}` }))
+    const epics = [issue(1, { status: 'In Progress', assignee: 'EPIC1', subIssues: 4 }), issue(2, { status: 'In Progress', assignee: 'EPIC2' }), issue(3, { status: 'In Progress', assignee: 'EPIC3', subIssues: 1 })]
     const child = issue(30, { epic: 'app#2' })
     assert.deepEqual(rulesOf([...real, ...epics, child]), [])
-    assert.deepEqual(rulesOf([...real, issue(11, { status: 'In Progress', assignee: 'SWE1' }), ...epics, child]), ['B-WIP-OVER board'])
+    assert.deepEqual(rulesOf([...real, issue(11, { status: 'In Progress', assignee: 'SWE11' }), ...epics, child]), ['B-WIP-OVER board'])
   })
 
   it('does not count the In Progress of a closed issue toward the limit', () => {
-    const doing = Array.from({ length: 10 }, (_, i) => issue(i + 1, { status: 'In Progress', assignee: 'SWE1' }))
-    const closed = issue(99, { status: 'In Progress', state: 'CLOSED', assignee: 'SWE1' })
+    const doing = Array.from({ length: 10 }, (_, i) => issue(i + 1, { status: 'In Progress', assignee: `SWE${i}` }))
+    const closed = issue(99, { status: 'In Progress', state: 'CLOSED', assignee: 'CLOSED1' })
     assert.deepEqual(rulesOf([...doing, closed]), ['B-CLOSED-NOT-DONE app#99'])
   })
 
