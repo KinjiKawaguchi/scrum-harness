@@ -34,6 +34,13 @@ export function fixWith(
   return item.repo === config.defaultRepo ? `${name} ${item.number} ${args}` : fallback
 }
 
+/** The command that makes the issue a sub-issue of the one its body names: the parent's repository is the item's own owner's, and the id is the issue's own (not its number). */
+function makeParentCommand(item: BoardItem): string {
+  const [parentRepo = '', parentNumber = ''] = (item.partOf ?? '').split('#')
+  const owner = item.repo.split('/')[0] ?? ''
+  return `gh api repos/${owner}/${parentRepo}/issues/${parentNumber}/sub_issues -F sub_issue_id=$(gh api repos/${item.repo}/issues/${item.number} --jq .id)`
+}
+
 type ItemRule = {
   readonly rule: string
   readonly severity: Severity
@@ -78,6 +85,13 @@ const ITEM_RULES: readonly ItemRule[] = [
     applies: (item, config) => isOpenIssue(item) && item.status === config.statuses.done,
     message: (item) => `${label(item)} is open but Done`,
     fix: () => 'Close it, or move it back to In Progress or Backlog',
+  },
+  {
+    rule: 'B-PARENT-MISSING',
+    severity: 'medium',
+    applies: (item) => isOpenIssue(item) && item.partOf !== undefined && item.partOf !== null && item.epic === null && item.partOf !== label(item),
+    message: (item) => `${label(item)} says it is part of ${item.partOf}, but it has no parent issue, so its completion counts for no epic`,
+    fix: (item) => makeParentCommand(item),
   },
   {
     rule: 'B-PR-STATUS',
