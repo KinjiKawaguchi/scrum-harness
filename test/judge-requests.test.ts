@@ -54,7 +54,7 @@ describe('B-JUDGE-NO-REQUEST', () => {
     assert.deepEqual(found(snapshot, []), [])
   })
 
-  it('reads this team\'s requests only: a team with a filter names its own items, one without names every item of the board', () => {
+  it('names the items of its own board: a team with a filter its own items, one without every item of the board', () => {
     const items = [issue(14, { ...blocked, team: 'app' }), issue(21, { ...blocked, team: 'web' })]
     const own = scopeToTeam(items, [], { field: 'Team', value: 'app', adoptsUnassigned: false }).items
     assert.deepEqual(found(board(own), []), ['app#14'])

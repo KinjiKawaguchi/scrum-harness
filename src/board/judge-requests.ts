@@ -7,9 +7,9 @@ import { label } from './rules.ts'
 import type { Snapshot } from './types.ts'
 
 /**
- * B-JUDGE-NO-REQUEST: an open issue is blocked on a decision, and no open request of this team names it in its `issue`. The owner's inbox lists the team's requests
- * only, so a decision with no request never reaches it. Medium, with the item's ref as the subject.
- * Only this team's requests are read: a team without a `team` filter sees the whole board and can name an item whose request another team filed.
+ * B-JUDGE-NO-REQUEST: an open issue is blocked on a decision, and no open request names it in its `issue`. A decision with no request never reaches the owner's inbox.
+ * Medium, with the item's ref as the subject. The requests are those of the whole org (a member's request goes to the team its node files it in, which need not be the
+ * team that holds the item), so one that any team of the org filed counts.
  */
 export function lintDecisionsWithoutRequest(snapshot: Snapshot, requests: readonly OwnerRequest[], config: Config): readonly Finding[] {
   const named = new Set(requests.filter(isOpen).flatMap((request) => (request.issue === undefined ? [] : [request.issue])))

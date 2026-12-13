@@ -52,6 +52,7 @@ import { lintRemovedAgents } from '../requests/removed-agents.ts'
 import { readBackgrounds, withBackgroundWork } from '../members/background.ts'
 import { lintStuck, readStuck, type Stuck } from '../members/stuck.ts'
 import { lintWatchHook } from '../members/watch-hook.ts'
+import { readOrgRequests } from '../requests/org-requests.ts'
 import { readRequests } from '../requests/store.ts'
 import type { OwnerRequest } from '../requests/types.ts'
 import { missingImportFolders } from '../tickets/import-trust.ts'
@@ -80,6 +81,8 @@ export type LintContext = {
   readonly seen?: SeenMap
   /** Requests to the owner. One the owner answered and the team has not closed becomes R-ANSWERED. */
   readonly requests?: readonly OwnerRequest[]
+  /** The requests of every team of the org, this team's included: a request another team filed still brings an item to the owner's inbox (B-JUDGE-NO-REQUEST). Without it, this team's requests. */
+  readonly orgRequests?: readonly OwnerRequest[]
   /** Members that were started and showed no sign of life (M-START-FAILED) */
   readonly startFailures?: readonly StartFailure[]
   /** What the last refresh cost in GraphQL points */
@@ -154,7 +157,7 @@ export function lintAll(ctx: LintContext): LintResult {
     ...lintDispatch(ctx.dispatches ?? [], ctx.config, ctx.now, subordinates, ctx.snapshot, ctx.seen ?? {}),
     ...evaluateAlerts({ ...ctx, dispatches: ctx.dispatches ?? [], alerts: ctx.alerts ?? EMPTY_ALERT_STATE }).findings,
     ...lintRequests(ctx.requests ?? [], ctx.config),
-    ...lintDecisionsWithoutRequest(snapshot, ctx.requests ?? [], ctx.config),
+    ...lintDecisionsWithoutRequest(snapshot, ctx.orgRequests ?? ctx.requests ?? [], ctx.config),
     ...lintStartFailures(ctx.startFailures ?? [], ctx.members),
     ...lintRefusedStarts(ctx.memberSources ?? [], ctx.members),
     ...lintTicketWorktrees(ctx.ticketSessions ?? []),
@@ -232,6 +235,7 @@ export function loadContext(p: Paths, config: Config, now: Date, sessions: Sessi
     alerts: readAlertState(p),
     seen: readSeen(p),
     requests: readRequests(p),
+    orgRequests: readOrgRequests(p),
     startFailures: readStartFailures(p.startFailures),
     continued: readContinued(p.memberContinued),
     graphqlCost: readCostRecord(p.graphqlCost),
