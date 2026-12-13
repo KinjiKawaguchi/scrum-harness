@@ -13,7 +13,7 @@ import { paths, writeJson, type Paths } from '../src/store.ts'
 import { writeHeartbeat } from '../src/team/heartbeat.ts'
 import type { ActivityState } from '../src/team/types.ts'
 import { issue, NOW, snapshot } from './helpers.ts'
-import { child, enabled, epic, minutesLater } from './alerts-fixtures.ts'
+import { child, enabled, epic, minutesAgo, minutesLater } from './alerts-fixtures.ts'
 import { fakePorts } from './fake-ports.ts'
 
 const sessions = fakePorts().sessions
@@ -333,5 +333,61 @@ describe('ready tickets that wait while the machine has room', () => {
     step(NOW, false, dispatching)
     step(NOW, false, dispatching)
     assert.equal(sent.filter(([, body]) => body.includes('box')).length, 1)
+  })
+})
+
+describe('a ticket session that waits at a question', () => {
+  const ticketing = { ...enabled, launch: { tmuxSession: 't', members: {}, defaults: {}, ticket: { worktrees: '/w', repos: {}, agent: 'W' } } } as unknown as Config
+  const session = (name: string, minutes: number, extra: object = {}) => ({
+    name, ticket: { repo: 'app', number: Number(name.split('-')[1]) }, branch: `ticket/${name}`, base: 'main', worktree: `/w/${name}`, startedAt: minutesAgo(600),
+    waiting: { since: minutesAgo(minutes), fingerprint: 'f', isReported: true, ...extra },
+  })
+  const keep = (...sessionsOfTeam: object[]) => writeJson(p.ticketSessions, sessionsOfTeam)
+  const leadFindings = (config: Config) => lintAll(loadContext(p, config, NOW, sessions)).active.filter((finding) => finding.rule === 'M-TICKET-PROMPT')
+  const told = (name: string) => sent.filter(([, body]) => body.includes(name)).length
+
+  it('tells the lead first, from promptMinutes on, and the owner only once the question has stood for ownerMinutes', () => {
+    keep(session('app-42', 10))
+    step(NOW, false, ticketing)
+    assert.equal(leadFindings(ticketing).length, 1)
+    assert.equal(told('app#42'), 0)
+    keep(session('app-42', 59))
+    step(NOW, false, ticketing)
+    assert.equal(leadFindings(ticketing).length, 1)
+    assert.equal(told('app#42'), 0)
+    keep(session('app-42', 61))
+    step(NOW, false, ticketing)
+    assert.equal(told('app#42'), 1)
+  })
+
+  it('tells it once while the question stands, and again for a later question of the same session', () => {
+    keep(session('app-42', 70))
+    step(NOW, false, ticketing)
+    step(NOW, false, ticketing)
+    assert.equal(told('app#42'), 1)
+    keep({ ...session('app-42', 70), waiting: undefined })
+    step(NOW, false, ticketing)
+    keep(session('app-42', 70, { fingerprint: 'g' }))
+    step(minutesLater(61), false, ticketing)
+    assert.equal(told('app#42'), 2)
+  })
+
+  it('tells nothing for a question that is answered, and takes the minutes from the team\'s setting', () => {
+    keep(session('app-42', 90, { isReported: undefined, isAnswered: true }))
+    step(NOW, false, ticketing)
+    assert.equal(told('app#42'), 0)
+    const patient = { ...ticketing, launch: { ...ticketing.launch, ticket: { ...ticketing.launch?.ticket, liveness: { ownerMinutes: 120 } } } } as unknown as Config
+    keep(session('app-43', 90))
+    step(NOW, false, patient)
+    assert.equal(told('app#43'), 0)
+    step(minutesLater(31), false, patient)
+    assert.equal(told('app#43'), 1)
+  })
+
+  it('says which session in the line to the liaison', () => {
+    keep(session('app-42', 70))
+    const lines = step(NOW, true, ticketing).map((notice) => notice.text).join('\n')
+    assert.match(lines, /app#42/)
+    assert.match(lines, /tmux window app-42/)
   })
 })

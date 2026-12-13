@@ -236,6 +236,12 @@ describe('launch.ticket.liveness in the configuration', () => {
     assert.equal(settings.promptMinutes, 5)
     assert.deepEqual(settings.answers.map((one) => one.contains), ['Continue?', 'Teach auto mode about your environment?'])
     assert.equal(livenessOf(undefined).promptMinutes, 10)
+    assert.equal(settings.ownerMinutes, 60)
+  })
+
+  it('takes the minutes after which the owner is told, from 1 to 1440', () => {
+    assert.equal(livenessOf(parseTicket({ ...raw, liveness: { ownerMinutes: 45 } })?.liveness).ownerMinutes, 45)
+    for (const ownerMinutes of [0, 1441, 1.5, '30']) assert.equal(parseTicket({ ...raw, liveness: { ownerMinutes } }), null)
   })
 
   it('refuses unknown keys, short or odd words, and keys that are not keys', () => {
