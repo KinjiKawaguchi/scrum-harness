@@ -33,7 +33,7 @@ const configOf = (liveness: object = { lead: LEAD }) =>
   }) as Config
 
 const open: TicketRead = { title: 'Speed up the list', body: 'It is slow.', isOpen: true, authorAssociation: 'OWNER', comments: [], defaultBranch: 'main' }
-const UNKNOWN = ['Allow this tool to run?', '❯ 1. Yes', '  2. No', 'enter to confirm · esc to cancel'].join('\n')
+const UNKNOWN = ['Allow this tool to run?', '\u276f 1. Yes', '  2. No', 'enter to confirm \u00b7 esc to cancel'].join('\n')
 const record: TicketSession = { name: 'app-42', ticket: { repo: 'app', number: 42 }, branch: 'ticket/app-42', base: 'main', worktree: join(worktrees, 'app-42'), startedAt: '2026-10-07T00:00:00.000Z' }
 
 function world(cfg: Config, answers: readonly AgentMessageOutcome[], machine = 'box-1') {
