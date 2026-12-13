@@ -78,7 +78,7 @@ describe('a long first prompt in a real tmux window', { skip: !hasTmux }, () => 
     mkdirSync(scratch)
     const savedTmp = process.env.TMPDIR
     process.env.TMPDIR = scratch
-    const plan: LaunchPlan = { name: 'SWE1', dir, env: { SCRUM_NAME: 'SWE1' }, argv: ['sh', '-c', 'printf %s "$1" > "$2"', 'sh', prompt, out] }
+    const plan: LaunchPlan = { name: 'SWE1', dir, env: { SCRUM_NAME: 'SWE1' }, argv: ['sh', '-c', 'printf %s "$1" > "$2" && touch "$2.done"', 'sh', prompt, out] }
     assert.ok(prompt.length > 30_000)
     try {
       tmuxHost().start('scrum-long-test', plan)
@@ -86,8 +86,7 @@ describe('a long first prompt in a real tmux window', { skip: !hasTmux }, () => 
       if (savedTmp === undefined) delete process.env.TMPDIR
       else process.env.TMPDIR = savedTmp
     }
-    for (let tries = 0; tries < 50 && !existsSync(out); tries += 1) await wait(100)
-    await wait(200)
+    for (let tries = 0; tries < 150 && !existsSync(`${out}.done`); tries += 1) await wait(100)
     assert.equal(readFileSync(out, 'utf8'), prompt)
     assert.deepEqual(readdirSync(scratch), [], 'the script and its folder are removed once the window runs it')
   })

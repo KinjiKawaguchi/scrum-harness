@@ -113,13 +113,13 @@ function begin(started: Begun, makePlan: () => ReturnType<typeof planMember>): s
     undo()
     return `${name}: ${planned.problem}`
   }
-  approveImports(ports, config.launch?.ticket, dir, started.configDir)
+  const importsNote = approveImports(ports, config.launch?.ticket, dir, started.configDir)
   try {
     const watchdog = watchdogOf(planned.spec)
     const result = watchdog === null ? (ports.members.start(session, planned.plan), { isStarted: true, text: `${name}: started in ${dir}` }) : startWatched(ports, session, planned.plan, planned.spec, watchdog, deps)
     if (!result.isStarted) {
       undo()
-      return result.text
+      return `${result.text}${importsNote}`
     }
     const path = deps.paths?.ticketSessions ?? ''
     saveTicketSessions(path, withSession(readTicketSessions(path), record))
@@ -130,13 +130,19 @@ function begin(started: Begun, makePlan: () => ReturnType<typeof planMember>): s
   }
 }
 
-/** Tells the product that the imports of the worktree's instruction files are approved, when the team lists the folders it trusts and all imports lie under them. A failure leaves the question to the session. */
-function approveImports(ports: Ports, ticket: TicketConfig | undefined, dir: string, configDir: string | undefined): void {
-  if (ticket?.trustedImports === undefined) return
+/**
+ * Tells the product that the imports of the worktree's instruction files are approved, when the team lists the folders it trusts and all imports lie under them.
+ * Returns what the harness saw when it did not approve, as a sentence for a start that then fails at the question about them; empty when it approved or has no list.
+ */
+function approveImports(ports: Ports, ticket: TicketConfig | undefined, dir: string, configDir: string | undefined): string {
+  if (ticket?.trustedImports === undefined) return ''
   try {
-    approveTrustedImports(ports.projectTrust, ticket.trustedImports.map(expandHome), dir, configDir)
-  } catch {
-    // The session asks about the imports itself.
+    const trust = approveTrustedImports(ports.projectTrust, ticket.trustedImports.map(expandHome), dir, configDir)
+    if (trust === 'approved') return ''
+    if (trust === 'no-imports') return ' The harness found no file imported from outside the worktree by its instruction files.'
+    return ` Its instruction files import files from outside the worktree that do not all lie under launch.ticket.trustedImports: ${ports.projectTrust.outsideImports(dir).slice(0, 3).join(', ')}.`
+  } catch (error) {
+    return ` The imports could not be approved: ${shortError(error)}`
   }
 }
 

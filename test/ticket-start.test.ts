@@ -224,6 +224,17 @@ describe('imports of the instruction files', () => {
     assert.equal(w.started.length, 1)
   })
 
+  it('says in a failed start what it saw of the imports, so the question the window stopped at is explained', () => {
+    const outside = withTrust(['/rules/a.md', '/elsewhere/b.md', '/elsewhere/c.md'])
+    assert.match(startTicket(trustingConfig, outside.ports, depsOf(state(), false), 'app#42', false), /no sign of life.*do not all lie under launch\.ticket\.trustedImports: \/rules\/a\.md, \/elsewhere\/b\.md, \/elsewhere\/c\.md\.$/)
+    const none = withTrust([])
+    assert.match(startTicket(trustingConfig, none.ports, depsOf(state(), false), 'app#42', false), /no sign of life.*The harness found no file imported from outside the worktree by its instruction files\.$/)
+    const unwritable = withTrust(['/rules/a.md'], true)
+    assert.match(startTicket(trustingConfig, unwritable.ports, depsOf(state(), false), 'app#42', false), /no sign of life.*The imports could not be approved: no write$/)
+    const approved = withTrust(['/rules/a.md'])
+    assert.doesNotMatch(startTicket(trustingConfig, approved.ports, depsOf(state(), false), 'app#42', false), /imports|imported/)
+  })
+
   it('does not look at the imports when the team lists no trusted folder', () => {
     const { ports } = withTrust(['/rules/a.md'])
     assert.match(startTicket(config, ports, depsOf(state()), 'app#42', false), /^app-42: started/)
