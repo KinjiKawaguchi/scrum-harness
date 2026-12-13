@@ -70,6 +70,29 @@ test('an import through a symlink is reported by its real path', () => {
   assert.equal(root.length > 0, true)
 })
 
+test('the rules of a parent folder that is a link to rules kept elsewhere are reported, and are approved under a trusted folder', () => {
+  const { root, rules, project } = scene()
+  writeFileSync(join(rules, 'git.md'), 'plain\n')
+  writeFileSync(join(rules, 'style.md'), 'plain\n')
+  const parent = join(root, 'wt')
+  mkdirSync(join(parent, '.claude'), { recursive: true })
+  symlinkSync(rules, join(parent, '.claude', 'rules'))
+  const trust = claudeCodeProjectTrust()
+  assert.deepEqual(trust.outsideImports(project), [join(rules, 'git.md'), join(rules, 'style.md')])
+  assert.equal(approveTrustedImports(trust, [rules], project, join(root, 'no-login')), 'approved')
+  assert.equal(approveTrustedImports(trust, [join(root, 'elsewhere')], project, undefined), 'asks')
+})
+
+test('the project\'s own rules files are no outside file, and a rules file linked from outside is', () => {
+  const { root, rules, project } = scene()
+  writeFileSync(join(project, '.claude', 'rules', 'own.md'), 'plain\n')
+  assert.deepEqual(claudeCodeProjectTrust().outsideImports(project), [])
+  writeFileSync(join(rules, 'shared.md'), 'plain\n')
+  symlinkSync(join(rules, 'shared.md'), join(project, '.claude', 'rules', 'shared.md'))
+  assert.deepEqual(claudeCodeProjectTrust().outsideImports(project), [join(rules, 'shared.md')])
+  assert.equal(root.length > 0, true)
+})
+
 test('the adapter records the approval in the login, keeps the rest, and does nothing for a login without a configuration', () => {
   const { root, project } = scene()
   const login = join(root, 'login')
