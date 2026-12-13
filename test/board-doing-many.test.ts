@@ -39,6 +39,13 @@ describe('B-DOING-MANY', () => {
     assert.equal(lintWith(withAgent, [...items, doing(4, 'SWE1'), doing(5, 'SWE1')]).length, 1)
   })
 
+  it('does not count the shared ticket agent of a team that starts no ticket sessions, named by launch.ticketAgent', () => {
+    const named = { ...config, launch: { ticketAgent: 'AppWorker' } } as unknown as Config
+    const items = [doing(1, 'AppWorker'), doing(2, 'AppWorker'), doing(3, 'AppWorker')]
+    assert.deepEqual(lintBoard(snapshot(items), named, NOW).filter((finding) => finding.rule === 'B-DOING-MANY'), [])
+    assert.equal(lintBoard(snapshot([...items, doing(4, 'SWE1'), doing(5, 'SWE1')]), named, NOW).filter((finding) => finding.rule === 'B-DOING-MANY').length, 1)
+  })
+
   it('does not count an epic that others name as their parent', () => {
     assert.deepEqual(doingMany([doing(1, 'SWE1'), doing(2, 'SWE1'), doing(3, null, { epic: 'app#2' })]), [])
   })

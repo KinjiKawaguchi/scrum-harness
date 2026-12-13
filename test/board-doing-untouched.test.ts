@@ -43,6 +43,7 @@ describe('T-DOING-UNTOUCHED', () => {
     assert.deepEqual(lint([doing(5, 9, { assignee: 'a-login' })]), [])
     assert.deepEqual(lint([doing(5, 9, { subIssues: 2 })]), [])
     assert.deepEqual(lintDoingUntouched(snapshot([doing(5, 9, { assignee: 'SWE1' })]), [], { ...config, launch: { ticket: { agent: 'SWE1' } } } as unknown as Config, NOW), [])
+    assert.deepEqual(lintDoingUntouched(snapshot([doing(5, 9, { assignee: 'SWE1' })]), [], { ...config, launch: { ticketAgent: 'SWE1' } } as unknown as Config, NOW), [])
     assert.deepEqual(lint([issue(5, { status: 'In Progress', assignee: 'SWE1' })]), [])
     assert.deepEqual(lintDoingUntouched(null, [], config, NOW), [])
   })

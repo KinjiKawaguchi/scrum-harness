@@ -3,6 +3,7 @@ import { teamNamesOf, type Config } from '../config.ts'
 import { makeFinding, type Finding } from '../findings/types.ts'
 import type { StateMark } from '../team/state-log.ts'
 import { baseName } from '../usage/attribution.ts'
+import { sharedTicketAgentOf } from '../tickets/shared-agent.ts'
 import { fixWith, isEpic, label } from './rules.ts'
 import type { BoardItem, Snapshot } from './types.ts'
 
@@ -45,7 +46,7 @@ export function lintDoingUntouched(snapshot: Snapshot | null, marks: readonly St
   const limit = now.getTime() - config.doingStaleHours * HOUR_MS
   return items.flatMap((item) => {
     if (item.kind !== 'issue' || item.state !== 'OPEN' || item.status !== config.statuses.doing || isEpic(item, items)) return []
-    if (item.assignee === null || !members.has(item.assignee) || item.assignee === config.launch?.ticket?.agent) return []
+    if (item.assignee === null || !members.has(item.assignee) || item.assignee === sharedTicketAgentOf(config)) return []
     const touched = lastTouchedAt(item, items)
     if (touched === null || touched.getTime() > limit) return []
     const active = lastActiveAt(marks, item.assignee, now)
