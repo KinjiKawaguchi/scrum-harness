@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { itemNodeSelection, normalizeNodes, type RawNode } from '../src/adapters/github/item-node.ts'
+import type { Config } from '../src/config.ts'
 import { lastActiveAt, lintDoingUntouched } from '../src/board/untouched.ts'
 import type { StateMark } from '../src/team/state-log.ts'
 import { config, issue, NOW, pr, snapshot } from './helpers.ts'
@@ -41,6 +42,7 @@ describe('T-DOING-UNTOUCHED', () => {
     assert.deepEqual(lint([doing(5, 9, { assignee: null })]), [])
     assert.deepEqual(lint([doing(5, 9, { assignee: 'a-login' })]), [])
     assert.deepEqual(lint([doing(5, 9, { subIssues: 2 })]), [])
+    assert.deepEqual(lintDoingUntouched(snapshot([doing(5, 9, { assignee: 'SWE1' })]), [], { ...config, launch: { ticket: { agent: 'SWE1' } } } as unknown as Config, NOW), [])
     assert.deepEqual(lint([issue(5, { status: 'In Progress', assignee: 'SWE1' })]), [])
     assert.deepEqual(lintDoingUntouched(null, [], config, NOW), [])
   })

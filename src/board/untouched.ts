@@ -36,7 +36,8 @@ function lastTouchedAt(item: BoardItem, items: readonly BoardItem[]): Date | nul
 /**
  * T-DOING-UNTOUCHED: an open In Progress item (not an epic) held by a member of the team has had no sign for `doingStaleHours` hours: no update of the issue or of
  * a pull request that closes it, and its assignee's session has done nothing in that time. Work in progress has one owner who is working on it. It goes away when
- * the item is touched or the assignee is busy. An item held by someone who is no member (a login) is left to the rule about a running ticket session.
+ * the item is touched or the assignee is busy. An item held by someone who is no member (a login), or by the ticket agent that all ticket sessions share (each session
+ * works on its own item and has no activity of that name), is left to the rule about a running ticket session.
  */
 export function lintDoingUntouched(snapshot: Snapshot | null, marks: readonly StateMark[], config: Config, now: Date): readonly Finding[] {
   const items = snapshot?.items ?? []
@@ -44,7 +45,7 @@ export function lintDoingUntouched(snapshot: Snapshot | null, marks: readonly St
   const limit = now.getTime() - config.doingStaleHours * HOUR_MS
   return items.flatMap((item) => {
     if (item.kind !== 'issue' || item.state !== 'OPEN' || item.status !== config.statuses.doing || isEpic(item, items)) return []
-    if (item.assignee === null || !members.has(item.assignee)) return []
+    if (item.assignee === null || !members.has(item.assignee) || item.assignee === config.launch?.ticket?.agent) return []
     const touched = lastTouchedAt(item, items)
     if (touched === null || touched.getTime() > limit) return []
     const active = lastActiveAt(marks, item.assignee, now)
