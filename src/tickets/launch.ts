@@ -1,4 +1,5 @@
 import { join } from 'node:path'
+import { shortError } from '../error-text.ts'
 import { budgetGate } from '../budget/gate.ts'
 import type { Config } from '../config.ts'
 import { stateDir } from '../config.ts'
@@ -47,7 +48,7 @@ export type SessionRequest = {
   readonly isDryRun: boolean
 }
 
-const message = (error: unknown): string => (error instanceof Error ? error.message : String(error)).slice(0, 200)
+const message = (error: unknown): string => shortError(error)
 
 /** What the session is told about handing its pull request over: nothing when the team names no label. */
 const handoffOf = (ticket: TicketConfig): PromptFacts['handoff'] => (ticket.handoffLabel === undefined ? undefined : { label: ticket.handoffLabel, requiredChecks: ticket.requiredChecks })
