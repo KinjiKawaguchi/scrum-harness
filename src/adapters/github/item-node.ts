@@ -29,6 +29,7 @@ export type RawNode = {
     readonly closedAt?: string | null
     readonly closingIssuesReferences?: { readonly nodes?: readonly { readonly number?: number; readonly repository?: { readonly nameWithOwner?: string } }[] } | null
     readonly title?: string
+    readonly body?: string
     readonly state?: string
     readonly author?: { readonly login?: string } | null
     readonly repository?: { readonly nameWithOwner?: string }
@@ -40,6 +41,21 @@ export type RawNode = {
 
 const KINDS: Readonly<Record<string, ItemKind>> = { ISSUE: 'issue', PULL_REQUEST: 'pr', DRAFT_ISSUE: 'draft' }
 
+const PART_OF = /^[ \t]*Part of[ \t]+(?:([\w.-]+)\/([\w.-]+))?#(\d+)\b/im
+
+/**
+ * The issue a body says it is part of: its first `Part of #N` line, as "<repository name>#number". A line that names another owner's repository is no answer
+ * (the board names a repository without its owner), so it is null, as it is for a body with no such line.
+ */
+export function partOfOf(body: string, repo: string): string | null {
+  const found = PART_OF.exec(body)
+  if (found === null) return null
+  const [, owner, name, number] = found
+  const ownOwner = repo.split('/')[0] ?? ''
+  if (owner !== undefined && owner.toLowerCase() !== ownOwner.toLowerCase()) return null
+  return `${name ?? shortRepo(repo)}#${number}`
+}
+
 /** The hand-over order, labels, and parent issue, fetched only when a dispatch or alerts config exists. When not fetched, the key is not added. */
 function dispatchFields(node: RawNode): Partial<BoardItem> {
   const content = node.content ?? {}
@@ -47,6 +63,7 @@ function dispatchFields(node: RawNode): Partial<BoardItem> {
   const subIssues = content.subIssuesSummary?.total
   return {
     ...(typeof subIssues === 'number' ? { subIssues } : {}),
+    ...(typeof content.body === 'string' ? { partOf: partOfOf(content.body, content.repository?.nameWithOwner ?? '') } : {}),
     ...(node.order === undefined ? {} : { order: node.order?.number ?? null }),
     ...(content.labels === undefined ? {} : { labels: (content.labels?.nodes ?? []).flatMap((one) => (one.name === undefined ? [] : [one.name])) }),
     ...(parent === undefined
@@ -126,7 +143,7 @@ export function itemNodeSelection(config: Config): string {
   // The sub-issues are read from github.com always, since the In Progress limit leaves epics out; another host (an older GitHub Enterprise Server may lack the field) only when a config already reads the parent
   const subIssues = wantsFamily || config.host === undefined ? ' subIssuesSummary{ total }' : ''
   // The parent is one object, not a list, so it adds no points to a read; it is asked on github.com always (the tickets op needs every item's epic), elsewhere when a config reads it
-  const parent = wantsFamily || config.host === undefined ? ' parent{ number repository{ nameWithOwner } }' : ''
+  const parent = wantsFamily || config.host === undefined ? ' parent{ number repository{ nameWithOwner } } body' : ''
   const issueExtra = `${wantsFamily ? ' labels(first:20){ nodes{ name } }' : ''}${parent}${subIssues}`
   return `id type createdAt
     ${single('status', config.fields.status)} ${single('reason', config.fields.reason)}
