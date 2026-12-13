@@ -56,6 +56,8 @@ export type ProjectConfig = {
 export type Tuning = {
   readonly wipLimit: number
   readonly staleBlockDays: number
+  /** Hours after which an In Progress item that its assignee has not touched is reported (T-DOING-UNTOUCHED) */
+  readonly doingStaleHours: number
   readonly idleMinutes: number
   readonly waitingMinutes: number
   readonly untrackedMinutes: number
@@ -158,6 +160,7 @@ export const DEFAULT_ADAPTERS: Adapters = { ownerLabel: 'the owner', scripts: {}
 export const DEFAULT_TUNING: Tuning = {
   wipLimit: 10,
   staleBlockDays: 7,
+  doingStaleHours: 6,
   idleMinutes: 10,
   waitingMinutes: 5,
   untrackedMinutes: 30,

@@ -111,7 +111,7 @@ describe('reading what the board events need from GitHub', () => {
   it('asks for the time an item was added, and for a pull request its opening, merging, and the issues it closes', () => {
     const selection = itemNodeSelection(config)
     assert.match(selection, /id type createdAt/)
-    assert.match(selection, /on PullRequest\{.*createdAt mergedAt closingIssuesReferences\(first:3\)/s)
+    assert.match(selection, /on PullRequest\{.*createdAt mergedAt updatedAt closingIssuesReferences\(first:3\)/s)
   })
 
   it('asks for the number of sub-issues of an issue, which the In Progress limit leaves epics out by, on github.com, and on another host only when the parent is read', () => {

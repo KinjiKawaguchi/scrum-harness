@@ -1,4 +1,6 @@
 import { lintBoard } from '../board/rules.ts'
+import { lintDoingUntouched } from '../board/untouched.ts'
+import { readStateMarks, type StateMark } from '../team/state-log.ts'
 import { lintDecisionsWithoutRequest } from '../board/judge-requests.ts'
 import { loadSnapshot } from '../board/snapshot.ts'
 import type { Snapshot } from '../board/types.ts'
@@ -98,6 +100,8 @@ export type LintContext = {
   readonly memberSources?: readonly MemberSource[]
   /** The sessions made for tickets (M-TICKET-WORKTREE) */
   readonly ticketSessions?: readonly TicketSession[]
+  /** The state changes of every session of the team (the state log), for the time since a member was last busy */
+  readonly stateMarks?: readonly StateMark[]
   /** The items In Progress that no ticket session works on (M-TICKET-ORPHAN) */
   readonly ticketOrphans?: Orphans
   /** What the last refresh of the dispatching machine found of its capacity (M-TICKET-STALLED, through the alerts) */
@@ -144,6 +148,7 @@ export function lintAll(ctx: LintContext): LintResult {
     ...lintTeamValue(ctx.refreshFailure ?? null),
     ...lintTeamValues(ctx.snapshot ?? null, ctx.teamsInUse ?? [], ctx.config, ctx.now),
     ...lintBoard(snapshot, ctx.config, ctx.now),
+    ...lintDoingUntouched(ctx.snapshot, ctx.stateMarks ?? [], ctx.config, ctx.now),
     ...lintTeam(subordinates, snapshot, ctx.config, ctx.now),
     ...lintSprint(snapshot, ctx.history ?? EMPTY_HISTORY, ctx.config, ctx.now),
     ...lintDispatch(ctx.dispatches ?? [], ctx.config, ctx.now, subordinates, ctx.snapshot, ctx.seen ?? {}),
@@ -237,6 +242,7 @@ export function loadContext(p: Paths, config: Config, now: Date, sessions: Sessi
     overThreshold: readOver(p.memberOver),
     memberSources: readMemberSources(p.memberSources),
     ticketSessions: readTicketSessions(p.ticketSessions),
+    stateMarks: readStateMarks(p.memberStates),
     ticketOrphans: readOrphans(p.ticketOrphans),
     ticketCapacity: readCapacity(p.ticketCapacity),
     budget: currentBudget(readBudgetRecord(p.budget), now),

@@ -51,6 +51,8 @@ export type BoardItem = {
   readonly labels?: readonly string[]
   /** The parent issue (Epic)'s "<repository name>#number" (fetched only when there is a dispatch config) */
   readonly epic?: string | null
+  /** When the issue or pull request was last updated (a comment, an edit, a new commit of a pull request): fetched with the parent. Absent when it was not read */
+  readonly updatedAt?: string
   /** The issue the body says it is part of (`Part of #N` of the same repository, as "<repository name>#number"); null when it says none. Read with the parent, and not kept as text */
   readonly partOf?: string | null
   /** How many sub-issues an issue has (fetched from github.com, and elsewhere with a dispatch, alerts, or activity config). An issue with some is an epic: nobody works on it itself */
