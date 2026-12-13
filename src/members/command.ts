@@ -1,4 +1,5 @@
 import type { Config } from '../config.ts'
+import { shortError } from '../error-text.ts'
 import type { Ports } from '../ports/index.ts'
 import { stateDir } from '../config.ts'
 import { memberEntries } from './list-json.ts'
@@ -73,7 +74,7 @@ function startOne(config: Config, ports: Ports, name: string, session: string, f
     ports.members.start(session, plan)
     return `${name}: started in ${plan.dir}${account}`
   } catch (error) {
-    return `${name}: could not start: ${(error instanceof Error ? error.message : String(error)).slice(0, 200)}`
+    return `${name}: could not start: ${shortError(error)}`
   }
 }
 
@@ -120,7 +121,7 @@ function stopCommand(config: Config, ports: Ports, positional: readonly string[]
         ports.members.stop(launch.tmuxSession, name, 'kill')
         return `${name}: window closed (it held no session the harness started for it)`
       } catch (error) {
-        return `${name}: could not close its window: ${(error instanceof Error ? error.message : String(error)).slice(0, 200)}`
+        return `${name}: could not close its window: ${shortError(error)}`
       }
     }
     const isBusy = row.state === 'busy' || row.state === 'waiting'
@@ -130,7 +131,7 @@ function stopCommand(config: Config, ports: Ports, positional: readonly string[]
       if (flags.force === true) return `${name}: window closed`
       return `${name}: ${deps === undefined ? 'asked to exit' : finishExit(ports, launch.tmuxSession, name, deps, specOf(config, name).product).text}`
     } catch (error) {
-      return `${name}: could not stop: ${(error instanceof Error ? error.message : String(error)).slice(0, 200)}`
+      return `${name}: could not stop: ${shortError(error)}`
     }
   })
   return lines.join('\n')

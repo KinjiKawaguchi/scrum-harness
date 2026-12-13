@@ -1,3 +1,6 @@
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import type { LaunchPlan, MemberHost } from '../../ports/index.ts'
 import { realRun, runOrThrow, type Run } from '../run.ts'
 
@@ -12,6 +15,26 @@ const TYPE_THEN_ENTER_MS = 1000
 /** The size of a session the harness makes. A person who attaches sees the windows at the size of their own terminal. */
 const SESSION_COLUMNS = 200
 const SESSION_ROWS = 50
+
+/**
+ * tmux refuses a command line of about 16 KB or more ("command too long"). A first prompt that carries a long issue can pass that, so the arguments longer
+ * than this together are handed to the window through a script file instead of the tmux command line.
+ */
+const MAX_INLINE_BYTES = 8000
+
+const shellWord = (word: string): string => (/^[A-Za-z0-9_@%+=:,./-]+$/.test(word) ? word : `'${word.replace(/'/g, `'\\''`)}'`)
+
+/**
+ * A script that runs `argv` as one command and removes itself first, in a folder only the user can open, so a long prompt does not go through the tmux
+ * command line and stays unreadable to other users until the session has it. Returns its path.
+ */
+function writeStartScript(argv: readonly string[]): string {
+  const folder = mkdtempSync(join(tmpdir(), 'scrum-start-'))
+  const path = join(folder, 'start.sh')
+  writeFileSync(path, `rm -f "$0"; rmdir "$(dirname "$0")" 2>/dev/null\nexec ${argv.map(shellWord).join(' ')}\n`, { mode: 0o600 })
+  chmodSync(path, 0o600)
+  return path
+}
 
 const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
@@ -105,7 +128,15 @@ export function tmuxHost(run: Run = realRun, sleep: (milliseconds: number) => vo
       // A session made with no terminal is 80 by 24, where a member's questions break and scroll off the screen the harness reads: make it wide and tall.
       if (!hasSession(session)) runOrThrow(run, 'tmux', ['new-session', '-d', '-s', session, '-n', 'home', '-x', String(SESSION_COLUMNS), '-y', String(SESSION_ROWS), '-c', plan.dir])
       const env = Object.entries(plan.env).map(([key, value]) => `${key}=${value}`)
-      runOrThrow(run, 'tmux', ['new-window', '-d', '-t', `=${session}`, '-n', plan.name, '-c', plan.dir, 'env', ...env, ...plan.argv])
+      const isLong = [...env, ...plan.argv].reduce((total, word) => total + Buffer.byteLength(word) + 1, 0) > MAX_INLINE_BYTES
+      // The environment stays on the command line: the harness finds a member's pane by its name there.
+      const script = isLong ? writeStartScript(plan.argv) : null
+      try {
+        runOrThrow(run, 'tmux', ['new-window', '-d', '-t', `=${session}`, '-n', plan.name, '-c', plan.dir, 'env', ...env, ...(script === null ? plan.argv : ['sh', script])])
+      } catch (error) {
+        if (script !== null) rmSync(join(script, '..'), { recursive: true, force: true })
+        throw error
+      }
     },
   }
 }
