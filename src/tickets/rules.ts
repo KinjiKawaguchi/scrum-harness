@@ -1,4 +1,6 @@
+import type { BoardItem, Snapshot } from '../board/types.ts'
 import { SCRUM_CLI } from '../cli-path.ts'
+import { shortRepo, teamNamesOf, type Config } from '../config.ts'
 import { makeFinding, type Finding } from '../findings/types.ts'
 import { ORPHAN_MINUTES, type Orphans } from './orphans.ts'
 import { labelOf } from './ref.ts'
@@ -90,4 +92,43 @@ export function lintImportFolders(missing: readonly string[]): readonly Finding[
       fix: `Write the folder's path as it is on this machine (a link to it is followed), or remove it from launch.ticket.trustedImports`,
     }),
   )
+}
+
+const isRunning = (session: TicketSession): boolean => session.deadSince === undefined && session.keptWorktreeSince === undefined && session.isHandedOver !== true
+
+/** The board item of the ticket a session was made for: the same repository (and owner, when the ticket was named with one) and number. */
+function itemOf(session: TicketSession, items: readonly BoardItem[]): BoardItem | undefined {
+  const { owner, repo, number } = session.ticket
+  return items.find((item) => item.kind === 'issue' && item.number === number && shortRepo(item.repo) === repo && (owner === undefined || item.repo.split('/')[0] === owner))
+}
+
+/**
+ * M-TICKET-STATE: a session made for a ticket is running (it has not stopped, ended, or been handed over), and its board item is not In Progress, or is
+ * assigned to someone who is no member of the team (a login of GitHub, nobody). Work in progress has one owner who is working on it, and the session is that
+ * work. It goes away when the item is In Progress and a member of the team holds it. A closed issue is left to end.
+ */
+export function lintTicketState(sessions: readonly TicketSession[], snapshot: Snapshot | null, config: Config): readonly Finding[] {
+  const items = snapshot?.items ?? []
+  const members = new Set(teamNamesOf(config))
+  return sessions.filter(isRunning).flatMap((session) => {
+    const item = itemOf(session, items)
+    if (item === undefined || item.state === 'CLOSED') return []
+    const ref = labelOf(session.ticket)
+    const problem =
+      item.status !== config.statuses.doing
+        ? `its item is ${item.status ?? 'without a Status'}, not ${config.statuses.doing}`
+        : item.assignee === null || !members.has(item.assignee)
+          ? `its item is assigned to ${item.assignee ?? 'nobody'}, who is no member of the team`
+          : null
+    if (problem === null) return []
+    return [
+      makeFinding({
+        rule: 'M-TICKET-STATE',
+        subject: session.name,
+        severity: 'medium',
+        message: `The session ${session.name} is running for ${ref}, but ${problem}`,
+        fix: `${SCRUM_CLI} board take ${ref} --as <the member who works on it>: it sets In Progress and the assignee`,
+      }),
+    ]
+  })
 }

@@ -55,7 +55,7 @@ import type { OwnerRequest } from '../requests/types.ts'
 import { missingImportFolders } from '../tickets/import-trust.ts'
 import { readCapacity, type Capacity } from '../tickets/capacity.ts'
 import { readOrphans, type Orphans } from '../tickets/orphans.ts'
-import { lintImportFolders, lintTicketDead, lintTicketOrphans, lintTicketPrompt, lintTicketWorktrees } from '../tickets/rules.ts'
+import { lintImportFolders, lintTicketDead, lintTicketOrphans, lintTicketPrompt, lintTicketState, lintTicketWorktrees } from '../tickets/rules.ts'
 import { readTicketSessions, type TicketSession } from '../tickets/sessions.ts'
 import { lintTalkUnclaimed, readWaitingMessages, type WaitingMessage } from '../talk/unclaimed.ts'
 import { applyAcks, type Ack } from './acks.ts'
@@ -155,6 +155,7 @@ export function lintAll(ctx: LintContext): LintResult {
     ...lintTicketWorktrees(ctx.ticketSessions ?? []),
     ...lintTicketDead(ctx.ticketSessions ?? []),
     ...lintTicketPrompt(ctx.ticketSessions ?? []),
+    ...lintTicketState(ctx.ticketSessions ?? [], ctx.snapshot, ctx.config),
     ...lintTicketOrphans(ctx.ticketOrphans ?? {}, ctx.now),
     ...lintImportFolders(ctx.missingImportFolders ?? []),
     ...lintTalkUnclaimed(ctx.talkWaiting ?? [], ctx.now),
