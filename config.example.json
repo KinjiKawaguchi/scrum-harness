@@ -40,6 +40,7 @@
   },
   "wipLimit": 10,
   "staleBlockDays": 7,
+  "doingStaleHours": 6,
   "idleMinutes": 10,
   "waitingMinutes": 5,
   "untrackedMinutes": 30,

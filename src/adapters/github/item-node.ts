@@ -30,6 +30,7 @@ export type RawNode = {
     readonly closingIssuesReferences?: { readonly nodes?: readonly { readonly number?: number; readonly repository?: { readonly nameWithOwner?: string } }[] } | null
     readonly title?: string
     readonly body?: string
+    readonly updatedAt?: string
     readonly state?: string
     readonly author?: { readonly login?: string } | null
     readonly repository?: { readonly nameWithOwner?: string }
@@ -63,6 +64,7 @@ function dispatchFields(node: RawNode): Partial<BoardItem> {
   const subIssues = content.subIssuesSummary?.total
   return {
     ...(typeof subIssues === 'number' ? { subIssues } : {}),
+    ...(typeof content.updatedAt === 'string' ? { updatedAt: content.updatedAt } : {}),
     ...(typeof content.body === 'string' ? { partOf: partOfOf(content.body, content.repository?.nameWithOwner ?? '') } : {}),
     ...(node.order === undefined ? {} : { order: node.order?.number ?? null }),
     ...(content.labels === undefined ? {} : { labels: (content.labels?.nodes ?? []).flatMap((one) => (one.name === undefined ? [] : [one.name])) }),
@@ -143,7 +145,7 @@ export function itemNodeSelection(config: Config): string {
   // The sub-issues are read from github.com always, since the In Progress limit leaves epics out; another host (an older GitHub Enterprise Server may lack the field) only when a config already reads the parent
   const subIssues = wantsFamily || config.host === undefined ? ' subIssuesSummary{ total }' : ''
   // The parent is one object, not a list, so it adds no points to a read; it is asked on github.com always (the tickets op needs every item's epic), elsewhere when a config reads it
-  const parent = wantsFamily || config.host === undefined ? ' parent{ number repository{ nameWithOwner } } body' : ''
+  const parent = wantsFamily || config.host === undefined ? ' parent{ number repository{ nameWithOwner } } body updatedAt' : ''
   const issueExtra = `${wantsFamily ? ' labels(first:20){ nodes{ name } }' : ''}${parent}${subIssues}`
   return `id type createdAt
     ${single('status', config.fields.status)} ${single('reason', config.fields.reason)}
@@ -152,5 +154,5 @@ export function itemNodeSelection(config: Config): string {
     ${config.team === undefined ? '' : single('team', config.team.field)} ${config.fields.workType === undefined ? '' : single('workType', config.fields.workType)}
     since: fieldValueByName(name:"${config.fields.since}"){ ... on ProjectV2ItemFieldDateValue{ date } }
     ${sprintFields(config)} ${dispatchItemFields(config)}
-    content{ ... on Issue{ ${issueContent}${issueExtra} } ... on PullRequest{ ${content} createdAt mergedAt closingIssuesReferences(first:3){ nodes{ number repository{ nameWithOwner } } } } ... on DraftIssue{ title } }`
+    content{ ... on Issue{ ${issueContent}${issueExtra} } ... on PullRequest{ ${content} createdAt mergedAt ${wantsFamily || config.host === undefined ? 'updatedAt ' : ''}closingIssuesReferences(first:3){ nodes{ number repository{ nameWithOwner } } } } ... on DraftIssue{ title } }`
 }
