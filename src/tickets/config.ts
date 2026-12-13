@@ -56,7 +56,7 @@ export const DEFAULT_BRANCH_PREFIX = 'ticket/'
 export const DEFAULT_REMOTE_REPORT_MINUTES = 10
 
 const KEYS = ['worktrees', 'repos', 'agent', 'branchPrefix', 'daemonLogins', 'maxSessions', 'handoffLabel', 'requiredChecks', 'daemonStart', 'machines', 'epics', 'grants', 'epic', 'trustedImports', 'remoteReportMinutes', 'nodeMachine', 'dispatch', 'liveness', 'env', 'scratch']
-const AGENT = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
+export const AGENT = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
 const PREFIX = /^(?:[A-Za-z0-9][A-Za-z0-9._-]*\/)*$/
 const LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38}[A-Za-z0-9])?(?:\[bot\])?$/
 const LABEL = /^[A-Za-z0-9][A-Za-z0-9 ._:-]{0,49}$/

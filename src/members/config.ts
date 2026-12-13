@@ -1,7 +1,7 @@
 import type { BudgetConfig } from '../budget/config.ts'
 import { parseBudget } from '../budget/config.ts'
 import type { TicketConfig } from '../tickets/config.ts'
-import { parseTicket, TICKET_WORDS } from '../tickets/config.ts'
+import { AGENT, parseTicket, TICKET_WORDS } from '../tickets/config.ts'
 
 /**
  * How a team's members are started and found: the one place that says where each runs. Names, directories, and models are values of a team, so they
@@ -91,6 +91,8 @@ export type LaunchConfig = {
   readonly funding?: FundingConfig
   /** Sessions made for one ticket and ended when its work is done (see tickets/). Off when absent */
   readonly ticket?: TicketConfig
+  /** The assignee that ticket sessions started by another team's node share on this team's board; a team that starts the sessions itself names it in `ticket.agent` */
+  readonly ticketAgent?: string
   /** The tmux session the members' windows are in */
   readonly tmuxSession: string
   /** What a member that does not say otherwise gets */
@@ -214,7 +216,7 @@ const BUDGET_WORDS = 'it takes only command (a list of words, the first an absol
 export function readLaunch(raw: unknown): LaunchRead {
   if (raw === undefined) return { launch: undefined, problems: [] }
   if (!isObject(raw)) return { launch: undefined, problems: [{ text: `launch must be an object (it is ${shown(raw)})` }] }
-  const { tmuxSession, defaults, members, ignoreWindows, funding, budget, mcp, ticket } = raw
+  const { tmuxSession, defaults, members, ignoreWindows, funding, budget, mcp, ticket, ticketAgent } = raw
   const fatal: readonly string[] = [
     ...(typeof tmuxSession === 'string' && WORD.test(tmuxSession) ? [] : [`launch.tmuxSession must be a name for tmux: letters, digits and . _ - only, no spaces or colons (it is ${shown(tmuxSession)})`]),
     ...(isObject(members) ? Object.keys(members).filter((name) => !NAME.test(name)).map((name) => `launch.members has a name that is not allowed: ${shown(name)} (letters, digits, spaces and . _ -)`) : [`launch.members must be an object of member names to settings (it is ${shown(members)})`]),
@@ -225,7 +227,9 @@ export function readLaunch(raw: unknown): LaunchRead {
   const memberProblems = entries.flatMap(([name, spec]) => specProblems(spec, `launch.members.${name}`).map((text): LaunchProblem => ({ text, member: name })))
   const features: readonly (readonly [string, unknown, unknown, string])[] = [['mcp', mcp, mcp === undefined ? undefined : parseMcp(mcp), MCP_WORDS], ['funding', funding, funding === undefined ? undefined : parseFunding(funding), FUNDING_WORDS], ['budget', budget, budget === undefined ? undefined : parseBudget(budget), BUDGET_WORDS], ['ticket', ticket, ticket === undefined ? undefined : parseTicket(ticket), TICKET_WORDS]]
   const featureProblems = features.filter(([, value, parsed]) => value !== undefined && parsed === null).map(([name, value, , words]): LaunchProblem => ({ text: `launch.${name} is not valid, so it is off: ${words} (it is ${shown(value)})` }))
-  const problems = [...fatal.map((text): LaunchProblem => ({ text })), ...memberProblems, ...featureProblems]
+  const isAgentName = typeof ticketAgent === 'string' && AGENT.test(ticketAgent)
+  const agentProblems = ticketAgent === undefined || isAgentName ? [] : [{ text: `launch.ticketAgent is not valid, so it is off: it is a name (letters, digits and . _ -, starting with a letter or digit) (it is ${shown(ticketAgent)})` }]
+  const problems = [...fatal.map((text): LaunchProblem => ({ text })), ...memberProblems, ...featureProblems, ...agentProblems]
   if (fatal.length > 0) return { launch: undefined, problems }
   const left = new Set(memberProblems.map((problem) => problem.member))
   const kept = entries.filter(([name]) => !left.has(name)).map(([name, spec]) => [name, parseSpec(spec) as MemberSpec] as const)
@@ -236,6 +240,7 @@ export function readLaunch(raw: unknown): LaunchRead {
       ...(parsedFunding === undefined || parsedFunding === null ? {} : { funding: parsedFunding as FundingConfig }),
       ...(parsedBudget === undefined || parsedBudget === null ? {} : { budget: parsedBudget as BudgetConfig }),
       ...(parsedTicket === undefined || parsedTicket === null ? {} : { ticket: parsedTicket as TicketConfig }),
+      ...(isAgentName ? { ticketAgent: ticketAgent as string } : {}),
       tmuxSession: tmuxSession as string,
       defaults: defaults === undefined ? {} : (parseSpec(defaults) as MemberSpec),
       members: Object.fromEntries(kept),
