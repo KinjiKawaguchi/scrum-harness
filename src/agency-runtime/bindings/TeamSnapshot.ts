@@ -37,4 +37,10 @@ agentParties?: Array<AgentParty>,
  * left out with all of them. Left out when there is none, for a guest, and for a team whose node does not say it:
  * a client draws no state for a person who is not named here.
  */
-personParties?: Array<PersonParty>, source: SnapshotSource, };
+personParties?: Array<PersonParty>, 
+/**
+ * The ids of the requests this node filed for broken rules in the team, by its record (see "When a rule breaks" in
+ * docs/protocol.md): a client shows a request as the node's rule request only when its id is here, never by its
+ * `from`. Only for a team on the reader's own node; it never crosses nodes. Left out when there is none.
+ */
+ruleRequests?: Array<string>, source: SnapshotSource, };

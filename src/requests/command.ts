@@ -4,12 +4,12 @@ import type { Paths } from '../store.ts'
 import { quoteLine } from '../quote.ts'
 import { authorOf, close, isOpen, isReservedName, isRequestId, parseNewRequest, readdress, reply, waitingLimitProblem, LIMITS } from './model.ts'
 import type { AddresseeCheck } from './address.ts'
-import { EXPLANATION_POINTS, NO_EXPLANATION_NOTE } from './guidance.ts'
+import { EXPLANATION_POINTS, NO_EXPLANATION_NOTE, PAGE_GUIDE } from './guidance.ts'
 import { freshRequestId, readRequest, readRequests, withRequestLock, writeRequest } from './store.ts'
 import type { OwnerRequest } from './types.ts'
 
 export const REQUEST_USAGE = `scrum request: requests from the team to the owner
-  scrum request add --from <name> [--document <Markdown file>]   Add one. The JSON on stdin: {"title","context","kind":"question|proposal","issue":"app#12","to":"<addressee's name; the owner if absent>","options":[{"key":"a","text":"...","isRecommended":true,"detail":"..."}],"blocks":["<people or issues that wait>"],"explanation":{"summary","background":{"about","whyNow","ifNobodyDecides","terms":[{"term","meaning"}]},"parts":[...]}}. A proposal needs two or more options; its body is the --document file. A name with 20 requests waiting for an answer cannot file another. With an explanation, a context begins with its summary, or is left out and filled from it.
+  scrum request add --from <name> [--document <Markdown file>]   Add one. The JSON on stdin: {"title","context","kind":"question|proposal","issue":"app#12","to":"<addressee's name; the owner if absent>","options":[{"key":"a","text":"...","isRecommended":true,"detail":"..."}],"blocks":["<people or issues that wait>"],"explanation":{"summary","background":{"about","whyNow","ifNobodyDecides","terms":[{"term","meaning"}]},"parts":[...],"page":{"html","fallback"}}}. A proposal needs two or more options; its body is the --document file. A name with 20 requests waiting for an answer cannot file another. With an explanation, a context begins with its summary, or is left out and filled from it. A page (explanation.page) is a whole HTML page of at most 200,000 characters with a fallback in words of at most 2,000: see ${PAGE_GUIDE} in Agency's repository, or the tool page_guide of \`agency mcp\`.
   Writing it, with or without an explanation (the same words as the ask_owner tool of the node): ${EXPLANATION_POINTS}
   scrum request list [--all]          Open requests (--all adds closed ones)
   scrum request show <id>             One request with its thread
