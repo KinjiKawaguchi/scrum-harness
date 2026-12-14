@@ -102,6 +102,25 @@ describe('a definition version that a delegated key signed', () => {
       (body: Doc) => { body.units.push({ id: 'new-team', team: { node: 'https://one.example' } }) },
     ]) assert.equal(verifiedDefinition(delegated(v1, change), ROOT, 1, [v1]), null)
   })
+  it('takes a unit it adds with a team when the unit is within the delegation\'s reach', () => {
+    const below = (body: Doc) => { body.units.push({ id: 'app-team', parent: 'app', team: { node: 'https://one.example', talk: { custody: ['hardware'] } } }) }
+    assert.equal(verifiedDefinition(delegated(v1, below), ROOT, 1, [v1])?.version, 2)
+    const deeper = (body: Doc) => { body.units.push({ id: 'app-mid', parent: 'app' }, { id: 'app-deep', parent: 'app-mid', team: { node: 'https://one.example' } }) }
+    assert.equal(verifiedDefinition(delegated(v1, deeper), ROOT, 1, [v1])?.version, 2)
+    const v2 = delegated(v1, below)
+    assert.equal(verifiedDefinition(delegated(v2), ROOT, 1, [v1, v2])?.version, 3)
+  })
+  it('refuses a unit it adds with a team outside the delegation\'s reach', () => {
+    const elsewhere = rootSigned({ ...baseBody(1), units: [...baseBody(1).units, { id: 'ops' }] })
+    for (const change of [
+      (body: Doc) => { body.units.push({ id: 'ops-team', parent: 'ops', team: { node: 'https://one.example' } }) },
+      (body: Doc) => { body.units.push({ id: 'loop-a', parent: 'loop-b', team: {} }, { id: 'loop-b', parent: 'loop-a' }) },
+      // A unit of another part of the org is placed where the version before put it, so moving it below the delegated unit brings no new unit into reach.
+      (body: Doc) => { body.units.find((unit: Doc) => unit.id === 'ops').parent = 'app'; body.units.push({ id: 'ops-team', parent: 'ops', team: {} }) },
+      // A unit named twice is read differently by whoever takes the first or the last of them.
+      (body: Doc) => { body.units.push({ id: 'app', team: { node: 'https://two.example' } }) },
+    ]) assert.equal(verifiedDefinition(delegated(elsewhere, change), ROOT, 1, [elsewhere]), null)
+  })
   it('is refused while a recovery waits', () => {
     const waiting = rootSigned(baseBody(1, undefined, { pending: { recovery: true } }))
     assert.equal(verifiedDefinition(delegated(waiting), ROOT, 1, [waiting]), null)

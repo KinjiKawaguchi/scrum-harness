@@ -61,6 +61,7 @@ import { readOrphans, type Orphans } from '../tickets/orphans.ts'
 import { lintImportFolders, lintTicketDead, lintTicketOrphans, lintTicketPrompt, lintTicketState, lintTicketWorktrees } from '../tickets/rules.ts'
 import { readTicketSessions, type TicketSession } from '../tickets/sessions.ts'
 import { lintTalkUnclaimed, readWaitingMessages, type WaitingMessage } from '../talk/unclaimed.ts'
+import { lintTalkDefinition, readDefinitionRefusal, type DefinitionRefusal } from '../talk/definition-refusal.ts'
 import { applyAcks, type Ack } from './acks.ts'
 import { bySeverity, makeFinding, type Finding } from './types.ts'
 
@@ -132,6 +133,8 @@ export type LintContext = {
   readonly epicTeams?: readonly string[] | null
   /** The owner's messages that wait to be handed to a session (M-TALK-UNCLAIMED) */
   readonly talkWaiting?: readonly WaitingMessage[]
+  /** The org definition version the node holds that the harness could not verify (M-TALK-DEFINITION) */
+  readonly talkDefinitionRefusal?: DefinitionRefusal | null
   /** The folders of `launch.ticket.trustedImports` that are not on this machine (M-TICKET-IMPORT-FOLDER) */
   readonly missingImportFolders?: readonly string[]
 }
@@ -167,6 +170,7 @@ export function lintAll(ctx: LintContext): LintResult {
     ...lintTicketOrphans(ctx.ticketOrphans ?? {}, ctx.now),
     ...lintImportFolders(ctx.missingImportFolders ?? []),
     ...lintTalkUnclaimed(ctx.talkWaiting ?? [], ctx.now),
+    ...lintTalkDefinition(ctx.talkDefinitionRefusal ?? null, ctx.now),
     ...lintContinued(ctx.continued ?? {}, ctx.now),
     ...lintGraphqlAllowance(ctx.graphqlCost ?? null, ctx.now, ctx.graphqlCounted),
     ...(ctx.graphqlUse === undefined ? [] : lintGraphqlUse(ctx.graphqlUse, ctx.graphqlCost?.cost?.limit ?? null)),
@@ -260,6 +264,7 @@ export function loadContext(p: Paths, config: Config, now: Date, sessions: Sessi
     epicTeams: epicTeamNames(config.launch?.ticket?.epics),
     missingImportFolders: missingImportFolders(config),
     talkWaiting: readWaitingMessages(p.talk),
+    talkDefinitionRefusal: readDefinitionRefusal(p.talk),
     refreshFailure: readRefreshFailure(p.refreshFailure),
     teamsInUse: teamsInUseOf(now),
   }

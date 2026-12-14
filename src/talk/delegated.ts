@@ -6,7 +6,9 @@ import { isSignedBy, parsePublicKey } from './keys.ts'
  * An org definition version that a delegated key signed (`unit` beside the signature, and the sequencer's mark in `sequence`), checked against the version
  * before it, which names the key. The node already checked what such a version may change; the harness checks that it is the version it claims to be (the
  * key of the delegation signed it, the sequencer marked it, it follows the one before) and that it leaves alone what a message is checked against: the root, the
- * people and their devices, the revoked keys and the teams of the units.
+ * people and their devices, the revoked keys and the teams of the units that were there before. A unit the version adds may have a team when it lies within
+ * the delegation's reach (the delegated unit and the units below it), which is what the node lets a delegated key do: a rule stricter than the node's would refuse every
+ * message of the owner from such a version on, while the node goes on with it.
  */
 
 type Doc = Record<string, unknown>
@@ -23,7 +25,7 @@ export const digestOf = (signed: Doc): string => sha256(canonicalJson(signed))
 const sameText = (one: unknown, other: unknown): boolean => canonicalJson(one ?? null) === canonicalJson(other ?? null)
 
 /** The delegation of `unit` in a version's root, and the text its key signs: an agent's over `org-agent-unit` with the note, a person's over `org-unit`. */
-function delegationFor(root: Doc, next: Doc): { readonly publicKey: string; readonly text: string } | null {
+function delegationFor(root: Doc, next: Doc): { readonly unit: string; readonly publicKey: string; readonly text: string } | null {
   const unit = next.unit
   if (typeof unit !== 'string' || !isRecord(next.body)) return null
   const body = canonicalJson(next.body)
@@ -31,20 +33,51 @@ function delegationFor(root: Doc, next: Doc): { readonly publicKey: string; read
   const agent = agents.find((one) => isRecord(one) && one.unit === unit && one.agent === next.signer)
   if (isRecord(agent) && typeof agent.publicKey === 'string') {
     const note = typeof next.note === 'string' ? next.note : ''
-    return { publicKey: agent.publicKey, text: `agency/v1/org-agent-unit\n${unit}\n${note}\n${body}` }
+    return { unit, publicKey: agent.publicKey, text: `agency/v1/org-agent-unit\n${unit}\n${note}\n${body}` }
   }
   const people = Array.isArray(root.delegations) ? root.delegations : []
   const person = people.find((one) => isRecord(one) && one.unit === unit && one.account === next.signer)
-  if (isRecord(person) && typeof person.publicKey === 'string' && next.note === undefined) return { publicKey: person.publicKey, text: `agency/v1/org-unit\n${unit}\n${body}` }
+  if (isRecord(person) && typeof person.publicKey === 'string' && next.note === undefined) return { unit, publicKey: person.publicKey, text: `agency/v1/org-unit\n${unit}\n${body}` }
   return null
 }
 
-const teamsOf = (body: Doc): ReadonlyMap<string, unknown> => new Map((Array.isArray(body.units) ? body.units : []).flatMap((unit) => (isRecord(unit) && typeof unit.id === 'string' ? [[unit.id, unit.team] as const] : [])))
+type UnitShape = { readonly team: unknown; readonly parent: unknown }
 
-/** Whether the units that are in both versions keep their teams, and no unit that is new has one: a delegated key never moves where a team runs or who may write to it. */
-function keepsTeams(current: Doc, next: Doc): boolean {
-  const before = teamsOf(current)
-  return [...teamsOf(next)].every(([id, team]) => (before.has(id) ? sameText(before.get(id), team) : team === undefined))
+/** The units of a body by id, or null when an id is there twice: a reader that takes the first and a check that takes the last would not see the same unit. */
+function unitsOf(body: Doc): ReadonlyMap<string, UnitShape> | null {
+  const entries = (Array.isArray(body.units) ? body.units : []).flatMap((unit) => (isRecord(unit) && typeof unit.id === 'string' ? [[unit.id, { team: unit.team, parent: unit.parent }] as const] : []))
+  const units = new Map(entries)
+  return units.size === entries.length ? units : null
+}
+
+/** The deepest a chain of units is followed: deeper than any org is drawn, and it ends a chain that loops. */
+const MAX_UNIT_DEPTH = 64
+
+/**
+ * Whether the unit `id` lies within the reach of the delegation of `delegated`: it is that unit or below it. A unit that was there before is placed where the
+ * version before put it, so a version cannot move a unit of another part of the org into its reach; a unit it adds is placed by its own `parent`.
+ */
+function isWithinReach(id: string, delegated: string, before: ReadonlyMap<string, UnitShape>, after: ReadonlyMap<string, UnitShape>): boolean {
+  let current: unknown = id
+  for (let depth = 0; depth < MAX_UNIT_DEPTH && typeof current === 'string'; depth += 1) {
+    if (current === delegated) return true
+    current = (before.get(current) ?? after.get(current))?.parent
+  }
+  return false
+}
+
+/**
+ * Whether the units that are in both versions keep their teams, and a unit that is new has one only within the delegation's reach: a delegated key never moves
+ * where a team of another part of the org runs or who may write to it.
+ */
+function keepsTeams(current: Doc, next: Doc, delegated: string): boolean {
+  const [before, after] = [unitsOf(current), unitsOf(next)]
+  if (before === null || after === null) return false
+  return [...after].every(([id, unit]) => {
+    const earlier = before.get(id)
+    if (earlier !== undefined) return sameText(earlier.team, unit.team)
+    return unit.team === undefined || isWithinReach(id, delegated, before, after)
+  })
 }
 
 /** Whether `next`, a version signed by a delegated key, is a good successor of `current`, a version already verified. */
@@ -60,5 +93,5 @@ export function isDelegatedSuccessor(current: Doc, next: unknown): next is Doc {
   const sequencer = typeof root.sequencer === 'string' ? parsePublicKey(root.sequencer) : null
   const marked = `agency/v1/org-sequence\n${canonicalJson({ org: then.org, version: then.version, digest: digestOf(unmarked) })}`
   if (sequencer === null || sequencer.kind !== 'ed25519' || !isSignedBy(sequencer, marked, next.sequence.signature)) return false
-  return ['root', 'people', 'revoked'].every((field) => sameText(now[field], then[field])) && keepsTeams(now, then)
+  return ['root', 'people', 'revoked'].every((field) => sameText(now[field], then[field])) && keepsTeams(now, then, delegation.unit)
 }

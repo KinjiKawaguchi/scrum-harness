@@ -2,6 +2,7 @@ import { talkOf, DEFAULT_TALK_CUSTODY } from './config.ts'
 import type { RuntimeDeps } from './handle.ts'
 import type { ConversationFeed, ConversationRequest, MessageRequest, RuntimeError, RuntimeInput } from './types.ts'
 import { verifiedDefinition } from '../talk/definition.ts'
+import { clearDefinitionRefused, feedDefinitionRefused, noteDefinitionRefused } from '../talk/definition-refusal.ts'
 import { participantOf } from '../talk/target.ts'
 import { readAgentMessage } from '../talk/agent-store.ts'
 import { createMessage, expireDue, isMessageId, prune, raiseHighestVersion, readDefinitions, readFeed, readHighestVersion, readMessage, withStoreLock, writeDefinition, type StoredMessage } from '../talk/store.ts'
@@ -45,10 +46,17 @@ export function message(request: MessageRequest, deps: RuntimeDeps): Answer<Reco
   settleExpired(dir, deps.now)
   const id = idOf(request.signed)
   if (id !== null && readMessage(dir, id) !== null) return { result: {} }
+  const highestVersion = readHighestVersion(dir)
   const verdict = verifyMessage(request.signed, request.definition, {
-    rootKey: talk.rootKey, owner: talk.owner, custody: talk.custody ?? DEFAULT_TALK_CUSTODY, org: talk.org, team: talk.team, highestVersion: readHighestVersion(dir), earlier: readDefinitions(dir), now: deps.now,
+    rootKey: talk.rootKey, owner: talk.owner, custody: talk.custody ?? DEFAULT_TALK_CUSTODY, org: talk.org, team: talk.team, highestVersion, earlier: readDefinitions(dir), now: deps.now,
   })
+  if (!verdict.ok && verdict.reason === 'definition') {
+    // Every message is refused while the definition the node holds does not verify: the lead is told, and the sender's app reads the refusal in the feed.
+    noteDefinitionRefused(dir, request.definition, highestVersion, deps.now, true)
+    feedDefinitionRefused(dir, deps.config, request.signed, talk.owner, deps.now)
+  }
   if (!verdict.ok) return { error: refusal(400, verdict.reason) }
+  clearDefinitionRefused(dir)
   const { message: verified } = verdict
   if ((request.by !== undefined && request.by !== verified.by) || !MEMBER_ID.test(verified.by)) return { error: refusal(400, 'malformed') }
   const participant = participantOf(deps.config, verified.to)
@@ -98,8 +106,13 @@ export function noteDefinition(request: RuntimeInput, deps: RuntimeDeps): void {
   const talk = talkOf(deps.config)
   if (talk === null || request.op !== 'view' || !('definition' in request) || request.definition === undefined) return
   try {
-    const definition = verifiedDefinition(request.definition, talk.rootKey, readHighestVersion(deps.p.talk), readDefinitions(deps.p.talk))
-    if (definition === null || definition.org !== talk.org) return
+    const highest = readHighestVersion(deps.p.talk)
+    const definition = verifiedDefinition(request.definition, talk.rootKey, highest, readDefinitions(deps.p.talk))
+    if (definition === null || definition.org !== talk.org) {
+      noteDefinitionRefused(deps.p.talk, request.definition, highest, deps.now, false)
+      return
+    }
+    clearDefinitionRefused(deps.p.talk)
     keepDefinition(deps.p.talk, request.definition, definition.version)
     raiseHighestVersion(deps.p.talk, definition.version)
   } catch {
