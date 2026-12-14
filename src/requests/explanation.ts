@@ -1,4 +1,5 @@
 import type { Explanation } from '../agency-runtime/bindings/Explanation.js'
+import type { Page } from '../agency-runtime/bindings/Page.js'
 import type { Part } from '../agency-runtime/bindings/Part.js'
 import { canonicalJson } from '../talk/canonical.ts'
 import { isHiddenChar } from '../talk/text-rule.ts'
@@ -7,14 +8,14 @@ import { isHiddenChar } from '../talk/text-rule.ts'
  * The typed explanation of a request (`Request.explanation`, "Rich requests" in Agency's protocol): a summary, the background a reader with no context needs,
  * and parts from a closed catalog that the apps draw themselves. It is plain data (text, booleans, whole numbers), so its canonical JSON is the same
  * everywhere. Where a request is filed the rule is strict: a request whose explanation does not fit is refused, with the reason, and nothing is kept.
- * What is kept is what was read: a member that no type has is refused, and null counts as absent. The page of a `mock` part is the one text that is not counted
- * in the whole explanation (it is the author's, drawn only in a client's sandbox), so it has its own limit.
+ * What is kept is what was read: a member that no type has is refused, and null counts as absent. The page of a `mock` part and the `html` of the explanation's
+ * `page` are the texts that are not counted in the whole explanation (they are the author's, drawn only in a client's sandbox), so each has its own limit.
  */
 
 export const EXPLANATION_LIMITS = {
   summary: 300, background: 1000, terms: 20, term: 80, meaning: 300, parts: 20, title: 100, text: 2000, caution: 1000, source: 300,
   deltaRows: 12, deltaLabel: 100, deltaValue: 60, tableColumns: 6, tableRows: 30, tableCell: 120, barsItems: 20, barsLabel: 60, barsUnit: 12, barsDecimals: 3,
-  checklistItems: 30, checklistText: 200, whole: 30_000, mocks: 2, mockHtml: 60_000, mockFallback: 1000,
+  checklistItems: 30, checklistText: 200, whole: 30_000, mocks: 2, mockHtml: 60_000, mockFallback: 1000, pageHtml: 200_000, pageFallback: 2000,
 } as const
 
 const U32_MAX = 4_294_967_295
@@ -158,6 +159,23 @@ function readMock(part: Obj): Part | { readonly error: string } {
   return { type: 'mock', title: title as string, html: html as string, fallback: fallback as string }
 }
 
+/**
+ * The explanation's page ("Request pages" in Agency's protocol), read as the node reads it where a request is filed: `html` not empty (white space alone is
+ * empty), at most 200,000 characters, with newlines, tabs and carriage returns as its only control characters; `fallback` not empty, at most 2,000 characters,
+ * with newlines as its only control character. The node never reads the page's markup, and neither does this.
+ */
+function readPage(raw: unknown): Page | { readonly error: string } {
+  if (!isObj(raw)) return { error: 'the page must be an object' }
+  const stray = unknownMember('the page', raw, ['html', 'fallback'])
+  if (stray !== null) return stray
+  if (typeof raw.html === 'string' && raw.html.trim() === '') return { error: "a request's page is empty" }
+  const html = text("a request's page", raw.html, L.pageHtml, true, '\n\t\r')
+  if (isError(html)) return html
+  if (typeof raw.fallback === 'string' && raw.fallback.trim() === '') return { error: "a page's fallback is empty" }
+  const fallback = text("a page's fallback", raw.fallback, L.pageFallback, true)
+  return isError(fallback) ? fallback : { html, fallback }
+}
+
 const PART_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   text: ['type', 'title', 'text'],
   delta: ['type', 'title', 'rows'],
@@ -229,7 +247,7 @@ function readBackground(raw: unknown): Explanation['background'] | { readonly er
 /** Reads an explanation as it is filed: what does not fit is refused with the reason. Returns the explanation as it is kept. */
 export function parseExplanation(raw: unknown): Parsed<Explanation> {
   if (!isObj(raw)) return fail('the explanation must be an object')
-  const stray = unknownMember('the explanation', raw, ['summary', 'background', 'parts'])
+  const stray = unknownMember('the explanation', raw, ['summary', 'background', 'parts', 'page'])
   if (stray !== null) return fail(stray.error)
   const summary = text('the summary', raw.summary, L.summary)
   if (isError(summary)) return fail(summary.error)
@@ -240,8 +258,14 @@ export function parseExplanation(raw: unknown): Parsed<Explanation> {
   const readParts = each(parts, readPart)
   if (isError(readParts)) return fail(readParts.error)
   if (readParts.filter((part) => part.type === 'mock').length > L.mocks) return fail(`an explanation has more than ${L.mocks} mock parts`)
-  const explanation: Explanation = { summary, background, parts: [...readParts] }
-  const withoutPages: Explanation = { ...explanation, parts: explanation.parts.map((part) => (part.type === 'mock' ? { ...part, html: '' } : part)) }
+  const page = absent(raw.page) ? undefined : readPage(raw.page)
+  if (isError(page)) return fail(page.error)
+  const explanation: Explanation = { summary, background, parts: [...readParts], ...(page === undefined ? {} : { page }) }
+  const withoutPages: Explanation = {
+    ...explanation,
+    parts: explanation.parts.map((part) => (part.type === 'mock' ? { ...part, html: '' } : part)),
+    ...(page === undefined ? {} : { page: { ...page, html: '' } }),
+  }
   return [...canonicalJson(withoutPages)].length > L.whole ? fail(`an explanation is longer than ${L.whole} characters`) : { ok: true, value: explanation }
 }
 
@@ -249,14 +273,15 @@ export function parseExplanation(raw: unknown): Parsed<Explanation> {
 export const isExplanation = (value: unknown): value is Explanation => parseExplanation(value).ok
 
 /**
- * The text that stands for the explanation where a reader knows no parts: the summary, then the three texts of the background that are not empty, then the
- * text of each `caution` part, then the fallback of each `mock` part, then each term as `term: meaning`, one to a line. It stops before the piece that would pass `limit` characters, so the summary
+ * The text that stands for the explanation where a reader knows no parts: the summary, then the fallback of its page, then the three texts of the background
+ * that are not empty, then the text of each `caution` part, then the fallback of each `mock` part, then each term as `term: meaning`, one to a line. It stops before the piece that would pass `limit` characters, so the summary
  * is always there.
  */
 export function plainTextOf(explanation: Explanation, limit: number): string {
   const { background } = explanation
   const pieces = [
     explanation.summary,
+    ...(explanation.page === undefined ? [] : [explanation.page.fallback]),
     background.about,
     background.whyNow,
     background.ifNobodyDecides,
