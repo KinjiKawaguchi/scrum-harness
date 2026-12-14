@@ -124,7 +124,7 @@ export function lintTalkDefinition(refusal: DefinitionRefusal | null, now: Date)
       keySuffix: String(refusal.version ?? 'none'),
       severity: 'high',
       message: `The harness cannot verify ${version} that the node holds${signedBy}, for ${spanText(Math.max(0, minutesSince(refusal.since, now)))}, so it refuses every message of the owner to this team as 'definition' (${count}); the sender's app sees them as not delivered`,
-      fix: 'A version a delegated key signed is taken when it follows the last version the root key signed and leaves alone the root, the people and their devices, the revoked keys and the teams of the units there before (a unit it adds may have a team only at or below the delegated unit); also check talk.rootKey and talk.org. A version the root key signs is taken as it is: ask the owner for one with scrum request add',
+      fix: 'A version a delegated key signed is taken when it follows the last version the root key signed and leaves alone what a message is checked against: the root, the people and their devices, the revoked keys and who may write to each team (team.talk.custody); a unit it adds may have a team only at or below the delegated unit. Also check talk.rootKey and talk.org. A version the root key signs is taken as it is: ask the owner for one with scrum request add',
     }),
   ]
 }

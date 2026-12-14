@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { runRuntime, type RuntimeDeps } from '../src/agency-runtime/handle.ts'
 import type { Config } from '../src/config.ts'
 import { paths, type Paths } from '../src/store.ts'
+import { lintAll, loadContext } from '../src/findings/lint.ts'
 import { lintTalkDefinition, readDefinitionRefusal } from '../src/talk/definition-refusal.ts'
 import { readFeed } from '../src/talk/store.ts'
 import { config as baseConfig } from './helpers.ts'
@@ -76,6 +77,44 @@ describe('a definition the harness cannot verify', () => {
     const older = w.signedDefinition({ ...w.definition, version: 2 })
     assert.equal(call({ op: 'message', signed: w.message({ to: 'SWE1', id: OTHER_ID }), definition: older }).error?.message, 'definition')
     assert.equal(readDefinitionRefusal(talkDir()), null)
+  })
+
+  it('notes nothing for a message refused for another reason under a definition that verifies', () => {
+    assert.equal(call({ op: 'message', signed: w.message({ to: 'SWE1' }, ed25519Signer()), definition: w.signedDefinition() }).error?.message, 'signature')
+    assert.equal(readDefinitionRefusal(talkDir()), null)
+    assert.deepEqual(readFeed(talkDir()), [])
+  })
+
+  it('drops the note when a message refused for another reason comes with a definition that verifies', () => {
+    call({ op: 'view', definition: forged() })
+    assert.notEqual(readDefinitionRefusal(talkDir()), null)
+    assert.equal(call({ op: 'message', signed: w.message({ to: 'SWE1' }, ed25519Signer()), definition: w.signedDefinition() }).error?.message, 'signature')
+    assert.equal(readDefinitionRefusal(talkDir()), null)
+  })
+
+  it('keeps the note for a message refused for another reason when its definition does not verify either', () => {
+    call({ op: 'view', definition: forged() })
+    call({ op: 'message', signed: { body: { id: ID }, signer: 'phone', signature: 'x' }, definition: forged() })
+    assert.notEqual(readDefinitionRefusal(talkDir()), null)
+  })
+
+  it('notes a version that claims the highest number verified and does not verify', () => {
+    assert.deepEqual(call({ op: 'message', signed: w.message({ to: 'SWE1' }), definition: w.signedDefinition() }), { result: {} })
+    call({ op: 'view', definition: forged() })
+    assert.equal(readDefinitionRefusal(talkDir())?.version, 3)
+  })
+
+  it('keeps the time it was first refused across the messages refused after it', () => {
+    call({ op: 'message', signed: w.message({ to: 'SWE1' }), definition: forged() })
+    call({ op: 'message', signed: w.message({ to: 'SWE1', id: OTHER_ID }), definition: forged() }, new Date(NOW.getTime() + 600_000))
+    assert.equal(readDefinitionRefusal(talkDir())?.since, NOW.toISOString())
+  })
+
+  it('reaches the lead through the findings of the state directory', () => {
+    const rules = (): readonly string[] => lintAll(loadContext(p, config, NOW, fakePorts().sessions)).active.map((one) => one.rule)
+    assert.equal(rules().includes('M-TALK-DEFINITION'), false)
+    call({ op: 'view', definition: forged() })
+    assert.ok(rules().includes('M-TALK-DEFINITION'), String(rules()))
   })
 
   it('names the unit and the signer of a version a delegated key signed, and only when they are ids', () => {

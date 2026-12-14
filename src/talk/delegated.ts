@@ -4,11 +4,11 @@ import { isSignedBy, parsePublicKey } from './keys.ts'
 
 /**
  * An org definition version that a delegated key signed (`unit` beside the signature, and the sequencer's mark in `sequence`), checked against the version
- * before it, which names the key. The node already checked what such a version may change; the harness checks that it is the version it claims to be (the
+ * before it, which names the key. The node checks what such a version may change, and marks it; the harness checks that it is the version it claims to be (the
  * key of the delegation signed it, the sequencer marked it, it follows the one before) and that it leaves alone what a message is checked against: the root, the
- * people and their devices, the revoked keys and the teams of the units that were there before. A unit the version adds may have a team when it lies within
- * the delegation's reach (the delegated unit and the units below it), which is what the node lets a delegated key do: a rule stricter than the node's would refuse every
- * message of the owner from such a version on, while the node goes on with it.
+ * people and their devices, the revoked keys, and who may write to each unit's team (`team.talk.custody`, of every unit in either version). Where a team runs,
+ * and whether a unit has one, is the node's to decide, with the one bound that a unit the version adds has a team only within the delegation's reach (the
+ * delegated unit and the units below it). A rule stricter than the node's would refuse every message of the owner from such a version on, while the node goes on.
  */
 
 type Doc = Record<string, unknown>
@@ -66,18 +66,18 @@ function isWithinReach(id: string, delegated: string, before: ReadonlyMap<string
   return false
 }
 
+const custodyOf = (unit: UnitShape | undefined): unknown => (isRecord(unit?.team) && isRecord(unit.team.talk) ? unit.team.talk.custody : undefined)
+
 /**
- * Whether the units that are in both versions keep their teams, and a unit that is new has one only within the delegation's reach: a delegated key never moves
- * where a team of another part of the org runs or who may write to it.
+ * Whether every unit keeps who may write to its team, as the node's own check does over the units of both versions (one added or removed has none), and a unit
+ * that is new has a team only within the delegation's reach: a delegated key never changes who may write to a team, nor makes one outside its part of the org.
  */
-function keepsTeams(current: Doc, next: Doc, delegated: string): boolean {
+function keepsWriters(current: Doc, next: Doc, delegated: string): boolean {
   const [before, after] = [unitsOf(current), unitsOf(next)]
   if (before === null || after === null) return false
-  return [...after].every(([id, unit]) => {
-    const earlier = before.get(id)
-    if (earlier !== undefined) return sameText(earlier.team, unit.team)
-    return unit.team === undefined || isWithinReach(id, delegated, before, after)
-  })
+  const ids = new Set([...before.keys(), ...after.keys()])
+  if (![...ids].every((id) => sameText(custodyOf(before.get(id)), custodyOf(after.get(id))))) return false
+  return [...after].every(([id, unit]) => before.has(id) || unit.team === undefined || isWithinReach(id, delegated, before, after))
 }
 
 /** Whether `next`, a version signed by a delegated key, is a good successor of `current`, a version already verified. */
@@ -93,5 +93,5 @@ export function isDelegatedSuccessor(current: Doc, next: unknown): next is Doc {
   const sequencer = typeof root.sequencer === 'string' ? parsePublicKey(root.sequencer) : null
   const marked = `agency/v1/org-sequence\n${canonicalJson({ org: then.org, version: then.version, digest: digestOf(unmarked) })}`
   if (sequencer === null || sequencer.kind !== 'ed25519' || !isSignedBy(sequencer, marked, next.sequence.signature)) return false
-  return ['root', 'people', 'revoked'].every((field) => sameText(now[field], then[field])) && keepsTeams(now, then, delegation.unit)
+  return ['root', 'people', 'revoked'].every((field) => sameText(now[field], then[field])) && keepsWriters(now, then, delegation.unit)
 }
