@@ -27,8 +27,11 @@ export type TicketSession = {
   readonly waiting?: SessionWait
 }
 
-/** A window that shows a question and does not change. `isAnswered`: the harness pressed the keys the team set for it. `isReported`: it is still there after that, or no answer is set for it: the finding M-TICKET-PROMPT stands. */
-export type SessionWait = { readonly since: string; readonly fingerprint: string; readonly isAnswered?: boolean; readonly isReported?: boolean }
+/**
+ * A window that shows a question and does not change. `isAnswered`: the harness pressed the keys the team set for it. `isReported`: it is still there after that, or no answer is set for it: the finding M-TICKET-PROMPT stands.
+ * `isLeadTold`: the node took the agent message to `launch.ticket.liveness.lead` about it, which is not sent again for this question; `leadProblem`: why the last try did not reach it (told once for each reason).
+ */
+export type SessionWait = { readonly since: string; readonly fingerprint: string; readonly isAnswered?: boolean; readonly isReported?: boolean; readonly isLeadTold?: boolean; readonly leadProblem?: string }
 
 export const readTicketSessions = (path: string): readonly TicketSession[] => readJson<readonly TicketSession[]>(path, [])
 

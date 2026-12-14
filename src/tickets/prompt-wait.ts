@@ -1,6 +1,7 @@
 import type { Config } from '../config.ts'
 import { fingerprintOf, showsChoice } from '../members/stuck-screen.ts'
 import type { Ports } from '../ports/index.ts'
+import { tellLead } from './lead-notice.ts'
 import { livenessOf } from './liveness-config.ts'
 import { labelOf } from './ref.ts'
 import { readTicketSessions, saveTicketSessions, withSession, type SessionWait, type TicketSession } from './sessions.ts'
@@ -15,9 +16,9 @@ const keep = (path: string, session: TicketSession, wait: SessionWait | undefine
 /**
  * A running session's window that shows a question and does not change. Looked at at each refresh: once the same question has stood for
  * `launch.ticket.liveness.promptMinutes` (10), the keys set for it are pressed once; a question with no answer set, or one still there after its answer, is
- * reported (the finding M-TICKET-PROMPT stands while it is). A question that is not one of the set ones is never answered by guess. The line to tell, or null.
+ * reported (the finding M-TICKET-PROMPT stands while it is), and the lead the team names is told (see lead-notice.ts). A question that is not one of the set ones is never answered by guess. The lines to tell, or null.
  */
-export function watchPrompt(config: Config, ports: Ports, session: TicketSession, path: string, now: Date): string | null {
+export function watchPrompt(config: Config, ports: Ports, session: TicketSession, path: string, now: Date, machine: string): string | null {
   const launch = config.launch
   if (launch === undefined) return null
   const { promptMinutes, answers } = livenessOf(launch.ticket?.liveness)
@@ -38,8 +39,11 @@ export function watchPrompt(config: Config, ports: Ports, session: TicketSession
   const label = `${session.name}: ${labelOf(session.ticket)}`
   if (answer === undefined) {
     const isNew = before?.isReported !== true
-    keep(path, session, { since, fingerprint, ...(before?.isAnswered === true ? { isAnswered: true } : {}), isReported: true })
-    return isNew ? `${label}: its window has shown a question for ${minutesSince(since, now)} minutes and nothing answers it` : null
+    const reported: SessionWait = { ...(before ?? { since, fingerprint }), ...(before?.isAnswered === true ? { isAnswered: true } : {}), isReported: true }
+    const told = tellLead(config, ports, session, reported, minutesSince(since, now), machine)
+    keep(path, session, told.wait)
+    const lines = [...(isNew ? [`${label}: its window has shown a question for ${minutesSince(since, now)} minutes and nothing answers it`] : []), ...(told.line === null ? [] : [told.line])]
+    return lines.length === 0 ? null : lines.join('\n')
   }
   try {
     for (const key of answer.keys) ports.members.press(launch.tmuxSession, session.name, key)
