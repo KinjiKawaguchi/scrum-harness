@@ -98,9 +98,52 @@ describe('a definition version that a delegated key signed', () => {
       (body: Doc) => { body.revoked.push(pairOf().publicKey) },
       (body: Doc) => { body.root.publicKey = pairOf().publicKey },
       (body: Doc) => { body.root.agentDelegations = [] },
-      (body: Doc) => { body.units[0].team = { node: 'https://two.example' } },
+      (body: Doc) => { body.units[0].team = { node: 'https://one.example', talk: { custody: ['hardware', 'browser'] } } },
       (body: Doc) => { body.units.push({ id: 'new-team', team: { node: 'https://one.example' } }) },
     ]) assert.equal(verifiedDefinition(delegated(v1, change), ROOT, 1, [v1]), null)
+  })
+  it('takes a unit it adds with a team when the unit is within the delegation\'s reach', () => {
+    const below = (body: Doc) => { body.units.push({ id: 'app-team', parent: 'app', team: { node: 'https://one.example' } }) }
+    assert.equal(verifiedDefinition(delegated(v1, below), ROOT, 1, [v1])?.version, 2)
+    const deeper = (body: Doc) => { body.units.push({ id: 'app-mid', parent: 'app' }, { id: 'app-deep', parent: 'app-mid', team: { node: 'https://one.example' } }) }
+    assert.equal(verifiedDefinition(delegated(v1, deeper), ROOT, 1, [v1])?.version, 2)
+    const v2 = delegated(v1, below)
+    assert.equal(verifiedDefinition(delegated(v2), ROOT, 1, [v1, v2])?.version, 3)
+  })
+  it('leaves where a team runs, and whether a unit that was there has one, to the node', () => {
+    const withTeams = rootSigned({ ...baseBody(1), units: [...baseBody(1).units, { id: 'night', parent: 'app', team: { node: 'https://two.example' } }, { id: 'spare', parent: 'app' }] })
+    for (const change of [
+      (body: Doc) => { body.units.find((unit: Doc) => unit.id === 'night').team.node = 'https://one.example' },
+      (body: Doc) => { body.units.find((unit: Doc) => unit.id === 'spare').team = { node: 'https://one.example' } },
+      (body: Doc) => { delete body.units.find((unit: Doc) => unit.id === 'night').team },
+    ]) assert.equal(verifiedDefinition(delegated(withTeams, change), ROOT, 1, [withTeams])?.version, 2)
+  })
+  it('refuses a version that changes who may write to a team, whether the unit was there, is new, or goes', () => {
+    const guarded = rootSigned({ ...baseBody(1), units: [{ id: 'app', team: { node: 'https://one.example', talk: { custody: ['hardware'] } } }, { id: 'app-sub' }] })
+    for (const change of [
+      (body: Doc) => { body.units[0].team.talk.custody = ['hardware', 'browser'] },
+      (body: Doc) => { delete body.units[0].team.talk },
+      (body: Doc) => { delete body.units[0].team },
+      (body: Doc) => { body.units = body.units.filter((unit: Doc) => unit.id !== 'app') },
+      (body: Doc) => { body.units.push({ id: 'wide', parent: 'app', team: { node: 'https://one.example', talk: { custody: ['hardware', 'browser'] } } }) },
+    ]) assert.equal(verifiedDefinition(delegated(guarded, change), ROOT, 1, [guarded]), null)
+  })
+  it('refuses a unit it adds with a team outside the delegation\'s reach', () => {
+    const elsewhere = rootSigned({ ...baseBody(1), units: [...baseBody(1).units, { id: 'ops' }] })
+    for (const change of [
+      (body: Doc) => { body.units.push({ id: 'ops-team', parent: 'ops', team: { node: 'https://one.example' } }) },
+      (body: Doc) => { body.units.push({ id: 'loop-a', parent: 'loop-b', team: {} }, { id: 'loop-b', parent: 'loop-a' }) },
+      // A unit of another part of the org is placed where the version before put it, so moving it below the delegated unit brings no new unit into reach.
+      (body: Doc) => { body.units.find((unit: Doc) => unit.id === 'ops').parent = 'app'; body.units.push({ id: 'ops-team', parent: 'ops', team: {} }) },
+    ]) assert.equal(verifiedDefinition(delegated(elsewhere, change), ROOT, 1, [elsewhere]), null)
+  })
+  it('refuses a unit id named twice, before or after the one that was there', () => {
+    const named = rootSigned({ ...baseBody(1), units: [...baseBody(1).units, { id: 'ops', team: { node: 'https://one.example' } }] })
+    for (const change of [
+      (body: Doc) => { body.units.push({ id: 'ops', team: { node: 'https://one.example' } }) },
+      // A reader that takes the first entry would see this one, and a check that takes the last would see the one that was there.
+      (body: Doc) => { body.units.unshift({ id: 'ops', parent: 'app', team: { node: 'https://one.example', talk: { custody: ['browser'] } } }) },
+    ]) assert.equal(verifiedDefinition(delegated(named, change), ROOT, 1, [named]), null)
   })
   it('is refused while a recovery waits', () => {
     const waiting = rootSigned(baseBody(1, undefined, { pending: { recovery: true } }))
