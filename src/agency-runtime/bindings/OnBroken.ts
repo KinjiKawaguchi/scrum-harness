@@ -2,7 +2,7 @@
 
 /**
  * What a broken rule does: `mark` marks its unit in the org tree, `notify` tells the owner and `request` files a
- * request of the node's own (see "When a rule breaks"). A node takes `notify` and `request` only once it lists
- * `ruleActions`, and refuses them (400) before.
+ * request of the node's own (see "When a rule breaks"). A node takes `notify` and `request` only when it lists
+ * `ruleActions`; one that does not refuses them (400).
  */
 export type OnBroken = "mark" | "notify" | "request";

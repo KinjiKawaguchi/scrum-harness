@@ -233,4 +233,5 @@ export type AgentMessageRequest = { readonly runtime: string; readonly org: stri
  */
 export type CreateTicketRequest = { readonly runtime: string; readonly org: string; readonly team: string; readonly op: 'createTicket'; readonly id: string; readonly target: string; readonly title: string; readonly priority?: string; readonly by: string; readonly byParticipant?: string }
 
-export type RuntimeInput = Exclude<RuntimeRequest, { readonly op: 'ask' } | { readonly op: 'agentMessage' }> | AgentMessageRequest | CreateTicketRequest | AskRequest | CloseRequest | TokenUsageRequest | ActivityRequest | ParticipantMetricsRequest | MembersRequest | TicketsRequest | PrioritizeRequest | MessageRequest | ConversationRequest | ViewRequest | TalkSettingsRequest
+/** `applySettings` is left out: the harness does not offer it, so the request reader never yields it. */
+export type RuntimeInput = Exclude<RuntimeRequest, { readonly op: 'ask' } | { readonly op: 'agentMessage' } | { readonly op: 'applySettings' }> | AgentMessageRequest | CreateTicketRequest | AskRequest | CloseRequest | TokenUsageRequest | ActivityRequest | ParticipantMetricsRequest | MembersRequest | TicketsRequest | PrioritizeRequest | MessageRequest | ConversationRequest | ViewRequest | TalkSettingsRequest

@@ -34,4 +34,14 @@ until?: string,
 /**
  * The most the weekly budgets of the subtree may total after a version of this key, in whole US dollars.
  */
-weeklyBudgetCeilingUsd: number, perHour: number, perDay: number, removalsPerVersion: number, removalsPerHour: number, };
+weeklyBudgetCeilingUsd: number, 
+/**
+ * The most versions of this key the root's node marks in an hour, and in a day. Left out, there is no limit: the
+ * one who delegates sets a limit or none.
+ */
+perHour?: number, perDay?: number, 
+/**
+ * The most removals in one version of this key, and in an hour of its versions, past which the root's node holds
+ * the version for the owner. Left out, removals are never held for their number.
+ */
+removalsPerVersion?: number, removalsPerHour?: number, };
