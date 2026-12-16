@@ -22,7 +22,7 @@ const LABEL = /^[A-Za-z0-9][A-Za-z0-9 ._:/-]{0,49}$/
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
 
 export const AREAS_WORDS =
-  'areas (a list of objects, the first one whose label the ticket carries counts: label, and as (the member the dispatch takes the board item for) or brief (a text file added to the session\'s first message), or both)'
+  'areas (a list of objects: label, and as (the member the dispatch takes the board item for; of the areas whose labels the ticket carries, the first that names one counts) or brief (a text file added to the first message of the session of every ticket that carries the label), or both)'
 
 function parseArea(raw: unknown): TicketArea | null {
   if (!isObject(raw) || Object.keys(raw).some((key) => !KEYS.includes(key))) return null
@@ -43,29 +43,40 @@ export function parseAreas(raw: unknown): readonly TicketArea[] | null {
   return new Set(parsed.map((one) => one.label.toLowerCase())).size === parsed.length ? parsed : null
 }
 
-/** The first area of the list whose label the ticket carries, or null. */
-export function areaOf(areas: readonly TicketArea[] | undefined, labels: readonly string[] | undefined): TicketArea | null {
+/** The areas of the list whose labels the ticket carries, in the order of the list. */
+export function areasOf(areas: readonly TicketArea[] | undefined, labels: readonly string[] | undefined): readonly TicketArea[] {
   const carried = new Set((labels ?? []).map((one) => one.toLowerCase()))
-  return areas?.find((area) => carried.has(area.label.toLowerCase())) ?? null
+  return (areas ?? []).filter((area) => carried.has(area.label.toLowerCase()))
 }
 
-/** The member the dispatch takes the item for: the one its area names, else `fallback`. */
-export const memberOf = (areas: readonly TicketArea[] | undefined, labels: readonly string[] | undefined, fallback: string): string => areaOf(areas, labels)?.as ?? fallback
+/** The member the dispatch takes the item for: the one the first of its areas that names a member names, else `fallback`. */
+export const memberOf = (areas: readonly TicketArea[] | undefined, labels: readonly string[] | undefined, fallback: string): string => areasOf(areas, labels).find((area) => area.as !== undefined)?.as ?? fallback
 
-/** The brief of a ticket's area, as its session's first message carries it. */
+/** The brief of one of a ticket's areas, as its session's first message carries it. */
 export type AreaBrief = { readonly label: string; readonly text: string }
 
-/**
- * The brief of the ticket's area: none when its area has none or it has no area, and a problem when the file cannot be read or is empty. A session is not started
- * without the brief its area gives (the brief holds the area's rules), so a problem refuses the start.
- */
-export function areaBriefOf(areas: readonly TicketArea[] | undefined, labels: readonly string[] | undefined, read: (path: string) => string = (path) => readFileSync(path, 'utf8')): AreaBrief | { readonly problem: string } | null {
-  const area = areaOf(areas, labels)
-  if (area?.brief === undefined) return null
+/** The text of one area's brief, or a problem when the file cannot be read or is empty. */
+function briefOf(area: TicketArea & { readonly brief: string }, read: (path: string) => string): AreaBrief | { readonly problem: string } {
   try {
     const text = read(expandHome(area.brief)).trim()
     return text === '' ? { problem: `the brief of the area "${area.label}" (${area.brief}) is empty` } : { label: area.label, text }
   } catch {
     return { problem: `the brief of the area "${area.label}" cannot be read: ${area.brief}` }
   }
+}
+
+/**
+ * The briefs of every area the ticket is of, in the order of the list: a brief is never left out because another area is listed before it (a ticket of a
+ * guarded area that is also of another one gets the guarded area's rules). A problem when one of them cannot be read or is empty: a session is not started
+ * without a brief its areas give, since a brief holds an area's rules.
+ */
+export function areaBriefsOf(areas: readonly TicketArea[] | undefined, labels: readonly string[] | undefined, read: (path: string) => string = (path) => readFileSync(path, 'utf8')): readonly AreaBrief[] | { readonly problem: string } {
+  const briefs: AreaBrief[] = []
+  for (const area of areasOf(areas, labels)) {
+    if (area.brief === undefined) continue
+    const one = briefOf({ ...area, brief: area.brief }, read)
+    if ('problem' in one) return one
+    briefs.push(one)
+  }
+  return briefs
 }

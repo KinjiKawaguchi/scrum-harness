@@ -11,10 +11,12 @@ import { memberOf } from './areas.ts'
 import { nextCapacity, readCapacity, saveCapacity } from './capacity.ts'
 import type { TicketConfig } from './config.ts'
 import { routeTicket } from './epics.ts'
+import { isOpenIssue } from '../dispatch/choose.ts'
 import { watchOrphans } from './orphans.ts'
 import type { TicketDeps } from './launch.ts'
 import { labelOf } from './ref.ts'
-import { readTicketSessions } from './sessions.ts'
+import { resolveTicket } from './resolve.ts'
+import { readTicketSessions, type TicketSession } from './sessions.ts'
 import { startTicket } from './start.ts'
 
 /** The most tickets a refresh tries before it stops: each costs a read of the tracker. */
@@ -56,9 +58,23 @@ function heldReason(config: Config, ports: Ports, ready: ReadyTicket): string | 
 /** What one look of the dispatch found: the lines to print, and what the stall watch needs of it. */
 type Look = { readonly lines: readonly string[]; readonly startable: number; readonly working: number; readonly why: string | null; readonly hasStarted: boolean; readonly isHeld: boolean }
 
+/**
+ * The open issues of the board that a going session works on and that the board does not show In Progress: the take of the item was not written when the
+ * session started (the board's copy is read before the take is written back, or the write failed). They hold a place under the In Progress limit all the same.
+ */
+function untakenWork(config: Config, snapshot: Snapshot, ticket: TicketConfig, sessions: readonly TicketSession[]): number {
+  const going = new Set(sessions.filter((one) => one.isHandedOver !== true).map((one) => one.name))
+  return snapshot.items.filter((item) => {
+    if (!isOpenIssue(item, config) || item.status === config.statuses.doing) return false
+    const found = resolveTicket(config, ticket, `${item.repo}#${item.number}`)
+    return !('problem' in found) && going.has(found.name)
+  }).length
+}
+
 /** How many sessions a look may start: as many as were wanted, within the free sessions and the room under the team's In Progress limit. */
-function roomFor(config: Config, snapshot: Snapshot, ticket: TicketConfig, working: number, wanted: number): { readonly room: number; readonly why: string | null } {
-  const doing = countDoing(snapshot, config)
+function roomFor(config: Config, snapshot: Snapshot, ticket: TicketConfig, sessions: readonly TicketSession[], wanted: number): { readonly room: number; readonly why: string | null } {
+  const working = sessions.filter((one) => one.isHandedOver !== true).length
+  const doing = countDoing(snapshot, config) + untakenWork(config, snapshot, ticket, sessions)
   if (doing >= config.wipLimit) return { room: 0, why: `${doing} items are In Progress, at the limit of ${config.wipLimit} (wipLimit)` }
   return { room: Math.min(wanted, ticket.maxSessions - working, config.wipLimit - doing), why: null }
 }
@@ -104,7 +120,7 @@ function look(config: Config, ports: Ports, deps: TicketDeps, snapshot: Snapshot
   const candidates = readyTickets(snapshot, config, ticket, takenFor, sessions, windows).filter((one) => !held.has(one.found.name))
   const base = { startable: candidates.length, working, hasStarted: false, isHeld: false }
   if (working >= ticket.maxSessions || candidates.length === 0) return { ...base, lines: [], why: null }
-  const { room, why: wip } = roomFor(config, snapshot, ticket, working, wanted)
+  const { room, why: wip } = roomFor(config, snapshot, ticket, sessions, wanted)
   if (wip !== null) return { ...base, lines: [], why: wip, isHeld: true }
   const limit = overLimit(dispatch, ports, ticket.worktrees, exists)
   if (limit !== null) return { ...base, lines: [`ticket dispatch: nothing started: ${limit}`], why: limit }

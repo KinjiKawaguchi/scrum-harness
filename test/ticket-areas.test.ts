@@ -11,7 +11,7 @@ import type { BoardItem } from '../src/board/types.ts'
 import { parseConfig, type Config } from '../src/config.ts'
 import type { LaunchPlan, PullRequestRead, TicketRead } from '../src/ports/index.ts'
 import { paths } from '../src/store.ts'
-import { areaBriefOf, memberOf, parseAreas } from '../src/tickets/areas.ts'
+import { areaBriefsOf, memberOf, parseAreas } from '../src/tickets/areas.ts'
 import { readCapacity } from '../src/tickets/capacity.ts'
 import { parseTicket } from '../src/tickets/config.ts'
 import { dispatchTicket } from '../src/tickets/dispatch.ts'
@@ -26,12 +26,17 @@ const dir = mkdtempSync(join(tmpdir(), 'scrum-areas-'))
 const worktrees = join(dir, 'tickets')
 const brief = join(dir, 'guarded.txt')
 writeFileSync(brief, 'Touch only src/auth/. No go before a red PASS at the head. The pull request goes to the lead.\n')
-const areas = [{ label: 'area:guarded', as: 'Bob', brief }, { label: 'area:mobile', as: 'Carol' }]
+const webBrief = join(dir, 'web.txt')
+writeFileSync(webBrief, 'Run the browser tests before you push.\n')
+const GUARDED = 'Touch only src/auth/. No go before a red PASS at the head. The pull request goes to the lead.'
+const WEB = 'Run the browser tests before you push.'
+// The web area is listed first, so that a ticket of both areas shows that the guarded brief is never shadowed by the order of the list.
+const areas = [{ label: 'area:web', as: 'Dan', brief: webBrief }, { label: 'area:guarded', as: 'Bob', brief }, { label: 'area:mobile', as: 'Carol' }]
 
 function configOf(extra: { readonly ticket?: object; readonly wipLimit?: number } = {}): Config {
   const ticket = { worktrees, repos: { 'example-org/app': join(dir, 'app') }, agent: 'AppWorker', maxSessions: 4, handoffLabel: 'merge-ready', requiredChecks: ['pr-result'], dispatch: { machine: 'box', as: 'Alice' }, areas, ...extra.ticket }
   const launch = { tmuxSession: 'team', defaults: { model: 'model-a' }, members: { Lead: { dir }, Alice: { dir } }, mcp: { command: '/bin/agency', org: 'acme', team: 'app' }, ticket }
-  return parseConfig({ ...base, techlead: 'Lead', members: ['Alice', 'Bob', 'Carol'], wipLimit: extra.wipLimit ?? 10, launch }) as Config
+  return parseConfig({ ...base, techlead: 'Lead', members: ['Alice', 'Bob', 'Carol', 'Dan'], wipLimit: extra.wipLimit ?? 10, launch }) as Config
 }
 
 const open: TicketRead = { title: 'Speed up the list', body: 'It is slow.', isOpen: true, authorAssociation: 'OWNER', comments: [], defaultBranch: 'main' }
@@ -80,22 +85,29 @@ describe('launch.ticket.areas in the configuration', () => {
 
   it('names the member of the first area whose label the ticket carries, without case, and the default otherwise', () => {
     assert.equal(memberOf(areas, ['bug', 'Area:Mobile', 'area:guarded'], 'Alice'), 'Bob')
+    assert.equal(memberOf(areas, ['area:guarded', 'area:web'], 'Alice'), 'Dan')
     assert.equal(memberOf(areas, ['area:mobile'], 'Alice'), 'Carol')
     assert.equal(memberOf(areas, ['bug'], 'Alice'), 'Alice')
     assert.equal(memberOf(undefined, ['area:mobile'], 'Alice'), 'Alice')
   })
 
   it('reads the brief of the ticket\'s area, and names a brief that cannot be read or is empty', () => {
-    assert.deepEqual(areaBriefOf(areas, ['area:guarded']), { label: 'area:guarded', text: 'Touch only src/auth/. No go before a red PASS at the head. The pull request goes to the lead.' })
-    assert.equal(areaBriefOf(areas, ['area:mobile']), null)
-    assert.equal(areaBriefOf(areas, undefined), null)
-    assert.match((areaBriefOf([{ label: 'x', brief: '/nowhere/b.txt' }], ['x']) as { problem: string }).problem, /cannot be read: \/nowhere\/b.txt/)
-    assert.match((areaBriefOf([{ label: 'x', brief: '/b.txt' }], ['x'], () => '  \n') as { problem: string }).problem, /is empty/)
+    assert.deepEqual(areaBriefsOf(areas, ['area:guarded']), [{ label: 'area:guarded', text: GUARDED }])
+    assert.deepEqual(areaBriefsOf(areas, ['area:mobile']), [])
+    assert.deepEqual(areaBriefsOf(areas, undefined), [])
+    assert.match((areaBriefsOf([{ label: 'x', brief: '/nowhere/b.txt' }], ['x']) as { problem: string }).problem, /cannot be read: \/nowhere\/b.txt/)
+    assert.match((areaBriefsOf([{ label: 'x', brief: '/b.txt' }], ['x'], () => '  \n') as { problem: string }).problem, /is empty/)
+  })
+
+  it('gives a ticket of several areas the brief of every one, in the order of the list, so that no brief is shadowed by another listed before it', () => {
+    assert.deepEqual(areaBriefsOf(areas, ['area:guarded', 'area:web']), [{ label: 'area:web', text: WEB }, { label: 'area:guarded', text: GUARDED }])
+    assert.match((areaBriefsOf([{ label: 'web', brief: webBrief }, { label: 'x', brief: '/nowhere/b.txt' }], ['web', 'x']) as { problem: string }).problem, /cannot be read: \/nowhere\/b.txt/)
   })
 
   it('puts the brief into the first message, before the ticket, as the team\'s own words', () => {
-    const text = firstPrompt({ ticket: { ref: { repo: 'app', number: 5 }, title: 't', body: 'b', comments: [] }, branch: 'ticket/app-5', base: 'main', area: { label: 'area:guarded', text: 'Touch only src/auth/.' } })
-    assert.match(text, /carries the label "area:guarded".*\nTouch only src\/auth\/\./s)
+    const text = firstPrompt({ ticket: { ref: { repo: 'app', number: 5 }, title: 't', body: 'b', comments: [] }, branch: 'ticket/app-5', base: 'main', areas: [{ label: 'area:web', text: WEB }, { label: 'area:guarded', text: GUARDED }] })
+    assert.match(text, /carries the label "area:web".*\nRun the browser tests/s)
+    assert.match(text, /carries the label "area:guarded".*\nTouch only src\/auth\/\. No go before a red PASS at the head\. The pull request goes to the lead\./s)
     assert.ok(text.indexOf('Touch only') < text.indexOf('The ticket, as written'))
   })
 })
@@ -106,6 +118,15 @@ describe('the dispatch with areas', () => {
     assert.match(dispatchTicket(configOf(), w.ports, w.deps, snapshot(w.items), () => true).join('\n'), /^app-5: started/)
     assert.deepEqual(w.written, ['assign 5 Bob'])
     assert.match(w.started[0]?.argv.join('\n') ?? '', /No go before a red PASS at the head/)
+  })
+
+  it('takes a ticket of two areas for the member of the first, and gives its session both briefs', () => {
+    const labels = ['area:guarded', 'area:web']
+    const w = world([ready(5, { labels })], () => labels)
+    assert.match(dispatchTicket(configOf(), w.ports, w.deps, snapshot(w.items), () => true).join('\n'), /^app-5: started/)
+    assert.deepEqual(w.written, ['assign 5 Dan'])
+    const message = w.started[0]?.argv.join('\n') ?? ''
+    assert.ok(message.includes(GUARDED) && message.includes(WEB))
   })
 
   it('reads the labels of the board\'s issues when the team has areas, which the take for a member needs', () => {
@@ -137,6 +158,15 @@ describe('the dispatch and the In Progress limit', () => {
     assert.equal(kept?.since, null)
     assert.match(kept?.why ?? '', /2 items are In Progress, at the limit of 2 \(wipLimit\)/)
     assert.deepEqual(readTicketSessions(w.p.ticketSessions), [])
+  })
+
+  it('counts a running session whose item the board does not show In Progress (its take was not written), so the next refresh does not start past wipLimit', () => {
+    const items = [ready(1), ready(5), doing(20)]
+    const w = world(items)
+    writeFileSync(w.p.ticketSessions, JSON.stringify([session('app-1')]))
+    assert.deepEqual(dispatchTicket(configOf({ wipLimit: 2 }), w.ports, w.deps, snapshot(items), () => true), [])
+    assert.deepEqual(names(w.p), ['app-1'])
+    assert.match(readCapacity(w.p.ticketCapacity)?.why ?? '', /2 items are In Progress, at the limit of 2 \(wipLimit\)/)
   })
 })
 
