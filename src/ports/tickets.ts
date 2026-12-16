@@ -14,6 +14,8 @@ export type TicketRead = {
   readonly comments: readonly TicketComment[]
   /** The branch the repository's work builds on when the ticket names no other */
   readonly defaultBranch: string
+  /** The names of the ticket's labels; absent when the tracker did not say */
+  readonly labels?: readonly string[]
 }
 
 /** A pull request as the code host holds it. `checks` is the result of each check by name, at the head. */

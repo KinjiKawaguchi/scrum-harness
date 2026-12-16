@@ -267,6 +267,13 @@ describe('an item In Progress that no session works on', () => {
     assert.deepEqual(lintTicketOrphans(readOrphans(p.ticketOrphans), hour).map((one) => [one.rule, one.severity, one.subject]), [['M-TICKET-ORPHAN', 'medium', 'app#42']])
   })
 
+  it('counts an item In Progress for a member an area names too', () => {
+    const p = paths(mkdtempSync(join(tmpdir(), 'scrum-orphans-')))
+    const withAreas = configOf({ dispatch: { machine: 'box', as: 'Alice' }, areas: [{ label: 'area:mobile', as: 'Bob' }] })
+    watchOrphans(withAreas, snapshot(items), [record(45)], [], p.ticketOrphans, NOW)
+    assert.deepEqual(Object.keys(readOrphans(p.ticketOrphans)), ['app#42', 'app#43'])
+  })
+
   it('goes when a session or a window exists for it, or the team has no dispatch member', () => {
     const p = paths(mkdtempSync(join(tmpdir(), 'scrum-orphans-')))
     watchOrphans(dispatched, snapshot(items), [], [], p.ticketOrphans, NOW)

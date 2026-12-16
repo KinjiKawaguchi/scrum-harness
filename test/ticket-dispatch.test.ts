@@ -67,6 +67,7 @@ function world(items: readonly BoardItem[], options: { load?: MachineLoad | null
   return { p, started, written, run, ports }
 }
 
+const alice = (): string => 'Alice'
 const names = (p: ReturnType<typeof state>) => readTicketSessions(p.ticketSessions).map((one: TicketSession) => one.name)
 
 describe('which tickets are ready, and in which order', () => {
@@ -83,7 +84,7 @@ describe('which tickets are ready, and in which order', () => {
       ready(13, { title: 'release/1.2' }),
       ready(14, { assignee: 'Alice', priority: 'highest' }),
     ]
-    const found = readyTickets(snapshot(items), config, ticket, 'Alice', [], [])
+    const found = readyTickets(snapshot(items), config, ticket, alice, [], [])
     assert.deepEqual(found.map((one) => one.item.number), [14, 6, 5, 7, 8])
   })
 
@@ -91,21 +92,21 @@ describe('which tickets are ready, and in which order', () => {
     const team = configOf({ epic: 'example-org/app#20' })
     const teamTicket = team.launch?.ticket as typeof ticket
     const items = [ready(5), ready(6, { subIssues: 2 }), ready(7), ready(8, { epic: 'app#7' }), ready(20), ready(21, { repo: 'example-org/app', number: 21 })]
-    const found = readyTickets(snapshot(items), team, teamTicket, 'Alice', [], [])
+    const found = readyTickets(snapshot(items), team, teamTicket, alice, [], [])
     assert.deepEqual(found.map((one) => one.item.number), [5, 8, 21])
-    assert.deepEqual(readyTickets(snapshot(items), config, ticket, 'Alice', [], []).map((one) => one.item.number), [5, 8, 20, 21])
+    assert.deepEqual(readyTickets(snapshot(items), config, ticket, alice, [], []).map((one) => one.item.number), [5, 8, 20, 21])
   })
 
   it('leaves out a ticket that has a session or a window, and one of a repository the team has no clone of', () => {
     const session = { name: 'app-5', ticket: { repo: 'app', number: 5 }, branch: 'ticket/app-5', base: 'main', worktree: '/w', startedAt: NOW.toISOString() }
     const items = [ready(5), ready(6), ready(7), ready(8, { repo: 'example-org/app-mobile' })]
-    const found = readyTickets(snapshot(items), config, ticket, 'Alice', [session], ['app-6'])
+    const found = readyTickets(snapshot(items), config, ticket, alice, [session], ['app-6'])
     assert.deepEqual(found.map((one) => one.item.number), [7])
   })
 
   it('leaves out an item with no priority when the team skips them', () => {
     const skipping = parseConfig({ ...base, techlead: 'Lead', members: ['Alice'], dispatch: { enabled: true, unprioritized: 'skip' }, launch: { tmuxSession: 'team', members: { Lead: { dir } }, ticket: ticketOf() } }) as Config
-    const found = readyTickets(snapshot([ready(5), ready(6, { priority: 'low' })]), skipping, skipping.launch?.ticket as typeof ticket, 'Alice', [], [])
+    const found = readyTickets(snapshot([ready(5), ready(6, { priority: 'low' })]), skipping, skipping.launch?.ticket as typeof ticket, alice, [], [])
     assert.deepEqual(found.map((one) => one.item.number), [6])
   })
 })
