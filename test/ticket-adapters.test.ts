@@ -10,16 +10,16 @@ import { realRun } from '../src/adapters/run.ts'
 import type { PullRequestRead } from '../src/ports/index.ts'
 
 describe('tickets through gh', () => {
-  const issue = JSON.stringify({ title: 'Speed up the list', body: 'It is slow.', state: 'OPEN', comments: [{ body: 'Try the cache.', createdAt: '2026-12-01T00:00:00Z', url: 'https://x/1', authorAssociation: 'COLLABORATOR' }, { body: 'No relation given.', createdAt: '2026-12-02T00:00:00Z' }, { body: 3 }] })
+  const issue = JSON.stringify({ title: 'Speed up the list', body: 'It is slow.', state: 'OPEN', comments: [{ body: 'Try the cache.', createdAt: '2026-12-01T00:00:00Z', url: 'https://x/1', authorAssociation: 'COLLABORATOR' }, { body: 'No relation given.', createdAt: '2026-12-02T00:00:00Z' }, { body: 3 }], labels: [{ name: 'area:billing' }, { id: 4 }] })
   const gh = (answers: Record<string, string>) => (args: readonly string[]): string => {
     const key = `${args[0]} ${args[1]}`
     if (answers[key] === undefined) throw new Error(`gh: no stand-in for ${args.join(' ')}`)
     return answers[key]
   }
 
-  it('reads the ticket: title, body, state, its comments in order, and the repository\'s default branch', () => {
+  it('reads the ticket: title, body, state, its comments in order, its labels, and the repository\'s default branch', () => {
     const source = githubTicketSource(gh({ 'issue view': issue, 'api repos/acme/app/issues/42': 'MEMBER\n', 'repo view': 'main\n' }))
-    assert.deepEqual(source.read('acme/app', 42), { title: 'Speed up the list', body: 'It is slow.', isOpen: true, authorAssociation: 'MEMBER', comments: [{ body: 'Try the cache.', createdAt: '2026-12-01T00:00:00Z', url: 'https://x/1', authorAssociation: 'COLLABORATOR' }, { body: 'No relation given.', createdAt: '2026-12-02T00:00:00Z', authorAssociation: '' }], defaultBranch: 'main' })
+    assert.deepEqual(source.read('acme/app', 42), { title: 'Speed up the list', body: 'It is slow.', isOpen: true, authorAssociation: 'MEMBER', comments: [{ body: 'Try the cache.', createdAt: '2026-12-01T00:00:00Z', url: 'https://x/1', authorAssociation: 'COLLABORATOR' }, { body: 'No relation given.', createdAt: '2026-12-02T00:00:00Z', authorAssociation: '' }], defaultBranch: 'main', labels: ['area:billing'] })
   })
 
   it('asks gh for exactly the fields it has: the issue\'s own association from the REST API, the comments\' from `issue view`', () => {
@@ -30,7 +30,7 @@ describe('tickets through gh', () => {
     }
     githubTicketSource(run).read('acme/app', 42)
     assert.deepEqual([...calls], [
-      ['issue', 'view', '42', '-R', 'acme/app', '--json', 'title,body,state,comments'],
+      ['issue', 'view', '42', '-R', 'acme/app', '--json', 'title,body,state,comments,labels'],
       ['api', 'repos/acme/app/issues/42', '--jq', '.author_association'],
       ['repo', 'view', 'acme/app', '--json', 'defaultBranchRef', '--jq', '.defaultBranchRef.name'],
     ])

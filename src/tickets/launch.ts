@@ -10,6 +10,7 @@ import { specOf } from '../members/plan.ts'
 import { watchdogOf } from '../members/watchdog.ts'
 import { expandHome } from '../paths.ts'
 import type { Ports, TicketRead } from '../ports/index.ts'
+import { areaBriefsOf } from './areas.ts'
 import type { TicketConfig } from './config.ts'
 import { firstPrompt, type PromptFacts } from './first-prompt.ts'
 import { approveTrustedImports } from './import-trust.ts'
@@ -62,6 +63,8 @@ export function launchSession(config: Config, ports: Ports, deps: TicketDeps, re
   const untrusted = untrustedReason(name, labelOf(ref), read.authorAssociation)
   if (untrusted !== null) return untrusted
   const { kept: comments, others } = trustedComments(read.comments)
+  const areas = areaBriefsOf(ticket.areas, read.labels)
+  if ('problem' in areas) return `${name}: not started: ${areas.problem}`
   const gate = budgetGate(config, ports, specOf(config, name), deps.budgetPath, deps.now())
   if (gate.refusal !== undefined) return `${name}: not started: ${gate.refusal}`
   const outcome = pickFor(ports, specOf(config, name))
@@ -71,7 +74,7 @@ export function launchSession(config: Config, ports: Ports, deps: TicketDeps, re
   const makePlan = () => planMember(config, name, stateDir(), process.env.PATH, ports.launchers, {
     pickedEnv: outcome.kind === 'picked' ? outcome.pick.env : {},
     ...(gate.model === undefined ? {} : { model: gate.model }),
-    ticket: { dir, agent: ticket.agent, message: firstPrompt({ ticket: { ref, title: read.title, body: read.body, comments, othersLeftOut: others }, branch, base, handoff: handoffOf(ticket), ...(returned === undefined ? {} : { returned }), ...(restarted === true ? { restarted } : {}) }), denied: deniedToolsOf(keyScopeOf(config)), env: envOf(ticket.env, found.repo, name) },
+    ticket: { dir, agent: ticket.agent, message: firstPrompt({ ticket: { ref, title: read.title, body: read.body, comments, othersLeftOut: others }, branch, base, handoff: handoffOf(ticket), ...(areas.length === 0 ? {} : { areas }), ...(returned === undefined ? {} : { returned }), ...(restarted === true ? { restarted } : {}) }), denied: deniedToolsOf(keyScopeOf(config)), env: envOf(ticket.env, found.repo, name) },
   })
   const account = outcome.kind === 'picked' ? `\n${name}: ${describePick(outcome.pick)}` : outcome.kind === 'failed' ? `\n${name}: the account could not be picked (${outcome.reason}); it starts on its own settings` : ''
   if (isDryRun) return `${name}: would start in ${dir} on ${branch} from ${from}${account}`
