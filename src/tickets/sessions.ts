@@ -11,6 +11,8 @@ export type TicketSession = {
   readonly base: string
   /** The worktree the harness made for it, which it removes when the session ends */
   readonly worktree: string
+  /** The member it works for (who started it: `--as`, the dispatch's `as`), when one was named; the org chart shows the session under it */
+  readonly member?: string
   /** The funding source it runs on, when the node named one */
   readonly source?: string
   readonly startedAt: string

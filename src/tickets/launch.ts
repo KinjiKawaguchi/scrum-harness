@@ -16,6 +16,7 @@ import { approveTrustedImports } from './import-trust.ts'
 import { deniedToolsOf, keyScopeOf } from './key-scope.ts'
 import { envOf } from './build-config.ts'
 import { labelOf } from './ref.ts'
+import { orgLaunchRefusal } from './org-launch.ts'
 import { trustedComments, untrustedReason } from './trust.ts'
 import type { Resolved } from './resolve.ts'
 import { readTicketSessions, saveTicketSessions, withSession } from './sessions.ts'
@@ -45,6 +46,8 @@ export type SessionRequest = {
   readonly returned?: { readonly words?: string }
   /** The session before it stopped before it finished: the session is told to go on from the branch as it is */
   readonly restarted?: boolean
+  /** The member the session works for: who started it, kept in the record so that a session started again works for the same one */
+  readonly member?: string
   readonly isDryRun: boolean
 }
 
@@ -57,10 +60,12 @@ const handoffOf = (ticket: TicketConfig): PromptFacts['handoff'] => (ticket.hand
 export function launchSession(config: Config, ports: Ports, deps: TicketDeps, request: SessionRequest): string {
   const ticket = config.launch?.ticket
   if (ticket === undefined || deps.paths === undefined) return 'the team has no launch.ticket in its configuration, so it makes no ticket sessions'
-  const { found, branch, read, base, from, returned, restarted, isDryRun } = request
+  const { found, branch, read, base, from, returned, restarted, member, isDryRun } = request
   const { ref, name } = found
   const untrusted = untrustedReason(name, labelOf(ref), read.authorAssociation)
   if (untrusted !== null) return untrusted
+  const outsideOrg = orgLaunchRefusal(config, deps.paths.talk, member === undefined ? [ticket.agent] : [ticket.agent, member])
+  if (outsideOrg !== null) return `${name}: not started: ${outsideOrg}`
   const { kept: comments, others } = trustedComments(read.comments)
   const gate = budgetGate(config, ports, specOf(config, name), deps.budgetPath, deps.now())
   if (gate.refusal !== undefined) return `${name}: not started: ${gate.refusal}`
@@ -75,7 +80,7 @@ export function launchSession(config: Config, ports: Ports, deps: TicketDeps, re
   })
   const account = outcome.kind === 'picked' ? `\n${name}: ${describePick(outcome.pick)}` : outcome.kind === 'failed' ? `\n${name}: the account could not be picked (${outcome.reason}); it starts on its own settings` : ''
   if (isDryRun) return `${name}: would start in ${dir} on ${branch} from ${from}${account}`
-  const record = { name, ticket: ref, branch, base, worktree: dir, ...(outcome.kind === 'picked' && outcome.pick.source !== undefined ? { source: outcome.pick.source } : {}), startedAt: deps.now().toISOString() }
+  const record = { name, ticket: ref, branch, base, worktree: dir, ...(member === undefined ? {} : { member }), ...(outcome.kind === 'picked' && outcome.pick.source !== undefined ? { source: outcome.pick.source } : {}), startedAt: deps.now().toISOString() }
   const spec = specOf(config, name)
   const configDir = spec.configDir === undefined ? (outcome.kind === 'picked' ? outcome.pick.env.CLAUDE_CONFIG_DIR : undefined) : expandHome(spec.configDir)
   return begin({ config, ports, deps, repoPath: found.repoPath, dir, from, account, record, configDir }, makePlan)

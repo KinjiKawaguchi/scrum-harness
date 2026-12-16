@@ -71,6 +71,27 @@ export function isInReach(definition: Definition, team: string, agentUnit: strin
   return false
 }
 
+/**
+ * The team the definition places the unit in: the unit itself when it has a team, else the nearest unit above it that has one; null when none does (or the unit is
+ * not in the definition). The reach of isInReach read from the other end.
+ */
+export function teamOfUnit(definition: Definition, unit: string): string | null {
+  let at: string | null = unit
+  for (let steps = 0; at !== null && steps <= definition.units.length; steps += 1) {
+    const found = definition.units.find((one) => one.id === at)
+    if (found === undefined) return null
+    if (found.hasTeam) return found.id
+    at = found.parent
+  }
+  return null
+}
+
+/** How the definition places an agent of `unit`: the unit, and the team it is in when that is another unit. */
+const placedIn = (definition: Definition, unit: string): string => {
+  const team = teamOfUnit(definition, unit)
+  return team === null || team === unit ? `the unit ${unit}` : `the unit ${unit} of the team ${team}`
+}
+
 /** The agent entry that adds `name` to the unit: what goes into `agents` of the next definition version. */
 export const agentEntryFor = (name: string, unit: string): string => JSON.stringify({ id: name.toLowerCase(), label: name, unit })
 
@@ -82,7 +103,7 @@ export function whyNotInOrg(reading: OrgReading, name: string): string | null {
   if (reading.kind !== 'read' || !hasUnit(reading)) return null
   const own = reading.definition.agents.find((agent) => isSameName(agent.id, name))
   if (own !== undefined && isInReach(reading.definition, reading.unit, own.unit)) return null
-  const where = own === undefined ? 'is not an agent of the org' : own.unit === null ? 'is an agent in no unit' : `is an agent of the unit ${own.unit}`
+  const where = own === undefined ? 'is not an agent of the org' : own.unit === null ? 'is an agent in no unit' : `is an agent of ${placedIn(reading.definition, own.unit)}`
   return `${name} ${where}, not of the unit ${reading.unit} (definition version ${reading.definition.version}). The next definition version needs the agent ${agentEntryFor(name, reading.unit)}`
 }
 
