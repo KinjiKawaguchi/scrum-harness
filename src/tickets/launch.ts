@@ -72,11 +72,12 @@ export function launchSession(config: Config, ports: Ports, deps: TicketDeps, re
   const outcome = pickFor(ports, specOf(config, name))
   if (outcome.kind === 'none' || outcome.kind === 'unguarded') return `${name}: not started: ${outcome.reason}`
   const dir = join(expandHome(ticket.worktrees), name)
+  const state = deps.paths.dir
   // The plan names the worktree's folder and checks that it is there, so it is made once the worktree is.
   const makePlan = () => planMember(config, name, stateDir(), process.env.PATH, ports.launchers, {
     pickedEnv: outcome.kind === 'picked' ? outcome.pick.env : {},
     ...(gate.model === undefined ? {} : { model: gate.model }),
-    ticket: { dir, agent: ticket.agent, message: firstPrompt({ ticket: { ref, title: read.title, body: read.body, comments, othersLeftOut: others }, branch, base, handoff: handoffOf(ticket), ...(returned === undefined ? {} : { returned }), ...(restarted === true ? { restarted } : {}) }), denied: deniedToolsOf(keyScopeOf(config)), env: envOf(ticket.env, found.repo, name) },
+    ticket: { dir, agent: ticket.agent, message: firstPrompt({ ticket: { ref, title: read.title, body: read.body, comments, othersLeftOut: others }, branch, base, handoff: handoffOf(ticket), ...(returned === undefined ? {} : { returned }), ...(restarted === true ? { restarted } : {}) }), denied: deniedToolsOf(keyScopeOf(config), state), env: envOf(ticket.env, found.repo, name) },
   })
   const account = outcome.kind === 'picked' ? `\n${name}: ${describePick(outcome.pick)}` : outcome.kind === 'failed' ? `\n${name}: the account could not be picked (${outcome.reason}); it starts on its own settings` : ''
   if (isDryRun) return `${name}: would start in ${dir} on ${branch} from ${from}${account}`

@@ -107,6 +107,9 @@ export function whyNotInOrg(reading: OrgReading, name: string): string | null {
   return `${name} ${where}, not of the unit ${reading.unit} (definition version ${reading.definition.version}). The next definition version needs the agent ${agentEntryFor(name, reading.unit)}`
 }
 
+/** Whether the definition is read, has this team's unit, and places `name` in it: unlike whyNotInOrg, a definition that cannot say is not taken as yes. */
+export const isPlacedInTeam = (reading: OrgReading, name: string): boolean => reading.kind === 'read' && hasUnit(reading) && whyNotInOrg(reading, name) === null
+
 /**
  * M-ORG-MEMBER-MISSING, M-ORG-AGENT-UNRUN and M-ORG-UNIT-MISSING: the members the harness runs and the agents of the team's unit in the org definition are not the
  * same people. High: what the org chart and the spending per unit show is not what runs. M-ORG-UNREAD (low) says that nothing could be compared, so that no finding

@@ -34,11 +34,13 @@ export function noticeKeyScopeOf(config: Config): KeyScope | null {
 }
 
 /**
- * The tools a ticket session is started without (`--disallowedTools`): reading or changing a key file, and the `agency` commands that make, grant or use a key.
- * A rule with `//` in front is an absolute path. The hook (hooks/key-guard.ts) judges what these rules cannot say.
+ * The tools a ticket session is started without (`--disallowedTools`): reading or changing a key file, the `agency` commands that make, grant or use a key, and,
+ * given the state directory, changing the harness's message store (`talk/`, which keeps the org definition) or its cache (`cache/`, which keeps the session
+ * records the org chart is told). A rule with `//` in front is an absolute path. The hooks (hooks/key-guard.ts, hooks/self-guard.ts) judge what these rules cannot say.
  */
-export const deniedToolsOf = (scope: KeyScope): readonly string[] => [
+export const deniedToolsOf = (scope: KeyScope, stateDir?: string): readonly string[] => [
   ...scope.dirs.flatMap((dir) => [`Read(/${dir}/**)`, `Edit(/${dir}/**)`]),
+  ...(stateDir === undefined ? [] : ['talk', 'cache'].map((name) => `Edit(/${join(stateDir, name)}/**)`)),
   'Bash(agency agent-key:*)',
   'Bash(agency mcp:*)',
 ]

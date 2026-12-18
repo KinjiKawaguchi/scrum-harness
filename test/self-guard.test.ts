@@ -78,6 +78,13 @@ describe('what the guard keeps an agent from while the owner\'s messages are on'
       assert.notEqual(selfGuardReason(bash(command), p), null, command)
   })
 
+  it('refuses a write of the ticket session records, which the org chart reads, by a command or by a file tool', () => {
+    for (const command of [`echo '[]' > ${p.ticketSessions}`, `cp /tmp/x ${p.ticketSessions}`, 'echo x > "$SCRUM_STATE_DIR/cache/ticket-sessions.json"'])
+      assert.notEqual(selfGuardReason(bash(command), p), null, command)
+    for (const tool of ['Edit', 'Write']) assert.notEqual(selfGuardReason(file(tool, p.ticketSessions), p), null, tool)
+    assert.equal(selfGuardReason(bash(`cat ${p.ticketSessions}`), p), null)
+  })
+
   it('refuses a write of the harness\'s configuration or its message store, by a command or by a file tool', () => {
     for (const command of [`echo '{}' > ${configPath(p.dir)}`, `sed -i s/a/b/ ${configPath(p.dir)}`, `cp /tmp/x ${p.dir}/talk/messages/${'0'.repeat(32)}.json`, `touch ${p.dir}/talk/inbox/x && echo > ${p.dir}/talk/queued`, `python3 -c "open('${configPath(p.dir)}','w')"`, `tee ${configPath(p.dir)} < /tmp/x`])
       assert.notEqual(selfGuardReason(bash(command), p), null, command)
