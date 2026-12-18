@@ -8,8 +8,10 @@ import { codexLauncher } from '../src/adapters/codex/launch.ts'
 import { runRuntime } from '../src/agency-runtime/handle.ts'
 import { parseConfig, type Config } from '../src/config.ts'
 import type { LaunchPlan, PullRequestRead, TicketRead } from '../src/ports/index.ts'
+import { selfGuardReason } from '../src/hooks/self-guard.ts'
 import { paths } from '../src/store.ts'
 import { writeDefinition } from '../src/talk/store.ts'
+import { keyScopeOf } from '../src/tickets/key-scope.ts'
 import type { TicketDeps } from '../src/tickets/launch.ts'
 import { endTicketSessions } from '../src/tickets/refresh.ts'
 import { readTicketSessions, saveTicketSessions, type TicketSession } from '../src/tickets/sessions.ts'
@@ -186,5 +188,23 @@ describe('the members op and the ticket sessions', () => {
     saveTicketSessions(p.ticketSessions, [record({ member: 'alice' })])
     const output = runRuntime(call, { p, config, now: NOW, spawnRefresh: () => undefined, spawnUsageIndex: () => undefined, ports: host(['app-1']).ports })
     assert.deepEqual(JSON.parse(output.stdout).result.tickets.map((one: { member: string }) => one.member), ['Alice'])
+  })
+
+  it('reports a session under the Worker when the definition does not have the team\'s unit, though it places the member elsewhere', () => {
+    const { p } = kept()
+    const w = talkWorld()
+    writeDefinition(p.talk, 3, w.signedDefinition({ ...w.definition, units: UNITS.slice(1), agents: [{ id: 'bob', label: 'bob', unit: 'platform' }] }))
+    saveTicketSessions(p.ticketSessions, [record({ member: 'Bob' })])
+    const output = runRuntime(call, { p, config: talkConfig(parsed, w), now: NOW, spawnRefresh: () => undefined, spawnUsageIndex: () => undefined, ports: host(['app-1']).ports })
+    assert.deepEqual(JSON.parse(output.stdout).result.tickets.map((one: { member: string }) => one.member), ['AppWorker'])
+  })
+})
+
+describe('a ticket session and the state folder', () => {
+  it('refuses a write of the session records relative to the state folder after a cd into it', () => {
+    const { p, config } = kept()
+    const scope = { isStoreGuarded: true, keys: keyScopeOf(config) }
+    for (const command of ['cd "$SCRUM_STATE_DIR" && echo [] > cache/ticket-sessions.json', 'cd "$SCRUM_STATE_DIR" && python3 -c "open(\'cache/ticket-sessions.json\',\'w\').write(\'[]\')"'])
+      assert.notEqual(selfGuardReason({ tool_name: 'Bash', tool_input: { command } }, p, scope), null, command)
   })
 })
