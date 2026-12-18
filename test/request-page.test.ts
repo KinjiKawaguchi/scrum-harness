@@ -10,6 +10,7 @@ import { parseExplanation, plainTextOf } from '../src/requests/explanation.ts'
 import { EXPLANATION_POINTS, PAGE_GUIDE } from '../src/requests/guidance.ts'
 import { readRequest, readRequests } from '../src/requests/store.ts'
 import { canonicalJson } from '../src/talk/canonical.ts'
+import { KEPT_SEQUENCES } from '../src/talk/text-rule.ts'
 import { paths, type Paths } from '../src/store.ts'
 import { fakePorts } from './fake-ports.ts'
 import { config, NOW } from './helpers.ts'
@@ -75,6 +76,16 @@ describe("an explanation's page as it is filed", () => {
       refused(explained(page({ html: bad })), /control or hidden/)
     }
     for (const bad of ['a\tb', 'a\rb', 'a\u001bb', 'a\u0000b', 'a‮b', 'a​b', 'a\ud800b']) refused(explained(page({ fallback: bad })), /control or hidden/)
+  })
+
+  it('takes the England, Scotland and Wales flags whole in the html, the fallback and the summary, as the node does, and refuses a tag character on its own', () => {
+    const flags = KEPT_SEQUENCES.map((points) => String.fromCodePoint(...points))
+    const filed = (where: 'html' | 'fallback' | 'summary', value: string) => (where === 'summary' ? { ...explained(), summary: value } : explained(page({ [where]: value })))
+    for (const where of ['html', 'fallback', 'summary'] as const) {
+      for (const flag of flags) ok(filed(where, `Go ${flag} team`))
+      const loneTags = ['a\u{E0067}b', 'a\u{E007F}b', `${flags[0]}\u{E0067}`, '\u{1F3F4}\u{E0075}\u{E0073}\u{E0074}\u{E0078}\u{E007F}']
+      for (const bad of loneTags) refused(filed(where, bad), /control or hidden/)
+    }
   })
 
   it('leaves the html out of the whole 30,000, and counts the fallback in it', () => {

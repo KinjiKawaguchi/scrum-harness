@@ -2,7 +2,7 @@ import type { Explanation } from '../agency-runtime/bindings/Explanation.js'
 import type { Page } from '../agency-runtime/bindings/Page.js'
 import type { Part } from '../agency-runtime/bindings/Part.js'
 import { canonicalJson } from '../talk/canonical.ts'
-import { isHiddenChar } from '../talk/text-rule.ts'
+import { judged } from '../talk/text-rule.ts'
 
 /**
  * The typed explanation of a request (`Request.explanation`, "Rich requests" in Agency's protocol): a summary, the background a reader with no context needs,
@@ -25,13 +25,16 @@ const isObj = (value: unknown): value is Obj => typeof value === 'object' && val
 const fail = (message: string): { readonly ok: false; readonly message: string } => ({ ok: false, message })
 const absent = (value: unknown): boolean => value === undefined || value === null
 
-/** A string within `limit` characters, with no hidden character; a paragraph may also hold line feeds, and a page (`allowed`) the characters it names. */
+/**
+ * A string within `limit` characters, with no hidden character; a paragraph may also hold line feeds, and a page (`allowed`) the characters it names. The
+ * characters are judged as the text rule judges them, so a subdivision flag it keeps (England, Scotland, Wales) passes whole, as the node takes it.
+ */
 function text(what: string, value: unknown, limit: number, isParagraph = false, allowed = isParagraph ? '\n' : ''): string | { readonly error: string } {
   if (typeof value !== 'string') return { error: `${what} must be text` }
   if (!value.isWellFormed()) return { error: `${what} holds a control or hidden character` }
   if ([...value].length > limit) return { error: `${what} is longer than ${limit} characters` }
-  const isHidden = [...value].some((character) => isHiddenChar(character.codePointAt(0) ?? 0) && !allowed.includes(character))
-  return isHidden ? { error: `${what} holds a control or hidden character` } : value
+  const holdsHidden = judged(value).some(({ character, isHidden }) => isHidden && !allowed.includes(character))
+  return holdsHidden ? { error: `${what} holds a control or hidden character` } : value
 }
 
 /** A member that no type has is refused, so a typo in an optional member is never kept as if it were absent. */
