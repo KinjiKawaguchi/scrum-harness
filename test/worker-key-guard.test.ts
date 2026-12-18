@@ -114,6 +114,13 @@ describe('the tools a ticket session is started without', () => {
     assert.equal(argv[argv.indexOf('-n') - 1]?.startsWith('Bash('), true, 'the last rule is followed by an option, not by the brief')
     assert.equal(claudeCodeLauncher({ name: 'a', spec: {}, brief: 'go' }).includes('--disallowedTools'), false)
   })
+
+  it("keep the session's file tools off the harness's message store and its cache, where the definition and the session records are", () => {
+    const denied = deniedToolsOf(scope, p.dir)
+    assert.ok(denied.includes(`Edit(/${join(p.dir, 'talk')}/**)`), denied.join(' '))
+    assert.ok(denied.includes(`Edit(/${join(p.dir, 'cache')}/**)`), denied.join(' '))
+    assert.equal(deniedToolsOf(scope).some((rule) => rule.includes(p.dir)), false)
+  })
 })
 
 describe('the guard in the PreToolUse hook', () => {

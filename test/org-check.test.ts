@@ -108,7 +108,7 @@ describe('the members the harness runs against the agents of the unit in the org
     it('leaves out the agents of a unit that has a team of its own, and those below it', () => {
       assert.deepEqual(rules(withBob('app', ['carol', 'mobile'], ['dave', 'ios'])), [])
       assert.deepEqual(rules(withBob('mobile')), ['M-ORG-MEMBER-MISSING high Bob'])
-      assert.match(whyNotInOrg(read(withBob('ios')), 'Bob') ?? '', /^Bob is an agent of the unit ios, not of the unit app/)
+      assert.match(whyNotInOrg(read(withBob('ios')), 'Bob') ?? '', /^Bob is an agent of the unit ios of the team mobile, not of the unit app/)
     })
 
     it('takes no agent in no unit, in a unit the definition does not have, or in a unit that does not lead up to the team', () => {

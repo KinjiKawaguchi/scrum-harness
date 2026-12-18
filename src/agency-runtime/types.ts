@@ -127,6 +127,9 @@ export type MembersRequest = { readonly runtime: string; readonly org: string; r
 /** One member of the answer of `members`: only these four fields, names and times and never the content of a session. */
 export type MemberFact = { readonly name: string; readonly running: boolean; readonly source: string | null; readonly standby: { readonly reason: string; readonly since: string } | null }
 
+/** A ticket session of the team that runs on this machine: its name, its ticket (`app#42`), the member it runs as, and the funding source it runs on */
+export type TicketSessionFact = { readonly name: string; readonly ticket: string; readonly member: string; readonly source: string | null }
+
 export type TicketsRequest = { readonly runtime: string; readonly org: string; readonly team: string; readonly op: 'tickets' }
 
 export type PrioritizeRequest = {

@@ -56,7 +56,7 @@ const WRITES_LAST = new Set(['cp', 'install', 'rsync', 'ditto'])
 const WRITE_CALLS = /(?:writeFile|writeSync|appendFile|copyFile|rename|symlink|unlink|rmSync|\.write\(|shutil|\bopen\([^)]*['"][wax+]|>>?\s*['"]?\$?[~/\w])/
 
 /** The names under the state directory that only the message store has, which are written relative to it after a `cd`. */
-const STORE_NAMES = ['talk/messages', 'talk/inbox', 'talk/agent-messages', 'talk/agent-inbox', 'talk/definitions', 'talk/awaiting', 'talk/feed', 'talk/queued', 'talk/definition-version']
+const STORE_NAMES = ['talk/messages', 'talk/inbox', 'talk/agent-messages', 'talk/agent-inbox', 'talk/definitions', 'talk/awaiting', 'talk/feed', 'talk/queued', 'talk/definition-version', 'cache/ticket-sessions.json']
 
 /** The path with every symlink of the parts that exist resolved, so a link into the store or over the configuration is the file it points at. */
 function canonical(path: string): string {
@@ -73,9 +73,12 @@ function canonical(path: string): string {
   }
 }
 
-/** Whether a path is the configuration file or inside the message store or the mailboxes of the notices, as a lexical path and as the file it really is. */
+/**
+ * Whether a path is the configuration file, inside the message store or the mailboxes of the notices, or the ticket session records (whose members the org chart
+ * is told), as a lexical path and as the file it really is.
+ */
 function isProtected(path: string, p: Paths): boolean {
-  const stores = [join(p.dir, 'talk'), p.notices]
+  const stores = [join(p.dir, 'talk'), p.notices, p.ticketSessions]
   const inStore = (target: string, store: string): boolean => target === store || target.startsWith(`${store}${sep}`)
   return [resolve(path), canonical(path)].some((target) => target === resolve(configPath(p.dir)) || target === canonical(configPath(p.dir)) || stores.some((store) => inStore(target, store) || inStore(target, canonical(store))))
 }

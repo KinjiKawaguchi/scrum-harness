@@ -55,7 +55,7 @@ export function startTicket(config: Config, ports: Ports, deps: TicketDeps, text
   // The board says who works on the ticket: one that is another member's is not started, and the item is taken for the member who starts it once the session has.
   const taken = claimProblem(config, deps, repo, ref)
   if (taken !== null) return `${name}: not started: ${taken}`
-  const launched = launchSession(config, ports, deps, { found, branch: found.branch, read, base: base.branch, from: base.branch, isDryRun })
+  const launched = launchSession(config, ports, deps, { found, branch: found.branch, read, base: base.branch, from: base.branch, ...(deps.starter === undefined ? {} : { member: deps.starter }), isDryRun })
   const note = isDryRun || launched.includes(': not started') ? null : claimItem(config, ports, deps, repo, ref)
   return note === null ? launched : `${launched}\n${name}: ${note}`
 }

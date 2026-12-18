@@ -22,7 +22,7 @@ The op (`describe`, `view`, `decide`, or the optional `tokenUsage`, `activity`, 
 | `tokenUsage` | a TokenUsage (below) |
 | `activity` | an Activity (below) |
 | `participantMetrics` | a ParticipantMetrics (below) |
-| `members` | `{"members":[{"name","running","source","standby"}]}` (see `members` below) |
+| `members` | `{"members":[{"name","running","source","standby"}],"tickets":[{"name","ticket","member","source"}]}` (see `members` below) |
 | `tickets` | a Tickets (below) |
 | `prioritize` | `{}` (see `prioritize` below) |
 | `ask` | `{ "id": "<request id>" }` (see `ask` and `reply` below) |
@@ -174,7 +174,10 @@ For the node's funding forecast (agency#2173), which counts the sessions on each
 - `running` is whether its session runs now.
 - `source` is the funding source of the node that the member started on, as the harness recorded it. It is `null` unless the member runs; it is `null` too for a member that was refused a start and for one that runs on its own login.
 - `standby` is `{ "reason", "since" }` while the lead keeps the member on standby, and `null` otherwise (an expired mark is `null`).
+- `tickets` lists the team's ticket sessions that run on this machine (a window of their own, and not handed over to the merge daemon), so that the org chart shows each session under the agent it runs as rather than the team's Worker as one agent: `name` is the session's (`app-42`), `ticket` its ticket (`app#42`), `member` the member it runs as (the one `scrum ticket start --as`, or the dispatch's `as`, named; the Worker of `launch.ticket.agent` when none was), and `source` its funding source or `null`. It is `[]` when the team makes no ticket sessions.
 - The op takes no input and writes nothing. A team whose runtime does not list it gives the node no count, never 0.
+
+A ticket session is launched (by `scrum ticket start`, the dispatch, or a refresh that starts a stopped one again) only when the last org definition the node passed is read and places both the Worker and the member it runs as in the team's unit, or a unit the team speaks for. Otherwise the start is refused, and the line names the unit, and its team, that the definition places the name in. A session that runs already is left running; M-ORG-MEMBER-MISSING reports its Worker. Who belongs to which team is the definition's to say: the launch configuration says only how a member runs.
 
 ## `tickets`: every epic and ticket the team answers for, in the order of the work
 
