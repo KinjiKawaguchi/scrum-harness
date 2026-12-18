@@ -146,7 +146,9 @@ export function itemNodeSelection(config: Config): string {
   const subIssues = wantsFamily || config.host === undefined ? ' subIssuesSummary{ total }' : ''
   // The parent is one object, not a list, so it adds no points to a read; it is asked on github.com always (the tickets op needs every item's epic), elsewhere when a config reads it
   const parent = wantsFamily || config.host === undefined ? ' parent{ number repository{ nameWithOwner } } body updatedAt' : ''
-  const issueExtra = `${wantsFamily ? ' labels(first:20){ nodes{ name } }' : ''}${parent}${subIssues}`
+  // The ticket dispatch takes an item for the member its area names, by its labels
+  const wantsLabels = wantsFamily || config.launch?.ticket?.areas !== undefined
+  const issueExtra = `${wantsLabels ? ' labels(first:20){ nodes{ name } }' : ''}${parent}${subIssues}`
   return `id type createdAt
     ${single('status', config.fields.status)} ${single('reason', config.fields.reason)}
     ${single('owner', config.fields.owner)} ${single('assignee', config.fields.assignee)}

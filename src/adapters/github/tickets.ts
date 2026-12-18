@@ -22,7 +22,7 @@ export function githubTicketSource(run: GhRun): TicketSource {
   return {
     read: (repo, number): TicketRead | null => {
       try {
-        const issue = JSON.parse(run(['issue', 'view', String(number), '-R', repo, '--json', 'title,body,state,comments'])) as { title?: unknown; body?: unknown; state?: unknown; comments?: unknown }
+        const issue = JSON.parse(run(['issue', 'view', String(number), '-R', repo, '--json', 'title,body,state,comments,labels'])) as { title?: unknown; body?: unknown; state?: unknown; comments?: unknown; labels?: unknown }
         // `gh issue view` has no field for the issue's own author association (its comments have one); the REST API names it.
         const association = run(['api', `repos/${repo}/issues/${number}`, '--jq', '.author_association']).trim()
         const defaultBranch = run(['repo', 'view', repo, '--json', 'defaultBranchRef', '--jq', '.defaultBranchRef.name']).trim()
@@ -30,7 +30,8 @@ export function githubTicketSource(run: GhRun): TicketSource {
         const comments = (Array.isArray(issue.comments) ? (issue.comments as readonly RawComment[]) : []).flatMap((comment) =>
           typeof comment.body === 'string' && typeof comment.createdAt === 'string' ? [{ body: comment.body, createdAt: comment.createdAt, authorAssociation: typeof comment.authorAssociation === 'string' ? comment.authorAssociation : '', ...(typeof comment.url === 'string' ? { url: comment.url } : {}) }] : [],
         )
-        return { title: issue.title, body: typeof issue.body === 'string' ? issue.body : '', isOpen: issue.state === 'OPEN', authorAssociation: association, comments, defaultBranch }
+        const labels = (Array.isArray(issue.labels) ? (issue.labels as readonly { name?: unknown }[]) : []).flatMap((one) => (typeof one?.name === 'string' ? [one.name] : []))
+        return { title: issue.title, body: typeof issue.body === 'string' ? issue.body : '', isOpen: issue.state === 'OPEN', authorAssociation: association, comments, defaultBranch, labels }
       } catch {
         return null
       }
