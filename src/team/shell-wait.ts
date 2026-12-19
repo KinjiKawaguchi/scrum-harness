@@ -43,6 +43,9 @@ export function noteShellRun(dir: string, identity: Identity, event: string, inp
     chmodSync(dir, 0o700)
   }
   const write = () => {
+    // The note of one session is another's to leave alone: a session id is not a secret, so the name that wrote the note is the one that may change or remove it.
+    const before = readJson<unknown>(path, null)
+    if (isFile(before) && before.name !== identity.name) return
     if (!isStart) return rmSync(path, { force: true })
     const file: ShellRunFile = { sessionId: identity.sessionId, name: identity.name, pid: identity.pid, run: { since: now.toISOString(), command: programNameOf(toolInput.command as string) } }
     replaceFile(path, `${JSON.stringify(file)}\n`)

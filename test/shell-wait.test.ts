@@ -56,6 +56,17 @@ describe('noting a shell call', () => {
     assert.equal(kept()?.run.command, 'sleep')
   })
 
+  it('leaves the note of another name alone: it is neither removed nor overwritten by a call that names the same session id', () => {
+    noteShellRun(dir, identity, 'PreToolUse', bash('sleep 3600'), NOW)
+    const other = { ...identity, name: 'app-43' }
+    noteShellRun(dir, other, 'Stop', {}, at(1))
+    noteShellRun(dir, other, 'PostToolUse', { tool_name: 'Read' }, at(1))
+    noteShellRun(dir, other, 'PreToolUse', bash('cargo build'), at(1))
+    assert.deepEqual(kept(), { sessionId: 'sid-1', name: 'app-42', pid: process.pid, run: { since: NOW.toISOString(), command: 'sleep' } })
+    noteShellRun(dir, identity, 'Stop', {}, at(2))
+    assert.equal(kept(), null)
+  })
+
   it('makes no file for a session that waits for nothing', () => {
     noteShellRun(dir, identity, 'Stop', {}, NOW)
     assert.deepEqual(readShellRuns(dir, NOW), [])
