@@ -83,10 +83,17 @@ function startOne(config: Config, ports: Ports, name: string, session: string, f
     const watchdog = isOwnUser ? null : watchdogOf(planned.spec)
     if (watchdog !== null && watchdogDeps !== undefined && flags['no-wait'] !== true) return startWatched(ports, session, plan, planned.spec, watchdog, watchdogDeps).text + account
     ports.members.start(session, plan)
-    return `${name}: started in ${plan.dir}${plan.asUser === undefined ? '' : ` as the user ${plan.asUser}`}${account}`
+    return `${name}: started in ${plan.dir}${plan.asUser === undefined ? '' : ` as the user ${plan.asUser}`}${account}${plan.asUser === undefined ? '' : clipboardNote(ports, name, plan.asUser)}`
   } catch (error) {
     return `${name}: could not start: ${shortError(error)}`
   }
+}
+
+/** What to tell when the host's server passes a program's terminal writes to the clipboard: a session of another user writes there too. Empty when it does not, or when that cannot be read. */
+export function clipboardNote(ports: Ports, name: string, user: string): string {
+  return ports.members.clipboardAcceptsPrograms?.() === true
+    ? `\n${name}: the tmux server has set-clipboard on, so what the session of the user ${user} writes to its terminal reaches the clipboard of the terminal tmux is shown on; set-clipboard external stops that (the harness does not change it)`
+    : ''
 }
 
 function noteSource(path: string | undefined, deps: WatchdogDeps | undefined, name: string, entry: Pick<MemberSource, 'source' | 'state' | 'reason'>): void {

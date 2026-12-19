@@ -52,6 +52,7 @@ import { readStartFailures, type StartFailure } from '../members/start-failures.
 import { lintLaunchConfig } from '../members/launch-check.ts'
 import { lintFreshness, lintTeamValue, lintTeamValues } from '../board/freshness.ts'
 import { readRefreshFailure, type RefreshFailure } from '../board/refresh-failure.ts'
+import { lintUserClipboard } from '../members/clipboard-check.ts'
 import { lintTalkWithoutMcp } from '../members/mcp-check.ts'
 import { lintOrg, lintUnitSplit, readOrg, type OrgReading } from '../members/org-check.ts'
 import { readGrantFile, type MadeKey } from '../tickets/grant-file.ts'
@@ -158,6 +159,8 @@ export type LintContext = {
   readonly talkDefinitionRefusal?: DefinitionRefusal | null
   /** The folders of `launch.ticket.trustedImports` that are not on this machine (M-TICKET-IMPORT-FOLDER) */
   readonly missingImportFolders?: readonly string[]
+  /** Whether the tmux server passes what a program writes to its terminal on to the clipboard (M-USER-CLIPBOARD); only the lint command asks it */
+  readonly isClipboardOpen?: boolean
 }
 
 export type LintResult = { readonly active: readonly Finding[]; readonly acked: readonly Finding[] }
@@ -208,6 +211,7 @@ export function lintAll(ctx: LintContext): LintResult {
     ...lintWatchHook(ctx.watchHooks ?? [], ctx.config),
     ...lintLaunchConfig(ctx.config),
     ...lintTalkWithoutMcp(ctx.config),
+    ...lintUserClipboard(ctx.config, ctx.isClipboardOpen === true),
     ...lintWorkerKeys(ctx.grants ?? null, ctx.config, ctx.now, ctx.madeKeys ?? []),
     ...lintOrphanGrants(ctx.grants ?? null, ctx.config, ctx.epicTeams ?? null),
     ...lintUnitSplit(ctx.config),

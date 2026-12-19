@@ -80,6 +80,13 @@ describe('scrum member start for a member that runs as a user', () => {
     assert.equal(picks, 1, 'a member with no user is still given a login')
   })
 
+  it('says so when the host passes a program\'s terminal writes to the clipboard, for a member of a user and for no other, and changes nothing', () => {
+    const open = fakePorts({ members: { windows: () => ['home'], start: () => undefined, stop: () => undefined, screen: () => null, say: () => undefined, press: () => undefined, clipboardAcceptsPrograms: () => true }, launchers: { 'claude-code': claudeCodeLauncher, codex: codexLauncher } })
+    assert.match(memberCommand(configWith(), open, ['start', 'SWE1'], {}), /\nSWE1: the tmux server has set-clipboard on, so what the session of the user team-app writes to its terminal reaches the clipboard .*set-clipboard external stops that \(the harness does not change it\)$/)
+    assert.doesNotMatch(memberCommand(configWith(), open, ['start', 'SWE2'], {}), /set-clipboard/)
+    assert.doesNotMatch(memberCommand(configWith(), ports(), ['start', 'SWE1'], {}), /set-clipboard/)
+  })
+
   it('shows the user with --dry-run', () => {
     assert.match(memberCommand(configWith(), ports(), ['start', 'SWE1'], { 'dry-run': true }), /^SWE1: in .* as the user team-app\n/)
   })

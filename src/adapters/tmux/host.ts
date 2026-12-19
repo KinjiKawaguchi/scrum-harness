@@ -113,6 +113,10 @@ export function tmuxHost(run: Run = realRun, sleep: (milliseconds: number) => vo
       const pane = paneOf(id, name)
       return pane === undefined ? null : pane !== null
     },
+    clipboardAcceptsPrograms: () => {
+      const result = run('tmux', ['show-options', '-sv', 'set-clipboard'])
+      return result.status === 0 ? result.stdout.trim() === 'on' : null
+    },
     windows: (session) => {
       const result = run('tmux', ['list-windows', '-t', `=${session}`, '-F', '#{window_name}'])
       return result.status === 0 ? result.stdout.split('\n').map((line) => line.trim()).filter((line) => line !== '') : null
@@ -147,8 +151,6 @@ export function tmuxHost(run: Run = realRun, sleep: (milliseconds: number) => vo
       const isLong = [...env, ...plan.argv].reduce((total, word) => total + Buffer.byteLength(word) + 1, 0) > MAX_INLINE_BYTES
       // The environment stays on the command line: the harness finds a member's pane by its name there.
       const { asUser } = plan
-      // What a session of another user writes to its terminal must not reach the clipboard of the terminal that the harness user's tmux is shown on: tmux sets that clipboard only when it copies itself.
-      if (asUser !== undefined) runOrThrow(run, 'tmux', ['set-option', '-s', 'set-clipboard', 'external'])
       const script = isLong ? (asUser === undefined ? writeStartScript(plan.argv) : writeStartScriptFor(startFolderFor(asUser), plan.argv, scriptName())) : null
       const words = script === null ? plan.argv : ['sh', script]
       try {
