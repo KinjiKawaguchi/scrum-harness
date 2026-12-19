@@ -41,7 +41,7 @@ function world(read: TicketRead | null = open, windows: readonly string[] = ['ho
   const ports = fakePorts({
     launchers: LAUNCHERS,
     members: { windows: () => windows, start: (_s: string, plan: LaunchPlan) => void started.push(plan), stop: () => undefined, screen: () => null, say: () => undefined, press: () => undefined },
-    tickets: { read: () => read, pullRequestOf: () => 'none' },
+    tickets: { baseCommitOf: () => 'a'.repeat(40), read: () => read, pullRequestOf: () => 'none' },
     worktrees: fakeWorktrees({ add: (request) => { mkdirSync(request.dir, { recursive: true }); made.add(request.dir); added.push(request) }, state: (d) => (made.has(d) ? 'clean' : null) }),
   })
   return { started, added, ports }
@@ -63,7 +63,7 @@ describe('scrum ticket start', () => {
     const w = world()
     const text = startTicket(config, w.ports, depsOf(p), 'app#42', false)
     assert.match(text, /^app-42: started/)
-    assert.deepEqual(w.added, [{ repoPath: ticket.repos['example-org/app'], dir: join(worktrees, 'app-42'), branch: 'ticket/app-42', base: 'main' }])
+    assert.deepEqual(w.added, [{ repoPath: ticket.repos['example-org/app'], dir: join(worktrees, 'app-42'), branch: 'ticket/app-42', base: 'main', startAt: 'a'.repeat(40) }])
     assert.equal(w.started.length, 1)
     assert.equal(w.started[0]?.dir, join(worktrees, 'app-42'))
     assert.match(JSON.stringify(w.started[0]), /--as.*AppWorker|AppWorker/)
@@ -154,7 +154,7 @@ describe('the end of a ticket session at a refresh', () => {
     const removed: string[] = []
     const ports = fakePorts({
       members: { windows: () => windows, start: () => undefined, stop: (_s: string, name: string) => void stopped.push(name), screen: () => null, say: () => undefined, press: () => undefined },
-      tickets: { read: () => read, pullRequestOf: () => pr },
+      tickets: { baseCommitOf: () => 'a'.repeat(40), read: () => read, pullRequestOf: () => pr },
       worktrees: fakeWorktrees({ remove: (_r: string, d: string) => void removed.push(d), state: () => worktreeState }),
     })
     return { p, stopped, removed, lines: () => endTicketSessions(config, ports, depsOf(p)) }
@@ -343,7 +343,7 @@ describe('the launch entry of the member a ticket session works for', () => {
 
   it('asks the node for the funding of the product of that member, and a dry run names the source it picked', () => {
     const asked: string[] = []
-    const ports = fakePorts({ launchers: LAUNCHERS, funding: (tool: string) => (asked.push(tool), { state: 'ok' as const, source: `${tool}-source`, env: {} }), members: { windows: () => ['home'], start: () => undefined, stop: () => undefined, screen: () => null, say: () => undefined, press: () => undefined }, tickets: { read: () => open, pullRequestOf: () => 'none' }, worktrees: fakeWorktrees({}) })
+    const ports = fakePorts({ launchers: LAUNCHERS, funding: (tool: string) => (asked.push(tool), { state: 'ok' as const, source: `${tool}-source`, env: {} }), members: { windows: () => ['home'], start: () => undefined, stop: () => undefined, screen: () => null, say: () => undefined, press: () => undefined }, tickets: { baseCommitOf: () => 'a'.repeat(40), read: () => open, pullRequestOf: () => 'none' }, worktrees: fakeWorktrees({}) })
     const codex = startTicket(withCodex, ports, as('AppCodex')(state()), 'app#42', true)
     const claude = startTicket(withCodex, ports, as('Alice')(state()), 'app#42', true)
     assert.deepEqual(asked, ['codex', 'claude'])
@@ -450,15 +450,19 @@ describe('how far a ticket session is trusted when it takes the launch entry of 
     assert.match(none.text, /^app-42: started/)
   })
 
-  it('keeps the base commit it read when it made the worktree, and refuses to start when it cannot read one', () => {
-    const p = state()
+  it('makes a new worktree from the commit GitHub names, fetched by the repository\'s own address, and starts nothing when it cannot get one', () => {
     const w = world()
-    startTicket(configWith(), w.ports, depsOf(p), 'app#42', false)
-    assert.equal(readTicketSessions(p.ticketSessions)[0]?.baseSha, 'a'.repeat(40))
-    const unreadable = world()
-    const ports = { ...unreadable.ports, worktrees: { ...unreadable.ports.worktrees, commitOf: () => null } }
-    assert.match(startTicket(configWith(), ports, depsOf(state()), 'app#42', false), /^app-42: not started: the commit of main could not be read/)
-    assert.equal(unreadable.started.length, 0)
+    const fetched: string[] = []
+    const ports = { ...w.ports, tickets: { ...w.ports.tickets, baseCommitOf: () => 'd'.repeat(40) }, worktrees: { ...w.ports.worktrees, fetchCommit: (_path: string, repo: string, commit: string) => (fetched.push(`${repo} ${commit}`), true) } }
+    startTicket(configWith(), ports, depsOf(state()), 'app#42', false)
+    assert.deepEqual(fetched, [`example-org/app ${'d'.repeat(40)}`])
+    assert.equal((w.added[0] as { startAt?: string }).startAt, 'd'.repeat(40))
+    for (const [what, change] of [['no commit named', { tickets: { baseCommitOf: () => null } }], ['commit not fetched', { worktrees: { fetchCommit: () => false } }]] as const) {
+      const none = world()
+      const refusing = { ...none.ports, tickets: { ...none.ports.tickets, ...('tickets' in change ? change.tickets : {}) }, worktrees: { ...none.ports.worktrees, ...('worktrees' in change ? change.worktrees : {}) } }
+      assert.match(startTicket(configWith(), refusing, depsOf(state()), 'app#42', false), /^app-42: not started: /, what)
+      assert.deepEqual([none.added.length, none.started.length], [0, 0], what)
+    }
   })
 
   it('leaves a worktree that was already there where it is when it refuses, and removes none it did not make', () => {

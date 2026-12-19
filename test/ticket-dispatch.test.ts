@@ -58,7 +58,7 @@ function world(items: readonly BoardItem[], options: { load?: MachineLoad | null
   const base = fakePorts({
     launchers: { 'claude-code': claudeCodeLauncher, codex: codexLauncher },
     members: { windows: () => ['home'], start: (_s: string, plan: LaunchPlan) => void started.push(plan), stop: () => undefined, screen: () => null, say: () => undefined, press: () => undefined },
-    tickets: { read: () => open, pullRequestOf: (_repo: string, branch: string) => options.pr?.(branch) ?? 'none' },
+    tickets: { baseCommitOf: () => 'a'.repeat(40), read: () => open, pullRequestOf: (_repo: string, branch: string) => options.pr?.(branch) ?? 'none' },
     worktrees: fakeWorktrees({ add: (request) => { mkdirSync(request.dir, { recursive: true }); made.add(request.dir) }, state: (d) => (made.has(d) ? 'clean' : null) }),
     machine: { read: () => (options.load === undefined ? plenty : options.load) },
   })

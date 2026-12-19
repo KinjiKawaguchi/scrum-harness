@@ -72,7 +72,7 @@ function world(body: string, remote: { isOk: boolean; output: string } = { isOk:
   const ports = fakePorts({
     launchers: LAUNCHERS,
     members: { windows: () => ['home'], start: (_s: string, plan: LaunchPlan) => void started.push(plan), stop: () => undefined, screen: () => null, say: () => undefined, press: () => undefined },
-    tickets: { read: () => bodyOf(body), pullRequestOf: () => 'none' },
+    tickets: { baseCommitOf: () => 'a'.repeat(40), read: () => bodyOf(body), pullRequestOf: () => 'none' },
     worktrees: fakeWorktrees({ add: (request) => { mkdirSync(request.dir, { recursive: true }); made.add(request.dir) }, state: (d) => (made.has(d) ? 'clean' : null) }),
     remote: { run: (destination, command) => { calls.push({ destination, command }); return remote } },
   })

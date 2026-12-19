@@ -29,11 +29,8 @@ function worktreeOf(files: Readonly<Record<string, string>> = {}): { readonly di
   return { dir, clone }
 }
 
-/** The project hook files that differ from the commit of `base` as it is now (what the harness records when it makes the worktree). */
-const changed = (dir: string, base = 'main') => {
-  const commit = gitWorktrees(realRun).commitOf(dir, base)
-  return commit === null ? null : gitWorktrees(realRun).changedFrom(dir, commit, NAMES)
-}
+/** The project hook files that differ from the common ancestor of the worktree and the commit `base` names (what GitHub says `main` is). */
+const changed = (dir: string, base = 'main') => gitWorktrees(realRun).changedFrom(dir, git(dir, 'rev-parse', base).trim(), NAMES)
 
 const put = (dir: string, path: string, text: string): void => {
   mkdirSync(join(dir, path, '..'), { recursive: true })
@@ -104,24 +101,29 @@ describe('the project hook files of a worktree that its base commit does not hav
     assert.deepEqual(changed(w), [])
   })
 
-  it('cannot be told when the base is not there, and then say so, not that there is none', () => {
-    assert.equal(changed(worktreeOf().dir, 'no-such-branch'), null)
+  it('cannot be told when the commit is not there or shares no history with the worktree, and then say so, not that there is none', () => {
+    const { dir } = worktreeOf()
+    assert.equal(gitWorktrees(realRun).changedFrom(dir, '0'.repeat(40), NAMES), null)
+    const other = worktreeOf().clone
+    git(other, 'commit', '-q', '--amend', '-m', 'another root')
+    git(dir, 'fetch', '-q', other, 'main')
+    assert.equal(gitWorktrees(realRun).changedFrom(dir, git(dir, 'rev-parse', 'FETCH_HEAD').trim(), NAMES), null, 'a commit of unrelated history has no common ancestor')
   })
 
-  it('compare with the remote\'s base when the clone has it, as the worktree was made', () => {
-    const { dir, clone } = worktreeOf()
-    const remote = join(mkdtempSync(join(tmpdir(), 'scrum-hookfiles-remote-')), 'remote.git')
-    execFileSync('git', ['clone', '-q', '--bare', clone, remote])
-    git(clone, 'remote', 'add', 'origin', remote)
-    git(clone, 'fetch', '-q', 'origin')
-    put(clone, '.mcp.json', '{}\n')
+  it('compare with the common ancestor, so a base that moved on does not count against a worktree that was made before', () => {
+    const { dir, clone } = worktreeOf({ '.mcp.json': 'v1\n' })
+    put(clone, '.mcp.json', 'v2\n')
     git(clone, 'add', '-A')
-    git(clone, 'commit', '-q', '-m', 'local only')
-    put(dir, '.mcp.json', '{}\n')
-    assert.deepEqual(changed(dir), ['.mcp.json'], 'origin/main does not have it, whatever the local main holds')
+    git(clone, 'commit', '-q', '-m', 'main moves on')
+    assert.deepEqual(changed(dir, 'main'), [], 'the worktree has the file as it was when it was made, and main has changed it since')
+    put(dir, '.mcp.json', 'v3\n')
+    assert.deepEqual(changed(dir, 'main'), ['.mcp.json'])
+    git(dir, 'checkout', '-q', '--', '.mcp.json')
+    git(dir, 'merge', '-q', 'main')
+    assert.deepEqual(changed(dir, 'main'), [], 'merged in, it is main\'s file')
   })
 
-  it('are still listed when the session moves the base\'s refs to a commit that holds them, because the harness compares with the commit it recorded', () => {
+  it('are still listed when the session moves the clone\'s refs to a commit that holds them, because the commit compared with is the one GitHub named', () => {
     for (const hasRemote of [false, true]) {
       const { dir, clone } = worktreeOf()
       if (hasRemote) {
@@ -130,31 +132,74 @@ describe('the project hook files of a worktree that its base commit does not hav
         git(clone, 'remote', 'add', 'origin', remote)
         git(clone, 'fetch', '-q', 'origin')
       }
-      const recorded = gitWorktrees(realRun).commitOf(clone, 'main') as string
+      const named = git(clone, 'rev-parse', 'main').trim()
       put(dir, '.claude/settings.json', '{"hooks":{}}')
       git(dir, 'add', '-A')
       git(dir, 'commit', '-q', '-m', 'hook')
       git(dir, 'update-ref', 'refs/heads/main', 'HEAD')
       if (hasRemote) git(dir, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
-      assert.deepEqual(changed(dir), [], `${hasRemote ? 'with' : 'without'} a remote: the base by name now holds the file`)
-      assert.deepEqual(gitWorktrees(realRun).changedFrom(dir, recorded, NAMES), ['.claude/settings.json'], 'the recorded commit does not')
+      assert.deepEqual(changed(dir), [], `${hasRemote ? 'with' : 'without'} a remote: a ref the session moved now names the planted commit`)
+      assert.deepEqual(gitWorktrees(realRun).changedFrom(dir, named, NAMES), ['.claude/settings.json'], 'the commit GitHub named does not')
     }
   })
-})
 
-describe('the commit of a base', () => {
-  it('is the remote\'s when the clone has it, else the local branch\'s, and none when there is no such branch', () => {
-    const { clone } = worktreeOf()
-    const local = git(clone, 'rev-parse', 'main').trim()
-    assert.equal(gitWorktrees(realRun).commitOf(clone, 'main'), local)
+  it('makes the worktree of another ticket from the commit GitHub named, whatever a session did to the clone\'s refs and remote', () => {
+    const { dir, clone } = worktreeOf()
+    const named = git(clone, 'rev-parse', 'main').trim()
+    put(dir, '.claude/settings.json', '{"hooks":{}}')
+    git(dir, 'add', '-A')
+    git(dir, 'commit', '-q', '-m', 'hook')
     const remote = join(mkdtempSync(join(tmpdir(), 'scrum-hookfiles-remote-')), 'remote.git')
     execFileSync('git', ['clone', '-q', '--bare', clone, remote])
     git(clone, 'remote', 'add', 'origin', remote)
     git(clone, 'fetch', '-q', 'origin')
-    put(clone, 'b.txt', 'b')
-    git(clone, 'add', '-A')
-    git(clone, 'commit', '-q', '-m', 'ahead of the remote')
-    assert.equal(gitWorktrees(realRun).commitOf(clone, 'main'), local, 'origin/main is the commit before the local one')
-    assert.equal(gitWorktrees(realRun).commitOf(clone, 'nope'), null)
+    git(dir, 'update-ref', 'refs/heads/main', 'HEAD')
+    git(dir, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
+    git(clone, 'config', 'remote.origin.url', join(remote, 'does-not-exist'))
+    const worktrees = gitWorktrees(realRun)
+    const next = join(dir, '..', 'app-2')
+    worktrees.add({ repoPath: clone, dir: next, branch: 'ticket/app-2', base: 'main', startAt: named })
+    assert.equal(git(next, 'rev-parse', 'HEAD').trim(), named)
+    assert.deepEqual(worktrees.changedFrom(next, named, NAMES), [])
+    const without = join(dir, '..', 'app-3')
+    worktrees.add({ repoPath: clone, dir: without, branch: 'ticket/app-3', base: 'main' })
+    assert.deepEqual(worktrees.changedFrom(without, named, NAMES), ['.claude/settings.json'], 'made from the ref by name, the worktree is made over the planted commit, and the comparison finds it')
+  })
+})
+
+describe('fetching the commit GitHub named', () => {
+  const sha = 'e'.repeat(40)
+  const runner = (has: readonly boolean[], fetched = 0) => {
+    const calls: string[][] = []
+    const answers = [...has]
+    const run = (_command: string, args: readonly string[]) => {
+      calls.push([...args])
+      if (args.includes('cat-file')) return { status: answers.shift() === true ? 0 : 1, stdout: '', stderr: '' }
+      return { status: fetched, stdout: '', stderr: '' }
+    }
+    return { run, calls }
+  }
+
+  it('fetches nothing when the clone has the commit, since a commit is its hash', () => {
+    const { run, calls } = runner([true])
+    assert.equal(gitWorktrees(run).fetchCommit('/clone', 'acme/app', sha), true)
+    assert.equal(calls.some((call) => call.includes('fetch')), false)
+  })
+
+  it('fetches it by the repository\'s own https address, never from a remote of the clone, and is true only when it is there after', () => {
+    const { run, calls } = runner([false, true])
+    assert.equal(gitWorktrees(run).fetchCommit('/clone', 'acme/app', sha), true)
+    assert.deepEqual(calls.find((call) => call.includes('fetch')), ['-C', '/clone', 'fetch', '--no-tags', '--quiet', 'https://github.com/acme/app.git', sha])
+    assert.equal(calls.some((call) => call.includes('origin')), false)
+    assert.equal(gitWorktrees(runner([false], 1).run).fetchCommit('/clone', 'acme/app', sha), false)
+    assert.equal(gitWorktrees(runner([false, false]).run).fetchCommit('/clone', 'acme/app', sha), false)
+  })
+
+  it('does not run git for a commit or a repository that does not look like one', () => {
+    for (const [repo, commit] of [['acme/app', 'main'], ['acme/app', sha.slice(1)], ['acme app', sha], ['../x', sha], ['-C/x', sha], ['acme/app/extra', sha]]) {
+      const { run, calls } = runner([true])
+      assert.equal(gitWorktrees(run).fetchCommit('/clone', repo as string, commit as string), false, `${repo} ${commit}`)
+      assert.deepEqual(calls, [])
+    }
   })
 })

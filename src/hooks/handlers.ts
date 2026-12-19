@@ -92,7 +92,8 @@ function selfGuard(input: HookInput, deps: HookDeps): HookResult | null {
   const ticketSession = config.launch?.ticket === undefined ? undefined : readTicketSessions(deps.p.ticketSessions).find((one) => one.name === identity.name)
   const isTicketSession = ticketSession !== undefined
   const isTeamAgent = roleOf(identity.name, config) !== null || isTicketSession
-  const isStoreGuarded = (talkOf(config) !== null || config.mergeNotice !== undefined) && isTeamAgent
+  // A ticket session is kept from the harness's store whether or not the owner's messages are on: the store holds the records the harness starts sessions by.
+  const isStoreGuarded = ((talkOf(config) !== null || config.mergeNotice !== undefined) && isTeamAgent) || isTicketSession
   // The runtime's ops that change the team's work trust their caller as the node, so no agent of the team calls the runtime by hand while one is offered, messages or not.
   const isRuntimeGuarded = isStoreGuarded || (isTeamAgent && offersWorkOps(config, deps.ports))
   if (!isRuntimeGuarded && !isTicketSession) return null

@@ -46,7 +46,7 @@ function world(cfg: Config, answers: readonly AgentMessageOutcome[], machine = '
   const deps: TicketDeps = { startFailuresPath: p.startFailures, paths: p, now: () => new Date(time), sleep: () => undefined, signals: () => [], machine }
   const ports = fakePorts({
     members: { windows: () => ['app-42'], holdsMember: () => true, start: () => undefined, stop: () => undefined, screen: () => screen, say: () => undefined, press: () => undefined },
-    tickets: { read: () => open, pullRequestOf: () => 'none' },
+    tickets: { baseCommitOf: () => 'a'.repeat(40), read: () => open, pullRequestOf: () => 'none' },
     agentMessages: { send: (message) => (sent.push(message), answers[sent.length - 1] ?? { kind: 'unreachable', reason: 'no answer left' }) },
   })
   return {

@@ -60,7 +60,7 @@ function world(sessions: readonly TicketSession[], setup: Setup = {}, cfg: Confi
       say: () => undefined,
       press: (_s: string, name: string, key: string) => void pressed.push(`${name}:${key}`),
     },
-    tickets: { read: () => setup.read ?? open, pullRequestOf: () => setup.pr ?? 'none' },
+    tickets: { baseCommitOf: () => 'a'.repeat(40), read: () => setup.read ?? open, pullRequestOf: () => setup.pr ?? 'none' },
     worktrees: fakeWorktrees({ add: (request) => { mkdirSync(request.dir, { recursive: true }); made.add(request.dir) }, state: (d) => (made.has(d) ? 'clean' : null) }),
     machine: { read: () => setup.load ?? { freeMemoryMB: 8192, freeDiskMB: 100_000, loadPerCpu: 0 } },
   })
@@ -89,13 +89,21 @@ describe('a session that stopped before its ticket was done', () => {
     assert.equal(w.started.length, 0)
   })
 
-  it('is compared, when it is started again, with the commit recorded at its first start, and not with the base as the clone names it now', () => {
-    const w = world([record(42, { baseSha: 'b'.repeat(40) })], { windows: [] })
+  it('is compared, when it is started again, with the commit GitHub names now, whatever the record or the clone holds', () => {
+    const w = world([record(42)], { windows: [] })
     const compared: string[] = []
-    const ports = { ...w.ports, worktrees: { ...w.ports.worktrees, commitOf: () => { throw new Error('the clone\'s refs are not read again') }, changedFrom: (_dir: string, commit: string) => (compared.push(commit), []) } }
+    const ports = { ...w.ports, tickets: { ...w.ports.tickets, baseCommitOf: () => 'b'.repeat(40) }, worktrees: { ...w.ports.worktrees, changedFrom: (_dir: string, commit: string) => (compared.push(commit), []) } }
     assert.match(endTicketSessions(config, ports, w.deps).join('\n'), /app-42: app#42 had stopped and is started again/)
     assert.deepEqual(compared, ['b'.repeat(40)])
-    assert.equal(readTicketSessions(w.p.ticketSessions)[0]?.baseSha, 'b'.repeat(40))
+  })
+
+  it('is not started again when GitHub does not name the base or the commit cannot be fetched', () => {
+    for (const change of [{ tickets: { baseCommitOf: () => null } }, { worktrees: { fetchCommit: () => false } }] as const) {
+      const w = world([record(42)], { windows: [] })
+      const ports = { ...w.ports, tickets: { ...w.ports.tickets, ...('tickets' in change ? change.tickets : {}) }, worktrees: { ...w.ports.worktrees, ...('worktrees' in change ? change.worktrees : {}) } }
+      assert.match(endTicketSessions(config, ports, w.deps).join('\n'), /app-42: .*not started: /)
+      assert.equal(w.started.length, 0)
+    }
   })
 
   it('is not brought back once its record is removed by hand: only a record is started again', () => {
@@ -117,7 +125,7 @@ describe('a session that stopped before its ticket was done', () => {
 
   it('waits while the tracker cannot be read, and does not drop the record', () => {
     const w = world([record(42)], { windows: [] })
-    const unread = { ...w.ports, tickets: { read: () => null, pullRequestOf: () => 'none' as const } }
+    const unread = { ...w.ports, tickets: { baseCommitOf: () => 'a'.repeat(40), read: () => null, pullRequestOf: () => 'none' as const } }
     assert.deepEqual(endTicketSessions(config, unread, w.deps), [])
     assert.equal(readTicketSessions(w.p.ticketSessions).length, 1)
   })

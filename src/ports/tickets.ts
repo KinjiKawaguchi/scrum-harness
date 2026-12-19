@@ -44,6 +44,8 @@ export type TicketSource = {
   readonly read: (repo: string, number: number) => TicketRead | null
   /** The newest pull request whose head is the branch: 'none' when there is none, null when it cannot be read */
   readonly pullRequestOf: (repo: string, branch: string) => PullRequestRead | 'none' | null
+  /** The commit that GitHub says the branch of the repository ends at (40 hexadecimal characters), or null when it cannot be read */
+  readonly baseCommitOf: (repo: string, branch: string) => string | null
 }
 
 /** The other teams of this machine, each with a state directory of its own. */
@@ -98,17 +100,24 @@ export type StoppedProcess = { readonly pid: number; readonly name: string }
 
 /** The worktrees of ticket sessions, in the clones of their repositories. */
 export type Worktrees = {
-  /** Makes `dir` a worktree of the clone at `repoPath` on `branch`: made from `base` when the branch is new, as it is when it exists. Throws when it cannot. */
-  readonly add: (request: { readonly repoPath: string; readonly dir: string; readonly branch: string; readonly base: string }) => void
+  /**
+   * Makes `dir` a worktree of the clone at `repoPath` on `branch`: as it is when the branch exists, else made from `startAt` when given (a commit that GitHub
+   * named, so no ref of the clone decides what the worktree starts from), else from `base`. Throws when it cannot.
+   */
+  readonly add: (request: { readonly repoPath: string; readonly dir: string; readonly branch: string; readonly base: string; readonly startAt?: string }) => void
   /** Removes the worktree. Throws when it holds changes: removing never loses work. */
   readonly remove: (repoPath: string, dir: string) => void
   /**
-   * The files and links of the worktree under `names` (folders and files, as paths from `dir`) that the commit `baseCommit` does not have as they are: whichever
-   * way they came to be there. Empty when there are none; null when the commit or a file cannot be read.
+   * The files and links of the worktree under `names` (folders and files, as paths from `dir`) that the common ancestor of the worktree's HEAD and the commit
+   * `baseCommit` (one GitHub named) does not have as they are: whichever way they came to be there. An ancestor of a commit named by its hash is what it is, whatever
+   * a session wrote in the clone. Empty when there are none; null when the commit, the ancestor or a file cannot be read.
    */
   readonly changedFrom: (dir: string, baseCommit: string, names: readonly string[]) => readonly string[] | null
-  /** The commit of the branch `base` of the clone at `repoPath`: the remote's when the clone has it, as a worktree is made from it. Null when it cannot be read. */
-  readonly commitOf: (repoPath: string, base: string) => string | null
+  /**
+   * Makes sure the clone at `repoPath` has the commit `commit` of the repository `repo` (`owner/name`): it fetches it from the repository's own https address, never
+   * from a remote of the clone's configuration, when the clone does not have it. A commit is its hash, so one that is there is the one GitHub named. False when it cannot.
+   */
+  readonly fetchCommit: (repoPath: string, repo: string, commit: string) => boolean
   /** null when it cannot be read */
   readonly state: (dir: string) => WorktreeState | null
   /**

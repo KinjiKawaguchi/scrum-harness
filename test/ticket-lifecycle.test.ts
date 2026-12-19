@@ -46,7 +46,7 @@ function host(pullRequest: PullRequestRead | 'none' | (() => PullRequestRead | '
       say: () => undefined,
       press: () => undefined,
     },
-    tickets: { read: () => open, pullRequestOf: () => (typeof pullRequest === 'function' ? pullRequest() : pullRequest) },
+    tickets: { baseCommitOf: () => 'a'.repeat(40), read: () => open, pullRequestOf: () => (typeof pullRequest === 'function' ? pullRequest() : pullRequest) },
     worktrees: fakeWorktrees({ add: (request) => { mkdirSync(request.dir, { recursive: true }); made.add(request.dir) }, remove: (_repo: string, path: string) => void removed.push(path), state: (path) => (made.has(path) ? 'clean' : null) }),
   })
   return { ports, windows, stopped, removed }

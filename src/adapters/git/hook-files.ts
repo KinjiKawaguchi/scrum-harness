@@ -36,13 +36,16 @@ function hashOf(run: Run, dir: string, relative: string): { readonly sha: string
 }
 
 /**
- * The files and links of the worktree `dir` under `names` that the base's commit does not have as they are, whichever way they came to be there: written, moved
- * in, unpacked, restored by git, committed on the branch. A file the base has, with the content it has, is not one. Null when the base or a file cannot be read.
- * `baseCommit` is a commit, not a name: a name is a ref in the clone, which a session can move.
+ * The files and links of the worktree `dir` under `names` that the common ancestor of the worktree's HEAD and `baseCommit` does not have as they are, whichever way
+ * they came to be there: written, moved in, unpacked, restored by git, committed on the branch. A file the ancestor has, with the content it has, is not one. Null
+ * when the ancestor, its files or a file of the worktree cannot be read. `baseCommit` is a commit GitHub named, not a ref of the clone, which a session can move; the
+ * commits behind it are fixed by their hashes, so the ancestor is what GitHub has whatever the session wrote.
  */
 export function changedFrom(run: Run, dir: string, baseCommit: string, names: readonly string[]): readonly string[] | null {
   try {
-    const held = heldAt(run, dir, baseCommit, names)
+    const ancestor = run('git', ['-C', dir, 'merge-base', 'HEAD', baseCommit])
+    if (ancestor.status !== 0 || !/^[0-9a-f]{40}$/.test(ancestor.stdout.trim())) return null
+    const held = heldAt(run, dir, ancestor.stdout.trim(), names)
     if (held === null) return null
     return entriesUnder(dir, names).filter((relative) => {
       const was = held.get(relative)

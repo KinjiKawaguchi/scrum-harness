@@ -11,9 +11,13 @@ export function gitWorktrees(run: Run, os: OsProcesses = realProcesses): Worktre
   const git = (cwd: string, ...args: readonly string[]) => run('git', ['-C', cwd, ...args])
   const has = (repoPath: string, ref: string): boolean => git(repoPath, 'rev-parse', '--verify', '--quiet', ref).status === 0
   return {
-    add: ({ repoPath, dir, branch, base }) => {
+    add: ({ repoPath, dir, branch, base, startAt }) => {
       if (has(repoPath, `refs/heads/${branch}`)) {
         runOrThrow(run, 'git', ['-C', repoPath, 'worktree', 'add', dir, branch])
+        return
+      }
+      if (startAt !== undefined) {
+        runOrThrow(run, 'git', ['-C', repoPath, 'worktree', 'add', '-b', branch, dir, startAt])
         return
       }
       // The remote's base is the better start, and a clone that cannot be reached still has its own.
@@ -30,9 +34,10 @@ export function gitWorktrees(run: Run, os: OsProcesses = realProcesses): Worktre
     },
     stopProcessesIn: (dir) => stopProcessesIn(run, dir, os),
     changedFrom: (dir, baseCommit, names) => changedFrom(run, dir, baseCommit, names),
-    commitOf: (repoPath, base) => {
-      const commit = git(repoPath, 'rev-parse', '--verify', '--quiet', `${has(repoPath, `refs/remotes/origin/${base}`) ? `origin/${base}` : base}^{commit}`)
-      return commit.status === 0 && /^[0-9a-f]{40,64}$/.test(commit.stdout.trim()) ? commit.stdout.trim() : null
+    fetchCommit: (repoPath, repo, commit) => {
+      if (!/^[0-9a-f]{40}$/.test(commit) || !/^[A-Za-z0-9][A-Za-z0-9-]*\/(?!\.{1,2}$)[A-Za-z0-9._-]+$/.test(repo)) return false
+      const has = (): boolean => git(repoPath, 'cat-file', '-e', `${commit}^{commit}`).status === 0
+      return has() || (git(repoPath, 'fetch', '--no-tags', '--quiet', `https://github.com/${repo}.git`, commit).status === 0 && has())
     },
     removeScratch,
     removeLeftover: (dir) => {

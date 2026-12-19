@@ -49,8 +49,6 @@ export type SessionRequest = {
   readonly restarted?: boolean
   /** The member the session works for: who started it, kept in the record so that a session started again works for the same one */
   readonly member?: string
-  /** The base commit recorded when the session's worktree was first made; none for the first start, which reads it */
-  readonly baseSha?: string
   readonly isDryRun: boolean
 }
 
@@ -63,7 +61,7 @@ const handoffOf = (ticket: TicketConfig): PromptFacts['handoff'] => (ticket.hand
 export function launchSession(config: Config, ports: Ports, deps: TicketDeps, request: SessionRequest): string {
   const ticket = config.launch?.ticket
   if (ticket === undefined || deps.paths === undefined) return 'the team has no launch.ticket in its configuration, so it makes no ticket sessions'
-  const { found, branch, read, base, from, returned, restarted, member, baseSha, isDryRun } = request
+  const { found, branch, read, base, from, returned, restarted, member, isDryRun } = request
   const { ref, name } = found
   const untrusted = untrustedReason(name, labelOf(ref), read.authorAssociation)
   if (untrusted !== null) return untrusted
@@ -89,7 +87,7 @@ export function launchSession(config: Config, ports: Ports, deps: TicketDeps, re
   if (isDryRun) return `${name}: would start in ${dir} on ${branch} from ${from}, on ${spec.product ?? 'claude-code'}${member === undefined ? '' : ` as the launch entry of ${member}`}${account}`
   const record = { name, ticket: ref, branch, base, worktree: dir, ...(member === undefined ? {} : { member }), ...(outcome.kind === 'picked' && outcome.pick.source !== undefined ? { source: outcome.pick.source } : {}), startedAt: deps.now().toISOString() }
   const configDir = spec.configDir === undefined ? (outcome.kind === 'picked' ? outcome.pick.env.CLAUDE_CONFIG_DIR : undefined) : expandHome(spec.configDir)
-  return begin({ config, ports, deps, repoPath: found.repoPath, dir, from, account, record, configDir, ...(baseSha === undefined ? {} : { baseSha }) }, makePlan)
+  return begin({ config, ports, deps, repoPath: found.repoPath, dir, from, account, record, configDir, repo: found.repo }, makePlan)
 }
 
 type Begun = {
@@ -103,14 +101,13 @@ type Begun = {
   readonly record: Parameters<typeof withSession>[1]
   /** The configuration folder of the login the session starts under; none when it starts under the home folder's */
   readonly configDir: string | undefined
-  /** The base commit recorded at the first start; read from the clone's refs only when there is none */
-  readonly baseSha?: string
+  /** The repository the ticket is of (`owner/name`), for the base commit that GitHub names */
+  readonly repo: string
 }
 
 /**
- * Why a session is not started in the worktree, or null: it holds a project hook, settings or MCP file that the base commit does not (`PROJECT_HOOK_NAMES`), by the
- * commit the harness recorded when it made the worktree (a ref of the clone is one a session can move),
- * which would run its code as the session starts. However the file came to be there, a person looks at it first; the guards that refuse a session the writing of
+ * Why a session is not started in the worktree, or null: it holds a project hook, settings or MCP file (`PROJECT_HOOK_NAMES`) that the base, as GitHub names
+ * it, does not (the comparison is with the common ancestor of the worktree and that commit), which would run its code as the session starts. However the file came to be there, a person looks at it first; the guards that refuse a session the writing of
  * it are a deterrent, and this is what holds.
  */
 function projectHooksProblem(ports: Ports, dir: string, baseCommit: string, base: string): string | null {
@@ -123,23 +120,22 @@ function projectHooksProblem(ports: Ports, dir: string, baseCommit: string, base
 
 /** Makes the worktree unless it is there, starts the window, and keeps the record; a worktree made here is removed again when the window cannot be started. */
 function begin(started: Begun, makePlan: () => ReturnType<typeof planMember>): string {
-  const { ports, deps, repoPath, dir, from, account, config, record } = started
+  const { ports, deps, repoPath, dir, from, account, config, record, repo } = started
   const { name, branch } = record
   const session = config.launch?.tmuxSession ?? ''
+  // The base is what GitHub says it is at every start (a start, a restart, a take-back), never a ref of the clone, which a session can move.
+  const baseSha = ports.tickets.baseCommitOf(repo, record.base)
+  if (baseSha === null) return `${name}: not started: GitHub did not name the commit of ${record.base}, so the worktree's project hook files cannot be compared with it`
+  if (!ports.worktrees.fetchCommit(repoPath, repo, baseSha)) return `${name}: not started: the commit ${baseSha.slice(0, 12)} of ${record.base} could not be fetched from ${repo}`
   const isThere = ports.worktrees.state(dir) !== null
   if (!isThere) {
     try {
-      ports.worktrees.add({ repoPath, dir, branch, base: from })
+      ports.worktrees.add({ repoPath, dir, branch, base: from, ...(from === record.base ? { startAt: baseSha } : {}) })
     } catch (error) {
       return `${name}: not started: the worktree could not be made: ${message(error)}`
     }
   }
   const undo = (): void => (isThere ? undefined : removeQuietly(ports, repoPath, dir))
-  const baseSha = started.baseSha ?? ports.worktrees.commitOf(repoPath, record.base)
-  if (baseSha === null) {
-    undo()
-    return `${name}: not started: the commit of ${record.base} could not be read, so the worktree's project hook files cannot be compared with it`
-  }
   const unsafe = projectHooksProblem(ports, dir, baseSha, record.base)
   if (unsafe !== null) {
     undo()
@@ -159,7 +155,7 @@ function begin(started: Begun, makePlan: () => ReturnType<typeof planMember>): s
       return `${result.text}${importsNote}`
     }
     const path = deps.paths?.ticketSessions ?? ''
-    saveTicketSessions(path, withSession(readTicketSessions(path), { ...record, baseSha }))
+    saveTicketSessions(path, withSession(readTicketSessions(path), record))
     return `${result.text}${account}`
   } catch (error) {
     undo()
