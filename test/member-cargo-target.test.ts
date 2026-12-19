@@ -73,6 +73,6 @@ describe('the target directory of a member\'s Rust builds', () => {
     const withHost = fakePorts({ launchers: { 'claude-code': claudeCodeLauncher, codex: codexLauncher }, members: { windows: () => [], start: (_session: string, plan: LaunchPlan) => void started.push(plan), stop: () => undefined, screen: () => null, say: () => undefined, press: () => undefined } })
     memberCommand(configWith(), withHost, ['start', 'SWE1'], {})
     assert.equal(started[0]?.env.CARGO_TARGET_DIR?.endsWith('/cargo-target/SWE1'), true)
-    assert.match(memberCommand(configWith(), withHost, [], {}), /one target directory of its own for all its branches, without incremental data.*reuse that directory for every branch, and build only the crates a change touches/)
+    assert.match(memberCommand(configWith(), withHost, [], {}), /one target directory of its own for all its branches, without incremental data.*reuse that directory for every branch, and build only the crates a change touches.*touch the changed file before the run and check that a Compiling line names the crate.*no limit and is not cleaned/)
   })
 })
