@@ -32,6 +32,8 @@ A session of the team's user runs `claude`, `node` (the hooks), `gh`, and whatev
 
 To renew after an update of the harness, of `node`, of `gh` or of the product's programs, the harness user runs step 2 again: it is the whole of the renewal and asks for no `sudo`. A session that is running keeps the files it started with; one that starts after the renewal gets the new ones. The path in the sessions' configuration (`machines.<machine>.command`, `keys.agency`, `config.mcp.command`) names the files in `/opt/scrum-tools/bin` and `/opt/scrum-tools/scrum-harness`, which do not change name.
 
+The sudo rule is what the options of the last run say: a run of the setup without `--tools-dir` writes the rule without the path line, so give the same options every time.
+
 The node's own data is not among them: the folder the node's `agency` program reads, and the commands the node alone runs, stay with the harness user (see above).
 
 A run of the setup that is refused (a path the user cannot reach, say) has already made the locked account and added the harness user to its group, and it leaves them: they are what the next run starts from. To take the whole setup away, stop the team's sessions, then (with `sudo`) remove `/etc/sudoers.d/scrum-team-<user>`, `/var/lib/scrum-start/<user>` and the account (`userdel -r <user>`, which only an account marked `scrum-team-user=<harness user>` in its comment should get), and take `user` off the machine's entry.
