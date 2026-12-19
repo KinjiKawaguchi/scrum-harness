@@ -14,6 +14,7 @@ import { activity } from './activity.ts'
 import { participantMetrics } from './participant-metrics.ts'
 import { harnessRelease } from './release.ts'
 import { prioritize } from './prioritize.ts'
+import { applySettings } from './apply-settings.ts'
 import { conversation, message, noteDefinition } from './talk.ts'
 import { agentMessage } from './agent-message.ts'
 import { createTicket } from './create-ticket.ts'
@@ -47,6 +48,8 @@ export type RuntimeDeps = {
   readonly writeWaitMs?: number
 }
 
+/** The feature a harness lists to be handed a team's practices and its agents' job, brief and what they run on; it checks them against the definition (settings/check.ts). */
+const AGENT_SETTINGS_FEATURE = 'agentSettings'
 const OPS = ['describe', 'view', 'decide', 'tokenUsage', 'activity', 'participantMetrics', 'members', 'tickets', 'talkSettings', 'ask', 'reply', 'close']
 /**
  * The ops this harness offers: `prioritize` only when the board can take a priority, `message`, `conversation` and `talkReply` only when messages are on and
@@ -56,7 +59,7 @@ const OPS = ['describe', 'view', 'decide', 'tokenUsage', 'activity', 'participan
 const opsOf = (deps: RuntimeDeps): string[] => [
   ...OPS,
   ...(deps.ports.writer.setPriority === undefined ? [] : ['prioritize']),
-  ...(talkOf(deps.config) === null ? [] : ['message', 'conversation', 'talkReply']),
+  ...(talkOf(deps.config) === null ? [] : ['message', 'conversation', 'talkReply', 'applySettings']),
   ...(agentCheckOf(deps.config) === null ? [] : ['agentMessage']),
   // `createTicket` only where the runtime can keep its promises: it is set to make tickets in one of the team's repositories, and the tracker can make one.
   ...(createTicketOf(deps.config) === null || deps.ports.ticketMaker === null ? [] : ['createTicket']),
@@ -85,7 +88,7 @@ function view(request: RuntimeInput, deps: RuntimeDeps): RuntimeResponse<unknown
 function handle(request: RuntimeInput, deps: RuntimeDeps): RuntimeResponse<unknown> {
   if (request.op === 'describe') {
     const version = harnessRelease()
-    const description: Describe & { readonly features: readonly string[] } = { features: ['writeId'], runtimes: [RUNTIME_VERSION], ops: opsOf(deps), label: labelOf(request, deps.config), ...(version === null ? {} : { version }) }
+    const description: Describe & { readonly features: readonly string[] } = { features: ['writeId', ...(talkOf(deps.config) === null ? [] : [AGENT_SETTINGS_FEATURE])], runtimes: [RUNTIME_VERSION], ops: opsOf(deps), label: labelOf(request, deps.config), ...(version === null ? {} : { version }) }
     return { result: description }
   }
   if (request.op === 'view') {
@@ -106,6 +109,7 @@ function handle(request: RuntimeInput, deps: RuntimeDeps): RuntimeResponse<unkno
   if (request.op === 'close') return writeOnce(request, deps, () => close(request, deps))
   if (request.op === 'talkReply') return writeOnce(request, deps, () => talkReply(request, deps))
   if (request.op === 'agentMessage') return agentMessage(request, deps)
+  if (request.op === 'applySettings') return applySettings(request, deps)
   if (request.op === 'createTicket') return createTicket(request, deps)
   const error = decide(deps, request.decision)
   return error === null ? { result: {} } : { error }

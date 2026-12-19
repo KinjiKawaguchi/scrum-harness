@@ -236,5 +236,10 @@ export type AgentMessageRequest = { readonly runtime: string; readonly org: stri
  */
 export type CreateTicketRequest = { readonly runtime: string; readonly org: string; readonly team: string; readonly op: 'createTicket'; readonly id: string; readonly target: string; readonly title: string; readonly priority?: string; readonly by: string; readonly byParticipant?: string }
 
-/** `applySettings` is left out: the harness does not offer it, so the request reader never yields it. */
-export type RuntimeInput = Exclude<RuntimeRequest, { readonly op: 'ask' } | { readonly op: 'agentMessage' } | { readonly op: 'applySettings' }> | AgentMessageRequest | CreateTicketRequest | AskRequest | CloseRequest | TokenUsageRequest | ActivityRequest | ParticipantMetricsRequest | MembersRequest | TicketsRequest | PrioritizeRequest | MessageRequest | ConversationRequest | ViewRequest | TalkSettingsRequest
+/**
+ * The optional op `applySettings` (agency#4218, #4633): the settings the node worked out for the team and the signed definition they come from. The generated
+ * type has them typed; the harness reads both as they came and checks them itself against the definition (settings/check.ts), so its own type stands in for it.
+ */
+export type ApplySettingsRequest = { readonly runtime: string; readonly org: string; readonly team: string; readonly op: 'applySettings'; readonly settings: Readonly<Record<string, unknown>>; readonly definition: unknown }
+
+export type RuntimeInput = Exclude<RuntimeRequest, { readonly op: 'ask' } | { readonly op: 'agentMessage' } | { readonly op: 'applySettings' }> | ApplySettingsRequest | AgentMessageRequest | CreateTicketRequest | AskRequest | CloseRequest | TokenUsageRequest | ActivityRequest | ParticipantMetricsRequest | MembersRequest | TicketsRequest | PrioritizeRequest | MessageRequest | ConversationRequest | ViewRequest | TalkSettingsRequest

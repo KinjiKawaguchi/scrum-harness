@@ -117,6 +117,11 @@ export function parseRuntimeRequest(input: string): RuntimeInput | RuntimeError 
     if (by !== undefined && !(typeof by === 'string' && ID.test(by))) return malformed('by must be an id')
     return { ...base, op: 'message', signed, definition, ...(by === undefined ? {} : { by }) }
   }
+  if (raw.op === 'applySettings') {
+    const { settings, definition } = raw
+    if (!isObj(settings)) return malformed('settings must be an object')
+    return { ...base, op: 'applySettings', settings, definition }
+  }
   if (raw.op === 'conversation') {
     const { after, limit } = raw
     if (after !== undefined && !(typeof after === 'string' && CURSOR.test(after))) return malformed('after must be a cursor: letters, digits, "-" and "_", at most 128')
@@ -163,7 +168,7 @@ export function parseRuntimeRequest(input: string): RuntimeInput | RuntimeError 
     if ('status' in key) return key
     return typeof text === 'string' ? { ...base, op: 'talkReply', inReplyTo, from, text, ...key } : malformed('text must be a string')
   }
-  if (raw.op !== 'decide') return malformed('op must be "describe", "view", "decide", "tokenUsage", "activity", "participantMetrics", "tickets", "prioritize", "message", "conversation", "talkSettings", "ask", "reply", "close", "talkReply", "agentMessage", or "createTicket"')
+  if (raw.op !== 'decide') return malformed('op must be "describe", "view", "decide", "tokenUsage", "activity", "participantMetrics", "tickets", "prioritize", "message", "conversation", "talkSettings", "ask", "reply", "close", "talkReply", "agentMessage", "applySettings", or "createTicket"')
   const decision = parseDecision(raw.decision)
   return 'status' in decision ? decision : { ...base, op: 'decide', decision }
 }
