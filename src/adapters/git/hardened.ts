@@ -1,4 +1,5 @@
 import type { Run } from '../run.ts'
+import { realObjectsRun } from './real-objects.ts'
 
 /**
  * The harness runs git in the clones of the ticket sessions, and a session writes in the `.git` it shares with the clone: its configuration, its hooks, its
@@ -40,9 +41,10 @@ const RUNS_A_PROGRAM: readonly RegExp[] = [
   /^extensions\.worktreeconfig$/,
 ]
 
-/** The git calls of `run` with the settings that set aside what a session planted. Other programs go through as they are. */
+/** The git calls of `run` with the settings that set aside what a session planted, and with the objects read as they are (real-objects.ts). Other programs go through as they are. */
 export function hardenedRun(run: Run): Run {
-  return (command, args, timeoutMs, input) => run(command, command === 'git' ? [...SET_ASIDE.flatMap((setting) => ['-c', setting]), ...args] : args, timeoutMs, input)
+  const objects = realObjectsRun(run)
+  return (command, args, timeoutMs, input, env) => objects(command, command === 'git' ? [...SET_ASIDE.flatMap((setting) => ['-c', setting]), ...args] : args, timeoutMs, input, env)
 }
 
 /**

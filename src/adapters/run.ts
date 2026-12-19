@@ -1,15 +1,15 @@
 import { spawnSync } from 'node:child_process'
 
 /** Runs a program with an argument list (never a shell line). Tests pass a fake that records the calls. */
-/** `input` is what the program reads on its standard input. */
-export type Run = (command: string, args: readonly string[], timeoutMs?: number, input?: string) => { readonly status: number | null; readonly stdout: string; readonly stderr: string }
+/** `input` is what the program reads on its standard input; `env` is set over the environment it inherits. */
+export type Run = (command: string, args: readonly string[], timeoutMs?: number, input?: string, env?: Readonly<Record<string, string>>) => { readonly status: number | null; readonly stdout: string; readonly stderr: string }
 
 const TIMEOUT_MS = 30_000
 /** A program's whole answer is read, so a long one (every open file of the user's processes) is not cut and taken for a failure. */
 const MAX_OUTPUT_BYTES = 64 * 1024 * 1024
 
-export const realRun: Run = (command, args, timeoutMs = TIMEOUT_MS, input) => {
-  const run = spawnSync(command, [...args], { encoding: 'utf8', timeout: timeoutMs, maxBuffer: MAX_OUTPUT_BYTES, ...(input === undefined ? {} : { input }) })
+export const realRun: Run = (command, args, timeoutMs = TIMEOUT_MS, input, env) => {
+  const run = spawnSync(command, [...args], { encoding: 'utf8', timeout: timeoutMs, maxBuffer: MAX_OUTPUT_BYTES, ...(input === undefined ? {} : { input }), ...(env === undefined ? {} : { env: { ...process.env, ...env } }) })
   return { status: run.error === undefined ? run.status : null, stdout: run.stdout ?? '', stderr: run.stderr ?? run.error?.message ?? '' }
 }
 

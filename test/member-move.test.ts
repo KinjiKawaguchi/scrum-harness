@@ -13,6 +13,7 @@ import { readMemberSources, recordMemberSource } from '../src/members/funding.ts
 import { readOver } from '../src/members/over-threshold.ts'
 import type { FundingPick, FundingSource, LaunchPlan } from '../src/ports/index.ts'
 import { paths, type Paths } from '../src/store.ts'
+import { saveTicketSessions } from '../src/tickets/sessions.ts'
 import type { SessionSignal } from '../src/team/types.ts'
 import { fakePorts } from './fake-ports.ts'
 import { config as base, NOW } from './helpers.ts'
@@ -74,7 +75,7 @@ describe('moving a member to the account the node picks', () => {
       launchers: { 'claude-code': claudeCodeLauncher, codex: codexLauncher },
     })
     let at = (world.auto?.at ?? NOW).getTime()
-    const deps: WatchdogDeps = { startFailuresPath: p.startFailures, memberSourcesPath: p.memberSources, now: () => new Date(at), sleep: (ms) => void (at += ms), signals: () => world.signalsAtMove ?? signals, memberMovesPath: p.memberMoves, memberOverPath: p.memberOver }
+    const deps: WatchdogDeps = { startFailuresPath: p.startFailures, memberSourcesPath: p.memberSources, now: () => new Date(at), sleep: (ms) => void (at += ms), signals: () => world.signalsAtMove ?? signals, memberMovesPath: p.memberMoves, memberOverPath: p.memberOver, paths: p }
     const autoText = world.auto === undefined ? null : autoMove(config, ports, deps)
     const text = world.auto === undefined ? memberCommand(config, ports, args, world.flags ?? {}, deps) : ''
     return { text, autoText, calls, started }
@@ -90,6 +91,18 @@ describe('moving a member to the account the node picks', () => {
     assert.match(argv.at(-1) ?? '', /^You were moved to another login .* carry on with what you were doing\.$/)
     assert.match(text, /SWE1: moves: one is past its threshold; two is not\nSWE1: moved from one to two, conversation continued/)
     assert.equal(readMemberSources(p.memberSources).find((one) => one.name === 'SWE1')?.source, 'two')
+  })
+
+  it('does not move a ticket session, by the command or by name, and moves the member beside it: a session of one ticket is started again by its own refresh', () => {
+    saveTicketSessions(p.ticketSessions, [{ name: 'SWE1', ticket: { repo: 'app', number: 1 }, branch: 'ticket/app-1', base: 'main', worktree: '/w/app-1', startedAt: ago(7200) }])
+    for (const args of [['move'], ['move', 'SWE1']]) {
+      const { text, calls, started } = run({}, args)
+      assert.match(text, /SWE1: stays: a ticket session is started again by its own refresh, with the check of its worktree; it is not moved/, args.join(' '))
+      assert.equal(calls.includes('SWE1:graceful'), false, args.join(' '))
+      assert.equal(started.every((plan) => plan.name !== 'SWE1'), true, args.join(' '))
+    }
+    const beside = run({}, ['move'])
+    assert.deepEqual(beside.calls, ['SWE2:graceful'])
   })
 
   it('moves every member that runs on a source past its threshold, one after another, in one call', () => {

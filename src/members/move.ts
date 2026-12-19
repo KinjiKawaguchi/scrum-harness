@@ -11,6 +11,7 @@ import { missingHooksReason, readMemberSources, recordMemberSource, type MemberS
 import { finishExit, startWatched, type WatchdogDeps } from './lifecycle.ts'
 import { memberReport, type MemberRow } from './list.ts'
 import { planMember, specOf, type Planned } from './plan.ts'
+import { readTicketSessions } from '../tickets/sessions.ts'
 import { watchdogOf } from './watchdog.ts'
 
 /** A member has to have been idle this long before it is restarted: a turn that ended a moment ago may be followed by the next one. */
@@ -33,6 +34,8 @@ type Facts = {
   readonly now: Date
   /** Names of the members that were refused by their source (a usage-limit refusal): their source counts as blocked and they need not have been idle */
   readonly refused: ReadonlySet<string>
+  /** Names of the ticket sessions: a session made for one ticket is started again by its own refresh, which compares its worktree with GitHub's base first, so a move never restarts it */
+  readonly ticketSessions: ReadonlySet<string>
 }
 
 /** The live session of a member, the latest when several answer to the name. */
@@ -59,6 +62,7 @@ function sourceVerdict(facts: Facts, name: string): { readonly stay: string } | 
 function judge(facts: Facts, row: MemberRow | undefined, name: string): Judgement {
   const spec = specOf(facts.config, name)
   const stay = (reason: string): Judgement => ({ name, reason })
+  if (facts.ticketSessions.has(name)) return stay('a ticket session is started again by its own refresh, with the check of its worktree; it is not moved')
   if (row === undefined || !row.isRunning) return stay('does not run')
   if (spec.product === 'codex') return stay('a Codex member is not moved (its sessions are under CODEX_HOME)')
   if (spec.configDir !== undefined) return stay(`it is pinned to ${spec.configDir}`)
@@ -154,7 +158,7 @@ function runMove(config: Config, ports: Ports, positional: readonly string[], fl
   if (unknown.length > 0) return say(`not in the configuration (the lead, the members, or the liaison): ${unknown.join(', ')}`)
   let facts: Facts
   try {
-    facts = { config, ports, pick: ports.funding('claude'), sources: ports.fundingSources(), recorded: deps?.memberSourcesPath === undefined ? [] : readMemberSources(deps.memberSourcesPath), signals: ports.sessions.signals(), now: deps?.now() ?? new Date(), refused: new Set(flags.refused === true ? named : []) }
+    facts = { config, ports, pick: ports.funding('claude'), sources: ports.fundingSources(), recorded: deps?.memberSourcesPath === undefined ? [] : readMemberSources(deps.memberSourcesPath), signals: ports.sessions.signals(), now: deps?.now() ?? new Date(), refused: new Set(flags.refused === true ? named : []), ticketSessions: new Set(deps?.paths === undefined ? [] : readTicketSessions(deps.paths.ticketSessions).map((session) => session.name)) }
   } catch (error) {
     return say(`the node cannot be asked, so nothing is moved: ${(error instanceof Error ? error.message : String(error)).slice(0, 300)}`)
   }
