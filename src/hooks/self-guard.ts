@@ -1,5 +1,5 @@
 import { existsSync, realpathSync } from 'node:fs'
-import { homedir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, join, resolve, sep } from 'node:path'
 import { configPath } from '../config.ts'
 import type { Paths } from '../store.ts'
@@ -50,9 +50,17 @@ export const SHELLS = new Set(['bash', 'sh', 'zsh', 'dash', 'ksh'])
 const SOCKET_TOOLS = new Set(['nc', 'ncat', 'socat', 'curl', 'python', 'python3', 'node', 'ruby', 'perl', 'php'])
 const INTERPRETERS = new Set(['python', 'python3', 'node', 'ruby', 'perl', 'php', 'osascript'])
 /** Commands that change every file they are given. */
-const WRITES_ANY = new Set(['mv', 'ln', 'tar', 'touch', 'chmod', 'chown', 'truncate', 'tee', 'rm', 'rmdir', 'unlink', 'shred'])
+const WRITES_ANY = new Set(['mv', 'ln', 'tar', 'touch', 'chmod', 'chown', 'truncate', 'tee', 'rm', 'rmdir', 'unlink', 'shred', 'patch', 'gzip', 'gunzip', 'bzip2', 'bunzip2', 'xz', 'unxz', 'zstd', 'mkfifo'])
 /** Commands that write their last argument (the destination); their sources are only read. */
-const WRITES_LAST = new Set(['cp', 'install', 'rsync', 'ditto'])
+const WRITES_LAST = new Set(['cp', 'install', 'rsync', 'ditto', 'scp', 'split', 'csplit'])
+/** Tools whose output flag names the file they write, with the flags: `sort -o f`, `--output=f`, `-of`. */
+const OUTPUT_FLAGS: ReadonlyMap<string, readonly string[]> = new Map([
+  ['sort', ['-o', '--output']],
+  ['git', ['-o', '--output']],
+  ['gpg', ['-o', '--output']],
+  ['openssl', ['-out']],
+  ['zip', []],
+])
 /** What an interpreter's code does to a file it writes. */
 const WRITE_CALLS = /(?:writeFile|writeSync|appendFile|copyFile|rename|symlink|unlink|rmSync|\.write\(|shutil|\bopen\([^)]*['"][wax+]|>>?\s*['"]?\$?[~/\w])/
 
@@ -106,16 +114,18 @@ function namesProtected(path: string): boolean {
 }
 
 /** A word of a command as a path: `~`, `$HOME` and `$SCRUM_STATE_DIR` are what they stand for. A word with another variable in it is not read. */
-function expanded(word: string, p: Paths): string {
+function expanded(word: string, p: Paths, cwd: string | null = null): string {
   return word
     .replace(/^~(?=\/|$)/, homedir())
     .replace(/\$\{?HOME\}?/g, homedir())
     .replace(/\$\{?SCRUM_STATE_DIR\}?/g, p.dir)
+    .replace(/\$\{?TMPDIR\}?/g, (process.env.TMPDIR ?? tmpdir()).replace(/\/$/, ''))
+    .replace(/\$\{?PWD\}?/g, cwd ?? process.cwd())
 }
 
 /** Whether a word names the configuration or something in the message store. After a `cd` into somewhere, a relative word is that place's. */
 function isProtectedWord(word: string, p: Paths, cwd: string | null = null, refusesUnknownTargets = false): boolean {
-  const path = expanded(word.replace(/^of=/, ''), p)
+  const path = expanded(word.replace(/^of=/, ''), p, cwd)
   if (path.includes('$')) return namesProtected(path) || refusesUnknownTargets
   if (path.startsWith('/')) return isProtected(path, p)
   if (cwd !== null && !path.startsWith('-') && isProtected(resolve(cwd, path), p)) return true
@@ -294,6 +304,7 @@ function writesTo(command: SimpleCommand, words: readonly string[], target: Targ
     return changes && roots.some(protectedWord)
   }
   if (name === 'dd') return rest.some((word) => word.startsWith('of=') && protectedWord(word))
+  if (OUTPUT_FLAGS.has(name)) return writesByOutputFlag(name, rest, protectedWord)
   if (name === 'sed' || name === 'perl') return rest.some((word) => /^-[a-zA-Z]*i/.test(word) || word === '--in-place') && rest.some((word) => protectedWord(word))
   if (name === 'curl' || name === 'wget') return rest.some((word) => protectedWord(word)) && rest.some((word) => /^(-[a-zA-Z]*[oO]|--output)/.test(word))
   if (INTERPRETERS.has(name)) {
@@ -301,6 +312,15 @@ function writesTo(command: SimpleCommand, words: readonly string[], target: Targ
     return code.some((word) => (protectedWord(word) || target.spellings.some((spelling) => word.includes(spelling))) && WRITE_CALLS.test(word))
   }
   return false
+}
+
+/** Whether a tool is given a protected file as what it writes: by its output flag (the next word, `--output=f`, or `-of`), or, for `zip`, as the archive. */
+function writesByOutputFlag(name: string, rest: readonly string[], isProtectedWord: (word: string) => boolean): boolean {
+  if (name === 'zip') return isProtectedWord(nonOptions(rest)[0] ?? '')
+  const flags = OUTPUT_FLAGS.get(name) ?? []
+  return rest.some((word, index) =>
+    flags.some((flag) => (word === flag && isProtectedWord(rest[index + 1] ?? '')) || (flag.startsWith('--') && word.startsWith(`${flag}=`) && isProtectedWord(word.slice(flag.length + 1))) || (!flag.startsWith('--') && flag.length === 2 && word.startsWith(flag) && word.length > 2 && isProtectedWord(word.slice(2)))),
+  )
 }
 
 /** The commands `find` runs: what follows `-exec`, `-execdir`, `-ok` or `-okdir`, up to its `;` or `+`. */
@@ -368,7 +388,8 @@ function bashReason(source: string, p: Paths, scope: GuardScope): string | null 
     if (isRuntimeGuarded && !isTextTool(words) && words.some((word) => SOCKET_TOOLS.has(basename(word))) && words.some((word) => word.includes('.runtime.so'))) return "it talks to the harness's runtime socket, which the node alone uses"
     if (!scope.isStoreGuarded) continue
     if (signs(words)) return 'it signs with a key kept in a file, which would make the words of the owner appear'
-    if (writesStore(command, words, p, cwd, scope.refusesUnknownTargets === true)) return "it writes the harness's configuration or its message store"
+    if (writesStore(command, words, p, cwd, false)) return "it writes the harness's configuration or its message store"
+    if (scope.refusesUnknownTargets === true && writesStore(command, words, p, cwd, true)) return 'it writes to a path that a variable or a substitution decides, which can be any file: write the path out'
   }
   return null
 }

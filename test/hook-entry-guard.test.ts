@@ -6,8 +6,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseRuntime } from '../src/agency-runtime/config.ts'
-import type { Config } from '../src/config.ts'
+import { parseConfig, type Config } from '../src/config.ts'
 import { handleHook, type HookDeps } from '../src/hooks/handlers.ts'
+import { selfGuardReason } from '../src/hooks/self-guard.ts'
+import { saveTicketSessions } from '../src/tickets/sessions.ts'
 import { paths } from '../src/store.ts'
 import { fakePorts } from './fake-ports.ts'
 import { config as baseConfig } from './helpers.ts'
@@ -178,6 +180,34 @@ describe('the self-guard on the guard\'s own inputs and on the words that hide a
     const off = { ...baseConfig, mergeNotice: { logins: ['train'], ids: [], label: 'merge-ready' } } as Config
     assert.equal(decide('echo x > $OUT', 'SWE1', 'Bash', null, off), undefined)
     assert.equal(decide('echo x > $d/config.json', 'SWE1', 'Bash', null, off), 'deny')
+  })
+
+  it('refuses a protected file given to a tool that writes by an output flag or as its destination, in each form of the flag', () => {
+    const cfg = join(state(), 'config.json')
+    for (const command of [`sort -o ${cfg} x`, `sort --output=${cfg} x`, `sort -o${cfg} x`, `sort --output ${cfg} x`, `patch ${cfg} x.diff`, `gzip ${cfg}`, `split x ${join(state(), 'talk', 'inbox', 'y')}`, `git log --output=${cfg}`, `git archive -o ${cfg} HEAD`, `gpg -o ${cfg} -d x`, `openssl enc -out ${cfg}`, `zip ${cfg} a`, `scp a ${cfg}`, `curl -o ${cfg} http://x`, `wget -O ${cfg} http://x`, `sed -i s/a/b/ ${cfg}`, `tee -a ${cfg} < a`, `install a ${cfg}`, `rsync a ${cfg}`, `tar -cf ${cfg} .`, `dd if=a of=${cfg}`])
+      assert.equal(decide(command), 'deny', command)
+    for (const command of ['sort -o /tmp/out x', 'sort x', 'git log --oneline', 'git archive -o /tmp/a.tar HEAD', `sort ${cfg}`, 'gzip /tmp/a', 'zip /tmp/a.zip b', 'curl -o /tmp/a http://x'])
+      assert.equal(decide(command), undefined, command)
+  })
+
+  it('resolves the variables the hook knows (HOME, TMPDIR, PWD, SCRUM_STATE_DIR) before it judges a write, and refuses one that another variable decides, for a ticket session as well', () => {
+    for (const command of ['echo x > $TMPDIR/x', 'echo x > ${TMPDIR}/y', 'echo x > $PWD/x', 'cp a $HOME/x.txt'])
+      assert.equal(decide(command), undefined, command)
+    for (const command of ['echo x > $HOME/.claude/scrum/config.json', 'echo x > $SCRUM_STATE_DIR/config.json', 'echo x > $a/$b'])
+      assert.equal(decide(command), 'deny', command)
+    const reason = (command: string, refuses: boolean): string | null => selfGuardReason({ tool_name: 'Bash', tool_input: { command } }, paths(state()), { isStoreGuarded: true, isRuntimeGuarded: true, keys: null, refusesUnknownTargets: refuses })
+    assert.match(reason('echo x > $a/$b', true) ?? '', /write the path out/)
+    assert.equal(reason('echo x > $a/$b', false), null)
+    assert.equal(reason('echo x > $TMPDIR/x', true), null)
+  })
+
+  it('refuses a write to a path that a variable decides for a ticket session, through the hook', () => {
+    const ticket = parseConfig({ ...baseConfig, launch: { tmuxSession: 'team', defaults: { model: 'model-a' }, members: { TechLead: { dir: '/x' } }, ticket: { worktrees: '/w', repos: { 'example-org/app': '/r' }, agent: 'AppWorker', maxSessions: 4 } } }) as Config
+    const p = paths(state())
+    saveTicketSessions(p.ticketSessions, [{ name: 'app-42', ticket: { repo: 'app', number: 42 }, branch: 'ticket/app-42', base: 'main', worktree: '/w/app-42', startedAt: new Date().toISOString() }])
+    assert.equal(decide('echo x > $a/$b', 'app-42', 'Bash', null, ticket), 'deny')
+    assert.equal(decide('echo x > $TMPDIR/x', 'app-42', 'Bash', null, ticket), undefined)
+    assert.equal(decide('echo x > $a/$b', 'SWE1', 'Bash', null, { ...baseConfig, mergeNotice: { logins: ['train'], ids: [], label: 'merge-ready' } } as Config), undefined)
   })
 
   it('refuses to remove, move or link away the file of patterns, the folder it is in, the state directory, and the folders above it', () => {
