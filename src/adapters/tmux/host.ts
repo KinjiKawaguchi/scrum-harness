@@ -42,9 +42,10 @@ function writeStartScript(argv: readonly string[]): string {
  * The same script for a window that another user runs: a file in that user's start folder, which the user can read and remove (the group is the user's), where the
  * harness's own temporary folder is closed to every other account. Returns its path.
  */
-function writeStartScriptFor(folder: string, argv: readonly string[]): string {
-  const path = join(folder, `start-${randomUUID()}.sh`)
-  writeFileSync(path, `rm -f "$0"\nexec ${argv.map(shellWord).join(' ')}\n`, { mode: 0o660 })
+function writeStartScriptFor(folder: string, argv: readonly string[], name: string): string {
+  const path = join(folder, `start-${name}.sh`)
+  // `wx`: a name that is there already (a link the user put in the folder) is refused, never written through.
+  writeFileSync(path, `rm -f "$0"\nexec ${argv.map(shellWord).join(' ')}\n`, { mode: 0o660, flag: 'wx' })
   chmodSync(path, 0o660)
   return path
 }
@@ -52,7 +53,7 @@ function writeStartScriptFor(folder: string, argv: readonly string[]): string {
 const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
 /** The windows of a tmux session, and starting a member in one. */
-export function tmuxHost(run: Run = realRun, sleep: (milliseconds: number) => void = sleepSync, startFolderFor: (user: string) => string = startFolderOf): MemberHost {
+export function tmuxHost(run: Run = realRun, sleep: (milliseconds: number) => void = sleepSync, startFolderFor: (user: string) => string = startFolderOf, scriptName: () => string = randomUUID): MemberHost {
   const hasSession = (session: string): boolean => run('tmux', ['has-session', '-t', `=${session}`]).status === 0
   /** The window is named by its id: a name can match more than one window, and an id is exact. Null when the session or the window is not there. */
   const windowId = (session: string, name: string): string | null => {
@@ -146,7 +147,7 @@ export function tmuxHost(run: Run = realRun, sleep: (milliseconds: number) => vo
       const isLong = [...env, ...plan.argv].reduce((total, word) => total + Buffer.byteLength(word) + 1, 0) > MAX_INLINE_BYTES
       // The environment stays on the command line: the harness finds a member's pane by its name there.
       const { asUser } = plan
-      const script = isLong ? (asUser === undefined ? writeStartScript(plan.argv) : writeStartScriptFor(startFolderFor(asUser), plan.argv)) : null
+      const script = isLong ? (asUser === undefined ? writeStartScript(plan.argv) : writeStartScriptFor(startFolderFor(asUser), plan.argv, scriptName())) : null
       const words = script === null ? plan.argv : ['sh', script]
       try {
         runOrThrow(run, 'tmux', ['new-window', '-d', '-t', `=${session}`, '-n', plan.name, ...startIn, ...(asUser === undefined ? ['env', ...env, ...words] : asUserWindow(asUser, plan.dir, env, words))])

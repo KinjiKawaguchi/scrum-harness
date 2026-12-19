@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { runAsUser } from '../src/adapters/as-user.ts'
@@ -71,6 +71,18 @@ describe('a window that runs as another user', () => {
     assert.equal(statSync(script).mode & 0o777, 0o660)
     assert.match(readFileSync(script, 'utf8'), /^rm -f "\$0"\nexec claude -n app-42 '/)
     assert.ok(words.join(' ').length < 8100)
+  })
+
+  it('writes the script only to a name that is not there, so a link the user put in the folder is never written through', () => {
+    const folder = mkdtempSync(join(tmpdir(), 'scrum-start-user-'))
+    const elsewhere = join(mkdtempSync(join(tmpdir(), 'scrum-elsewhere-')), 'target')
+    writeFileSync(elsewhere, 'untouched')
+    symlinkSync(elsewhere, join(folder, 'start-fixed.sh'))
+    const calls: string[][] = []
+    const host = tmuxHost((command, args) => (calls.push([command, ...args]), ok), () => undefined, () => folder, () => 'fixed')
+    assert.throws(() => host.start('team', { ...plan, argv: ['claude', 'x'.repeat(9000)] }), /EEXIST/)
+    assert.equal(readFileSync(elsewhere, 'utf8'), 'untouched')
+    assert.ok(!calls.some((call) => call[1] === 'new-window'))
   })
 
   it('removes that script when tmux refuses the window', () => {
@@ -167,40 +179,89 @@ describe('the setup script of a team\'s user', () => {
     const { status, lines } = forTeam('team-app')
     assert.equal(status, 0)
     assert.ok(lines.includes('passwd -l team-app'))
-    assert.ok(lines.some((line) => line.startsWith('useradd ') && line.includes('--create-home') && line.includes('team-app')))
+    assert.ok(lines.some((line) => line.startsWith('useradd ') && line.includes('--create-home') && line.includes('--comment scrum-team-user:lead') && line.endsWith(' team-app')))
     assert.ok(lines.some((line) => /sudoers\.d\/scrum-team-team-app$/.test(line) && line.includes('lead ALL=(team-app) NOPASSWD: ALL')))
     for (const line of lines) assert.doesNotMatch(line, /chpasswd|--password|useradd .* -p |passwd -[^l]/)
   })
 
   it('closes the folder of the agent keys to every account but the user, for each team, and opens no folder of one team to another', () => {
-    const keysOf = (user: string): string => forTeam(user).lines.find((line) => line.includes('/agent-keys')) ?? ''
-    assert.equal(keysOf('team-app'), 'install -d -m 700 -o team-app -g team-app /home/team-app/.local/share/agency/agent-keys')
-    assert.equal(keysOf('team-web'), 'install -d -m 700 -o team-web -g team-web /home/team-web/.local/share/agency/agent-keys')
     for (const user of ['team-app', 'team-web']) {
-      const folders = forTeam(user).lines.filter((line) => line.startsWith('install -d') || line.startsWith('chmod'))
-      for (const line of folders) {
-        assert.match(line, /-m (700|750|755|2770)|chmod 750/, line)
-        if (!line.includes('/var/lib/scrum-start')) assert.doesNotMatch(line, /-m 7[0-7][5-7]|-m 2777|-m 2775/, line)
-        if (line.includes(`team-${user === 'team-app' ? 'web' : 'app'}`)) assert.fail(`${line} names the other team`)
-      }
-      assert.ok(forTeam(user).lines.includes(`chmod 750 /home/${user}`), 'the group may enter the home, no other account')
+      const lines = forTeam(user).lines
+      const other = user === 'team-app' ? 'team-web' : 'team-app'
+      assert.ok(lines.some((line) => line.includes(`mkdir -p -m 700 '/home/${user}/.local/share/agency/agent-keys'`) && line.startsWith(`runuser -u ${user} --`)), 'the keys folder is made by the user, mode 700')
+      assert.ok(lines.includes(`chmod 750 /home/${user}`), 'the group may enter the home, no other account')
+      for (const line of lines) assert.ok(!line.includes(other), `${line} names the other team`)
+      for (const line of lines.filter((one) => (one.startsWith('install -d') || one.startsWith('chmod')) && !one.endsWith(' /var/lib/scrum-start'))) assert.doesNotMatch(line, /-m \d?\d[0-7][1-7]\b|chmod \d?\d[0-7][1-7] /, `${line} opens a folder to every account`)
     }
   })
 
-  it('gives the harness state folder to the harness\'s user with the user\'s group able to write it, and no other account to open it', () => {
-    assert.ok(forTeam('team-app').lines.includes('install -d -m 2770 -o lead -g team-app /srv/team-app-state'))
-    assert.ok(forTeam('team-app').lines.includes('install -d -m 2770 -o lead -g team-app /var/lib/scrum-start/team-app'))
+  it('makes the folders of the user\'s home as the user, so that a link the user put there cannot make root change another file', () => {
+    const lines = forTeam('team-app').lines
+    for (const folder of ['repos', 'worktrees', '.local/share/agency']) assert.ok(lines.some((line) => line.startsWith('runuser -u team-app --') && line.includes(`/home/team-app/${folder}`)), folder)
+    assert.ok(!lines.some((line) => line.startsWith('install -d') && line.includes('/home/team-app/')), 'root makes nothing in the user\'s home')
+  })
+
+  it('keeps the state folder the harness user\'s, read by the user\'s group, and gives the user only sticky folders to write what its hooks report', () => {
+    const lines = forTeam('team-app').lines
+    assert.ok(lines.includes('install -d -m 750 -o lead -g team-app /srv/team-app-state'))
+    assert.ok(lines.includes('install -d -m 750 -o lead -g team-app /srv/team-app-state/cache'))
+    assert.ok(lines.includes('install -d -m 750 -o lead -g team-app /srv/team-app-state/log'))
+    for (const folder of ['team', 'identity', 'cache/shell-runs', 'cache/auth-refusals']) {
+      assert.ok(lines.includes(`install -d -m 770 -o lead -g team-app /srv/team-app-state/${folder}`), folder)
+      assert.ok(lines.includes(`chmod 3770 /srv/team-app-state/${folder}`), `${folder} is sticky`)
+    }
+    assert.ok(lines.some((line) => line.startsWith('runuser -u lead --') && line.includes('chmod 660 \'/srv/team-app-state/log/errors.log\'')), 'the one shared file is the harness user\'s, the group writes it')
+    assert.ok(lines.includes('install -d -m 770 -o lead -g team-app /var/lib/scrum-start/team-app'))
+    assert.ok(lines.includes('chmod 2770 /var/lib/scrum-start/team-app'))
+    assert.ok(!lines.some((line) => /-m 77\d|chmod [23]?77\d/.test(line) && line.includes('/srv/team-app-state ')), 'the state folder itself is never open to the group for writing')
+  })
+
+  it('refuses an account that exists and was not made by the script, whatever it is, and the account of the harness itself', () => {
+    const own = spawnSync('id', ['-un'], { encoding: 'utf8' }).stdout.trim()
+    for (const existing of [own, 'nobody'].filter((name) => /^[a-z_][a-z0-9_-]{0,31}$/.test(name) && name !== 'lead')) {
+      const result = printed('--user', existing, '--lead-user', 'lead', '--state-dir', '/srv/x')
+      assert.equal(result.status, 2, existing)
+      assert.match(result.stderr, /was not made by this script|below 1000|another account/, existing)
+      assert.equal(result.lines.filter((line) => line !== '').length, 0, 'nothing is printed to run')
+    }
   })
 
   it('refuses root, a team\'s user that is the harness\'s own, a name that is no account name, and a state folder that is not an absolute path', () => {
-    for (const args of [['--user', 'root', '--lead-user', 'lead'], ['--user', 'team-app', '--lead-user', 'root'], ['--user', 'lead', '--lead-user', 'lead'], ['--user', 'Team', '--lead-user', 'lead'], ['--user', 'a;b', '--lead-user', 'lead'], ['--user', 'team-app'], ['--user', 'team-app', '--lead-user', 'lead', '--state-dir', 'rel'], ['--user', 'team-app', '--lead-user', 'lead', '--state-dir', '/a b'], ['--user', 'team-app', '--lead-user', 'lead', '--bogus']])
+    for (const args of [['--user', 'root', '--lead-user', 'lead'], ['--user', 'team-app', '--lead-user', 'root'], ['--user', 'lead', '--lead-user', 'lead'], ['--user', 'Team', '--lead-user', 'lead'], ['--user', 'a;b', '--lead-user', 'lead'], ['--user', 'team-app'], ['--user', 'team-app', '--lead-user', 'lead', '--state-dir', 'rel'], ['--user', 'team-app', '--lead-user', 'lead', '--state-dir', '/a b'], ['--user', 'team-app', '--lead-user', 'lead', '--state-dir', '/a/../etc'], ['--user', 'team-app', '--lead-user', 'lead', '--bogus']])
       assert.notEqual(printed(...args).status, 0, args.join(' '))
+  })
+
+  it('refuses a state folder that already exists and was not made by the script for that user', () => {
+    const folder = mkdtempSync(join(tmpdir(), 'scrum-state-'))
+    assert.equal(printed('--user', 'team-app', '--lead-user', 'lead', '--state-dir', folder).status, 2)
+    writeFileSync(join(folder, '.scrum-team-state'), 'team-web\n')
+    assert.equal(printed('--user', 'team-app', '--lead-user', 'lead', '--state-dir', folder).status, 2)
+    writeFileSync(join(folder, '.scrum-team-state'), 'team-app\n')
+    assert.equal(printed('--user', 'team-app', '--lead-user', 'lead', '--state-dir', folder).status, 0)
   })
 
   it('makes nothing without sudo when asked to apply', () => {
     if (process.getuid?.() === 0) return
     const result = printed('--user', 'team-app', '--lead-user', 'lead', '--apply')
-    assert.equal(result.status, 1)
+    assert.equal(result.status, 2)
     assert.match(result.stderr, /sudo/)
+  })
+})
+
+// Two real accounts are needed to show that the user cannot reach the harness user's files; set SCRUM_TWO_ACCOUNTS=<harness user>:<team user> and SCRUM_TWO_ACCOUNTS_STATE=<the state folder the script made>.
+const accounts = process.env.SCRUM_TWO_ACCOUNTS?.split(':')
+const state = process.env.SCRUM_TWO_ACCOUNTS_STATE
+describe('the team\'s user on a machine set up by the script', { skip: accounts?.length !== 2 || state === undefined }, () => {
+  const asTeam = (...command: string[]): number | null => spawnSync('sudo', ['-n', '-u', accounts?.[1] ?? '', '--', ...command], { encoding: 'utf8' }).status
+  it('cannot rename, remove, link over or write the harness user\'s files, and can write what it reports', () => {
+    const config = join(state ?? '', 'config.json')
+    assert.notEqual(asTeam('mv', config, `${config}.x`), 0)
+    assert.notEqual(asTeam('rm', '-f', config), 0)
+    assert.notEqual(asTeam('ln', '-sf', '/etc/passwd', config), 0)
+    assert.notEqual(asTeam('sh', '-c', `echo x > '${config}'`), 0)
+    assert.notEqual(asTeam('mv', join(state ?? '', 'cache'), join(state ?? '', 'cache2')), 0)
+    assert.equal(asTeam('sh', '-c', `echo x > '${join(state ?? '', 'cache', 'shell-runs', 'probe.json')}'`), 0)
+    assert.equal(asTeam('sh', '-c', `echo x >> '${join(state ?? '', 'log', 'errors.log')}'`), 0)
+    assert.notEqual(asTeam('rm', '-f', join(state ?? '', 'log', 'errors.log')), 0)
   })
 })
