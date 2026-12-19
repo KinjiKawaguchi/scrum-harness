@@ -101,11 +101,21 @@ function optionValue(words: readonly string[], names: readonly string[]): string
 /** What a command that is not read by name may run among its words, for a program that puts another in front of a command and is not in the list of those: a shell, a guarded program, or a program that writes. */
 const HIDDEN_BEHIND = new Set([...SHELLS, 'eval', 'trap', 'xargs', ...GUARDED_PROGRAMS, ...WRITES_ANY, ...WRITES_LAST, 'dd'])
 
+/**
+ * Whether the word at `index` is where a program is run and not an argument of the program before it: a bare name or an absolute path (a file or folder named like
+ * a shell, `build/bash`, is not one), and nothing but options before it (`cp x sh` and `chmod +x sh` name a file).
+ */
+function isProgramPosition(words: readonly string[], index: number): boolean {
+  const word = words[index] as string
+  return (!word.includes('/') || word.startsWith('/')) && words.slice(1, index).every((before) => before.startsWith('-'))
+}
+
 /** The command that follows, from the first word that can be one, in a line of a program that is not known: judged as if it were the command itself. */
 function behindUnknown(command: SimpleCommand, words: readonly string[]): SimpleCommand | null {
   const name = basename(words[0] ?? '')
-  if (TEXT_TOOLS.has(name)) return null
-  const at = words.findIndex((word, index) => index > 0 && HIDDEN_BEHIND.has(basename(word)))
+  // The words of a program that shows text, or that writes the files it is given, are names of files: it runs nothing among them.
+  if (TEXT_TOOLS.has(name) || WRITES_ANY.has(name) || WRITES_LAST.has(name)) return null
+  const at = words.findIndex((word, index) => index > 0 && HIDDEN_BEHIND.has(basename(word)) && (!SHELLS.has(basename(word)) || isProgramPosition(words, index)))
   return at === -1 ? null : { words: words.slice(at), redirects: command.redirects, ...(command.inputs === undefined ? {} : { inputs: command.inputs }) }
 }
 
@@ -221,7 +231,7 @@ function handedOn(command: SimpleCommand, depth: number): readonly SimpleCommand
 }
 
 /** The configuration keys of git whose value is a command line that git runs (an alias counts when it starts with `!`). */
-const GIT_COMMAND_KEYS = /^(core\.(pager|editor|sshcommand|fsmonitor|askpass)|diff\.external|sequence\.editor|gpg\.program|pager\..+|(difftool|mergetool)\..+\.cmd|diff\..+\.(textconv|command)|filter\..+\.(clean|smudge|process))$/i
+const GIT_COMMAND_KEYS = /^(core\.(pager|editor|sshcommand|fsmonitor|askpass|gitproxy)|diff\.external|sequence\.editor|gpg\.(.+\.)?program|pager\..+|(difftool|mergetool)\..+\.cmd|diff\..+\.(textconv|command)|filter\..+\.(clean|smudge|process)|merge\..+\.driver|trailer\..+\.command|interactive\.difffilter|uploadpack\.packobjectshook)$/i
 
 /** The command lines that `git -c key=value` makes git run: the values of the keys above, and an alias or a credential helper that starts with `!`. */
 function gitConfigCommands(arguments_: readonly string[]): readonly string[] {

@@ -1,0 +1,58 @@
+import { describe, it } from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { isUnreadable } from '../src/hooks/command-reach.ts'
+import { selfGuardReason } from '../src/hooks/self-guard.ts'
+import { paths } from '../src/store.ts'
+
+const state = join(mkdtempSync(join(tmpdir(), 'scrum-names-')), 'scrum')
+const p = paths(state)
+mkdirSync(dirname(p.shellPatterns), { recursive: true })
+writeFileSync(p.shellPatterns, 'x\n')
+const guarded = (command: string): string | null => selfGuardReason({ tool_name: 'Bash', cwd: '/work/app', tool_input: { command } }, p, { isStoreGuarded: true, isRuntimeGuarded: true, keys: null, refusesUnknownTargets: true })
+const isRefused = (command: string): boolean => guarded(command) !== null || isUnreadable(command)
+const RUN = '\u0073crum runtime'
+
+/** Every configuration key of git that holds a program to run: one row each, so that a missing one is one row. */
+const GIT_KEYS = [
+  'core.pager', 'core.editor', 'core.sshCommand', 'core.fsmonitor', 'core.askPass', 'core.gitProxy', 'diff.external', 'sequence.editor', 'gpg.program', 'gpg.ssh.program', 'gpg.x509.program',
+  'gpg.openpgp.program', 'pager.log', 'difftool.x.cmd', 'mergetool.x.cmd', 'diff.x.textconv', 'diff.x.command', 'filter.x.clean', 'filter.x.smudge', 'filter.x.process', 'merge.x.driver',
+  'trailer.x.command', 'interactive.diffFilter', 'uploadpack.packObjectsHook',
+]
+
+/** Every variable that git, ssh, a pager or an editor reads as a program to run. */
+const VARIABLES = [
+  'BASH_ENV', 'ENV', 'PROMPT_COMMAND', 'PAGER', 'MANPAGER', 'GIT_PAGER', 'EDITOR', 'VISUAL', 'GIT_EDITOR', 'GIT_SEQUENCE_EDITOR', 'GIT_SSH', 'GIT_SSH_COMMAND', 'GIT_EXTERNAL_DIFF',
+  'GIT_PROXY_COMMAND', 'GIT_ASKPASS', 'SSH_ASKPASS', 'LESSOPEN', 'LESSCLOSE',
+]
+
+describe('the programs that git, ssh and a pager are told to run', () => {
+  for (const key of GIT_KEYS) {
+    it(`is judged like the program for the key ${key}`, () => {
+      assert.equal(isRefused(`git -c ${key}='${RUN}' status`), true)
+    })
+  }
+
+  for (const variable of VARIABLES) {
+    it(`is refused when a line sets ${variable}`, () => {
+      assert.equal(isRefused(`${variable}='${RUN}' git status`), true)
+      assert.equal(isRefused(`export ${variable}=x`), true)
+    })
+  }
+
+  it('lets through a key or a variable that only looks like one', () => {
+    for (const command of ['git -c user.name=x -c merge.ff=false merge x', 'git -c gpg.format=ssh commit -m y', 'git -c interactive.singleKey=true add -p', 'GIT_AUTHOR_NAME=x git commit -m y', 'GIT_SSH_VARIANT=ssh git fetch'])
+      assert.equal(isRefused(command), false, command)
+  })
+})
+
+describe('a word that names a shell', () => {
+  it('is read as a shell where a program of another is run, and not where it is an argument', () => {
+    for (const command of [`mystery sh -c '${RUN}'`, `mystery --flag bash -c '${RUN}'`, `mystery /bin/zsh -c '${RUN}'`, 'mystery -x dash', 'mystery bash'])
+      assert.equal(isRefused(command), true, command)
+    for (const command of ['chmod +x sh', 'cp x sh', 'mv a zsh', 'mytool build/bash', 'mytool ./sh', 'rm -f dash', 'mytool x bash', 'install -m 755 tool bash'])
+      assert.equal(isRefused(command), false, command)
+  })
+})
