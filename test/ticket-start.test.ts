@@ -253,6 +253,13 @@ describe('the end of a ticket session at a refresh', () => {
     assert.equal(readTicketSessions(w.p.ticketSessions).length, 1)
   })
 
+  it('writes the full repository name into a record that has none, whatever else it finds', () => {
+    const w = setup(open, 'none', ['app-1'])
+    assert.equal(readTicketSessions(w.p.ticketSessions)[0]?.repo, undefined)
+    w.lines()
+    assert.equal(readTicketSessions(w.p.ticketSessions)[0]?.repo, 'example-org/app')
+  })
+
   it('leaves a session alone while its ticket or pull request cannot be read, or is still going', () => {
     assert.deepEqual(setup(null, 'none', ['app-1']).lines(), [])
     assert.deepEqual(setup(open, null, ['app-1']).lines(), [])

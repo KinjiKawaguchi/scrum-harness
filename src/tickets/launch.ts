@@ -86,7 +86,7 @@ export function launchSession(config: Config, ports: Ports, deps: TicketDeps, re
   })
   const account = outcome.kind === 'picked' ? `\n${name}: ${describePick(outcome.pick)}` : outcome.kind === 'failed' ? `\n${name}: the account could not be picked (${outcome.reason}); it starts on its own settings` : ''
   if (isDryRun) return `${name}: would start in ${dir} on ${branch} from ${from}, on ${spec.product ?? 'claude-code'}${member === undefined ? '' : ` as the launch entry of ${member}`}${account}`
-  const record = { name, ticket: ref, branch, base, worktree: dir, ...(member === undefined ? {} : { member }), ...(outcome.kind === 'picked' && outcome.pick.source !== undefined ? { source: outcome.pick.source } : {}), startedAt: deps.now().toISOString() }
+  const record = { name, ticket: ref, repo: found.repo, branch, base, worktree: dir, ...(member === undefined ? {} : { member }), ...(outcome.kind === 'picked' && outcome.pick.source !== undefined ? { source: outcome.pick.source } : {}), startedAt: deps.now().toISOString() }
   const configDir = spec.configDir === undefined ? (outcome.kind === 'picked' ? outcome.pick.env.CLAUDE_CONFIG_DIR : undefined) : expandHome(spec.configDir)
   return begin({ config, ports, deps, repoPath: found.repoPath, dir, from, account, record, configDir, repo: found.repo }, makePlan)
 }

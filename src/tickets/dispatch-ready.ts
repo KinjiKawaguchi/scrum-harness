@@ -36,7 +36,7 @@ export function readyTickets(snapshot: Snapshot, config: Config, ticket: TicketC
     if ((item.assignee ?? '') !== '' && item.assignee !== as) return []
     const priority = effectivePriority(item, itemOf)
     if (priority === 'deferred' || (priority === null && unprioritized === 'skip')) return []
-    const found = resolveTicket(config, ticket, `${item.repo}#${item.number}`)
+    const found = resolveTicket(config, ticket, `${item.repo}#${item.number}`, sessions)
     if ('problem' in found) return []
     if (sessions.some((one) => one.name === found.name) || windows.includes(found.name)) return []
     return [{ item, found, as, rank: priorityRank(priority) }]
