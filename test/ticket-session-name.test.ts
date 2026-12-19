@@ -9,6 +9,7 @@ import { parseConfig, type Config } from '../src/config.ts'
 import type { TicketRead } from '../src/ports/index.ts'
 import { paths } from '../src/store.ts'
 import type { TicketDeps } from '../src/tickets/launch.ts'
+import { lintTicketRepoUnknown, writeSessionRepos } from '../src/tickets/repo-names.ts'
 import { resolveTicket, sessionNameFor } from '../src/tickets/resolve.ts'
 import { readTicketSessions, saveTicketSessions, type TicketSession } from '../src/tickets/sessions.ts'
 import { startTicket } from '../src/tickets/start.ts'
@@ -20,7 +21,8 @@ const REPOS = ['acme/app', 'other/app', 'example-org/my.app', 'example-org/my_ap
 const clones = Object.fromEntries(REPOS.map((repo) => [repo, join(dir, repo.replace('/', '-'))]))
 const ticket = { worktrees: join(dir, 'tickets'), repos: clones, agent: 'AppWorker', branchPrefix: 'ticket/', daemonLogins: [], maxSessions: 8, handoffLabel: 'merge-ready', requiredChecks: ['pr-result'] }
 const launch = { tmuxSession: 'team', defaults: { model: 'model-a' }, members: { Lead: { dir }, Alice: { dir } }, mcp: { command: '/bin/agency', org: 'acme', team: 'app' }, ticket }
-const config = parseConfig({ ...base, repos: REPOS, defaultRepo: 'acme/app', techlead: 'Lead', members: ['Alice'], launch }) as Config
+const configOf = (repos: readonly string[]): Config => parseConfig({ ...base, repos, defaultRepo: 'acme/app', techlead: 'Lead', members: ['Alice'], launch }) as Config
+const config = configOf(REPOS)
 const resolved = (text: string, sessions: readonly TicketSession[] = []) => {
   const found = resolveTicket(config, ticket, text, sessions)
   if ('problem' in found) throw new Error(found.problem)
@@ -76,7 +78,50 @@ describe('the name of a ticket session', () => {
     assert.equal(new Set(records.map((one) => one.branch)).size, 2)
     assert.equal(new Set(added.map((one) => one.dir)).size, 2)
     assert.deepEqual(records.map((one) => one.ticket.owner), ['acme', 'other'])
+    assert.deepEqual(records.map((one) => one.repo), ['acme/app', 'other/app'], 'a new record holds the full name of its repository')
     assert.match(startTicket(config, ports, deps, 'acme/app#1', false), /exists already/, 'the second start of the same ticket still finds its session')
     saveTicketSessions(p.ticketSessions, records)
+  })
+})
+
+describe('a repository added after a session was made', () => {
+  const made = (name: string, repo: string, extra: object = {}): TicketSession => ({ name, ticket: { repo, number: 1 }, branch: `ticket/${name}`, base: 'main', worktree: join(dir, name), startedAt: NOW.toISOString(), ...extra })
+  const before = configOf(['acme/app', 'example-org/solo'])
+  const after = configOf(['acme/app', 'other/app', 'example-org/solo'])
+  const stateWith = (sessions: readonly TicketSession[]) => {
+    const path = join(mkdtempSync(join(tmpdir(), 'scrum-session-repo-')), 'sessions.json')
+    saveTicketSessions(path, sessions)
+    return path
+  }
+
+  it('writes the full name into a record while its name tells one repository, and changes nothing else', () => {
+    const path = stateWith([made('app-1', 'app'), made('solo-1', 'solo', { member: 'Alice' })])
+    writeSessionRepos(before, path)
+    assert.deepEqual(readTicketSessions(path), [made('app-1', 'app', { repo: 'acme/app' }), made('solo-1', 'solo', { repo: 'example-org/solo', member: 'Alice' })])
+    writeSessionRepos(after, path)
+    assert.equal(readTicketSessions(path)[0]?.repo, 'acme/app', 'a name written stays')
+  })
+
+  it('finds the running session of `app#1` for acme/app#1 and starts another only for other/app#1', () => {
+    const path = stateWith([made('app-1', 'app')])
+    writeSessionRepos(before, path)
+    const sessions = readTicketSessions(path)
+    assert.equal(resolveTicket(after, ticket, 'acme/app#1', sessions) && (resolveTicket(after, ticket, 'acme/app#1', sessions) as { name: string }).name, 'app-1')
+    assert.match((resolveTicket(after, ticket, 'other/app#1', sessions) as { name: string }).name, /^app-1-[0-9a-f]{6}$/)
+    const ended = resolveTicket(after, ticket, 'app#1', sessions)
+    assert.equal('problem' in ended ? ended.problem : (ended as { repo: string }).repo, 'acme/app', 'the record resolves by its own repository, though `app` now names two')
+  })
+
+  it('does not start a ticket beside a record whose repository cannot be told, and says so in a finding', () => {
+    const path = stateWith([made('app-1', 'app')])
+    writeSessionRepos(after, path)
+    const sessions = readTicketSessions(path)
+    assert.equal(sessions[0]?.repo, undefined, 'left as it is')
+    const refused = resolveTicket(after, ticket, 'acme/app#1', sessions)
+    assert.match('problem' in refused ? refused.problem : '', /cannot be told.*end that session first/)
+    const findings = lintTicketRepoUnknown(sessions, after)
+    assert.deepEqual(findings.map((one) => `${one.rule} ${one.severity} ${one.subject}`), ['M-TICKET-REPO-UNKNOWN medium app-1'])
+    assert.deepEqual(lintTicketRepoUnknown(sessions, before), [])
+    assert.deepEqual(lintTicketRepoUnknown([made('app-1', 'app', { repo: 'acme/app' })], after), [])
   })
 })

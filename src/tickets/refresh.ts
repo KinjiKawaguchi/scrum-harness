@@ -9,6 +9,7 @@ import { watchPrompt } from './prompt-wait.ts'
 import { scratchFolders } from './build-config.ts'
 import { labelOf } from './ref.ts'
 import { revive, type ReviveBudget } from './revive.ts'
+import { writeSessionRepos } from './repo-names.ts'
 import { resolveTicket, type Resolved } from './resolve.ts'
 import { readTicketSessions, saveTicketSessions, withoutSession, withSession, type TicketSession } from './sessions.ts'
 
@@ -189,6 +190,7 @@ export function endTicketSessions(config: Config, ports: Ports, deps: TicketDeps
   if (ticket === undefined || path === undefined) return []
   const rule = ticket.handoffLabel === undefined ? null : { handoffLabel: ticket.handoffLabel, requiredChecks: ticket.requiredChecks }
   const budget: ReviveBudget = { revived: 0 }
+  writeSessionRepos(config, path)
   return readTicketSessions(path).flatMap((session) => {
     const line = endOne(config, ports, deps, budget, session, path, rule)
     return line === null ? [] : [line]

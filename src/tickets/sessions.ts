@@ -6,6 +6,8 @@ export type TicketSession = {
   /** `app-42`: the window, `SCRUM_NAME`, and the key of this record (made by `sessionNameFor`) */
   readonly name: string
   readonly ticket: TicketRef
+  /** The full name of the repository the ticket is of (`owner/name`), as it was resolved when the session was made. A record made before this was kept has none until a refresh writes it (see repo-names.ts) */
+  readonly repo?: string
   /** The branch the session works on, and the one it was made from */
   readonly branch: string
   readonly base: string
