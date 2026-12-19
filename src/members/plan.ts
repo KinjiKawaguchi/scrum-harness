@@ -78,6 +78,15 @@ export type PlanOptions = {
 }
 
 /**
+ * The environment of a member's Rust builds: one target directory for all its branches, and no incremental data, which would add to the disk a branch's build
+ * takes. A member of its own user, and a ticket session, builds under its own account or in its own worktree, where a folder of the harness's user is not its to write.
+ */
+function cargoEnv(setting: string | false | undefined, fallback: string, applies: boolean): Readonly<Record<string, string>> {
+  if (!applies || setting === false) return {}
+  return { CARGO_TARGET_DIR: setting === undefined ? fallback : expandHome(setting), CARGO_INCREMENTAL: '0' }
+}
+
+/**
  * The plan to start one member: where, with what environment, and the command line of its product. The environment is what the member's hooks and
  * sessions need to report to this team (`SCRUM_STATE_DIR`, `SCRUM_NAME`), the Claude Code configuration directory when the member has one, and this
  * process's PATH, because a terminal multiplexer's server may have a shorter one that lacks `gh`.
@@ -104,6 +113,7 @@ export function planMember(config: Config, name: string, stateDir: string, path:
     ...(ticket?.env ?? {}),
     SCRUM_STATE_DIR: stateDir,
     SCRUM_NAME: name,
+    ...cargoEnv(spec.cargoTarget, join(stateDir, 'cargo-target', name), ticket === undefined && user === undefined),
     // What a user's session reports goes to a folder of its own, which the harness's user reads as data and writes nothing in.
     ...(user === undefined ? {} : { SCRUM_DROP_DIR: join(stateDir, 'drop') }),
     // The account the node picked, unless the member is pinned to its own configuration directory; a user's session has its own login in its own home.
