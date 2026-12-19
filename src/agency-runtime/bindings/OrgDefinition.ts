@@ -4,6 +4,7 @@ import type { Department } from "./Department.js";
 import type { External } from "./External.js";
 import type { Id } from "./Id.js";
 import type { Kpi } from "./Kpi.js";
+import type { OrgNode } from "./OrgNode.js";
 import type { OrgUnit } from "./OrgUnit.js";
 import type { Person } from "./Person.js";
 import type { PublicKey } from "./PublicKey.js";
@@ -49,4 +50,9 @@ agents?: Array<Agent>,
  * The ids of agents that a version of an agent-held delegation removed: no such version adds one back
  * (`agent_unit_keys`). Only the root's version takes an id out. Left out when empty.
  */
-retiredAgents?: Array<Id>, at: string, };
+retiredAgents?: Array<Id>, 
+/**
+ * The org's nodes as it describes them, in a definition written in units (capability `orgNodes`): what each is
+ * called, the kind of runtime it runs, its funding rules. Only the root key changes them. Left out when empty.
+ */
+nodes?: Array<OrgNode>, at: string, };

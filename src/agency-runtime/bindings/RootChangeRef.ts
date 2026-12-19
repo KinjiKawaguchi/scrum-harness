@@ -2,6 +2,7 @@
 import type { Custody } from "./Custody.js";
 import type { Date } from "./Date.js";
 import type { Id } from "./Id.js";
+import type { PublicKey } from "./PublicKey.js";
 import type { RootChangeKind } from "./RootChangeKind.js";
 import type { TargetValue } from "./TargetValue.js";
 
@@ -22,6 +23,17 @@ label?: string,
  * The device's id (`addDevice`, `removeDevice`), so a client knows the device it approved is held.
  */
 device?: Id, 
+/**
+ * The key the change puts in the org: a joiner's account key (`addMember`), the key of a device added
+ * (`addDevice`) or of a seat's claiming device (`claimSeat`). An approval binds it (`held_approval`), so an approval
+ * of "add device iPhone" is good for that key only.
+ */
+key?: PublicKey, 
+/**
+ * Where that key is kept, as the device says (`addDevice`, `claimSeat`): an approval of a device of a better custody
+ * needs a device of that custody (`held_approval::rank_needed`).
+ */
+keyCustody?: Custody, 
 /**
  * The team an aim is of (`setAim`, `clearAim`).
  */

@@ -24,4 +24,9 @@ owner?: Id,
  * The participant name of each agent and member of the team, as its harness knows them, mapped to the id the org
  * knows them by (capability `teamParticipants`). Only beside `owner`, and left out when empty.
  */
-participants?: { [key in Id]: Id }, };
+participants?: { [key in Id]: Id }, 
+/**
+ * The working rules every agent of the team follows (capability `agentSettings`): one text, at most
+ * `agent_settings::MAX_PRACTICES_BYTES`. Left out while the org says none.
+ */
+practices?: string, };
