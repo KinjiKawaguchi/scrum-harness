@@ -309,3 +309,53 @@ describe('scrum ticket start and the board', () => {
     assert.match(startTicket(config, noCopy.ports, { ...depsOf(noCopy.p), starter: 'Alice' }, 'app#42', false), /^app-42: started/)
   })
 })
+
+describe('the launch entry of the member a ticket session works for', () => {
+  const withCodex = parseConfig({ ...base, techlead: 'Lead', members: ['Alice'], launch: { ...launch, members: { ...launch.members, AppCodex: { dir, product: 'codex', model: 'codex-model' } } } }) as Config
+  const as = (member: string | undefined) => (p: ReturnType<typeof state>): TicketDeps => ({ ...depsOf(p), ...(member === undefined ? {} : { starter: member }) })
+  const argvOf = (plan: LaunchPlan | undefined): string => JSON.stringify(plan?.argv)
+
+  it('starts the session on the product, model and settings of the member who starts it, and keeps the member in the record', () => {
+    const p = state()
+    const w = world()
+    assert.match(startTicket(withCodex, w.ports, as('AppCodex')(p), 'app#42', false), /^app-42: started/)
+    assert.match(argvOf(w.started[0]), /codex/)
+    assert.match(argvOf(w.started[0]), /codex-model/)
+    assert.doesNotMatch(argvOf(w.started[0]), /model-a/)
+    assert.equal(readTicketSessions(p.ticketSessions)[0]?.member, 'AppCodex')
+  })
+
+  it('leaves the defaults when no member starts it, or the member has no launch entry', () => {
+    for (const member of [undefined, 'Bob']) {
+      const w = world()
+      assert.match(startTicket(withCodex, w.ports, as(member)(state()), 'app#42', false), /^app-42: started/)
+      assert.match(argvOf(w.started[0]), /model-a/, String(member))
+      assert.doesNotMatch(argvOf(w.started[0]), /codex-model/, String(member))
+    }
+  })
+
+  it('says with --dry-run which product it would start on, and for which member', () => {
+    const codex = startTicket(withCodex, world().ports, as('AppCodex')(state()), 'app#42', true)
+    assert.match(codex, /from main, on codex as the launch entry of AppCodex/)
+    assert.match(startTicket(withCodex, world().ports, as('Alice')(state()), 'app#42', true), /from main, on claude-code as the launch entry of Alice/)
+    assert.match(startTicket(withCodex, world().ports, as(undefined)(state()), 'app#42', true), /from main, on claude-code$/m)
+  })
+
+  it('asks the node for the funding of the product of that member, and a dry run names the source it picked', () => {
+    const asked: string[] = []
+    const ports = fakePorts({ launchers: LAUNCHERS, funding: (tool: string) => (asked.push(tool), { state: 'ok' as const, source: `${tool}-source`, env: {} }), members: { windows: () => ['home'], start: () => undefined, stop: () => undefined, screen: () => null, say: () => undefined, press: () => undefined }, tickets: { read: () => open, pullRequestOf: () => 'none' }, worktrees: fakeWorktrees({}) })
+    const codex = startTicket(withCodex, ports, as('AppCodex')(state()), 'app#42', true)
+    const claude = startTicket(withCodex, ports, as('Alice')(state()), 'app#42', true)
+    assert.deepEqual(asked, ['codex', 'claude'])
+    assert.match(codex, /on codex as the launch entry of AppCodex\napp-42: on source codex-source/)
+    assert.match(claude, /on claude-code as the launch entry of Alice\napp-42: on source claude-source/)
+  })
+
+  it('starts a session that is started again with the product of the member the record kept', () => {
+    const p = state()
+    saveTicketSessions(p.ticketSessions, [{ name: 'app-42', ticket: { repo: 'app', number: 42 }, branch: 'ticket/app-42', base: 'main', worktree: join(worktrees, 'app-42'), startedAt: '2026-12-05T00:00:00.000Z', member: 'AppCodex', deadSince: '2026-12-05T01:00:00.000Z' }])
+    const w = world(open, ['home'])
+    endTicketSessions(withCodex, w.ports, depsOf(p))
+    assert.match(argvOf(w.started[0]), /codex-model/)
+  })
+})

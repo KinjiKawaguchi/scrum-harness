@@ -6,7 +6,7 @@ import { stateDir } from '../config.ts'
 import { describePick, pickFor } from '../members/funding.ts'
 import { startWatched, type WatchdogDeps } from '../members/lifecycle.ts'
 import { planMember } from '../members/plan.ts'
-import { specOf } from '../members/plan.ts'
+import { ticketSpecOf } from '../members/plan.ts'
 import { watchdogOf } from '../members/watchdog.ts'
 import { expandHome } from '../paths.ts'
 import type { Ports, TicketRead } from '../ports/index.ts'
@@ -70,9 +70,10 @@ export function launchSession(config: Config, ports: Ports, deps: TicketDeps, re
   const { kept: comments, others } = trustedComments(read.comments)
   const areas = areaBriefsOf(ticket.areas, read.labels)
   if ('problem' in areas) return `${name}: not started: ${areas.problem}`
-  const gate = budgetGate(config, ports, specOf(config, name), deps.budgetPath, deps.now())
+  const spec = ticketSpecOf(config, name, member)
+  const gate = budgetGate(config, ports, spec, deps.budgetPath, deps.now())
   if (gate.refusal !== undefined) return `${name}: not started: ${gate.refusal}`
-  const outcome = pickFor(ports, specOf(config, name))
+  const outcome = pickFor(ports, spec)
   if (outcome.kind === 'none' || outcome.kind === 'unguarded') return `${name}: not started: ${outcome.reason}`
   const dir = join(expandHome(ticket.worktrees), name)
   const state = deps.paths.dir
@@ -80,12 +81,11 @@ export function launchSession(config: Config, ports: Ports, deps: TicketDeps, re
   const makePlan = () => planMember(config, name, stateDir(), process.env.PATH, ports.launchers, {
     pickedEnv: outcome.kind === 'picked' ? outcome.pick.env : {},
     ...(gate.model === undefined ? {} : { model: gate.model }),
-    ticket: { dir, agent: ticket.agent, message: firstPrompt({ ticket: { ref, title: read.title, body: read.body, comments, othersLeftOut: others }, branch, base, handoff: handoffOf(ticket), ...(areas.length === 0 ? {} : { areas }), ...(returned === undefined ? {} : { returned }), ...(restarted === true ? { restarted } : {}) }), denied: deniedToolsOf(keyScopeOf(config), state), env: envOf(ticket.env, found.repo, name) },
+    ticket: { dir, agent: ticket.agent, ...(member === undefined ? {} : { member }), message: firstPrompt({ ticket: { ref, title: read.title, body: read.body, comments, othersLeftOut: others }, branch, base, handoff: handoffOf(ticket), ...(areas.length === 0 ? {} : { areas }), ...(returned === undefined ? {} : { returned }), ...(restarted === true ? { restarted } : {}) }), denied: deniedToolsOf(keyScopeOf(config), state), env: envOf(ticket.env, found.repo, name) },
   })
   const account = outcome.kind === 'picked' ? `\n${name}: ${describePick(outcome.pick)}` : outcome.kind === 'failed' ? `\n${name}: the account could not be picked (${outcome.reason}); it starts on its own settings` : ''
-  if (isDryRun) return `${name}: would start in ${dir} on ${branch} from ${from}${account}`
+  if (isDryRun) return `${name}: would start in ${dir} on ${branch} from ${from}, on ${spec.product ?? 'claude-code'}${member === undefined ? '' : ` as the launch entry of ${member}`}${account}`
   const record = { name, ticket: ref, branch, base, worktree: dir, ...(member === undefined ? {} : { member }), ...(outcome.kind === 'picked' && outcome.pick.source !== undefined ? { source: outcome.pick.source } : {}), startedAt: deps.now().toISOString() }
-  const spec = specOf(config, name)
   const configDir = spec.configDir === undefined ? (outcome.kind === 'picked' ? outcome.pick.env.CLAUDE_CONFIG_DIR : undefined) : expandHome(spec.configDir)
   return begin({ config, ports, deps, repoPath: found.repoPath, dir, from, account, record, configDir }, makePlan)
 }
