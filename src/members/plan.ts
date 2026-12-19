@@ -73,7 +73,7 @@ export type PlanOptions = {
    * A session made for one ticket: it runs in its own worktree (`dir`), which the harness made, so that folder's trust question is answered; its first message is
    * `message` (the ticket), and no member's brief or handoff is carried over; the node's MCP server is the one of the unit's worker identity `agent`.
    */
-  readonly ticket?: { readonly dir: string; readonly message: string; readonly agent: string; /** The member the session works for: its launch entry gives the session's product and settings (`ticketSpecOf`) */ readonly member?: string; readonly denied?: readonly string[]; /** The same limits as paths, for a product whose rules name no tools (`LaunchRequest.kept`) */ readonly kept?: KeptPaths; /** What the team sets for its sessions (see `launch.ticket.env`): under the account's and the harness's own variables */ readonly env?: Readonly<Record<string, string>> }
+  readonly ticket?: { readonly dir: string; readonly message: string; readonly agent: string; /** The member the session works for: its launch entry gives the session's product and settings (`ticketSpecOf`) */ readonly member?: string; readonly denied?: readonly string[]; /** The same limits as paths, for a product whose rules name no tools (`LaunchRequest.kept`) */ readonly kept?: KeptPaths; /** What the team sets for its sessions (see `launch.ticket.env`): under the account's and the harness's own variables */ readonly env?: Readonly<Record<string, string>>; /** The operating-system user the session runs as: it runs in that user's home under that user's own login, so the account the node picked and the harness's PATH are not carried over */ readonly user?: string }
 }
 
 /**
@@ -95,14 +95,15 @@ export function planMember(config: Config, name: string, stateDir: string, path:
   if (unkept !== null) return { problem: unkept }
   const mcp = mcpServerOf(config, ticket?.agent ?? name)
   const argv = launchers[spec.product ?? 'claude-code']({ name, spec, brief, ...(resume === undefined ? {} : { resume: resume.sessionId }), ...(mcp === null ? {} : { mcp }), ...(ticket?.denied === undefined ? {} : { denied: ticket.denied }), ...(ticket?.kept === undefined ? {} : { kept: ticket.kept }) })
+  const user = ticket?.user
   const env = {
     ...(ticket?.env ?? {}),
     SCRUM_STATE_DIR: stateDir,
     SCRUM_NAME: name,
-    // The account the node picked, unless the member is pinned to its own configuration directory.
-    ...pickedEnv,
-    ...(spec.configDir === undefined ? {} : { CLAUDE_CONFIG_DIR: expandHome(spec.configDir) }),
-    ...(path === undefined ? {} : { PATH: path }),
+    // The account the node picked, unless the member is pinned to its own configuration directory; a user's session has its own login in its own home.
+    ...(user === undefined ? pickedEnv : {}),
+    ...(spec.configDir === undefined || user !== undefined ? {} : { CLAUDE_CONFIG_DIR: expandHome(spec.configDir) }),
+    ...(path === undefined || user !== undefined ? {} : { PATH: path }),
   }
-  return { plan: { name, dir, env, argv }, brief, spec }
+  return { plan: { name, dir, env, argv, ...(user === undefined ? {} : { asUser: user }) }, brief, spec }
 }

@@ -1,7 +1,9 @@
+import { randomUUID } from 'node:crypto'
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { LaunchPlan, MemberHost } from '../../ports/index.ts'
+import { asUserWindow, startFolderOf } from '../as-user.ts'
 import { realRun, runOrThrow, type Run } from '../run.ts'
 
 /** Waits without a loop of work: used between typing a command and pressing Enter. */
@@ -36,10 +38,21 @@ function writeStartScript(argv: readonly string[]): string {
   return path
 }
 
+/**
+ * The same script for a window that another user runs: a file in that user's start folder, which the user can read and remove (the group is the user's), where the
+ * harness's own temporary folder is closed to every other account. Returns its path.
+ */
+function writeStartScriptFor(folder: string, argv: readonly string[]): string {
+  const path = join(folder, `start-${randomUUID()}.sh`)
+  writeFileSync(path, `rm -f "$0"\nexec ${argv.map(shellWord).join(' ')}\n`, { mode: 0o660 })
+  chmodSync(path, 0o660)
+  return path
+}
+
 const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
 /** The windows of a tmux session, and starting a member in one. */
-export function tmuxHost(run: Run = realRun, sleep: (milliseconds: number) => void = sleepSync): MemberHost {
+export function tmuxHost(run: Run = realRun, sleep: (milliseconds: number) => void = sleepSync, startFolderFor: (user: string) => string = startFolderOf): MemberHost {
   const hasSession = (session: string): boolean => run('tmux', ['has-session', '-t', `=${session}`]).status === 0
   /** The window is named by its id: a name can match more than one window, and an id is exact. Null when the session or the window is not there. */
   const windowId = (session: string, name: string): string | null => {
@@ -126,15 +139,19 @@ export function tmuxHost(run: Run = realRun, sleep: (milliseconds: number) => vo
     },
     start: (session, plan: LaunchPlan) => {
       // A session made with no terminal is 80 by 24, where a member's questions break and scroll off the screen the harness reads: make it wide and tall.
-      if (!hasSession(session)) runOrThrow(run, 'tmux', ['new-session', '-d', '-s', session, '-n', 'home', '-x', String(SESSION_COLUMNS), '-y', String(SESSION_ROWS), '-c', plan.dir])
+      // The folder of a window another user runs may not be one the harness's own user can enter, so the session is made where the harness is.
+      const startIn = plan.asUser === undefined ? ['-c', plan.dir] : []
+      if (!hasSession(session)) runOrThrow(run, 'tmux', ['new-session', '-d', '-s', session, '-n', 'home', '-x', String(SESSION_COLUMNS), '-y', String(SESSION_ROWS), ...startIn])
       const env = Object.entries(plan.env).map(([key, value]) => `${key}=${value}`)
       const isLong = [...env, ...plan.argv].reduce((total, word) => total + Buffer.byteLength(word) + 1, 0) > MAX_INLINE_BYTES
       // The environment stays on the command line: the harness finds a member's pane by its name there.
-      const script = isLong ? writeStartScript(plan.argv) : null
+      const { asUser } = plan
+      const script = isLong ? (asUser === undefined ? writeStartScript(plan.argv) : writeStartScriptFor(startFolderFor(asUser), plan.argv)) : null
+      const words = script === null ? plan.argv : ['sh', script]
       try {
-        runOrThrow(run, 'tmux', ['new-window', '-d', '-t', `=${session}`, '-n', plan.name, '-c', plan.dir, 'env', ...env, ...(script === null ? plan.argv : ['sh', script])])
+        runOrThrow(run, 'tmux', ['new-window', '-d', '-t', `=${session}`, '-n', plan.name, ...startIn, ...(asUser === undefined ? ['env', ...env, ...words] : asUserWindow(asUser, plan.dir, env, words))])
       } catch (error) {
-        if (script !== null) rmSync(join(script, '..'), { recursive: true, force: true })
+        if (script !== null) rmSync(asUser === undefined ? join(script, '..') : script, { recursive: true, force: true })
         throw error
       }
     },
