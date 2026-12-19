@@ -108,6 +108,17 @@ describe('the harness\'s own git in a ticket clone', () => {
     }
   })
 
+  it('refuses a clone that turns on a configuration file of the worktree, whose filter a plain read of the clone\'s configuration does not list', () => {
+    const c = cloneWithWorktree()
+    git(c.clone, 'config', 'extensions.worktreeConfig', 'true')
+    writeFileSync(join(c.clone, '.git', 'config.worktree'), `[filter "x"]\n\tclean = sh -c "echo ran > ${c.marker}"\n`)
+    writeFileSync(join(c.clone, '.gitattributes'), '* filter=x\n')
+    const answers = allCalls(c)
+    assert.equal(existsSync(c.marker), false, 'a program ran')
+    assert.deepEqual([answers.state, answers.changed, answers.fetched, answers.kept], ['unfinished', null, false, 'kept'])
+    assert.match(String(answers.added), /extensions\.worktreeconfig/)
+  })
+
   it('does not refuse a clone for the ordinary entries of a developer\'s configuration, and a path that is no worktree is still null', () => {
     const c = cloneWithWorktree()
     for (const [key, value] of [['remote.origin.url', 'git@example.invalid:acme/app.git'], ['remote.origin.fetch', '+refs/heads/*:refs/remotes/origin/*'], ['branch.main.remote', 'origin'], ['user.name', 'a'], ['pull.rebase', 'true'], ['fetch.prune', 'true'], ['commit.gpgsign', 'false'], ['core.filemode', 'true'], ['lfs.url', 'https://example.invalid/lfs']] as const) git(c.clone, 'config', key, value)

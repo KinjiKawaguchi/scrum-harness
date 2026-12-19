@@ -5,7 +5,7 @@ import { DEFAULT_CLAUDE_CONFIG_DIR, expandHome } from '../paths.ts'
 import type { FundingPick, FundingSource, Ports } from '../ports/index.ts'
 import type { SessionSignal } from '../team/types.ts'
 import { baseName } from '../usage/attribution.ts'
-import { readJson, writeJson } from '../store.ts'
+import { readJson, writeJson, type Paths } from '../store.ts'
 import { writeOver, type LeftOver } from './over-threshold.ts'
 import { missingHooksReason, readMemberSources, recordMemberSource, type MemberSource } from './funding.ts'
 import { finishExit, startWatched, type WatchdogDeps } from './lifecycle.ts'
@@ -212,7 +212,8 @@ function runMove(config: Config, ports: Ports, positional: readonly string[], fl
  * left on a source past its threshold, with the time since it was first seen so, is kept for the finding M-OVER-THRESHOLD, also when autoMove is off.
  * Returns the text to print, or null when there was nothing to move or say.
  */
-export function autoMove(config: Config, ports: Ports, deps: WatchdogDeps): string | null {
+/** `paths` is needed, not optional: it is where the ticket sessions are read from, which no move restarts. */
+export function autoMove(config: Config, ports: Ports, deps: WatchdogDeps & { readonly paths: Paths }): string | null {
   if (config.launch?.funding === undefined) return null
   const run = runMove(config, ports, ['move'], config.launch.funding.autoMove === true ? {} : { 'dry-run': true }, deps, { isGuarded: true })
   if (run.isKnown && deps.memberOverPath !== undefined) writeOver(deps.memberOverPath, run.left, deps.now())

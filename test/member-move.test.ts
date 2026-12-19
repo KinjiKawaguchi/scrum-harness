@@ -75,7 +75,7 @@ describe('moving a member to the account the node picks', () => {
       launchers: { 'claude-code': claudeCodeLauncher, codex: codexLauncher },
     })
     let at = (world.auto?.at ?? NOW).getTime()
-    const deps: WatchdogDeps = { startFailuresPath: p.startFailures, memberSourcesPath: p.memberSources, now: () => new Date(at), sleep: (ms) => void (at += ms), signals: () => world.signalsAtMove ?? signals, memberMovesPath: p.memberMoves, memberOverPath: p.memberOver, paths: p }
+    const deps: WatchdogDeps & { readonly paths: Paths } = { startFailuresPath: p.startFailures, memberSourcesPath: p.memberSources, now: () => new Date(at), sleep: (ms) => void (at += ms), signals: () => world.signalsAtMove ?? signals, memberMovesPath: p.memberMoves, memberOverPath: p.memberOver, paths: p }
     const autoText = world.auto === undefined ? null : autoMove(config, ports, deps)
     const text = world.auto === undefined ? memberCommand(config, ports, args, world.flags ?? {}, deps) : ''
     return { text, autoText, calls, started }
