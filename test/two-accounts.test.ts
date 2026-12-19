@@ -148,6 +148,9 @@ describe('the team\'s user on a machine set up by the script', { skip: accounts?
   })
 
   it('finds the programs of the tools folder first, in sessions that run as it and in no other, cannot change them, and runs the checkout there with them', () => {
+    // Earlier rows set the account up again with other options, and the rule is what the options of the last run say.
+    const reset = setUp()
+    assert.equal(reset.status, 0, reset.stderr)
     const pathOf = (...as: string[]): string => spawnSync('sudo', ['-n', ...as, 'sh', '-c', 'printf %s "$PATH"'], { encoding: 'utf8' }).stdout
     const diagnosis = (): string => ['sudo -n cat /etc/sudoers.d/scrum-team-' + team, 'sudo -V | head -1', 'sudo -n -V | grep -i secure', 'sudo -n grep -rn secure_path /etc/sudoers /etc/sudoers.d'].map((line) => spawnSync('sh', ['-c', line], { encoding: 'utf8' }).stdout).join('\n')
     assert.ok(pathOf('-u', team, '--').startsWith(`${tools}/bin:`), pathOf('-u', team, '--') + '\n' + diagnosis())
