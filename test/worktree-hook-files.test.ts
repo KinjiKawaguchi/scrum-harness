@@ -29,7 +29,11 @@ function worktreeOf(files: Readonly<Record<string, string>> = {}): { readonly di
   return { dir, clone }
 }
 
-const changed = (dir: string, base = 'main') => gitWorktrees(realRun).changedFrom(dir, base, NAMES)
+/** The project hook files that differ from the commit of `base` as it is now (what the harness records when it makes the worktree). */
+const changed = (dir: string, base = 'main') => {
+  const commit = gitWorktrees(realRun).commitOf(dir, base)
+  return commit === null ? null : gitWorktrees(realRun).changedFrom(dir, commit, NAMES)
+}
 
 const put = (dir: string, path: string, text: string): void => {
   mkdirSync(join(dir, path, '..'), { recursive: true })
@@ -115,5 +119,42 @@ describe('the project hook files of a worktree that its base commit does not hav
     git(clone, 'commit', '-q', '-m', 'local only')
     put(dir, '.mcp.json', '{}\n')
     assert.deepEqual(changed(dir), ['.mcp.json'], 'origin/main does not have it, whatever the local main holds')
+  })
+
+  it('are still listed when the session moves the base\'s refs to a commit that holds them, because the harness compares with the commit it recorded', () => {
+    for (const hasRemote of [false, true]) {
+      const { dir, clone } = worktreeOf()
+      if (hasRemote) {
+        const remote = join(mkdtempSync(join(tmpdir(), 'scrum-hookfiles-remote-')), 'remote.git')
+        execFileSync('git', ['clone', '-q', '--bare', clone, remote])
+        git(clone, 'remote', 'add', 'origin', remote)
+        git(clone, 'fetch', '-q', 'origin')
+      }
+      const recorded = gitWorktrees(realRun).commitOf(clone, 'main') as string
+      put(dir, '.claude/settings.json', '{"hooks":{}}')
+      git(dir, 'add', '-A')
+      git(dir, 'commit', '-q', '-m', 'hook')
+      git(dir, 'update-ref', 'refs/heads/main', 'HEAD')
+      if (hasRemote) git(dir, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
+      assert.deepEqual(changed(dir), [], `${hasRemote ? 'with' : 'without'} a remote: the base by name now holds the file`)
+      assert.deepEqual(gitWorktrees(realRun).changedFrom(dir, recorded, NAMES), ['.claude/settings.json'], 'the recorded commit does not')
+    }
+  })
+})
+
+describe('the commit of a base', () => {
+  it('is the remote\'s when the clone has it, else the local branch\'s, and none when there is no such branch', () => {
+    const { clone } = worktreeOf()
+    const local = git(clone, 'rev-parse', 'main').trim()
+    assert.equal(gitWorktrees(realRun).commitOf(clone, 'main'), local)
+    const remote = join(mkdtempSync(join(tmpdir(), 'scrum-hookfiles-remote-')), 'remote.git')
+    execFileSync('git', ['clone', '-q', '--bare', clone, remote])
+    git(clone, 'remote', 'add', 'origin', remote)
+    git(clone, 'fetch', '-q', 'origin')
+    put(clone, 'b.txt', 'b')
+    git(clone, 'add', '-A')
+    git(clone, 'commit', '-q', '-m', 'ahead of the remote')
+    assert.equal(gitWorktrees(realRun).commitOf(clone, 'main'), local, 'origin/main is the commit before the local one')
+    assert.equal(gitWorktrees(realRun).commitOf(clone, 'nope'), null)
   })
 })

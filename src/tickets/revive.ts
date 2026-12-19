@@ -42,7 +42,7 @@ export function revive(config: Config, ports: Ports, deps: TicketDeps, session: 
   const limit = ticket.dispatch === undefined ? null : overLimit(ticket.dispatch, ports, ticket.worktrees, existsSync)
   if (limit !== null) return `${label} has stopped; it is not started again while ${limit}`
   budget.revived += 1
-  const text = launchSession(config, ports, deps, { found, branch: session.branch, read, base: session.base, from: session.branch, restarted: true, ...(session.member === undefined ? {} : { member: session.member }), isDryRun: false })
+  const text = launchSession(config, ports, deps, { found, branch: session.branch, read, base: session.base, from: session.branch, restarted: true, ...(session.baseSha === undefined ? {} : { baseSha: session.baseSha }), ...(session.member === undefined ? {} : { member: session.member }), isDryRun: false })
   const started = readTicketSessions(path).find((one) => one.name === session.name)
   if (started === undefined || started.startedAt === session.startedAt) {
     markDead(path, session, now, text.slice(0, 200), recent)

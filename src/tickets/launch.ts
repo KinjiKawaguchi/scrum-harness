@@ -49,6 +49,8 @@ export type SessionRequest = {
   readonly restarted?: boolean
   /** The member the session works for: who started it, kept in the record so that a session started again works for the same one */
   readonly member?: string
+  /** The base commit recorded when the session's worktree was first made; none for the first start, which reads it */
+  readonly baseSha?: string
   readonly isDryRun: boolean
 }
 
@@ -61,7 +63,7 @@ const handoffOf = (ticket: TicketConfig): PromptFacts['handoff'] => (ticket.hand
 export function launchSession(config: Config, ports: Ports, deps: TicketDeps, request: SessionRequest): string {
   const ticket = config.launch?.ticket
   if (ticket === undefined || deps.paths === undefined) return 'the team has no launch.ticket in its configuration, so it makes no ticket sessions'
-  const { found, branch, read, base, from, returned, restarted, member, isDryRun } = request
+  const { found, branch, read, base, from, returned, restarted, member, baseSha, isDryRun } = request
   const { ref, name } = found
   const untrusted = untrustedReason(name, labelOf(ref), read.authorAssociation)
   if (untrusted !== null) return untrusted
@@ -87,7 +89,7 @@ export function launchSession(config: Config, ports: Ports, deps: TicketDeps, re
   if (isDryRun) return `${name}: would start in ${dir} on ${branch} from ${from}, on ${spec.product ?? 'claude-code'}${member === undefined ? '' : ` as the launch entry of ${member}`}${account}`
   const record = { name, ticket: ref, branch, base, worktree: dir, ...(member === undefined ? {} : { member }), ...(outcome.kind === 'picked' && outcome.pick.source !== undefined ? { source: outcome.pick.source } : {}), startedAt: deps.now().toISOString() }
   const configDir = spec.configDir === undefined ? (outcome.kind === 'picked' ? outcome.pick.env.CLAUDE_CONFIG_DIR : undefined) : expandHome(spec.configDir)
-  return begin({ config, ports, deps, repoPath: found.repoPath, dir, from, account, record, configDir }, makePlan)
+  return begin({ config, ports, deps, repoPath: found.repoPath, dir, from, account, record, configDir, ...(baseSha === undefined ? {} : { baseSha }) }, makePlan)
 }
 
 type Begun = {
@@ -101,15 +103,18 @@ type Begun = {
   readonly record: Parameters<typeof withSession>[1]
   /** The configuration folder of the login the session starts under; none when it starts under the home folder's */
   readonly configDir: string | undefined
+  /** The base commit recorded at the first start; read from the clone's refs only when there is none */
+  readonly baseSha?: string
 }
 
 /**
- * Why a session is not started in the worktree, or null: it holds a project hook, settings or MCP file that the base commit does not (`PROJECT_HOOK_NAMES`),
+ * Why a session is not started in the worktree, or null: it holds a project hook, settings or MCP file that the base commit does not (`PROJECT_HOOK_NAMES`), by the
+ * commit the harness recorded when it made the worktree (a ref of the clone is one a session can move),
  * which would run its code as the session starts. However the file came to be there, a person looks at it first; the guards that refuse a session the writing of
  * it are a deterrent, and this is what holds.
  */
-function projectHooksProblem(ports: Ports, dir: string, base: string): string | null {
-  const changed = ports.worktrees.changedFrom(dir, base, PROJECT_HOOK_NAMES)
+function projectHooksProblem(ports: Ports, dir: string, baseCommit: string, base: string): string | null {
+  const changed = ports.worktrees.changedFrom(dir, baseCommit, PROJECT_HOOK_NAMES)
   if (changed === null) return `the worktree's project hook files could not be compared with ${base}, so no session is started in it until a person looks`
   if (changed.length === 0) return null
   const shown = changed.slice(0, 5).join(', ')
@@ -130,7 +135,12 @@ function begin(started: Begun, makePlan: () => ReturnType<typeof planMember>): s
     }
   }
   const undo = (): void => (isThere ? undefined : removeQuietly(ports, repoPath, dir))
-  const unsafe = projectHooksProblem(ports, dir, record.base)
+  const baseSha = started.baseSha ?? ports.worktrees.commitOf(repoPath, record.base)
+  if (baseSha === null) {
+    undo()
+    return `${name}: not started: the commit of ${record.base} could not be read, so the worktree's project hook files cannot be compared with it`
+  }
+  const unsafe = projectHooksProblem(ports, dir, baseSha, record.base)
   if (unsafe !== null) {
     undo()
     return `${name}: not started: ${unsafe}`
@@ -149,7 +159,7 @@ function begin(started: Begun, makePlan: () => ReturnType<typeof planMember>): s
       return `${result.text}${importsNote}`
     }
     const path = deps.paths?.ticketSessions ?? ''
-    saveTicketSessions(path, withSession(readTicketSessions(path), record))
+    saveTicketSessions(path, withSession(readTicketSessions(path), { ...record, baseSha }))
     return `${result.text}${account}`
   } catch (error) {
     undo()

@@ -29,7 +29,11 @@ export function gitWorktrees(run: Run, os: OsProcesses = realProcesses): Worktre
       return tip.stdout.trim() === mergedHead && git(repoPath, 'branch', '-D', branch).status === 0 ? 'removed' : 'kept'
     },
     stopProcessesIn: (dir) => stopProcessesIn(run, dir, os),
-    changedFrom: (dir, base, names) => changedFrom(run, dir, base, names),
+    changedFrom: (dir, baseCommit, names) => changedFrom(run, dir, baseCommit, names),
+    commitOf: (repoPath, base) => {
+      const commit = git(repoPath, 'rev-parse', '--verify', '--quiet', `${has(repoPath, `refs/remotes/origin/${base}`) ? `origin/${base}` : base}^{commit}`)
+      return commit.status === 0 && /^[0-9a-f]{40,64}$/.test(commit.stdout.trim()) ? commit.stdout.trim() : null
+    },
     removeScratch,
     removeLeftover: (dir) => {
       if (!existsSync(dir) || existsSync(join(dir, '.git'))) return false

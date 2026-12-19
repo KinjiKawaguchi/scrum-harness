@@ -440,7 +440,7 @@ describe('how far a ticket session is trusted when it takes the launch entry of 
     assert.match(planted.text, /^app-42: not started: the worktree has \.claude\/settings\.json that main does not have: .*a person looks at them first/)
     assert.equal(planted.w.started.length, 0)
     assert.deepEqual(removed, [join(worktrees, 'app-42')])
-    assert.deepEqual(asked[0], { dir: join(worktrees, 'app-42'), base: 'main', names: ['.claude', '.codex', '.mcp.json'] })
+    assert.deepEqual(asked[0], { dir: join(worktrees, 'app-42'), base: 'a'.repeat(40), names: ['.claude', '.codex', '.mcp.json'] })
     const unreadable = refuse(null)
     assert.match(unreadable.text, /^app-42: not started: the worktree's project hook files could not be compared with main/)
     assert.equal(unreadable.w.started.length, 0)
@@ -448,6 +448,27 @@ describe('how far a ticket session is trusted when it takes the launch entry of 
     assert.match(many.text, /and 2 more that main does not have/)
     const none = refuse([])
     assert.match(none.text, /^app-42: started/)
+  })
+
+  it('keeps the base commit it read when it made the worktree, and refuses to start when it cannot read one', () => {
+    const p = state()
+    const w = world()
+    startTicket(configWith(), w.ports, depsOf(p), 'app#42', false)
+    assert.equal(readTicketSessions(p.ticketSessions)[0]?.baseSha, 'a'.repeat(40))
+    const unreadable = world()
+    const ports = { ...unreadable.ports, worktrees: { ...unreadable.ports.worktrees, commitOf: () => null } }
+    assert.match(startTicket(configWith(), ports, depsOf(state()), 'app#42', false), /^app-42: not started: the commit of main could not be read/)
+    assert.equal(unreadable.started.length, 0)
+  })
+
+  it('leaves a worktree that was already there where it is when it refuses, and removes none it did not make', () => {
+    const removed: string[] = []
+    const w = world()
+    const dirOf = join(worktrees, 'app-42')
+    const ports = { ...w.ports, worktrees: { ...w.ports.worktrees, state: () => 'clean' as const, changedFrom: () => ['.claude/settings.json'], remove: (_repo: string, dir: string) => void removed.push(dir) } }
+    mkdirSync(dirOf, { recursive: true })
+    assert.match(startTicket(configWith(), ports, depsOf(state()), 'app#42', false), /^app-42: not started: the worktree has \.claude\/settings\.json/)
+    assert.deepEqual([removed, w.started.length], [[], 0])
   })
 
   it('still takes the member\'s configuration folder, which is the login the session runs under', () => {

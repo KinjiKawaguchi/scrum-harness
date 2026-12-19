@@ -89,6 +89,15 @@ describe('a session that stopped before its ticket was done', () => {
     assert.equal(w.started.length, 0)
   })
 
+  it('is compared, when it is started again, with the commit recorded at its first start, and not with the base as the clone names it now', () => {
+    const w = world([record(42, { baseSha: 'b'.repeat(40) })], { windows: [] })
+    const compared: string[] = []
+    const ports = { ...w.ports, worktrees: { ...w.ports.worktrees, commitOf: () => { throw new Error('the clone\'s refs are not read again') }, changedFrom: (_dir: string, commit: string) => (compared.push(commit), []) } }
+    assert.match(endTicketSessions(config, ports, w.deps).join('\n'), /app-42: app#42 had stopped and is started again/)
+    assert.deepEqual(compared, ['b'.repeat(40)])
+    assert.equal(readTicketSessions(w.p.ticketSessions)[0]?.baseSha, 'b'.repeat(40))
+  })
+
   it('is not brought back once its record is removed by hand: only a record is started again', () => {
     const w = world([record(1)], { windows: [] })
     saveTicketSessions(w.p.ticketSessions, [])

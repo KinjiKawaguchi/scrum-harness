@@ -38,12 +38,11 @@ function hashOf(run: Run, dir: string, relative: string): { readonly sha: string
 /**
  * The files and links of the worktree `dir` under `names` that the base's commit does not have as they are, whichever way they came to be there: written, moved
  * in, unpacked, restored by git, committed on the branch. A file the base has, with the content it has, is not one. Null when the base or a file cannot be read.
- * `base` is the branch the worktree's branch was made from: the remote's when the clone has it, as the worktree was made.
+ * `baseCommit` is a commit, not a name: a name is a ref in the clone, which a session can move.
  */
-export function changedFrom(run: Run, dir: string, base: string, names: readonly string[]): readonly string[] | null {
+export function changedFrom(run: Run, dir: string, baseCommit: string, names: readonly string[]): readonly string[] | null {
   try {
-    const remote = run('git', ['-C', dir, 'rev-parse', '--verify', '--quiet', `refs/remotes/origin/${base}`]).status === 0
-    const held = heldAt(run, dir, remote ? `origin/${base}` : base, names)
+    const held = heldAt(run, dir, baseCommit, names)
     if (held === null) return null
     return entriesUnder(dir, names).filter((relative) => {
       const was = held.get(relative)

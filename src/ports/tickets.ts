@@ -103,10 +103,12 @@ export type Worktrees = {
   /** Removes the worktree. Throws when it holds changes: removing never loses work. */
   readonly remove: (repoPath: string, dir: string) => void
   /**
-   * The files and links of the worktree under `names` (folders and files, as paths from `dir`) that the commit of `base`, the branch it was made from, does not have
-   * as they are: whichever way they came to be there. Empty when there are none; null when the base or a file cannot be read.
+   * The files and links of the worktree under `names` (folders and files, as paths from `dir`) that the commit `baseCommit` does not have as they are: whichever
+   * way they came to be there. Empty when there are none; null when the commit or a file cannot be read.
    */
-  readonly changedFrom: (dir: string, base: string, names: readonly string[]) => readonly string[] | null
+  readonly changedFrom: (dir: string, baseCommit: string, names: readonly string[]) => readonly string[] | null
+  /** The commit of the branch `base` of the clone at `repoPath`: the remote's when the clone has it, as a worktree is made from it. Null when it cannot be read. */
+  readonly commitOf: (repoPath: string, base: string) => string | null
   /** null when it cannot be read */
   readonly state: (dir: string) => WorktreeState | null
   /**

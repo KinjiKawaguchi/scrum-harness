@@ -9,6 +9,8 @@ export type TicketSession = {
   /** The branch the session works on, and the one it was made from */
   readonly branch: string
   readonly base: string
+  /** The commit of the base when the worktree was made, kept by the harness (not read from the clone's refs, which a session can move): what the project hook files of the worktree are compared with before any session starts in it */
+  readonly baseSha?: string
   /** The worktree the harness made for it, which it removes when the session ends */
   readonly worktree: string
   /** The member it works for (who started it: `--as`, the dispatch's `as`), when one was named; the org chart shows the session under it */
