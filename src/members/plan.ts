@@ -95,8 +95,11 @@ export function planMember(config: Config, name: string, stateDir: string, path:
   const unkept = ticket === undefined ? null : unkeptReason(name, spec, ticket.kept)
   if (unkept !== null) return { problem: unkept }
   const mcp = mcpServerOf(config, ticket?.agent ?? name)
+  // The server's command and its key are the harness user's: run under another user it would reach for files that user cannot read, or use the wrong key.
+  if (ticket === undefined && spec.user !== undefined && mcp !== null) return { problem: `${name} runs as the user ${spec.user}, and launch.mcp does not reach a session of another user yet: remove launch.mcp, or drop user from launch.members.${name}` }
   const argv = launchers[spec.product ?? 'claude-code']({ name, spec, brief, ...(resume === undefined ? {} : { resume: resume.sessionId }), ...(mcp === null ? {} : { mcp }), ...(ticket?.denied === undefined ? {} : { denied: ticket.denied }), ...(ticket?.kept === undefined ? {} : { kept: ticket.kept }) })
-  const user = ticket?.user
+  // A ticket session runs as the user its machine names; a member, as the user its own entry names.
+  const user = ticket === undefined ? spec.user : ticket.user
   const env = {
     ...(ticket?.env ?? {}),
     SCRUM_STATE_DIR: stateDir,

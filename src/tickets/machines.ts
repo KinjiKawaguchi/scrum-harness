@@ -1,3 +1,5 @@
+import { OS_USER } from '../members/config.ts'
+
 /**
  * The machines a team's tickets can run on: the name a ticket's `Runs on:` line uses, the name the machine's own hostname has when it differs, and (for a machine
  * other than the one that starts the ticket) how to reach it. A name that is not listed is taken as a hostname, and a ticket for it is refused when it is not this machine.
@@ -25,8 +27,6 @@ export const MACHINE_WORDS =
   'it takes names of machines (letters, digits and . _ -, up to 40) and for each hostname (the first label of its hostname), ssh (a host or user@host, not starting with -) command (a list of words, the first an absolute path or a bare word) config (an object laid over the configuration made there) keys (agency: the absolute path of the agency program, dir: the absolute path of the folder of key files) and user (the name of an operating-system account, not root)'
 
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$/
-/** An account name of a Linux machine: what `useradd` takes, in lower case. */
-export const OS_USER = /^[a-z_][a-z0-9_-]{0,31}$/
 const SSH = /^[A-Za-z0-9_][A-Za-z0-9._@:-]{0,99}$/
 const WORD = /^[^\u0000-\u001f\u007f]{1,500}$/
 const FIRST_WORD = /^(?:\/[^\u0000-\u001f\u007f]{1,499}|[A-Za-z0-9][A-Za-z0-9._-]{0,99})$/
