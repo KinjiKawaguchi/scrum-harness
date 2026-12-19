@@ -1,6 +1,6 @@
 import { fileURLToPath } from 'node:url'
 import { codexSetting } from '../../members/mcp.ts'
-import type { McpServer, ProductLauncher } from '../../ports/launcher.ts'
+import type { KeptPaths, McpServer, ProductLauncher } from '../../ports/launcher.ts'
 
 /** The hooks a Codex member runs, with the time each may take (seconds). The same events and limits as the hooks of a Claude Code member. */
 const HOOKS: readonly (readonly [string, number])[] = [
@@ -32,15 +32,32 @@ function hookArguments(scrum: string): readonly string[] {
 /** `-c mcp_servers.agency={command=...,args=[...]}`: the node's MCP server for this member, given at the start, so nothing is written under `~/.codex`. */
 const mcpArguments = (mcp: McpServer | undefined): readonly string[] => (mcp === undefined ? [] : ['-c', codexSetting(mcp)])
 
+/** The name of the permission profile a session with kept paths runs under. */
+const KEPT_PROFILE = 'scrum-ticket'
+
+/**
+ * The permission profile that keeps a session from paths: the workspace profile, with each hidden path out of reach (`none`) and each read-only path readable
+ * and not writable. It is the session's `default_permissions`, so it takes the place of the user's own sandbox setting. Given as a TOML inline table by `-c`,
+ * since a path is a key there and the dotted form of `-c` does not take one with a `/` in it.
+ */
+function keptArguments(kept: KeptPaths | undefined): readonly string[] {
+  if (kept === undefined || kept.hidden.length + kept.readOnly.length === 0) return []
+  const entry = (access: string) => (path: string) => `${tomlString(path)}=${tomlString(access)}`
+  const filesystem = [...kept.hidden.map(entry('none')), ...kept.readOnly.map(entry('read'))].join(',')
+  return ['-c', `default_permissions=${tomlString(KEPT_PROFILE)}`, '-c', `permissions.${KEPT_PROFILE}={extends=":workspace",filesystem={${filesystem}}}`]
+}
+
 /**
  * `codex [options] "<brief>"` with the harness's hooks passed by `-c`. Nobody can answer a hook trust prompt in a member's window, so the hooks are trusted
  * for the session (`--dangerously-bypass-hook-trust`); this also trusts any hook a project of the member defines. Approvals and the sandbox follow the
  * user's Codex configuration unless the member says `sandbox`, and `permissions: "skip"` is the only way `--dangerously-bypass-approvals-and-sandbox` is passed.
+ * A session given `kept` paths runs under the permission profile that keeps it from them (`keptArguments`), and then `sandbox` is not passed: the profile is its sandbox.
  * A Codex session has no name flag: the member is known by `SCRUM_NAME`.
  */
-export const codexLauncher: ProductLauncher = ({ spec, brief, mcp }, scrum = SCRUM) => [
+export const codexLauncher: ProductLauncher = ({ spec, brief, mcp, kept }, scrum = SCRUM) => [
   'codex',
-  ...(spec.permissions === 'skip' ? ['--dangerously-bypass-approvals-and-sandbox'] : spec.sandbox === undefined ? [] : ['-s', spec.sandbox]),
+  ...(spec.permissions === 'skip' ? ['--dangerously-bypass-approvals-and-sandbox'] : spec.sandbox === undefined || keptArguments(kept).length > 0 ? [] : ['-s', spec.sandbox]),
+  ...keptArguments(kept),
   '--dangerously-bypass-hook-trust',
   ...(spec.model === undefined ? [] : ['-m', spec.model]),
   ...(spec.effort === undefined ? [] : ['-c', `model_reasoning_effort=${tomlString(spec.effort)}`]),
