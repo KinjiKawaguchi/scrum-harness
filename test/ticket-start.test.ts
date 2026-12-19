@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { claudeCodeLauncher } from '../src/adapters/claude-code/launch.ts'
@@ -13,6 +14,7 @@ import { resolveTicket } from '../src/tickets/resolve.ts'
 import { readTicketSessions, saveTicketSessions, type TicketSession } from '../src/tickets/sessions.ts'
 import type { TicketDeps } from '../src/tickets/launch.ts'
 import { startTicket } from '../src/tickets/start.ts'
+import { processStartedAt, startFromProc, startLockKey, takeStartLock } from '../src/tickets/start-lock.ts'
 import { fakePorts, fakeWorktrees } from './fake-ports.ts'
 import { saveSnapshot } from '../src/board/snapshot.ts'
 import type { BoardItem } from '../src/board/types.ts'
@@ -75,7 +77,7 @@ describe('scrum ticket start', () => {
   it('does not make the worktree while another start of the same ticket holds its lock, and says so; the lock is let go afterwards', () => {
     const p = state()
     const w = world()
-    const lock = p.ticketStartLock('app-42')
+    const lock = p.ticketStartLock(startLockKey('example-org/app', 42, ticket.repos['example-org/app'] as string))
     mkdirSync(dirname(lock), { recursive: true })
     writeFileSync(lock, String(process.ppid))
     assert.match(startTicket(config, w.ports, depsOf(p), 'app#42', false), /^app-42: not started: another start of this ticket is making its worktree/)
@@ -85,12 +87,75 @@ describe('scrum ticket start', () => {
     assert.equal(existsSync(lock), false, 'the lock is let go')
   })
 
+  it('is not stopped for good by the lock of a start that died without letting it go: a lock of a process that is gone is taken over', () => {
+    const p = state()
+    const w = world()
+    const lock = p.ticketStartLock(startLockKey('example-org/app', 42, ticket.repos['example-org/app'] as string))
+    mkdirSync(dirname(lock), { recursive: true })
+    // The pid of a process that has finished (killed, or the machine lost power): nothing lives under it.
+    const gone = spawnSync(process.execPath, ['-e', '0'])
+    writeFileSync(lock, String(gone.pid))
+    assert.match(startTicket(config, w.ports, depsOf(p), 'app#42', false), /^app-42: started/)
+    assert.equal(w.added.length, 1)
+    assert.equal(existsSync(lock), false)
+  })
+
+  it('is not stopped by a lock whose pid runs another process: the process started after the lock was written, so it is not the holder', () => {
+    const p = state()
+    const w = world()
+    const lock = p.ticketStartLock(startLockKey('example-org/app', 42, ticket.repos['example-org/app'] as string))
+    mkdirSync(dirname(lock), { recursive: true })
+    // The pid of a live process (the parent of this one), in a lock written before that process started: the holder died and its pid was given again.
+    writeFileSync(lock, String(process.ppid))
+    utimesSync(lock, 0, 0)
+    assert.match(startTicket(config, w.ports, depsOf(p), 'app#42', false), /^app-42: started/)
+    assert.equal(w.added.length, 1)
+  })
+
+  it('holds for a process that started before the lock was written, and takes over when the start time cannot be told', () => {
+    const lock = join(mkdtempSync(join(tmpdir(), 'scrum-start-lock-')), 'app-42.lock')
+    writeFileSync(lock, String(process.ppid))
+    assert.equal(takeStartLock(lock), false, 'a live holder that started earlier')
+    assert.equal(takeStartLock(lock, () => Date.now() - 86_400_000), false, 'a holder that started a day ago')
+    utimesSync(lock, 0, 0)
+    assert.equal(takeStartLock(lock, () => null), true, 'a live pid whose start cannot be told is not taken for the holder')
+    assert.equal(takeStartLock(lock, () => Date.now()), true, 'a process that started after the lock was written is not its holder')
+  })
+
+  it('allows for the clock\'s second: a process that started within two seconds after the lock\'s time is still taken for its holder', () => {
+    const lock = join(mkdtempSync(join(tmpdir(), 'scrum-start-lock-')), 'app-42.lock')
+    writeFileSync(lock, String(process.ppid))
+    const written = statSync(lock).mtimeMs
+    assert.equal(takeStartLock(lock, () => written + 1_000), false)
+    assert.equal(takeStartLock(lock, () => written + 5_000), true)
+  })
+
+  it('reads the start of a process from /proc: the 22nd field in ticks after the boot time, whatever the process is called', () => {
+    const procStat = 'cpu  1 2 3\nbtime 1700000000\nprocesses 5\n'
+    const fields = 'S 1 1 1 0 -1 4194560 100 0 0 0 1 2 0 0 20 0 1 0 12345 1000 10'
+    for (const name of ['node', 'a b (c) d', ')(']) assert.equal(startFromProc(`4242 (${name}) ${fields}`, procStat), (1700000000 + 12345 / 100) * 1000, name)
+    assert.equal(startFromProc('4242 (node) S 1', procStat), null)
+    assert.equal(startFromProc(`4242 (node) ${fields}`, 'cpu 1\n'), null)
+  })
+
+  it('does not share the lock of two tickets of the same name in different repositories, or of the same ticket in two clones', () => {
+    const keys = [startLockKey('acme/app', 1, '/clones/app'), startLockKey('other/app', 1, '/clones/app'), startLockKey('acme/app', 1, '/other/app'), startLockKey('acme/app', 11, '/clones/app')]
+    assert.equal(new Set(keys).size, 4)
+    assert.equal(startLockKey('acme/app', 1, '/clones/app'), keys[0])
+  })
+
+  it('tells when a process started', () => {
+    const started = processStartedAt(process.pid)
+    assert.ok(started !== null && Math.abs(started - (Date.now() - process.uptime() * 1000)) < 5_000, `started ${started}`)
+    assert.equal(processStartedAt(2 ** 22 + 12345), null)
+  })
+
   it('lets the lock go when the worktree cannot be made', () => {
     const p = state()
     const w = world()
     const failing = { ...w.ports, worktrees: { ...w.ports.worktrees, add: () => { throw new Error('disk full') } } }
     assert.match(startTicket(config, failing, depsOf(p), 'app#42', false), /the worktree could not be made: disk full/)
-    assert.equal(existsSync(p.ticketStartLock('app-42')), false)
+    assert.equal(existsSync(p.ticketStartLock(startLockKey('example-org/app', 42, ticket.repos['example-org/app'] as string))), false)
   })
 
   it('shows what would start with --dry-run, and makes and records nothing', () => {
