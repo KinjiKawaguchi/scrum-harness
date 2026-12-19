@@ -154,6 +154,30 @@ describe('members and other sessions', () => {
     assert.equal(readJson<{ state: string } | null>(join(p.heartbeats, 'sid-SWE1.json'), null)?.state, 'waiting')
   })
 
+  it('keeps the first line of what the prompt asks, and nothing of the rest of the message, while the member waits at it', () => {
+    handleHook('Notification', { notification_type: 'permission_prompt', message: '\n  Claude needs your permission to use Bash\nrm -rf /tmp/secret-path --token=abc123' }, deps('SWE1'))
+    const beat = readJson<{ state: string; prompt?: string } | null>(join(p.heartbeats, 'sid-SWE1.json'), null)
+    assert.deepEqual([beat?.state, beat?.prompt], ['waiting', 'Claude needs your permission to use Bash'])
+    assert.equal(JSON.stringify(beat).includes('rm -rf'), false)
+    assert.equal(JSON.stringify(beat).includes('abc123'), false)
+  })
+
+  it('drops the line when the member goes on, and keeps none for a prompt with no message', () => {
+    handleHook('Notification', { notification_type: 'permission_prompt', message: 'Claude needs your permission to use Edit' }, deps('SWE1'))
+    handleHook('PostToolUse', { tool_name: 'Read', tool_input: {} }, deps('SWE1'))
+    const beat = readJson<{ state: string; prompt?: string } | null>(join(p.heartbeats, 'sid-SWE1.json'), null)
+    assert.deepEqual([beat?.state, beat?.prompt], ['busy', undefined])
+    handleHook('Notification', { notification_type: 'permission_prompt' }, deps('SWE2'))
+    assert.equal(readJson<{ prompt?: string } | null>(join(p.heartbeats, 'sid-SWE2.json'), null)?.prompt, undefined)
+  })
+
+  it('keeps at most 200 characters, and shows a hidden character as a question mark', () => {
+    handleHook('Notification', { notification_type: 'permission_prompt', message: `${'x'.repeat(300)}` }, deps('SWE1'))
+    assert.equal(readJson<{ prompt?: string } | null>(join(p.heartbeats, 'sid-SWE1.json'), null)?.prompt?.length, 200)
+    handleHook('Notification', { notification_type: 'permission_prompt', message: 'use \u202eBash' }, deps('SWE2'))
+    assert.equal(readJson<{ prompt?: string } | null>(join(p.heartbeats, 'sid-SWE2.json'), null)?.prompt, 'use ?Bash')
+  })
+
   it('does nothing in a session outside the team', () => {
     const result = handleHook('Stop', { stop_hook_active: false }, deps(null))
     assert.equal(result.stdout, undefined)

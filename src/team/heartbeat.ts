@@ -62,6 +62,7 @@ export function writeHeartbeat(
   now: Date,
   stateSince: Date = now,
   isObservedState = false,
+  prompt?: string,
 ): void {
   const path = join(p.heartbeats, `${identity.sessionId}.json`)
   withSessionLock(path, () => {
@@ -81,7 +82,9 @@ export function writeHeartbeat(
       if (prev !== null && isChange) mark(prev.updatedAt, prev.name, prev.state)
       return
     }
-    writeJson(path, { ...(next ?? prev), pid: identity.pid, isLogged: true, isObserved: isObservedState })
+    // What a prompt asks belongs to the state `waiting` it was read in: the next state does not carry it, and a state that goes on keeps it.
+    const written = next === null ? prev : state === 'waiting' && prompt !== undefined ? { ...next, prompt } : next
+    writeJson(path, { ...written, pid: identity.pid, isLogged: true, isObserved: isObservedState })
   })
 }
 
