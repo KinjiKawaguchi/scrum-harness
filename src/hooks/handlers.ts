@@ -14,10 +14,10 @@ import { baseName } from '../usage/attribution.ts'
 import { openedPullRequest, recordPrAuthor } from '../team/pr-authors.ts'
 import { roleOf, type Identity } from '../team/identity.ts'
 import type { ActivityState } from '../team/types.ts'
-import { specOf } from '../members/plan.ts'
 import { askingSentence, chatAskReason } from './ask-owner.ts'
 import { keyScopeOf, noticeKeyScopeOf, projectHookFilesOf } from '../tickets/key-scope.ts'
 import { readTicketSessions } from '../tickets/sessions.ts'
+import { productOf } from './product.ts'
 import { selfGuardReason } from './self-guard.ts'
 import { takeNotices } from '../notices/mailbox.ts'
 import { prOwnerReason } from './pr-owner-guard.ts'
@@ -248,7 +248,7 @@ function lastWords(input: HookInput, sessionId: string, member: string | null, d
   if (given !== null && !isMeasuring) return given
   const read = replyFromTranscript(input, sessionId, deps, since)
   if (member !== null && isMeasuring && read !== null) {
-    noteStopMeasure(deps.p.talk, { member, product: specOf(deps.config, member).product ?? 'claude-code', measuredAt: deps.now.toISOString(), payloadHasLastMessage: given !== null, payloadKeys: Object.keys(input), transcriptReadyAfterMs: read.readyAfterMs, waitedMs: read.waitedMs })
+    noteStopMeasure(deps.p.talk, { member, product: productOf(deps, member), measuredAt: deps.now.toISOString(), payloadHasLastMessage: given !== null, payloadKeys: Object.keys(input), transcriptReadyAfterMs: read.readyAfterMs, waitedMs: read.waitedMs })
   }
   return given ?? read?.text ?? null
 }
