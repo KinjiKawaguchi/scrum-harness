@@ -160,6 +160,10 @@ function isProtectedWord(word: string, p: Paths, cwd: string | null = null, refu
 const namesStoreFile = (path: string): boolean => STORE_NAMES.some((name) => path.includes(name)) || path.split('/').includes('shell-patterns')
 
 /** Where a `cd` (or `pushd`) goes, when it is a place a path can be told from: an absolute path, or one under the directory an earlier `cd` went to. */
+/** The words that run a file, a function or a string in this shell, which can move the working folder where the line does not say: `source`, `.`, `eval`, `builtin`, `command`, `trap`, `exec` and `function`. */
+const FOLDER_MOVERS = new Set(['source', '.', 'eval', 'builtin', 'command', 'trap', 'exec', 'function', 'coproc'])
+const movesFolderUntraceably = (command: SimpleCommand): boolean => FOLDER_MOVERS.has(basename(effective(command.words)[0] ?? ''))
+
 /** Whether a `cd`, `pushd` or `popd` goes where the line does not say: back (`cd -`, `popd`), to a place of the stack (`pushd +1`), or by a search path the line sets. */
 function movesUntraceably(words: readonly string[], reassigned: ReadonlySet<string>): boolean {
   const name = basename(words[0] ?? '')
@@ -413,13 +417,25 @@ export type GuardScope = {
 
 function bashReason(source: string, p: Paths, scope: GuardScope, startCwd: string | null): string | null {
   const isRuntimeGuarded = scope.isRuntimeGuarded ?? scope.isStoreGuarded
-  let cwd: string | null = startCwd
   const commands = allCommands(source)
   const reassigned = reassignedIn(commands)
+  // A word that can move the working folder where the reading does not follow (a file run in this shell, a function, an `eval`) leaves it unknown for the whole line.
+  const isFolderUnknown = commands.some(movesFolderUntraceably) || /[A-Za-z_][\w.-]*\s*\(\s*\)/.test(source)
+  const folders = new Map<string, string | null>([['', isFolderUnknown ? UNTRACED : startCwd]])
+  const folderIn = (scope: readonly string[]): string | null => {
+    for (let depth = scope.length; depth >= 0; depth -= 1) {
+      const known = folders.get(scope.slice(0, depth).join('/'))
+      if (known !== undefined) return known
+    }
+    return startCwd
+  }
   const tools: KeyTools = { expand: (word) => { const path = expanded(word, p); return path.includes('$') ? null : path }, canonical, subcommand: agencySubcommand }
   for (const command of commands) {
     const words = effective(command.words)
-    cwd = movedTo(words, p, cwd, reassigned)
+    const inside = command.scope ?? []
+    // What a subshell or a substitution does to the working folder stays in it.
+    const cwd = isFolderUnknown ? UNTRACED : movedTo(words, p, folderIn(inside), reassigned)
+    folders.set(inside.join('/'), cwd)
     const knownCwd = cwd === UNTRACED ? null : cwd
     const name = basename(words[0] ?? '')
     const keyReason = scope.keys === null ? null : keysReason(command, words, scope.keys, knownCwd, tools)

@@ -4,7 +4,7 @@
  * `$(`, but not inside quotes, a here-document's body is not read as commands, and a command substitution is a command of its own and leaves `$()` in the word it
  * stood in. It is not a shell: it reads enough to tell what a command starts with, which is all the guard needs, and it never runs anything.
  */
-export type SimpleCommand = { readonly words: readonly string[]; readonly redirects: readonly string[]; /** The files its input is read from (`< file`) */ readonly inputs?: readonly string[] }
+export type SimpleCommand = { readonly words: readonly string[]; readonly redirects: readonly string[]; /** The files its input is read from (`< file`) */ readonly inputs?: readonly string[]; /** Which subshells, command substitutions and backticks it runs in, outermost first (the ids are unique in the line); none when it runs at the top. What it changes in its shell, such as the working folder, does not reach the shell around it */ readonly scope?: readonly string[] }
 
 type Out = SimpleCommand[]
 const SUBSTITUTION = '$()'
@@ -20,6 +20,8 @@ class Reader {
   readonly out: Out = []
   depth: number
   isTooDeep = false
+  scope: readonly string[] = []
+  count = 0
   constructor(source: string, depth = 0) {
     this.source = source
     this.depth = depth
@@ -62,7 +64,7 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
   }
   const endCommand = (): void => {
     endWord()
-    if (words.length > 0 || redirects.length > 0 || inputs.length > 0) reader.out.push({ words, redirects, ...(inputs.length === 0 ? {} : { inputs }) })
+    if (words.length > 0 || redirects.length > 0 || inputs.length > 0) reader.out.push({ words, redirects, ...(inputs.length === 0 ? {} : { inputs }), ...(reader.scope.length === 0 ? {} : { scope: reader.scope }) })
     words = []
     redirects = []
     inputs = []
@@ -93,7 +95,10 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
         reader.index += 2
       } else if (c === '$' && source[reader.index + 1] === '(') {
         reader.index += 2
+        const outer = reader.scope
+        reader.scope = [...outer, `${(reader.count += 1)}s`]
         readCommands(reader, true)
+        reader.scope = outer
         substitution()
       } else if (c === '`') {
         readBacktick()
@@ -108,6 +113,7 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
     const close = source.indexOf('`', reader.index + 1)
     const inner = source.slice(reader.index + 1, close === -1 ? source.length : close)
     const nestedReader = new Reader(inner, reader.depth)
+    nestedReader.scope = [...reader.scope, `${(reader.count += 1)}b`]
     readCommands(nestedReader, false)
     reader.out.push(...nestedReader.out)
     if (nestedReader.isTooDeep) reader.isTooDeep = true
@@ -135,7 +141,10 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
       readBacktick()
     } else if (c === '$' && next === '(') {
       reader.index += 2
+      const outer = reader.scope
+      reader.scope = [...outer, `${(reader.count += 1)}s`]
       readCommands(reader, true)
+      reader.scope = outer
       substitution()
     } else if (c === ')' && nested) {
       endCommand()
@@ -143,6 +152,8 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
       return
     } else if (c === '(' || c === ')' || c === ';' || c === '|' || (c === '&' && next !== '>')) {
       endCommand()
+      if (c === '(') reader.scope = [...reader.scope, `${(reader.count += 1)}g`]
+      if (c === ')') reader.scope = reader.scope.slice(0, -1)
       reader.index += 1
     } else if (c === '\n') {
       endCommand()

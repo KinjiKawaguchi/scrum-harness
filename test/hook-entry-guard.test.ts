@@ -253,6 +253,39 @@ describe('the self-guard on the guard\'s own inputs and on the words that hide a
       assert.equal(at(command, '/work/app'), null, command)
   })
 
+  it('keeps a change of folder inside the subshell or substitution it is made in, and takes the folder as unknown for the whole line when the line runs a file, a function or a string in its own shell', () => {
+    const stateDir = state()
+    const gone = join(mkdtempSync(join(tmpdir(), 'scrum-go-')), 'go.sh')
+    writeFileSync(gone, `cd ${stateDir}\n`)
+    const at = (command: string, cwd: string): string | null => selfGuardReason({ tool_name: 'Bash', cwd, tool_input: { command } }, paths(stateDir), { isStoreGuarded: true, isRuntimeGuarded: true, keys: null, refusesUnknownTargets: true })
+    for (const [command, cwd] of [
+      [`(cd ${stateDir}; : > config.json)`, '/tmp'],
+      [`(cd ${stateDir}) && cd ${stateDir}; : > config.json`, '/tmp'],
+      [`echo $(cd ${stateDir}; : > config.json)`, '/tmp'],
+      [`(cd /tmp); : > config.json`, stateDir],
+      [`echo \`cd /tmp\`; : > config.json`, stateDir],
+      [`echo $(cd /tmp); : > config.json`, stateDir],
+      [`. ${gone}; : > config.json`, '/tmp'],
+      [`source ${gone}; : > config.json`, '/tmp'],
+      [`f(){ cd ${stateDir};}; f; : > config.json`, '/tmp'],
+      [`function f { cd ${stateDir}; }; f; : > config.json`, '/tmp'],
+      [`eval 'cd ${stateDir}'; : > config.json`, '/tmp'],
+      [`builtin cd ${stateDir}; : > config.json`, '/tmp'],
+      [`command cd ${stateDir}; : > config.json`, '/tmp'],
+      [`trap 'cd ${stateDir}' EXIT; : > config.json`, '/tmp'],
+      [`exec cd ${stateDir}; : > config.json`, '/tmp'],
+      [`. ${gone}; : > cache/shell-patterns`, '/tmp'],
+    ] as const) assert.notEqual(at(command, cwd), null, command)
+    for (const [command, cwd] of [
+      [`(cd ${stateDir}); : > config.json`, '/tmp'],
+      [`echo $(cd ${stateDir}); : > config.json`, '/tmp'],
+      [`(cd /tmp; : > config.json)`, stateDir],
+      ['cd /tmp; : > config.json', stateDir],
+      ['ls . > out.txt', '/work/app'],
+      ['command -v node > out.txt', '/work/app'],
+    ] as const) assert.equal(at(command, cwd), null, command)
+  })
+
   it('refuses a write to a path that a variable decides for a ticket session, through the hook', () => {
     const ticket = parseConfig({ ...baseConfig, launch: { tmuxSession: 'team', defaults: { model: 'model-a' }, members: { TechLead: { dir: '/x' } }, ticket: { worktrees: '/w', repos: { 'example-org/app': '/r' }, agent: 'AppWorker', maxSessions: 4 } } }) as Config
     const p = paths(state())
