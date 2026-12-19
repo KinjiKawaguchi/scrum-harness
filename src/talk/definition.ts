@@ -1,5 +1,6 @@
 import { canonicalJson } from './canonical.ts'
 import { isDelegatedSuccessor, isDelegatedVersion } from './delegated.ts'
+import { agentSettingsOf, teamEntryOf, type AgentSettingsEntry, type TeamEntry } from './definition-settings.ts'
 import { isSignedBy, parsePublicKey } from './keys.ts'
 
 /**
@@ -8,7 +9,8 @@ import { isSignedBy, parsePublicKey } from './keys.ts'
  */
 
 export type DeviceEntry = { readonly id: string; readonly publicKey: string; readonly custody: string | null }
-export type PersonEntry = { readonly id: string; readonly label: string; readonly account: string; readonly devices: readonly DeviceEntry[] }
+/** `isNode` marks an account that only hosts teams (`kind: "node"`): it is no one on the org's chart, so never a member who decides. */
+export type PersonEntry = { readonly id: string; readonly label: string; readonly account: string; readonly isNode: boolean; readonly devices: readonly DeviceEntry[] }
 /** A unit of the org (`units`), and an agent of the org (`agents`) with the unit it is in, when it is in one. A definition written without units has neither. */
 export type UnitEntry = {
   readonly id: string
@@ -18,8 +20,10 @@ export type UnitEntry = {
   readonly hasTeam: boolean
   /** The kinds of key custody a device may have to write to the unit's team (`team.talk.custody`); null while the definition says nothing of it */
   readonly talkCustody: readonly string[] | null
+  /** The team's owner, participants and practices (`team`); null for a unit with no team */
+  readonly team: TeamEntry | null
 }
-export type AgentEntry = { readonly id: string; readonly unit: string | null }
+export type AgentEntry = { readonly id: string; readonly unit: string | null; readonly settings: AgentSettingsEntry }
 export type Definition = {
   readonly org: string
   readonly version: number
@@ -44,7 +48,7 @@ function personOf(value: unknown): PersonEntry | null {
   if (!isRecord(value) || !isText(value.id) || !isText(value.account) || typeof value.label !== 'string') return null
   const devices = Array.isArray(value.devices) ? value.devices.map(deviceOf) : []
   if (devices.includes(null)) return null
-  return { id: value.id, label: value.label, account: value.account, devices: devices.filter((device): device is DeviceEntry => device !== null) }
+  return { id: value.id, label: value.label, account: value.account, isNode: value.kind === 'node', devices: devices.filter((device): device is DeviceEntry => device !== null) }
 }
 
 /**
@@ -72,9 +76,9 @@ function definitionOf(body: Record<string, unknown>): Definition | null {
     people: people.filter((person): person is PersonEntry => person !== null),
     revoked: new Set(body.revoked),
     units: entriesOf(body.units, (entry) =>
-      isText(entry.id) ? { id: entry.id, parent: isText(entry.parent) ? entry.parent : null, hasTeam: isRecord(entry.team), talkCustody: talkCustodyOf(entry) } : null,
+      isText(entry.id) ? { id: entry.id, parent: isText(entry.parent) ? entry.parent : null, hasTeam: isRecord(entry.team), talkCustody: talkCustodyOf(entry), team: teamEntryOf(entry) } : null,
     ),
-    agents: entriesOf(body.agents, (entry) => (isText(entry.id) ? { id: entry.id, unit: isText(entry.unit) ? entry.unit : null } : null)),
+    agents: entriesOf(body.agents, (entry) => (isText(entry.id) ? { id: entry.id, unit: isText(entry.unit) ? entry.unit : null, settings: agentSettingsOf(entry) } : null)),
   }
 }
 
