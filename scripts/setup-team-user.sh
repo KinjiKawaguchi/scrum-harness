@@ -198,26 +198,32 @@ owned_dir 2770 "$lead" "$user" "$start"
 
 reach_all() {
   [ -z "$state_dir" ] || reach -x "$state_dir"
-  reach -x "$checkout/bin/scrum"
-  if [ "$apply" = 1 ]; then
-    # The program, not only the file: the checkout's own code is read, and node is found, by the user.
-    if ! runuser -u "$user" -- env "PATH=$session_path" "$checkout/bin/scrum" help >/dev/null 2>&1; then
-      # The tools folder is made here and filled by the harness's user afterwards, so on the first run it holds no node yet: that is said, and the next run looks again.
-      if [ -n "$tools_dir" ] && [ ! -e "$tools_dir/bin/node" ]; then
-        echo "note: $user cannot run $checkout/bin/scrum yet, since $tools_dir/bin has no node: fill it (scripts/publish-team-tools.sh) and run this script again to check" >&2
-      else
-        die "$user cannot run $checkout/bin/scrum (it needs to read the checkout, and node on its path: $session_path)"
-      fi
-    fi
-  else
-    printf '%s\n' "runuser -u $user -- env PATH=$session_path $checkout/bin/scrum help"
-  fi
   [ -z "$tools_dir" ] || reach -x "$tools_dir/bin"
+  # A checkout inside the tools folder is put there by scripts/publish-team-tools.sh, after this script made the folder: on the first run it is not there yet, and the next run looks.
+  case "$tools_dir" in
+    '') ;;
+    *) case "$checkout" in "$tools_dir"/*) if [ "$apply" = 1 ] && [ ! -e "$checkout/bin/scrum" ]; then echo "note: $checkout is not there yet: fill $tools_dir with scripts/publish-team-tools.sh and run this script again to check" >&2; checkout_missing=1; fi ;; esac ;;
+  esac
+  if [ "${checkout_missing:-0}" = 0 ]; then
+    reach -x "$checkout/bin/scrum"
+    if [ "$apply" = 1 ]; then
+      # The program, not only the file: the checkout's own code is read, and node is found, by the user.
+      if ! runuser -u "$user" -- env "PATH=$session_path" "$checkout/bin/scrum" help >/dev/null 2>&1; then
+        # The tools folder is made here and filled by the harness's user afterwards, so on the first run it holds no node yet: that is said, and the next run looks again.
+        if [ -n "$tools_dir" ] && [ ! -e "$tools_dir/bin/node" ]; then
+          echo "note: $user cannot run $checkout/bin/scrum yet, since $tools_dir/bin has no node: fill it (scripts/publish-team-tools.sh) and run this script again to check" >&2
+        else
+          die "$user cannot run $checkout/bin/scrum (it needs to read the checkout, and node on its path: $session_path)"
+        fi
+      fi
+    else
+      printf '%s\n' "runuser -u $user -- env PATH=$session_path $checkout/bin/scrum help"
+    fi
+  fi
   # A program that is run is read too (a script is read by its interpreter).
   for path in $needs; do reach -x "$path"; reach -r "$path"; done
   for path in $reads; do reach -r "$path"; done
 }
-
 reach_all
 
 if [ "$apply" = 1 ]; then

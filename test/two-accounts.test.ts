@@ -11,9 +11,10 @@ import { readShellRuns } from '../src/team/shell-wait.ts'
 const accounts = process.env.SCRUM_TWO_ACCOUNTS?.split(':')
 const state = process.env.SCRUM_TWO_ACCOUNTS_STATE
 const checkout = process.env.SCRUM_TWO_ACCOUNTS_CHECKOUT ?? ''
+const tools = process.env.SCRUM_TWO_ACCOUNTS_TOOLS ?? ''
 const script = join(import.meta.dirname, '..', 'scripts', 'setup-team-user.sh')
 
-describe('the team\'s user on a machine set up by the script', { skip: accounts?.length !== 2 || state === undefined || checkout === '' }, () => {
+describe('the team\'s user on a machine set up by the script', { skip: accounts?.length !== 2 || state === undefined || checkout === '' || tools === '' }, () => {
   const [lead = '', team = ''] = accounts ?? []
   const root = state ?? ''
   const asTeam = (...command: string[]): number | null => spawnSync('sudo', ['-n', '-u', team, '--', ...command], { encoding: 'utf8' }).status
@@ -23,7 +24,7 @@ describe('the team\'s user on a machine set up by the script', { skip: accounts?
     writeFileSync(path, text, { mode: 0o640 })
     return path
   }
-  const setUp = () => spawnSync('sudo', ['-n', 'sh', script, '--user', team, '--lead-user', lead, '--state-dir', root, '--checkout', checkout, '--apply'], { encoding: 'utf8' })
+  const setUp = () => spawnSync('sudo', ['-n', 'sh', script, '--user', team, '--lead-user', lead, '--state-dir', root, '--tools-dir', tools, '--checkout', checkout, '--apply'], { encoding: 'utf8' })
   /** What a test left in the drop folders is taken away, as the harness's user, which owns them. */
   const clearDrop = (): void => {
     for (const folder of ['shell-runs', 'auth-refusals', 'identity']) for (const name of readdirSync(join(root, 'drop', folder))) rmSync(join(root, 'drop', folder, name), { recursive: true, force: true })
@@ -144,6 +145,20 @@ describe('the team\'s user on a machine set up by the script', { skip: accounts?
       chmodSync(home, before)
       for (const folder of [closed, open, unreadable]) spawnSync('sudo', ['-n', 'rm', '-rf', folder])
     }
+  })
+
+  it('finds the programs of the tools folder first, in sessions that run as it and in no other, cannot change them, and runs the checkout there with them', () => {
+    const pathOf = (...as: string[]): string => spawnSync('sudo', ['-n', ...as, 'sh', '-c', 'printf %s "$PATH"'], { encoding: 'utf8' }).stdout
+    assert.ok(pathOf('-u', team, '--').startsWith(`${tools}/bin:`), pathOf('-u', team, '--'))
+    assert.ok(pathOf('-H', '-u', team, '--').includes(`/home/${team}/.local/bin`), 'the user\'s own programs follow')
+    assert.equal(spawnSync('sh', ['-c', 'printf %s "$PATH"'], { encoding: 'utf8' }).stdout.includes(`${tools}/bin`), false, 'not the harness user\'s')
+    const version = spawnSync('sudo', ['-n', '-H', '-u', team, '--', 'node', '--version'], { encoding: 'utf8' })
+    assert.equal(version.stdout.trim(), process.version, version.stderr)
+    const help = spawnSync('sudo', ['-n', '-H', '-u', team, '--', join(checkout, 'bin', 'scrum'), 'help'], { encoding: 'utf8' })
+    assert.equal(help.status, 0, help.stderr)
+    assert.notEqual(asTeam('sh', '-c', `echo x > '${tools}/bin/node'`), 0, 'a program there is not the user\'s to change')
+    assert.notEqual(asTeam('sh', '-c', `echo x > '${tools}/bin/evil'`), 0, 'nor is the folder')
+    assert.equal(statSync(join(tools, 'bin', 'node')).uid, process.getuid?.(), 'the harness user\'s own file')
   })
 
   it('is not set up again over a pipe, a folder, a link or a second name in a drop folder, and is once they are gone', () => {

@@ -68,7 +68,7 @@ describe('the publishing of the programs a team\'s user runs', { skip: isRoot },
     assert.equal(made.status, 0, made.stderr)
     const link = join(tools, 'scrum-harness')
     assert.equal(lstatSync(link).isSymbolicLink(), true)
-    assert.match(readlinkSync(link), /^checkouts\/[0-9]{14}$/)
+    assert.match(readlinkSync(link), /^checkouts\/[0-9]+$/)
     assert.deepEqual(readdirSync(link).sort(), ['bin', 'package.json', 'src'])
     assert.equal(statSync(join(link, 'bin', 'scrum')).mode & 0o111, 0o111)
     assert.equal(spawnSync(join(link, 'bin', 'scrum'), { encoding: 'utf8' }).stdout, 'scrum\n')

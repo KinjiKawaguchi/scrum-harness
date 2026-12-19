@@ -57,7 +57,8 @@ for entry in $tools; do
 done
 
 # The checkout: a folder of its own for each commit, and a link to the one in use.
-stamp="$(git -C "$checkout" rev-parse --short=12 HEAD 2>/dev/null || date -u +%Y%m%d%H%M%S)"
+# Named for the commit; a checkout that is no repository is named for its content, so that the same files are the same folder.
+stamp="$(git -C "$checkout" rev-parse --short=12 HEAD 2>/dev/null || (cd "$checkout" && find bin src package.json -type f | LC_ALL=C sort | xargs cat | cksum | cut -d' ' -f1))"
 case "$stamp" in *[!A-Za-z0-9]*) die "the commit of $checkout is not a name I can use" ;; esac
 copy="$tools_dir/checkouts/$stamp"
 if [ -d "$copy" ] && diff -r "$checkout/src" "$copy/src" >/dev/null 2>&1 && diff -r "$checkout/bin" "$copy/bin" >/dev/null 2>&1; then

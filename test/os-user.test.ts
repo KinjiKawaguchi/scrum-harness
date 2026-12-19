@@ -294,7 +294,7 @@ describe('the setup script of a team\'s user', () => {
     assert.ok(named.includes('runuser -u team-app -- test -x /opt/scrum-harness/bin/scrum'))
     const own = printed('--user', 'team-app', '--lead-user', 'lead', '--state-dir', '/srv/app-state').lines
     assert.ok(own.includes(`runuser -u team-app -- test -x ${join(import.meta.dirname, '..')}/bin/scrum`), 'the checkout the script is in')
-    assert.ok(named.includes('runuser -u team-app -- /opt/scrum-harness/bin/scrum help'), 'the program is run as the user, so that what it reads is checked too')
+    assert.ok(named.includes('runuser -u team-app -- env PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin /opt/scrum-harness/bin/scrum help'), 'the program is run as the user, so that what it reads is checked too')
     assert.equal(printed('--user', 'team-app', '--lead-user', 'lead', '--checkout', 'opt/scrum-harness').status, 2)
     assert.equal(printed('--user', 'team-app', '--lead-user', 'lead', '--checkout', '/opt/a b').status, 2)
   })
@@ -303,6 +303,29 @@ describe('the setup script of a team\'s user', () => {
     const lines = printed('--user', 'team-app', '--lead-user', 'lead', '--state-dir', '/srv/app-state', '--needs', '/opt/agency/bin/agency', '--needs', '/opt/tools', '--reads', '/opt/agency/data').lines
     for (const expected of ['runuser -u team-app -- test -x /opt/agency/bin/agency', 'runuser -u team-app -- test -x /opt/tools', 'runuser -u team-app -- test -r /opt/agency/data']) assert.ok(lines.includes(expected), expected)
     for (const bad of [['--needs', 'agency'], ['--needs', '/opt/../etc'], ['--reads', '/opt/a b'], ['--reads', "/opt/a'b"], ['--needs', '']]) assert.equal(printed('--user', 'team-app', '--lead-user', 'lead', ...bad).status, 2, bad.join(' '))
+  })
+
+  it('reads and runs what --needs names, and takes no pattern in a path for a list of files', () => {
+    const lines = printed('--user', 'team-app', '--lead-user', 'lead', '--needs', '/opt/agency/bin/agency-mcp-key.sh').lines
+    assert.ok(lines.includes('runuser -u team-app -- test -x /opt/agency/bin/agency-mcp-key.sh'))
+    assert.ok(lines.includes('runuser -u team-app -- test -r /opt/agency/bin/agency-mcp-key.sh'), 'a script is read by its interpreter')
+    for (const pattern of ['/*', '/etc/p*', '/o?t', '/[a]']) {
+      const refused = printed('--user', 'team-app', '--lead-user', 'lead', '--needs', pattern)
+      assert.equal(refused.status, 2, pattern)
+      assert.match(refused.stderr, /may hold only letters/, pattern)
+    }
+  })
+
+  it('makes a tools folder the harness\'s own, puts it first on the path of the sessions of the team\'s user only, and says so in the sudo rule', () => {
+    const lines = printed('--user', 'team-app', '--lead-user', 'lead', '--tools-dir', '/opt/scrum-tools', '--checkout', '/opt/scrum-tools/scrum-harness').lines
+    assert.ok(lines.some((line) => /^install -d -m 755 -o lead -g \S+ \/opt\/scrum-tools$/.test(line)), lines.join('\n'))
+    assert.ok(lines.some((line) => /^install -d -m 755 -o lead -g \S+ \/opt\/scrum-tools\/bin$/.test(line)))
+    assert.ok(lines.includes('runuser -u team-app -- test -x /opt/scrum-tools/bin'))
+    const path = '/opt/scrum-tools/bin:/home/team-app/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'
+    assert.ok(lines.includes(`runuser -u team-app -- env PATH=${path} /opt/scrum-tools/scrum-harness/bin/scrum help`), 'the check runs with the path the sessions will have')
+    assert.ok(lines.some((line) => line.includes(`Defaults>team-app secure_path="${path}"`)), 'the rule')
+    assert.equal(printed('--user', 'team-app', '--lead-user', 'lead').lines.some((line) => line.includes('secure_path')), false, 'no tools folder, no path of its own')
+    for (const bad of ['tools', '/opt/../x', '/opt/a b', '/opt/a*']) assert.equal(printed('--user', 'team-app', '--lead-user', 'lead', '--tools-dir', bad).status, 2, bad)
   })
 
   it('looks at the nearest folder of the state folder that is there before it makes anything, so that nothing is made under a folder that is closed to the user', () => {

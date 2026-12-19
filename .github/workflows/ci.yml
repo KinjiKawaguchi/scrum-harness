@@ -51,15 +51,15 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Make the team's user
         run: |
-          # The checkout the team's user runs is outside the home folder of the harness's user, which that user cannot enter.
-          sudo mkdir -p /opt/scrum-harness
-          sudo cp -r bin src package.json /opt/scrum-harness
-          sudo chmod -R a+rX /opt/scrum-harness
-          sudo sh scripts/setup-team-user.sh --user team-app --lead-user "$(id -un)" --state-dir /srv/app-state --checkout /opt/scrum-harness --apply
-          sudo sh scripts/setup-team-user.sh --user team-app --lead-user "$(id -un)" --state-dir /srv/app-state --checkout /opt/scrum-harness --apply
+          # What the team's user runs is in a folder that user reaches and the harness's user fills, outside the home folder of the harness's user, which that user cannot enter.
+          lead="$(id -un)"
+          sudo sh scripts/setup-team-user.sh --user team-app --lead-user "$lead" --state-dir /srv/app-state --tools-dir /opt/scrum-tools --checkout /opt/scrum-tools/scrum-harness --apply
+          sh scripts/publish-team-tools.sh --tools-dir /opt/scrum-tools --tool "node=$(command -v node)" --apply
+          sudo sh scripts/setup-team-user.sh --user team-app --lead-user "$lead" --state-dir /srv/app-state --tools-dir /opt/scrum-tools --checkout /opt/scrum-tools/scrum-harness --apply
       - name: Show what the user can and cannot reach
         env:
           SCRUM_TWO_ACCOUNTS_STATE: /srv/app-state
-          SCRUM_TWO_ACCOUNTS_CHECKOUT: /opt/scrum-harness
+          SCRUM_TWO_ACCOUNTS_CHECKOUT: /opt/scrum-tools/scrum-harness
+          SCRUM_TWO_ACCOUNTS_TOOLS: /opt/scrum-tools
         run: |
           SCRUM_TWO_ACCOUNTS="$(id -un):team-app" node --no-warnings --test test/two-accounts.test.ts
