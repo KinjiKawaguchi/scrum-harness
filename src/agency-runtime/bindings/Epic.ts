@@ -43,6 +43,11 @@ effectivePriority?: Priority,
  */
 prioritizeWith?: string, 
 /**
+ * The target an agent's move of the ticket to another status names (agency#4632), under an envelope target's
+ * rule. Given only when the runtime can move the ticket; the node moves one only then and never derives it.
+ */
+moveWith?: string, 
+/**
  * Its open pull requests.
  */
 pullRequests: Array<OpenPullRequest>, };
