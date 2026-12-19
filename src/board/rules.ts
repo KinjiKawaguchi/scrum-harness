@@ -95,6 +95,13 @@ const ITEM_RULES: readonly ItemRule[] = [
     fix: (item) => makeParentCommand(item),
   },
   {
+    rule: 'B-EPIC-ALL-CLOSED',
+    severity: 'low',
+    applies: (item) => isOpenIssue(item) && (item.subIssues ?? 0) > 0 && item.subIssuesCompleted === item.subIssues,
+    message: (item) => `${label(item)} is open, and every one of its ${item.subIssues} sub-issues is closed: it is ready to close, or work that belongs to it is not filed under it`,
+    fix: (item) => `Close it, or file the missing work with "Part of #${item.number}" in its body (see B-PARENT-MISSING)`,
+  },
+  {
     rule: 'B-PR-STATUS',
     severity: 'medium',
     applies: (item) => item.kind === 'pr' && item.status !== null,

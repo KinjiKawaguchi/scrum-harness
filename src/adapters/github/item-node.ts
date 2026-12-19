@@ -36,7 +36,7 @@ export type RawNode = {
     readonly repository?: { readonly nameWithOwner?: string }
     readonly labels?: { readonly nodes?: readonly { readonly name?: string }[] } | null
     readonly parent?: { readonly number?: number; readonly repository?: { readonly nameWithOwner?: string } } | null
-    readonly subIssuesSummary?: { readonly total?: number } | null
+    readonly subIssuesSummary?: { readonly total?: number; readonly completed?: number } | null
   } | null
 }
 
@@ -62,8 +62,10 @@ function dispatchFields(node: RawNode): Partial<BoardItem> {
   const content = node.content ?? {}
   const parent = content.parent
   const subIssues = content.subIssuesSummary?.total
+  const subIssuesCompleted = content.subIssuesSummary?.completed
   return {
     ...(typeof subIssues === 'number' ? { subIssues } : {}),
+    ...(typeof subIssuesCompleted === 'number' ? { subIssuesCompleted } : {}),
     ...(typeof content.updatedAt === 'string' ? { updatedAt: content.updatedAt } : {}),
     ...(typeof content.body === 'string' ? { partOf: partOfOf(content.body, content.repository?.nameWithOwner ?? '') } : {}),
     ...(node.order === undefined ? {} : { order: node.order?.number ?? null }),
@@ -143,7 +145,7 @@ export function itemNodeSelection(config: Config): string {
   const issueContent = `${content} closedAt`
   const wantsFamily = config.dispatch?.enabled === true || alertsOf(config).enabled || config.runtime?.activity === true
   // The sub-issues are read from github.com always, since the In Progress limit leaves epics out; another host (an older GitHub Enterprise Server may lack the field) only when a config already reads the parent
-  const subIssues = wantsFamily || config.host === undefined ? ' subIssuesSummary{ total }' : ''
+  const subIssues = wantsFamily || config.host === undefined ? ' subIssuesSummary{ total completed }' : ''
   // The parent is one object, not a list, so it adds no points to a read; it is asked on github.com always (the tickets op needs every item's epic), elsewhere when a config reads it
   const parent = wantsFamily || config.host === undefined ? ' parent{ number repository{ nameWithOwner } } body updatedAt' : ''
   // The ticket dispatch takes an item for the member its area names, by its labels
