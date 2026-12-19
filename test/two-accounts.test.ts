@@ -1,7 +1,7 @@
 import { beforeEach, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { readDropJson } from '../src/store.ts'
 import { readShellRuns } from '../src/team/shell-wait.ts'
@@ -101,7 +101,8 @@ describe('the team\'s user on a machine set up by the script', { skip: accounts?
     try {
       const refused = spawnSync('sudo', ['-n', 'sh', script, '--user', team, '--lead-user', lead, '--state-dir', inside, '--checkout', checkout, '--apply'], { encoding: 'utf8' })
       assert.notEqual(refused.status, 0, refused.stdout)
-      assert.match(refused.stderr, new RegExp(`${team} cannot reach ${inside}`))
+      assert.match(refused.stderr, new RegExp(`${team} cannot reach ${home}`))
+      assert.equal(existsSync(inside), false, 'nothing is made under a folder the user cannot enter')
     } finally {
       chmodSync(home, before)
       spawnSync('sudo', ['-n', 'rm', '-rf', inside])
@@ -110,6 +111,39 @@ describe('the team\'s user on a machine set up by the script', { skip: accounts?
     assert.equal(outside.status, 0, outside.stderr)
     assert.equal(asTeam('test', '-x', root), 0, 'the user reaches the state folder outside the home')
     assert.equal(asTeam('test', '-x', join(checkout, 'bin', 'scrum')), 0, 'and the checkout')
+  })
+
+  it('is not set up when a path the machine\'s entry names is closed to the team\'s user, a program that cannot read its own code included, and is when they are all open', () => {
+    const home = `/home/${lead}`
+    const before = statSync(home).mode & 0o777
+    const closed = join(home, 'zz-agency')
+    const open = mkdtempSync('/var/tmp/scrum-needs-')
+    chmodSync(open, 0o755)
+    writeFileSync(join(open, 'data.json'), '{}\n', { mode: 0o644 })
+    const unreadable = mkdtempSync('/var/tmp/scrum-closed-code-')
+    spawnSync('cp', ['-r', join(checkout, 'bin'), join(checkout, 'src'), join(checkout, 'package.json'), unreadable])
+    spawnSync('chmod', ['-R', 'a+rX', unreadable])
+    chmodSync(unreadable, 0o755)
+    chmodSync(join(unreadable, 'src'), 0o700)
+    mkdirSync(closed, { mode: 0o755 })
+    chmodSync(home, 0o750)
+    const run = (...extra: string[]) => spawnSync('sudo', ['-n', 'sh', script, '--user', team, '--lead-user', lead, '--state-dir', root, '--checkout', checkout, ...extra, '--apply'], { encoding: 'utf8' })
+    try {
+      const needs = run('--needs', closed)
+      assert.notEqual(needs.status, 0, needs.stdout)
+      assert.match(needs.stderr, new RegExp(`${team} cannot reach ${closed}`))
+      const reads = run('--reads', join(closed, 'data.json'))
+      assert.notEqual(reads.status, 0, reads.stdout)
+      assert.match(reads.stderr, new RegExp(`${team} cannot reach ${closed}/data.json`))
+      const code = spawnSync('sudo', ['-n', 'sh', script, '--user', team, '--lead-user', lead, '--state-dir', root, '--checkout', unreadable, '--apply'], { encoding: 'utf8' })
+      assert.notEqual(code.status, 0, code.stdout)
+      assert.match(code.stderr, new RegExp(`${team} cannot run ${unreadable}/bin/scrum`))
+      const fine = run('--needs', open, '--reads', join(open, 'data.json'))
+      assert.equal(fine.status, 0, fine.stderr)
+    } finally {
+      chmodSync(home, before)
+      for (const folder of [closed, open, unreadable]) spawnSync('sudo', ['-n', 'rm', '-rf', folder])
+    }
   })
 
   it('is not set up again over a pipe, a folder, a link or a second name in a drop folder, and is once they are gone', () => {
