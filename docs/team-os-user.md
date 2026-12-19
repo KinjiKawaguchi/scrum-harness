@@ -9,6 +9,15 @@ Ticket sessions of different teams on one machine run as the same operating-syst
 3. The team's configuration names the user on this machine's entry: `launch.ticket.machines.<machine>.user`, with the folders under the user's home: `worktrees` and `repos` (`/home/team-app/worktrees`, `/home/team-app/repos`), and `keys.dir` (`/home/team-app/.local/share/agency/agent-keys`).
 4. The harness's own files (the checkout that `bin/scrum` runs from) are readable and runnable by the team's user, since the session's hooks run it as that user. The home folder of the harness's user is mode 750 or 700. The team's `config.json` in its state folder is readable by the user's group (`chgrp <user> config.json; chmod 640 config.json`), and no one but the harness's user writes it.
 
+## A machine other than the one the harness's node runs on
+
+The setup is made on the machine where the user's sessions run, and everything it makes is on that machine: the account, its home, the state folder and the sudo rule. When the node runs on one machine and a team's tickets run on another (`launch.ticket.machines.<name>.ssh`), that other machine has a state folder of its own for the team, which `scrum epic-team create` makes there over ssh (the configuration is written into the folder that `SCRUM_STATE_DIR` names on that machine). So:
+
+- Run the script on the other machine. `--lead-user` is the account that `ssh` reaches there (the one that runs `scrum` for the team), and `--state-dir` is that machine's state folder for the team, the one its `SCRUM_STATE_DIR` names, not a folder of the node's machine.
+- Set `user` in the entry of that machine (`launch.ticket.machines.<name>.user`). The configuration that `epic-team create` writes there carries the entry, so the `scrum` that starts the sessions on that machine runs them as the user.
+- The hooks of the user's sessions run on that machine and report into that folder's `drop/` folders, and the `scrum` of the account that `ssh` reaches reads them there as data. What the node sees of the sessions of that machine is what `scrum ticket report` tells it (name, ticket, state); the shell waits and refused logins of those sessions are not part of the report yet (tracked in #492).
+- The home folder of the account that `ssh` reaches must be mode 750 or 700: with another mode (751, say) other accounts, the team's user among them, can enter it and reach what is open below it. The script says so when it finds one.
+
 ## What the harness does for such a machine
 
 - Each window of a ticket session runs through `sudo -n -H -u <user>`: no prompt (it fails instead of asking), the user's own home, and none of the harness's environment, so the account the node picked for the harness and its `PATH` are not carried over; the session has the user's own login. The session starts in the user's folder with `umask 007`.

@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { runAsUser } from '../src/adapters/as-user.ts'
@@ -271,6 +271,21 @@ describe('the setup script of a team\'s user', () => {
     assert.ok(lines.includes('install -d -m 770 -o lead -g team-app /var/lib/scrum-start/team-app'))
     assert.ok(lines.includes('chmod 2770 /var/lib/scrum-start/team-app'))
     assert.ok(!lines.some((line) => /-m 77\d|chmod [23]?77\d/.test(line) && line.includes('/srv/team-app-state ')), 'the state folder itself is never open to the group for writing')
+  })
+
+  it('says so when the home folder of the harness user can be entered by other accounts, and not when it cannot', () => {
+    const bin = mkdtempSync(join(tmpdir(), 'scrum-getent-'))
+    const home = mkdtempSync(join(tmpdir(), 'scrum-lead-home-'))
+    writeFileSync(join(bin, 'getent'), `#!/bin/sh\n[ "$2" = lead ] && echo "lead:x:1000:1000::${home}:/bin/sh"\nexit 0\n`, { mode: 0o755 })
+    const run = () => spawnSync('sh', [script, '--user', 'team-app', '--lead-user', 'lead', '--state-dir', '/srv/app-state'], { encoding: 'utf8', env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } })
+    chmodSync(home, 0o751)
+    assert.match(run().stderr, /warning: the home folder of lead .* can be entered by other accounts; make it mode 750 or 700/)
+    for (const mode of [0o750, 0o700]) {
+      chmodSync(home, mode)
+      assert.doesNotMatch(run().stderr, /warning: the home folder/, mode.toString(8))
+    }
+    chmodSync(home, 0o755)
+    assert.match(run().stderr, /warning: the home folder/)
   })
 
   it('refuses an account that exists and was not made by the script, whatever it is, and the account of the harness itself', () => {

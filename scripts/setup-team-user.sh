@@ -102,6 +102,13 @@ check_ancestors() {
     path="$(dirname "$path")"
   done
 }
+# The harness user's home folder is the way to everything of its that is open to others, so others may not enter it: a mode that gives them anything is said, not changed.
+lead_home="$(getent passwd "$lead" 2>/dev/null | cut -d: -f6 || true)"
+if [ -n "$lead_home" ] && [ -d "$lead_home" ]; then
+  case "$(mode_of "$lead_home")" in
+    *[1-7]) echo "warning: the home folder of $lead ($lead_home) can be entered by other accounts; make it mode 750 or 700 (chmod 750 $lead_home)" >&2 ;;
+  esac
+fi
 [ -z "$state_dir" ] || check_ancestors "$state_dir"
 if [ "$state_dir" != '' ] && [ -e "$state_dir" ]; then
   [ "$(cat "$state_dir/.scrum-team-state" 2>/dev/null || true)" = "$user" ] || die "$state_dir exists and was not made by this script for $user, so it is refused: move it away, or let the script make it"
