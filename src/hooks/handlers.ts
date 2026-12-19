@@ -19,6 +19,7 @@ import { keyScopeOf, noticeKeyScopeOf, projectHookFilesOf } from '../tickets/key
 import { readTicketSessions } from '../tickets/sessions.ts'
 import { productOf } from './product.ts'
 import { promptLineOf } from './prompt-line.ts'
+import { isAuthRefusal, noteAuthRefusal } from '../team/auth-refusal.ts'
 import { selfGuardReason } from './self-guard.ts'
 import { takeNotices } from '../notices/mailbox.ts'
 import { prOwnerReason } from './pr-owner-guard.ts'
@@ -38,6 +39,8 @@ export type HookDeps = {
   readonly spawnCheckpoint: () => void
   /** Moves a member that its source refused to another login, in a process of its own */
   readonly spawnMoveRefused: (name: string) => void
+  /** The configuration directory of the login this session runs under (`CLAUDE_CONFIG_DIR`), when it names one */
+  readonly login?: string
 }
 
 export type HookInput = Record<string, unknown>
@@ -102,6 +105,14 @@ function selfGuard(input: HookInput, deps: HookDeps): HookResult | null {
   const project = ticketSession === undefined ? undefined : { root: ticketSession.worktree, files: projectHookFilesOf(ticketSession.worktree) }
   const reason = selfGuardReason(input, deps.p, { isStoreGuarded, keys, isRuntimeGuarded, ...(project === undefined ? {} : { project }) })
   return reason === null ? null : deny(`this is refused to an agent of the team: ${reason}. The owner's messages and decisions reach the team through the node; if the owner wants this done, they do it at their terminal.`)
+}
+
+/** Whether the session is the lead, a member or a ticket session of the team: the sessions whose waits are watched. */
+function isTeamSession(deps: HookDeps): boolean {
+  const { identity, config } = deps
+  if (identity === null) return false
+  if (roleOf(identity.name, config) !== null) return true
+  return config.launch?.ticket !== undefined && readTicketSessions(deps.p.ticketSessions).some((one) => one.name === identity.name)
 }
 
 function guard(input: HookInput, deps: HookDeps): HookResult {
@@ -275,6 +286,7 @@ function withReply(result: HookResult, input: HookInput, identity: Identity, dep
  * Injects findings only to the TechLead. The write guard applies regardless of role.
  */
 export function handleHook(event: string, input: HookInput, deps: HookDeps): HookResult {
+  if (deps.identity !== null && isTeamSession(deps)) noteAuthRefusal(deps.p.authRefusals, deps.identity, event, input, deps.login ?? '~/.claude', deps.now)
   if (event === 'PreToolUse') return guard(input, deps)
   const identity = deps.identity
   const role = identity === null ? null : roleOf(identity.name, deps.config)
@@ -282,7 +294,7 @@ export function handleHook(event: string, input: HookInput, deps: HookDeps): Hoo
   const state = heartbeatState(event, input)
   if (state !== null) writeHeartbeat(deps.p, identity, state, deps.now, deps.now, false, event === 'Notification' ? (promptLineOf(input) ?? undefined) : undefined)
   if (event === 'PostToolUse') notePullRequest(identity, input, deps)
-  if (event === 'StopFailure' && isUsageRefusal(input) && deps.config.launch?.funding?.autoMove === true) deps.spawnMoveRefused(baseName(identity.name))
+  if ((isUsageRefusal(input) || isAuthRefusal(event, input)) && deps.config.launch?.funding?.autoMove === true) deps.spawnMoveRefused(baseName(identity.name))
   if (dueCheckpoint(loadRecords(deps.p), deps.config, deps.now) !== null) deps.spawnCheckpoint()
   const result = withNotices(withMessages(role === 'techlead' ? techlead(event, input, deps) : NOTHING, event, identity, deps), event, identity, deps)
   if (event === 'Stop') withReply(result, input, identity, deps)

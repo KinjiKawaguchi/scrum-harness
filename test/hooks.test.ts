@@ -8,8 +8,10 @@ import { referencedLabels } from '../src/adapters/github/pull-requests.ts'
 import { loadSnapshot, saveSnapshot } from '../src/board/snapshot.ts'
 import { handleHook, isUsageRefusal, type HookDeps } from '../src/hooks/handlers.ts'
 import { parseLaunch } from '../src/members/config.ts'
-import type { Config } from '../src/config.ts'
+import { parseConfig, type Config } from '../src/config.ts'
 import { paths, readJson, writeJson, type Paths } from '../src/store.ts'
+import { readAuthRefusals } from '../src/team/auth-refusal.ts'
+import { saveTicketSessions } from '../src/tickets/sessions.ts'
 import { fakePorts } from './fake-ports.ts'
 import { config, issue, NOW, pr, snapshot } from './helpers.ts'
 
@@ -237,5 +239,34 @@ describe('a turn that ended because the subscription refused it', () => {
     assert.deepEqual(moved, [])
     assert.equal(isUsageRefusal(refusal), true)
     assert.equal(isUsageRefusal({ ...refusal, hook_event_name: 'Stop' }), false)
+  })
+})
+
+describe('a turn that ended because the login was refused', () => {
+  const funding = (isAutoMove: boolean): Config => ({ ...config, members: ['SWE1'], launch: parseLaunch({ tmuxSession: 'team', funding: { command: ['/usr/local/bin/agency'], ...(isAutoMove ? { autoMove: true } : {}) }, members: { SWE1: {} } }) })
+  const refusal = { hook_event_name: 'StopFailure', session_id: 'sid', error: 'authentication_failed' }
+
+  it('notes the refusal with the login, and moves the member off it, by name', () => {
+    const moved: string[] = []
+    handleHook('StopFailure', refusal, deps('SWE1', { config: funding(true), login: '~/.claude-b', spawnMoveRefused: (name: string) => void moved.push(name) }))
+    assert.deepEqual(moved, ['SWE1'])
+    assert.deepEqual(readAuthRefusals(p.authRefusals, NOW).map((one) => `${one.name} ${one.login}`), ['SWE1 ~/.claude-b'])
+  })
+
+  it('notes it without autoMove too, and moves nobody; the next prompt of the session forgets it', () => {
+    const moved: string[] = []
+    handleHook('StopFailure', refusal, deps('SWE1', { config: funding(false), spawnMoveRefused: (name: string) => void moved.push(name) }))
+    assert.deepEqual(moved, [])
+    assert.deepEqual(readAuthRefusals(p.authRefusals, NOW).map((one) => `${one.name} ${one.login}`), ['SWE1 ~/.claude'])
+    handleHook('UserPromptSubmit', { prompt: 'go on' }, deps('SWE1', { config: funding(false) }))
+    assert.deepEqual(readAuthRefusals(p.authRefusals, NOW), [])
+  })
+
+  it('notes a ticket session, which no move restarts, and no one outside the team', () => {
+    saveTicketSessions(p.ticketSessions, [{ name: 'app-42', ticket: { repo: 'app', number: 42 }, branch: 'ticket/app-42', base: 'main', worktree: '/w/app-42', startedAt: NOW.toISOString() }])
+    const withTicket = parseConfig({ ...config, launch: { tmuxSession: 'team', defaults: { model: 'model-a' }, members: { TechLead: { dir: '/x' } }, ticket: { worktrees: '/w', repos: { 'example-org/app': '/r' }, agent: 'AppWorker', maxSessions: 4 } } }) as Config
+    handleHook('StopFailure', refusal, deps('app-42', { config: withTicket }))
+    handleHook('StopFailure', refusal, deps('Stranger'))
+    assert.deepEqual(readAuthRefusals(p.authRefusals, NOW).map((one) => one.name), ['app-42'])
   })
 })
