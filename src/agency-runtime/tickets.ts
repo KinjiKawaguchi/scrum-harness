@@ -24,12 +24,8 @@ export function itemNamed(items: readonly BoardItem[], ref: string): BoardItem |
   return same.length === 1 ? same[0] : undefined
 }
 
-/** What a team's tickets say, with the places a ticket may be made: `createWith` on the answer and on each epic, given only while the runtime lists `createTicket`. */
-export type TicketsAnswer = Omit<Tickets, 'epics' | 'withoutEpic'> & {
-  readonly createWith?: string
-  readonly epics: Array<Omit<Epic, 'children'> & { readonly createWith?: string; readonly moveWith?: string; readonly children: Array<Ticket & { readonly moveWith?: string }> }>
-  readonly withoutEpic: Array<Ticket & { readonly moveWith?: string }>
-}
+/** What a team's tickets say, with the places a ticket may be made (`createWith`, given only while the runtime lists `createTicket`) and moved (`moveWith`, given only while it lists `moveTicket`): the contract's own type. */
+export type TicketsAnswer = Tickets
 
 /** The limits of an answer, as the contract has them: a node refuses an answer beyond them whole. */
 export const MOST_EPICS = 500

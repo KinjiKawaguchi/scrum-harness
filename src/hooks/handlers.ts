@@ -20,6 +20,7 @@ import { readTicketSessions } from '../tickets/sessions.ts'
 import { productOf } from './product.ts'
 import { promptLineOf } from './prompt-line.ts'
 import { isAuthRefusal, noteAuthRefusal } from '../team/auth-refusal.ts'
+import { noteShellRun } from '../team/shell-wait.ts'
 import { selfGuardReason } from './self-guard.ts'
 import { takeNotices } from '../notices/mailbox.ts'
 import { prOwnerReason } from './pr-owner-guard.ts'
@@ -294,14 +295,23 @@ export function handleHook(event: string, input: HookInput, deps: HookDeps): Hoo
 const isRefusal = (result: HookResult): boolean => (result.stdout as { hookSpecificOutput?: { permissionDecision?: unknown } } | undefined)?.hookSpecificOutput?.permissionDecision === 'deny'
 
 /**
- * What the hooks note of a session for the findings (a refused login). It is done after the guard has spoken, and a failure of it (a full disk, a folder that
- * is a file) is logged and goes no further: a note that cannot be made must never take the place of a refusal, nor stop the hook.
+ * What the hooks note of a session for the findings (a refused login, the shell call it waits for). It is done after the guard has spoken, and a failure of it (a full disk, a folder that
+ * is a file) is logged and goes no further: a note that cannot be made must never take the place of a refusal, nor stop the hook. A call the guard refused is not noted, since it does not run.
  */
 function noteSessionSigns(event: string, input: HookInput, deps: HookDeps): void {
-  try {
-    if (deps.identity !== null && isTeamSession(deps)) noteAuthRefusal(deps.p.authRefusals, deps.identity, event, input, deps.login ?? '~/.claude', deps.now)
-  } catch (error) {
-    logError(deps.p, 'hook note', error)
+  const { identity } = deps
+  if (identity === null || !isTeamSession(deps)) return
+  const notes = [
+    () => noteAuthRefusal(deps.p.authRefusals, identity, event, input, deps.login ?? '~/.claude', deps.now),
+    () => noteShellRun(deps.p.shellRuns, identity, event, input, deps.now),
+  ]
+  // Each note stands on its own: one that cannot be made does not keep the others from being made.
+  for (const note of notes) {
+    try {
+      note()
+    } catch (error) {
+      logError(deps.p, 'hook note', error)
+    }
   }
 }
 

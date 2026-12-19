@@ -1,6 +1,6 @@
 import { beforeEach, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { bashActionReader } from '../src/adapters/github/action-reader.ts'
@@ -11,6 +11,7 @@ import { parseLaunch } from '../src/members/config.ts'
 import { parseConfig, type Config } from '../src/config.ts'
 import { paths, readJson, writeJson, type Paths } from '../src/store.ts'
 import { readAuthRefusals } from '../src/team/auth-refusal.ts'
+import { readShellRuns } from '../src/team/shell-wait.ts'
 import { saveTicketSessions } from '../src/tickets/sessions.ts'
 import { fakePorts } from './fake-ports.ts'
 import { config, issue, NOW, pr, snapshot } from './helpers.ts'
@@ -124,6 +125,18 @@ describe('TechLead', () => {
     assert.deepEqual((result.stdout as { hookSpecificOutput: { permissionDecision: string } }).hookSpecificOutput.permissionDecision, 'deny')
   })
 
+  it('at PreToolUse, a note that cannot be made does not take the place of the refusal, and a refused call is not noted', () => {
+    mkdirSync(join(p.dir, 'cache'), { recursive: true })
+    writeFileSync(p.shellRuns, 'a file where the folder of the notes should be')
+    const refused = handleHook('PreToolUse', { tool_name: 'Bash', tool_input: { command: 'set-status 102 "In Progress"' } }, deps('TechLead'))
+    assert.deepEqual((refused.stdout as { hookSpecificOutput: { permissionDecision: string } }).hookSpecificOutput.permissionDecision, 'deny')
+    const allowed = handleHook('PreToolUse', { tool_name: 'Bash', tool_input: { command: 'pnpm test' } }, deps('TechLead'))
+    assert.equal(allowed.stdout, undefined, 'the call is let through, and the hook does not throw')
+    rmSync(p.shellRuns)
+    handleHook('PreToolUse', { tool_name: 'Bash', tool_input: { command: 'set-status 102 "In Progress"' } }, deps('TechLead'))
+    assert.deepEqual(readShellRuns(p.shellRuns, NOW), [], 'a call that does not run is not waited for')
+  })
+
   it('Stop blocks once, only when there is a high finding that has never been blocked', () => {
     const first = handleHook('Stop', { stop_hook_active: false }, deps('TechLead'))
     assert.equal((first.stdout as { decision?: string }).decision, 'block')
@@ -178,6 +191,18 @@ describe('members and other sessions', () => {
     assert.equal(readJson<{ prompt?: string } | null>(join(p.heartbeats, 'sid-SWE1.json'), null)?.prompt?.length, 200)
     handleHook('Notification', { notification_type: 'permission_prompt', message: 'use \u202eBash' }, deps('SWE2'))
     assert.equal(readJson<{ prompt?: string } | null>(join(p.heartbeats, 'sid-SWE2.json'), null)?.prompt, 'use ?Bash')
+  })
+
+  it('notes the shell call of a member, and of a ticket session, and of no one outside the team', () => {
+    const call = { tool_name: 'Bash', tool_use_id: 'c1', tool_input: { command: 'pnpm test' } }
+    handleHook('PreToolUse', call, deps('SWE1'))
+    saveTicketSessions(p.ticketSessions, [{ name: 'app-42', ticket: { repo: 'app', number: 42 }, branch: 'ticket/app-42', base: 'main', worktree: '/w/app-42', startedAt: NOW.toISOString() }])
+    const withTicket = parseConfig({ ...config, launch: { tmuxSession: 'team', defaults: { model: 'model-a' }, members: { TechLead: { dir: '/x' } }, ticket: { worktrees: '/w', repos: { 'example-org/app': '/r' }, agent: 'AppWorker', maxSessions: 4 } } }) as Config
+    handleHook('PreToolUse', call, deps('app-42', { config: withTicket }))
+    handleHook('PreToolUse', call, deps('stranger'))
+    assert.deepEqual(readShellRuns(p.shellRuns, NOW).map((one) => `${one.name}: ${one.run?.command}`).sort(), ['SWE1: pnpm', 'app-42: pnpm'])
+    handleHook('PostToolUse', { tool_name: 'Bash', tool_use_id: 'c1', tool_input: {}, tool_response: {} }, deps('SWE1'))
+    assert.deepEqual(readShellRuns(p.shellRuns, NOW).map((one) => one.name), ['app-42'])
   })
 
   it('does nothing in a session outside the team', () => {

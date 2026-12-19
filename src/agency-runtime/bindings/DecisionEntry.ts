@@ -3,6 +3,7 @@ import type { DecisionState } from "./DecisionState.js";
 import type { EnvelopeKind } from "./EnvelopeKind.js";
 import type { Id } from "./Id.js";
 import type { RelayedFor } from "./RelayedFor.js";
+import type { Request } from "./Request.js";
 import type { Timestamp } from "./Timestamp.js";
 
 export type DecisionEntry = { 
@@ -24,4 +25,11 @@ relayedFor?: RelayedFor,
  * client says it. Left out for a decision logged before the node kept it: a client says "signer not
  * recorded" for those, and counts them for no device.
  */
-signer?: Id, decidedAt: Timestamp, state: DecisionState, };
+signer?: Id, decidedAt: Timestamp, state: DecisionState, 
+/**
+ * The request the decision answered, as the node read it when the decision was made, so that a client shows
+ * it once the request has left the team's view: its title, explanation or page, options and thread. Only in
+ * the answer for one decision (`GET /api/decisions/<id>`), never in the log; left out for a priority, a new
+ * ticket, a request the node had not read, and a decision logged before the node kept it.
+ */
+request?: Request, };

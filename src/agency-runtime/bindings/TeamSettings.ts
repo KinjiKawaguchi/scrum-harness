@@ -23,4 +23,9 @@ talkCustody: Array<Custody>,
 /**
  * What the org intends for the team. Left out when it states nothing.
  */
-plan?: TeamPlan, };
+plan?: TeamPlan, 
+/**
+ * The working rules every agent of the team follows (`units[].team.practices`). Left out when the definition says
+ * none, and always for a harness that does not list `AGENT_SETTINGS_FEATURE`.
+ */
+practices?: string, };

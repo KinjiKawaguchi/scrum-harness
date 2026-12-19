@@ -45,7 +45,7 @@ const WRAPPERS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
   ['time', new Set()],
   ['stdbuf', new Set(['-i', '-o', '-e'])],
 ])
-const SHELLS = new Set(['bash', 'sh', 'zsh', 'dash', 'ksh'])
+export const SHELLS = new Set(['bash', 'sh', 'zsh', 'dash', 'ksh'])
 /** A tool that can talk to a socket, or run code that can. */
 const SOCKET_TOOLS = new Set(['nc', 'ncat', 'socat', 'curl', 'python', 'python3', 'node', 'ruby', 'perl', 'php'])
 const INTERPRETERS = new Set(['python', 'python3', 'node', 'ruby', 'perl', 'php', 'osascript'])
@@ -116,7 +116,7 @@ function movedTo(words: readonly string[], p: Paths, cwd: string | null): string
 const nonOptions = (words: readonly string[]): readonly string[] => words.filter((word) => !word.startsWith('-'))
 
 /** What a command is, once what runs it is taken off: the assignments in front of it, `sudo`, `env`, `nohup` and the like. */
-function effective(words: readonly string[]): readonly string[] {
+export function effective(words: readonly string[]): readonly string[] {
   let rest = words
   while (rest.length > 0) {
     const first = rest[0] as string

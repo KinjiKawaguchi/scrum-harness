@@ -12,6 +12,7 @@ import { lintReadyWaits } from '../team/ready.ts'
 import { lintLeadAbove } from '../team/lead-wait.ts'
 import { lintTeam } from '../team/rules.ts'
 import { lintAuthRefusals, readAuthRefusals, type AuthRefusal } from '../team/auth-refusal.ts'
+import { lintShellWaits, readShellRuns, type ShellRunFile } from '../team/shell-wait.ts'
 import { aggregateMembers } from '../team/state.ts'
 import type { MemberState, SessionSignal } from '../team/types.ts'
 import { EMPTY_HISTORY, loadCountingHistory, type CountingHistory } from '../sprint/counting-history.ts'
@@ -113,6 +114,8 @@ export type LintContext = {
   readonly ticketOrphans?: Orphans
   /** The sessions whose login was refused and have not worked since (M-AUTH-REFUSED) */
   readonly authRefusals?: readonly AuthRefusal[]
+  /** The shell commands the sessions of the team are still waiting for (M-SHELL-WAIT) */
+  readonly shellRuns?: readonly ShellRunFile[]
   /** What the last refresh of the dispatching machine found of its capacity (M-TICKET-STALLED, through the alerts) */
   readonly ticketCapacity?: Capacity | null
   /** The team's weekly budget as the node last said, when it is fresh (B-BUDGET-OVER, B-BUDGET-WARNING) */
@@ -162,6 +165,7 @@ export function lintAll(ctx: LintContext): LintResult {
     ...lintDoingUntouched(ctx.snapshot, ctx.stateMarks ?? [], ctx.config, ctx.now),
     ...lintTeam(subordinates, snapshot, ctx.config, ctx.now),
     ...lintAuthRefusals(ctx.authRefusals ?? [], ctx.now),
+    ...lintShellWaits(ctx.shellRuns ?? [], ctx.now),
     ...lintLeadAbove(ctx.members, ctx.config, ctx.now),
     ...lintSprint(snapshot, ctx.history ?? EMPTY_HISTORY, ctx.config, ctx.now),
     ...lintDispatch(ctx.dispatches ?? [], ctx.config, ctx.now, subordinates, ctx.snapshot, ctx.seen ?? {}),
@@ -261,6 +265,7 @@ export function loadContext(p: Paths, config: Config, now: Date, sessions: Sessi
     stateMarks: readStateMarks(p.memberStates),
     ticketOrphans: readOrphans(p.ticketOrphans),
     authRefusals: readAuthRefusals(p.authRefusals, now),
+    shellRuns: readShellRuns(p.shellRuns, now),
     ticketCapacity: readCapacity(p.ticketCapacity),
     budget: currentBudget(readBudgetRecord(p.budget), now),
     turnErrors: findTurnErrors(signals, sessions, names, now),
