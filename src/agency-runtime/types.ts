@@ -248,8 +248,8 @@ export const MOVE_STATUSES = ['backlog', 'next', 'inProgress', 'release', 'done'
 
 /**
  * The optional op `moveTicket` (agency#4632): an agent that `root.agentDelegations` of the signed definition gives the team's unit (by its reach) moves a ticket. `target` is a `moveWith` the runtime gave in
- * `tickets`, `status` is one of the five work statuses, `from` is the participant the node has checked; answers `{}`. The generated types do not have it yet.
+ * `tickets`, `status` is one of the five work statuses, `from` is the participant the node has checked; answers `{}`. It is the contract's own request.
  */
-export type MoveTicketRequest = { readonly runtime: string; readonly org: string; readonly team: string; readonly op: 'moveTicket'; readonly target: string; readonly status: WorkStatus; readonly from: string }
+export type MoveTicketRequest = Extract<RuntimeRequest, { readonly op: 'moveTicket' }>
 
-export type RuntimeInput = MoveTicketRequest | Exclude<RuntimeRequest, { readonly op: 'ask' } | { readonly op: 'agentMessage' } | { readonly op: 'applySettings' }> | ApplySettingsRequest | AgentMessageRequest | CreateTicketRequest | AskRequest | CloseRequest | TokenUsageRequest | ActivityRequest | ParticipantMetricsRequest | MembersRequest | TicketsRequest | PrioritizeRequest | MessageRequest | ConversationRequest | ViewRequest | TalkSettingsRequest
+export type RuntimeInput = Exclude<RuntimeRequest, { readonly op: 'ask' } | { readonly op: 'agentMessage' } | { readonly op: 'applySettings' }> | ApplySettingsRequest | AgentMessageRequest | CreateTicketRequest | AskRequest | CloseRequest | TokenUsageRequest | ActivityRequest | ParticipantMetricsRequest | MembersRequest | TicketsRequest | PrioritizeRequest | MessageRequest | ConversationRequest | ViewRequest | TalkSettingsRequest

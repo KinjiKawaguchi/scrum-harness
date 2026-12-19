@@ -15,8 +15,14 @@ agent: Id, publicKey: PublicKey,
  */
 under?: Id, 
 /**
- * The units of the subtree in reach: the ids fixed when the delegation is set. What the holder adds is in
- * reach too (`addedBy`).
+ * Whether the reach is the whole subtree, read from each version as it is: every unit below `unit` and every
+ * agent in `unit` or below it, the ones added or moved in later too. `units` and `agents` are then empty, and
+ * `externals` still names the external parties handed over. Left out when false: the reach is the listed ids.
+ */
+wholeSubtree?: boolean, 
+/**
+ * The units of the subtree in reach, when the reach is not the whole subtree: the ids the delegation names. What
+ * the holder adds is in reach too (`addedBy`).
  */
 units: Array<Id>, 
 /**
