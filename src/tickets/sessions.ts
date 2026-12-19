@@ -3,7 +3,7 @@ import type { TicketRef } from './ref.ts'
 
 /** A session made for one ticket, as `scrum ticket start` kept it. */
 export type TicketSession = {
-  /** `app-42`: the window, `SCRUM_NAME`, and the key of this record */
+  /** `app-42`: the window, `SCRUM_NAME`, and the key of this record (made by `sessionNameFor`) */
   readonly name: string
   readonly ticket: TicketRef
   /** The branch the session works on, and the one it was made from */
