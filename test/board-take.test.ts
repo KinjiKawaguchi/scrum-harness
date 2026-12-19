@@ -268,3 +268,49 @@ describe('take and release name the repository', () => {
     assert.equal(boardCommand(p, single, ports(), ['take', '1'], { as: 'Alice' }), 'app#1: In Progress, assigned to Alice')
   })
 })
+
+describe('a take whose assignee the board did not keep', () => {
+  /** Ports whose board answers `read` when it is read again after the write. */
+  const reading = (read: () => readonly BoardItem[]) => {
+    const on = ports()
+    return { ...on, board: { ...on.board, fetchSnapshot: () => snapshot(read()) } }
+  }
+
+  it('is not taken when the name is no option of the field: it says so, and Status and the board copy are left as they were', () => {
+    const result = run(['take', 'app#1'], { as: 'Zed' }, reading(() => [issue(1, { status: 'Next' })]))
+    assert.match(result, /^not taken: .*app#1 still has no assignee on the board after the write: the Assigned to field probably has no option named Zed/)
+    assert.deepEqual(written, ['assign 1 Zed'])
+    assert.deepEqual([itemOf(1)?.status, itemOf(1)?.assignee], ['Next', null])
+  })
+
+  it('names another assignee the board holds', () => {
+    const result = run(['take', 'app#1'], { as: 'Zed' }, reading(() => [issue(1, { status: 'Next', assignee: 'Bob' })]))
+    assert.match(result, /still has Bob on the board after the write/)
+    assert.deepEqual(written, ['assign 1 Zed'])
+  })
+
+  it('is taken when the board holds the member, and the copy follows', () => {
+    const result = run(['take', 'app#1'], { as: 'Zed' }, reading(() => [issue(1, { status: 'Next', assignee: 'Zed' })]))
+    assert.equal(result, 'app#1: In Progress, assigned to Zed')
+    assert.deepEqual(written, ['assign 1 Zed', 'status 1 In Progress'])
+    assert.deepEqual([itemOf(1)?.status, itemOf(1)?.assignee], ['In Progress', 'Zed'])
+  })
+
+  it('is taken as before when the board cannot be read again', () => {
+    const unreadable = reading(() => {
+      throw new Error('rate limited')
+    })
+    assert.match(run(['take', 'app#1'], { as: 'Zed' }, unreadable), /^app#1: In Progress, assigned to Zed/)
+  })
+
+  it('is taken as before when the item is not in what was read', () => {
+    assert.match(run(['take', 'app#1'], { as: 'Zed' }, reading(() => [])), /^app#1: In Progress, assigned to Zed/)
+  })
+
+  it('does not read the board again for an item that is the member\'s already (nothing was written)', () => {
+    let reads = 0
+    const result = run(['take', 'app#8'], { as: 'Alice' }, reading(() => (reads += 1, [issue(8, { status: 'Next', assignee: 'Bob' })])))
+    assert.match(result, /^app#8: In Progress/)
+    assert.equal(reads, 0)
+  })
+})
