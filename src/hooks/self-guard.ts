@@ -5,7 +5,8 @@ import { configPath } from '../config.ts'
 import type { Paths } from '../store.ts'
 import type { KeyScope } from '../tickets/key-scope.ts'
 import { KEY_REASON, keysReason, type KeyTools } from './key-guard.ts'
-import { isSubstituted, simpleCommands, TOO_DEEP, type SimpleCommand } from './shell-words.ts'
+import { allCommands, effective, executedByFind, SHELLS, unwrap } from './command-reach.ts'
+import { isSubstituted, type SimpleCommand } from './shell-words.ts'
 
 /**
  * What the `PreToolUse` guard refuses an agent of the team while the owner's messages are on: the commands and file writes that would make the owner's
@@ -31,21 +32,6 @@ const RUNTIME_COMMANDS = new Set(['runtime', 'runtime-serve', 'runtime-stop'])
 const SIGNING_COMMANDS = new Set(['decide', 'device-add', 'device-remove', 'device-reset', 'root-rotate', 'root-recover', 'root-recovery', 'message'])
 /** Options of the `agency` CLI that take a value, which a subcommand is looked for after. */
 const AGENCY_VALUE_OPTIONS = new Set(['--dir', '--config', '--node', '--org', '--data-dir'])
-/** What may stand in front of a command and run it, with the options of each that take a value (which are not the command). */
-const WRAPPERS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
-  ['sudo', new Set(['-u', '-g', '-h', '-p', '-C', '-D', '-R', '-T'])],
-  ['env', new Set(['-u', '-C', '-S', '-P'])],
-  ['xargs', new Set(['-I', '-n', '-P', '-L', '-s', '-d', '-E', '-a'])],
-  ['nice', new Set(['-n'])],
-  ['timeout', new Set(['-s', '-k'])],
-  ['exec', new Set(['-a'])],
-  ['nohup', new Set()],
-  ['command', new Set()],
-  ['builtin', new Set()],
-  ['time', new Set()],
-  ['stdbuf', new Set(['-i', '-o', '-e'])],
-])
-export const SHELLS = new Set(['bash', 'sh', 'zsh', 'dash', 'ksh'])
 /** A tool that can talk to a socket, or run code that can. */
 const SOCKET_TOOLS = new Set(['nc', 'ncat', 'socat', 'curl', 'python', 'python3', 'node', 'ruby', 'perl', 'php'])
 const INTERPRETERS = new Set(['python', 'python3', 'node', 'ruby', 'perl', 'php', 'osascript'])
@@ -164,6 +150,29 @@ const namesStoreFile = (path: string): boolean => STORE_NAMES.some((name) => pat
 const FOLDER_MOVERS = new Set(['source', '.', 'eval', 'builtin', 'command', 'trap', 'exec', 'function', 'coproc'])
 const movesFolderUntraceably = (command: SimpleCommand): boolean => FOLDER_MOVERS.has(basename(effective(command.words)[0] ?? ''))
 
+/** The variables that make a shell run a file or a command line of its own accord, which a line that sets one is refused for: they are not used in ordinary work. */
+const PLANTED_VARIABLES = ['BASH_ENV', 'ENV', 'PROMPT_COMMAND']
+
+/** The programs whose subcommand is the runtime's or a signing call: handed an argument by `xargs` from its input, with none written, the subcommand cannot be told. */
+const SUBCOMMAND_PROGRAMS = new Set(['scrum', 'scrum.sh', 'cli.ts', 'agency'])
+
+/** Whether `xargs` runs a program with the subcommands that are refused and writes none, so that the words come from its input. */
+function takesSubcommandFromInput(all: readonly string[]): boolean {
+  const { rest, wrappers } = unwrap(all)
+  return wrappers.has('xargs') && SUBCOMMAND_PROGRAMS.has(basename(rest[0] ?? '')) && nonOptions(rest.slice(1)).length === 0
+}
+
+/** Whether a command changes what a name runs or how a command line is read, which ordinary work does not do: `hash -p`, `enable -f`, `shopt -s expand_aliases`, or a variable that makes a shell run something. */
+export function retargetsCommands(all: readonly string[]): boolean {
+  const words = effective(all)
+  const name = basename(words[0] ?? '')
+  const rest = words.slice(1)
+  if (name === 'hash') return rest.some((word) => /^-[A-Za-z]*p/.test(word))
+  if (name === 'enable') return rest.some((word) => /^-[A-Za-z]*f/.test(word))
+  if (name === 'shopt') return rest.includes('expand_aliases') && rest.some((word) => /^-[A-Za-z]*s/.test(word))
+  return all.some((word) => PLANTED_VARIABLES.some((variable) => word.startsWith(`${variable}=`) || word.startsWith(`${variable}+=`)))
+}
+
 /** Whether a `cd`, `pushd` or `popd` goes where the line does not say: back (`cd -`, `popd`), to a place of the stack (`pushd +1`), or by a search path the line sets. */
 function movesUntraceably(words: readonly string[], reassigned: ReadonlySet<string>): boolean {
   const name = basename(words[0] ?? '')
@@ -188,30 +197,11 @@ function movedTo(words: readonly string[], p: Paths, cwd: string | null, reassig
 
 const nonOptions = (words: readonly string[]): readonly string[] => words.filter((word) => !word.startsWith('-'))
 
-/** What a command is, once what runs it is taken off: the assignments in front of it, `sudo`, `env`, `nohup` and the like. */
-export function effective(words: readonly string[]): readonly string[] {
-  let rest = words
-  while (rest.length > 0) {
-    const first = rest[0] as string
-    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(first)) rest = rest.slice(1)
-    else if (WRAPPERS.has(basename(first))) {
-      const valued = WRAPPERS.get(basename(first)) as ReadonlySet<string>
-      const arguments_ = rest.slice(1)
-      let start = 0
-      while (start < arguments_.length) {
-        const word = arguments_[start] as string
-        if (word.startsWith('-')) start += valued.has(word) ? 2 : 1
-        else if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(word) || (basename(first) === 'timeout' && /^\d+[smhd]?$/.test(word))) start += 1
-        else break
-      }
-      rest = arguments_.slice(start)
-    } else break
-  }
-  return rest
-}
 
 /** Whether a subcommand is one of the runtime's, or is a word the line does not show (a variable or a substitution can stand for any of them). */
-const isRuntimeSubcommand = (word: string): boolean => RUNTIME_COMMANDS.has(word) || isSubstituted(word)
+/** A word that a program fills in when it runs the command (`{}` of `find -exec` and `xargs -I{}`), so that what it is cannot be told from the text, like a substitution. */
+const isFilledIn = (word: string): boolean => isSubstituted(word) || word.includes('{}')
+const isRuntimeSubcommand = (word: string): boolean => RUNTIME_COMMANDS.has(word) || isFilledIn(word)
 
 /** Commands that only show their arguments or read what they are given, so that a protected program named among them is text and not run. */
 const TEXT_TOOLS = new Set(['echo', 'printf', 'grep', 'egrep', 'fgrep', 'rg', 'cat', 'head', 'tail', 'wc', 'ls', 'which', 'man', 'diff', 'sort'])
@@ -258,7 +248,7 @@ const signs = (words: readonly string[]): boolean => {
     if (basename(word) !== 'agency' && !(index === 0 && isSubstituted(word))) return false
     const rest = words.slice(index + 1)
     const subcommand = agencySubcommand(rest)
-    return (SIGNING_COMMANDS.has(subcommand) || isSubstituted(subcommand)) && !printsOnlyItsHelp(rest)
+    return (SIGNING_COMMANDS.has(subcommand) || isFilledIn(subcommand)) && !printsOnlyItsHelp(rest)
   })
 }
 
@@ -365,44 +355,6 @@ function writesByOutputFlag(name: string, rest: readonly string[], isProtectedWo
   )
 }
 
-/** The commands `find` runs: what follows `-exec`, `-execdir`, `-ok` or `-okdir`, up to its `;` or `+`. */
-function executedByFind(words: readonly string[]): readonly SimpleCommand[] {
-  return words.flatMap((word, index): SimpleCommand[] => {
-    if (!['-exec', '-execdir', '-ok', '-okdir'].includes(word)) return []
-    const rest = words.slice(index + 1)
-    const end = rest.findIndex((one) => one === ';' || one === '+')
-    return [{ words: end === -1 ? rest : rest.slice(0, end), redirects: [] }]
-  })
-}
-
-/** How many shells or evals may stand in one another before the line is no longer read. */
-const MOST_SHELL_DEPTH = 3
-const UNREAD: SimpleCommand = { words: [TOO_DEEP], redirects: [] }
-
-/** The commands a line runs, with the ones inside `sh -c '...'` and `eval` read too. */
-function allCommands(source: string, depth = 0): readonly SimpleCommand[] {
-  const commands = simpleCommands(source)
-  const isTooDeep = depth >= MOST_SHELL_DEPTH
-  // A shell or eval that stands deeper than the reader goes is not read; it is said so, since a line that is not read cannot be cleared.
-  const inner = (text: string): readonly SimpleCommand[] => (isTooDeep ? [UNREAD] : allCommands(text, depth + 1))
-  const reached = commands.flatMap((command) => {
-    const words = effective(command.words)
-    const name = basename(words[0] ?? '')
-    if (SHELLS.has(name)) {
-      const flag = words.findIndex((word) => /^-[a-z]*c$/.test(word))
-      return flag === -1 || words[flag + 1] === undefined ? [] : inner(words[flag + 1] as string)
-    }
-    if (name === 'find') return executedByFind(words)
-    return name === 'eval' ? inner(words.slice(1).join(' ')) : []
-  })
-  return [...commands, ...reached]
-}
-
-/** Whether a command line holds something the guards cannot read: a line nested too deeply for the reader of words, or a shell or eval inside a shell or eval too many times. */
-export function isUnreadable(source: string): boolean {
-  return allCommands(source).some((command) => command.words.includes(TOO_DEEP))
-}
-
 /** What a session is kept from: the harness's own store while the owner's messages are on (`isStoreGuarded`), and the Workers' keys (`keys`, for a ticket session). */
 export type GuardScope = {
   readonly isStoreGuarded: boolean
@@ -441,6 +393,8 @@ function bashReason(source: string, p: Paths, scope: GuardScope, startCwd: strin
     const keyReason = scope.keys === null ? null : keysReason(command, words, scope.keys, knownCwd, tools)
     if (keyReason !== null) return keyReason
     if (scope.project !== undefined && writesProject(command, words, scope.project, p, knownCwd)) return PROJECT_REASON
+    if ((isRuntimeGuarded || scope.isStoreGuarded) && retargetsCommands(command.words)) return 'it changes what a name runs or how a command line is read, which ordinary work does not'
+    if ((isRuntimeGuarded || scope.isStoreGuarded) && takesSubcommandFromInput(command.words)) return "its subcommand comes from its input, so it may be the runtime's or a signing call, which are refused"
     if (isRuntimeGuarded && runsRuntime(words)) return "it calls the harness's runtime command, which the node alone uses"
     if (isRuntimeGuarded && !isTextTool(words) && words.some((word) => SOCKET_TOOLS.has(basename(word))) && words.some((word) => word.includes('.runtime.so'))) return "it talks to the harness's runtime socket, which the node alone uses"
     if (!scope.isStoreGuarded) continue
