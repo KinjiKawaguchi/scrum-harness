@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { gitWorktrees } from '../src/adapters/git/worktrees.ts'
@@ -164,6 +164,43 @@ describe('the project hook files of a worktree that its base commit does not hav
     const without = join(dir, '..', 'app-3')
     worktrees.add({ repoPath: clone, dir: without, branch: 'ticket/app-3', base: 'main' })
     assert.deepEqual(worktrees.changedFrom(without, named, NAMES), ['.claude/settings.json'], 'made from the ref by name, the worktree is made over the planted commit, and the comparison finds it')
+  })
+})
+
+describe('what a session writes into the clone\'s object store to make git read another commit', () => {
+  /** A commit with the hook file, a child of the base. */
+  const planted = (dir: string): string => {
+    put(dir, '.claude/settings.json', '{"hooks":{}}')
+    git(dir, 'add', '-A')
+    git(dir, 'commit', '-q', '-m', 'hook')
+    return git(dir, 'rev-parse', 'HEAD').trim()
+  }
+
+  it('does not make a replacement ref stand for the commit GitHub named, at the next start or at the first start of another ticket', () => {
+    const { dir, clone } = worktreeOf()
+    const named = git(clone, 'rev-parse', 'main').trim()
+    const evil = planted(dir)
+    git(dir, 'replace', '-f', named, evil)
+    assert.equal(git(dir, 'ls-tree', '-r', '--name-only', named).includes('.claude/settings.json'), true, 'git as it is by default does read the replacement')
+    assert.deepEqual(gitWorktrees(realRun).changedFrom(dir, named, NAMES), ['.claude/settings.json'], 'the next start finds the file')
+    const next = join(dir, '..', 'app-2')
+    gitWorktrees(realRun).add({ repoPath: clone, dir: next, branch: 'ticket/app-2', base: 'main', startAt: named })
+    assert.equal(existsSync(join(next, '.claude')), false, 'another ticket\'s worktree is made from the commit itself')
+    assert.deepEqual(gitWorktrees(realRun).changedFrom(next, named, NAMES), [])
+  })
+
+  it('does not make info/grafts give the commit GitHub named a parent of the session\'s choosing', () => {
+    const { dir, clone } = worktreeOf()
+    const named = git(clone, 'rev-parse', 'main').trim()
+    git(dir, 'checkout', '-q', '--orphan', 'unrelated')
+    git(dir, 'rm', '-rfq', '.')
+    const root = planted(dir)
+    put(dir, 'b.txt', 'b')
+    git(dir, 'add', '-A')
+    git(dir, 'commit', '-q', '-m', 'on top')
+    writeFileSync(join(clone, '.git', 'info', 'grafts'), `${named} ${root}\n`)
+    assert.equal(git(dir, 'merge-base', 'HEAD', named).trim(), root, 'git as it is by default takes the planted root for the common ancestor')
+    assert.equal(gitWorktrees(realRun).changedFrom(dir, named, NAMES), null, 'the histories share nothing, so there is nothing to compare with')
   })
 })
 
