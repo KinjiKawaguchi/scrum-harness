@@ -317,12 +317,12 @@ describe('the setup script of a team\'s user', () => {
   })
 
   it('makes a tools folder the harness\'s own, puts it first on the path of the sessions of the team\'s user only, and says so in the sudo rule', () => {
-    const lines = printed('--user', 'team-app', '--lead-user', 'lead', '--tools-dir', '/opt/scrum-tools', '--checkout', '/opt/scrum-tools/scrum-harness').lines
-    assert.ok(lines.some((line) => /^install -d -m 755 -o lead -g \S+ \/opt\/scrum-tools$/.test(line)), lines.join('\n'))
-    assert.ok(lines.some((line) => /^install -d -m 755 -o lead -g \S+ \/opt\/scrum-tools\/bin$/.test(line)))
-    assert.ok(lines.includes('runuser -u team-app -- test -x /opt/scrum-tools/bin'))
-    const path = '/opt/scrum-tools/bin:/home/team-app/.local/bin:/home/team-app/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'
-    assert.ok(lines.includes(`runuser -u team-app -- env PATH=${path} /opt/scrum-tools/scrum-harness/bin/scrum help`), 'the check runs with the path the sessions will have')
+    const lines = printed('--user', 'team-app', '--lead-user', 'lead', '--tools-dir', '/srv/scrum-tools', '--checkout', '/srv/scrum-tools/scrum-harness').lines
+    assert.ok(lines.some((line) => /^install -d -m 755 -o lead -g \S+ \/srv\/scrum-tools$/.test(line)), lines.join('\n'))
+    assert.ok(lines.some((line) => /^install -d -m 755 -o lead -g \S+ \/srv\/scrum-tools\/bin$/.test(line)))
+    assert.ok(lines.includes('runuser -u team-app -- test -x /srv/scrum-tools/bin'))
+    const path = '/srv/scrum-tools/bin:/home/team-app/.local/bin:/home/team-app/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'
+    assert.ok(lines.includes(`runuser -u team-app -- env PATH=${path} /srv/scrum-tools/scrum-harness/bin/scrum help`), 'the check runs with the path the sessions will have')
     assert.ok(lines.some((line) => line.includes(`Defaults>team-app secure_path="${path}"`)), 'the rule')
     assert.equal(printed('--user', 'team-app', '--lead-user', 'lead').lines.some((line) => line.includes('secure_path')), false, 'no tools folder, no path of its own')
     for (const bad of ['tools', '/opt/../x', '/opt/a b', '/opt/a*']) assert.equal(printed('--user', 'team-app', '--lead-user', 'lead', '--tools-dir', bad).status, 2, bad)
