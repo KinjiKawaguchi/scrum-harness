@@ -55,6 +55,8 @@ export function paths(dir: string = stateDir(), drop: string | undefined = proce
     nodeProofIds: join(dir, 'cache', 'node-proof-ids'),
     /** When the last call that changes work was taken without a proof of the node, and how many were (the mode `warn`) */
     nodeProofUnsigned: join(dir, 'cache', 'node-proof-unsigned.json'),
+    /** The latest figures of the KPIs the team's plan aims at, as the last `view` call that carried them handed them (see agency-runtime/figures.ts) */
+    kpiFigures: join(dir, 'cache', 'kpi-figures.json'),
     /** The members the harness started as the team's operating-system user, and as which user (see members/user-members.ts) */
     memberUsers: join(dir, 'cache', 'member-users.json'),
     /** The login directories of the node's funding sources (see members/funding-dirs.ts) */

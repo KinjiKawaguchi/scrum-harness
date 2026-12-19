@@ -20,7 +20,7 @@ export type AimEntry = { readonly epic: string; readonly kpi: string }
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
 const isText = (value: unknown): value is string => typeof value === 'string' && value !== ''
 const DATE = /^\d{4}-\d{2}-\d{2}$/
-const VALUE = /^-?(0|[1-9]\d{0,14})(\.\d{0,5}[1-9])?$/
+export const VALUE = /^-?(0|[1-9]\d{0,14})(\.\d{0,5}[1-9])?$/
 
 const listOf = <T>(value: unknown, read: (entry: Record<string, unknown>) => T | null): readonly T[] =>
   Array.isArray(value) ? value.flatMap((entry) => (isRecord(entry) ? (read(entry) ?? []) : [])) : []

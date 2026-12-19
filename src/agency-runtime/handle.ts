@@ -19,6 +19,7 @@ import { canCreateTicket, canMoveTicket, canPrioritize } from './work-ops.ts'
 import { prioritize } from './prioritize.ts'
 import { applySettings } from './apply-settings.ts'
 import { conversation, message, noteDefinition } from './talk.ts'
+import { noteFigures } from './figures.ts'
 import { agentMessage } from './agent-message.ts'
 import { createTicket } from './create-ticket.ts'
 import { talkReply } from './talk-reply.ts'
@@ -102,11 +103,12 @@ function serving<T>(answer: RuntimeResponse<T>, deps: RuntimeDeps): RuntimeRespo
 function handle(request: RuntimeInput, deps: RuntimeDeps): RuntimeResponse<unknown> {
   if (request.op === 'describe') {
     const version = harnessRelease()
-    const description: Describe & { readonly features: readonly string[] } = { features: ['writeId', ...(offersNodeProof(deps.config) ? ['nodeProof'] : [])], runtimes: [RUNTIME_VERSION], ops: opsOf(deps), label: labelOf(request, deps.config), ...(version === null ? {} : { version }) }
+    const description: Describe & { readonly features: readonly string[] } = { features: ['writeId', ...(offersNodeProof(deps.config) ? ['nodeProof'] : []), 'figures'], runtimes: [RUNTIME_VERSION], ops: opsOf(deps), label: labelOf(request, deps.config), ...(version === null ? {} : { version }) }
     return { result: description }
   }
   if (request.op === 'view') {
     noteDefinition(request, deps)
+    noteFigures(request, deps)
     return view(request, deps)
   }
   if (request.op === 'tokenUsage') return tokenUsage(request, deps)
