@@ -76,9 +76,10 @@
   },
   "readerGate": {
     "repos": ["example-org/app"],
-    "reader": "bob",
+    "readers": ["bob", "carol"],
     "check": "pr-result",
-    "minutes": 30
+    "minutes": 30,
+    "everyMinutes": 10
   },
   "runtime": {
     "label": "App",

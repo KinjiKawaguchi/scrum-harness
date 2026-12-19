@@ -13,12 +13,13 @@ const minutesSince = (from: string, now: Date): number => Math.max(0, Math.floor
 export const readerAckReason = (subject: string): string => `reader is reading ${subject}`
 
 /**
- * M-READER-WAITS: a pull request is green, closes an issue that needs the reader's PASS, and has had none for its head for `readerGate.minutes` minutes: the reader may
+ * M-READER-WAITS: a pull request is green, closes an issue that needs the reader's PASS, and has had none for its head for `readerGate.minutes` minutes: the readers may
  * not know of it. For the lead, who sends it to the reader. The key holds the head, so that a new head is a new finding.
  */
 export function lintReaderWaits(record: ReaderRecord | null, config: Config, now: Date): readonly Finding[] {
   const gate = config.readerGate
   if (gate === undefined || record === null) return []
+  const readers = gate.readers.join(' or ')
   return Object.entries(record.repos).flatMap(([repo, waiting]) =>
     Object.entries(waiting).flatMap(([number, pull]) => {
       const minutes = minutesSince(pull.since, now)
@@ -31,8 +32,8 @@ export function lintReaderWaits(record: ReaderRecord | null, config: Config, now
           keySuffix: pull.head,
           severity: 'medium',
           minutes,
-          message: `${subject} (head ${pull.head.slice(0, 12)}) is green and has waited ${minutes} minutes for the PASS of ${gate.reader}: ${pull.title}`,
-          fix: `Send ${gate.reader} the pull request and its head (SendMessage). If ${gate.reader} is reading it, run ${SCRUM_CLI} ack ${READER_RULE} ${subject} --for 2h --reason "${readerAckReason(subject)}"`,
+          message: `${subject} (head ${pull.head.slice(0, 12)}) is green and has waited ${minutes} minutes for the PASS of ${readers}: ${pull.title}`,
+          fix: `Send ${readers} the pull request and its head (SendMessage). If one of them is reading it, run ${SCRUM_CLI} ack ${READER_RULE} ${subject} --for 2h --reason "${readerAckReason(subject)}"`,
         }),
       ]
     }),

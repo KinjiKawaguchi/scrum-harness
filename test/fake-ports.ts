@@ -42,7 +42,7 @@ export function fakePorts(overrides: Partial<Ports> = {}): Ports {
     tickets: { baseCommitOf: () => 'a'.repeat(40), read: () => null, pullRequestOf: () => 'none' },
     ticketTree: { parentOf: () => 'none' },
     mainChecks: { read: () => null, rerunFailed: () => false },
-    readerGate: { read: () => null },
+    readerGate: { openPulls: () => null, checkAt: () => null, issueNeedsReader: () => null, hasPass: () => null },
     worktrees: fakeWorktrees(),
     grants: null,
     projectTrust: { outsideImports: () => [], approveImports: () => undefined, realPathOf: (path: string) => path },
