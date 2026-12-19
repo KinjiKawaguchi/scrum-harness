@@ -67,6 +67,9 @@ const MOST_SHELL_DEPTH = 3
 const UNREAD: SimpleCommand = { words: [TOO_DEEP], redirects: [] }
 
 const isAssignment = (word: string): boolean => /^[A-Za-z_][A-Za-z0-9_]*=/.test(word)
+
+/** Whether a command is named by an expansion (`$X`, `${X}`, `$(...)`, a backtick), so that what it runs is not in the text. */
+const isNamedByExpansion = (command: SimpleCommand): boolean => (unwrap(command.words).rest[0] ?? '').startsWith('$')
 const nonOptions = (words: readonly string[]): readonly string[] => words.filter((word) => !word.startsWith('-'))
 
 /** What a command is, once what runs it is taken off: the assignments in front of it, `sudo`, `env`, `nohup` and the like; and which of those stood in front. */
@@ -201,14 +204,16 @@ function handedOn(command: SimpleCommand, depth: number): readonly SimpleCommand
   // `flock lockfile -c command` runs its string in a shell.
   const flockAt = command.words.findIndex((word) => basename(word) === 'flock')
   const flockString = wrappers.has('flock') && flockAt !== -1 ? optionValue(command.words.slice(flockAt + 1), ['-c', '--command']) : null
+  // A string whose commands include one that an expansion names (`sh -c "$X"`, `eval "$(...)"`) holds a command that the text does not show: it is unreadable, like a shell that reads its input.
+  const unlessDynamic = (found: readonly SimpleCommand[]): readonly SimpleCommand[] => (found.some(isNamedByExpansion) ? [...found, UNREAD] : found)
   const viaEnv = [...(string === null ? [] : inner(string)), ...(flockString === null ? [] : inner(flockString))]
   if (SHELLS.has(name)) {
     const flag = words.findIndex((word) => /^-[a-z]*c$/.test(word))
-    if (flag !== -1) return [...viaEnv, ...(words[flag + 1] === undefined ? [] : inner(words[flag + 1] as string))]
+    if (flag !== -1) return [...viaEnv, ...(words[flag + 1] === undefined ? [] : unlessDynamic(inner(words[flag + 1] as string)))]
     return [...viaEnv, ...(readsItsInput(arguments_) || command.inputs !== undefined ? [UNREAD] : [])]
   }
   if (name === 'find') return [...viaEnv, ...again(executedByFind(words))]
-  if (name === 'eval') return [...viaEnv, ...inner(arguments_.join(' '))]
+  if (name === 'eval') return [...viaEnv, ...unlessDynamic(inner(arguments_.join(' ')))]
   if (name === 'trap') {
     const text = trapString(arguments_)
     return [...viaEnv, ...(text === null ? [] : inner(text))]
