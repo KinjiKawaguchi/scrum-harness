@@ -150,3 +150,18 @@ describe('a branch taken back is fetched by the repository\'s own address, not b
 function readHook(path: string): string {
   return execFileSync('cat', [path], { encoding: 'utf8' })
 }
+
+describe('the notice git 2.55 gives about a graft file', () => {
+  it('is not written to the standard error of the harness\'s git calls', () => {
+    const c = cloneWithWorktree()
+    let said = ''
+    const watching: Run = (command, args, timeoutMs, input, env) => {
+      const result = realRun(command, args, timeoutMs, input, env)
+      said += result.stderr
+      return result
+    }
+    gitWorktrees(watching).state(c.dir)
+    gitWorktrees(watching).changedFrom(c.dir, c.sha, NAMES)
+    assert.doesNotMatch(said, /grafts|deprecated/i)
+  })
+})

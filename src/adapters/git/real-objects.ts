@@ -8,4 +8,8 @@ import type { Run } from '../run.ts'
 const AS_THEY_ARE: Readonly<Record<string, string>> = { GIT_NO_REPLACE_OBJECTS: '1', GIT_GRAFT_FILE: '/dev/null' }
 
 /** The git calls of `run` with the objects read as they are. Other programs go through as they are. */
-export const realObjectsRun = (run: Run): Run => (command, args, timeoutMs, input, env) => run(command, args, timeoutMs, input, command === 'git' ? { ...env, ...AS_THEY_ARE } : env)
+/** Git 2.55 and later say on standard error that a graft file is deprecated whenever the variable names one; the notice is about a file the harness does not read. */
+const WITHOUT_NOTICE: readonly string[] = ['-c', 'advice.graftFileDeprecated=false']
+
+export const realObjectsRun = (run: Run): Run => (command, args, timeoutMs, input, env) =>
+  command === 'git' ? run(command, [...WITHOUT_NOTICE, ...args], timeoutMs, input, { ...env, ...AS_THEY_ARE }) : run(command, args, timeoutMs, input, env)
