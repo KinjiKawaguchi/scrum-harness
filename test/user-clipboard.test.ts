@@ -32,6 +32,14 @@ describe('M-USER-CLIPBOARD', () => {
     assert.equal(lintUserClipboard(configWith({ SWE1: {} }, { user: 'team-app' }), true).length, 1)
   })
 
+  it('counts a member that has no entry of its own and takes the user from the defaults alone', () => {
+    const noEntry: Config = { ...configWith({}, { user: 'team-app' }), techlead: 'TechLead', members: ['SWE9'] }
+    assert.equal(lintUserClipboard(noEntry, true).length, 1)
+    const p = paths(mkdtempSync(join(tmpdir(), 'scrum-clipboard-defaults-')))
+    const ports = fakePorts({ members: { windows: () => null, start: () => undefined, stop: () => undefined, screen: () => null, say: () => undefined, press: () => undefined, clipboardAcceptsPrograms: () => true } })
+    assert.match(lintCommand(p, noEntry, {}, ports), /M-USER-CLIPBOARD/)
+  })
+
   it('is silent when the server does not pass them, when no member runs as a user, and with no launch section', () => {
     assert.deepEqual(lintUserClipboard(configWith({ SWE1: { user: 'team-app' } }), false), [])
     assert.deepEqual(lintUserClipboard(configWith({ SWE1: {} }), true), [])

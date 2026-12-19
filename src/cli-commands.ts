@@ -27,7 +27,7 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { talkOf } from './agency-runtime/config.ts'
 import { alertsOf } from './alerts/config.ts'
-import { dispatchOf } from './config.ts'
+import { dispatchOf, teamNamesOf } from './config.ts'
 import { checkIdleAck, type IdleAckCheck } from './dispatch/idle-ack.ts'
 import { idleAckRefusal } from './dispatch/idle-ack-work.ts'
 import { checkOverrunAck } from './sprint/overrun-ack.ts'
@@ -63,7 +63,7 @@ export function parseFlags(args: readonly string[]): { readonly positional: read
 }
 
 /** Whether a member runs as an operating-system user: only then is the tmux server asked about the clipboard. */
-const hasUserMember = (config: Config): boolean => Object.keys(config.launch?.members ?? {}).some((name) => specOf(config, name).user !== undefined)
+const hasUserMember = (config: Config): boolean => teamNamesOf(config).some((name) => specOf(config, name).user !== undefined)
 
 export function lintCommand(p: Paths, config: Config, flags: Flags, ports: Pick<Ports, 'board' | 'sessions' | 'members'>): string {
   const now = new Date()
