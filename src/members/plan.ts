@@ -1,4 +1,5 @@
 import { readFileSync, statSync } from 'node:fs'
+import { join } from 'node:path'
 import type { Config } from '../config.ts'
 import { expandHome } from '../paths.ts'
 import type { LaunchPlan, ProductLauncher } from '../ports/index.ts'
@@ -100,6 +101,8 @@ export function planMember(config: Config, name: string, stateDir: string, path:
     ...(ticket?.env ?? {}),
     SCRUM_STATE_DIR: stateDir,
     SCRUM_NAME: name,
+    // What a user's session reports goes to a folder of its own, which the harness's user reads as data and writes nothing in.
+    ...(user === undefined ? {} : { SCRUM_DROP_DIR: join(stateDir, 'drop') }),
     // The account the node picked, unless the member is pinned to its own configuration directory; a user's session has its own login in its own home.
     ...(user === undefined ? pickedEnv : {}),
     ...(spec.configDir === undefined || user !== undefined ? {} : { CLAUDE_CONFIG_DIR: expandHome(spec.configDir) }),

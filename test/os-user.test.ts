@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { runAsUser } from '../src/adapters/as-user.ts'
@@ -16,6 +16,9 @@ import type { LaunchPlan } from '../src/ports/index.ts'
 import { parseTicket } from '../src/tickets/config.ts'
 import { parseMachines } from '../src/tickets/machines.ts'
 import { keyPlanOf } from '../src/tickets/worker-key.ts'
+import { readDropJson, paths } from '../src/store.ts'
+import { readAuthRefusals } from '../src/team/auth-refusal.ts'
+import { readShellRuns } from '../src/team/shell-wait.ts'
 import { world } from './talk-fixture.ts'
 import { config as base } from './helpers.ts'
 
@@ -117,7 +120,7 @@ describe('the plan of a ticket session of a machine with a user', () => {
     assert.ok(!('problem' in planned))
     if ('problem' in planned) return
     assert.equal(planned.plan.asUser, 'team-app')
-    assert.deepEqual(planned.plan.env, { SCRUM_STATE_DIR: '/srv/app-state', SCRUM_NAME: 'app-42' })
+    assert.deepEqual(planned.plan.env, { SCRUM_STATE_DIR: '/srv/app-state', SCRUM_NAME: 'app-42', SCRUM_DROP_DIR: '/srv/app-state/drop' })
   })
 
   it('keeps the account the node picked and the PATH for a session with no user', () => {
@@ -127,6 +130,56 @@ describe('the plan of a ticket session of a machine with a user', () => {
     assert.equal(planned.plan.asUser, undefined)
     assert.equal(planned.plan.env.CLAUDE_CONFIG_DIR, '/lead/.claude-a')
     assert.equal(planned.plan.env.PATH, '/lead/bin:/usr/bin')
+    assert.equal(planned.plan.env.SCRUM_DROP_DIR, undefined)
+  })
+})
+
+describe('what a user\'s session reports, and how the harness reads it', () => {
+  const folder = mkdtempSync(join(tmpdir(), 'scrum-drop-'))
+  const FOREIGN = -1
+  const file = (name: string, text: string): string => {
+    const path = join(folder, name)
+    writeFileSync(path, text)
+    return path
+  }
+
+  it('is written under the drop folder only, and a session with none writes where it did', () => {
+    const dropped = paths('/srv/app-state', '/srv/app-state/drop')
+    assert.deepEqual([dropped.shellRuns, dropped.authRefusals, dropped.identity], ['/srv/app-state/drop/shell-runs', '/srv/app-state/drop/auth-refusals', '/srv/app-state/drop/identity'])
+    const plain = paths('/srv/app-state', undefined)
+    assert.deepEqual([plain.shellRuns, plain.authRefusals, plain.identity], ['/srv/app-state/cache/shell-runs', '/srv/app-state/cache/auth-refusals', '/srv/app-state/identity'])
+    assert.deepEqual([plain.dropShellRuns, plain.dropAuthRefusals], ['/srv/app-state/drop/shell-runs', '/srv/app-state/drop/auth-refusals'])
+  })
+
+  it('is read as data from a plain file that has one name and is not the harness user\'s own', () => {
+    assert.deepEqual(readDropJson(file('a.json', '{"x":1}'), null, FOREIGN), { x: 1 })
+    assert.equal(readDropJson(file('own.json', '{"x":1}'), null), null, 'a file of the harness user\'s own, as a hard link to one of its files would be')
+    assert.equal(readDropJson(file('bad.json', 'not json'), 'fallback', FOREIGN), 'fallback')
+    assert.equal(readDropJson(join(folder, 'missing.json'), null, FOREIGN), null)
+    assert.equal(readDropJson(folder, null, FOREIGN), null, 'a folder')
+  })
+
+  it('is never read through a link, a hard link, or a file that is too long', () => {
+    const target = file('target.json', '{"x":2}')
+    symlinkSync(target, join(folder, 'soft.json'))
+    linkSync(target, join(folder, 'hard.json'))
+    assert.equal(readDropJson(join(folder, 'soft.json'), null, FOREIGN), null)
+    assert.equal(readDropJson(join(folder, 'hard.json'), null, FOREIGN), null)
+    assert.equal(readDropJson(target, null, FOREIGN), null, 'the target now has two names')
+    assert.equal(readDropJson(file('long.json', `{"x":"${'a'.repeat(70_000)}"}`), null, FOREIGN), null)
+  })
+
+  it('is not read by the lint readers when the file is the harness user\'s own: a note it made, or a link to one of its files', () => {
+    const shells = mkdtempSync(join(tmpdir(), 'scrum-drop-shells-'))
+    const note = { sessionId: 's1', name: 'app-42', pid: null, run: { since: new Date().toISOString(), command: 'pnpm' } }
+    writeFileSync(join(shells, 's1.json'), JSON.stringify(note))
+    assert.equal(readShellRuns(shells, new Date(), false).length, 1, 'read from a folder of its own')
+    writeFileSync(join(shells, 's1.json'), JSON.stringify(note))
+    assert.equal(readShellRuns(shells, new Date(), true).length, 0, 'ignored in a drop folder')
+    const refusals = mkdtempSync(join(tmpdir(), 'scrum-drop-refusals-'))
+    writeFileSync(join(refusals, 's1.json'), JSON.stringify({ sessionId: 's1', name: 'app-42', pid: null, at: new Date().toISOString(), login: '~/.claude' }))
+    assert.equal(readAuthRefusals(refusals, new Date(), false).length, 1)
+    assert.equal(readAuthRefusals(refusals, new Date(), true).length, 0)
   })
 })
 
@@ -206,10 +259,12 @@ describe('the setup script of a team\'s user', () => {
     assert.ok(lines.includes('install -d -m 750 -o lead -g team-app /srv/team-app-state'))
     assert.ok(lines.includes('install -d -m 750 -o lead -g team-app /srv/team-app-state/cache'))
     assert.ok(lines.includes('install -d -m 750 -o lead -g team-app /srv/team-app-state/log'))
-    for (const folder of ['team', 'identity', 'cache/shell-runs', 'cache/auth-refusals']) {
-      assert.ok(lines.includes(`install -d -m 770 -o lead -g team-app /srv/team-app-state/${folder}`), folder)
-      assert.ok(lines.includes(`chmod 3770 /srv/team-app-state/${folder}`), `${folder} is sticky`)
+    assert.ok(lines.includes('install -d -m 750 -o lead -g team-app /srv/team-app-state/drop'))
+    for (const folder of ['shell-runs', 'auth-refusals', 'identity']) {
+      assert.ok(lines.includes(`install -d -m 770 -o lead -g team-app /srv/team-app-state/drop/${folder}`), folder)
+      assert.ok(lines.includes(`chmod 3770 /srv/team-app-state/drop/${folder}`), `${folder} is sticky`)
     }
+    for (const folder of ['team', 'identity', 'cache/shell-runs', 'cache/auth-refusals']) assert.ok(!lines.some((line) => line.includes(`/srv/team-app-state/${folder}`)), `${folder} of the harness user is not open to the user`)
     assert.ok(lines.some((line) => line.startsWith('runuser -u lead --') && line.includes('chmod 660 \'/srv/team-app-state/log/errors.log\'')), 'the one shared file is the harness user\'s, the group writes it')
     assert.ok(lines.includes('install -d -m 770 -o lead -g team-app /var/lib/scrum-start/team-app'))
     assert.ok(lines.includes('chmod 2770 /var/lib/scrum-start/team-app'))
@@ -231,7 +286,7 @@ describe('the setup script of a team\'s user', () => {
       assert.notEqual(printed(...args).status, 0, args.join(' '))
   })
 
-  it('refuses a state folder that already exists and was not made by the script for that user', () => {
+  it('refuses a state folder that already exists and was not made by the script for that user', { skip: process.platform !== 'linux' }, () => {
     const folder = mkdtempSync(join(tmpdir(), 'scrum-state-'))
     assert.equal(printed('--user', 'team-app', '--lead-user', 'lead', '--state-dir', folder).status, 2)
     writeFileSync(join(folder, '.scrum-team-state'), 'team-web\n')
@@ -248,20 +303,70 @@ describe('the setup script of a team\'s user', () => {
   })
 })
 
-// Two real accounts are needed to show that the user cannot reach the harness user's files; set SCRUM_TWO_ACCOUNTS=<harness user>:<team user> and SCRUM_TWO_ACCOUNTS_STATE=<the state folder the script made>.
+// Two real accounts are needed to show that the user cannot reach the harness user's files: set SCRUM_TWO_ACCOUNTS=<harness user>:<team user> and SCRUM_TWO_ACCOUNTS_STATE=<the
+// state folder the script made>. The `team-user` job of the workflow makes both with the script, with `--apply`, and runs this.
 const accounts = process.env.SCRUM_TWO_ACCOUNTS?.split(':')
 const state = process.env.SCRUM_TWO_ACCOUNTS_STATE
 describe('the team\'s user on a machine set up by the script', { skip: accounts?.length !== 2 || state === undefined }, () => {
-  const asTeam = (...command: string[]): number | null => spawnSync('sudo', ['-n', '-u', accounts?.[1] ?? '', '--', ...command], { encoding: 'utf8' }).status
-  it('cannot rename, remove, link over or write the harness user\'s files, and can write what it reports', () => {
-    const config = join(state ?? '', 'config.json')
-    assert.notEqual(asTeam('mv', config, `${config}.x`), 0)
-    assert.notEqual(asTeam('rm', '-f', config), 0)
-    assert.notEqual(asTeam('ln', '-sf', '/etc/passwd', config), 0)
-    assert.notEqual(asTeam('sh', '-c', `echo x > '${config}'`), 0)
-    assert.notEqual(asTeam('mv', join(state ?? '', 'cache'), join(state ?? '', 'cache2')), 0)
-    assert.equal(asTeam('sh', '-c', `echo x > '${join(state ?? '', 'cache', 'shell-runs', 'probe.json')}'`), 0)
-    assert.equal(asTeam('sh', '-c', `echo x >> '${join(state ?? '', 'log', 'errors.log')}'`), 0)
-    assert.notEqual(asTeam('rm', '-f', join(state ?? '', 'log', 'errors.log')), 0)
+  const [, team = ''] = accounts ?? []
+  const root = state ?? ''
+  const asTeam = (...command: string[]): number | null => spawnSync('sudo', ['-n', '-u', team, '--', ...command], { encoding: 'utf8' }).status
+  const lay = (relative: string, text: string): string => {
+    const path = join(root, relative)
+    mkdirSync(join(path, '..'), { recursive: true })
+    writeFileSync(path, text, { mode: 0o640 })
+    return path
+  }
+
+  it('cannot write, rename, remove or link over the harness user\'s files: the configuration, the records, the shell patterns, the messages, the mark of the script', () => {
+    const files = ['config.json', 'cache/ticket-sessions.json', 'cache/shell-patterns', 'talk/inbox.json'].map((name) => lay(name, 'original'))
+    files.push(join(root, '.scrum-team-state'))
+    for (const file of files) {
+      const before = readFileSync(file, 'utf8')
+      assert.notEqual(asTeam('sh', '-c', `echo x > '${file}'`), 0, `write ${file}`)
+      assert.notEqual(asTeam('mv', file, `${file}.moved`), 0, `mv ${file}`)
+      assert.notEqual(asTeam('rm', file), 0, `rm ${file}`)
+      assert.notEqual(asTeam('ln', '-sf', '/etc/passwd', file), 0, `ln -sf ${file}`)
+      assert.notEqual(asTeam('ln', file, `${file}.hard`), 0, `ln ${file}`)
+      assert.equal(readFileSync(file, 'utf8'), before, file)
+    }
+    for (const folder of ['', 'cache', 'log', 'drop']) assert.notEqual(asTeam('touch', join(root, folder, 'planted')), 0, `touch in ${folder}`)
+    assert.notEqual(asTeam('mv', join(root, 'cache'), join(root, 'cache2')), 0)
+  })
+
+  it('writes what it reports in the drop folders, and cannot rename or remove the harness user\'s file there', () => {
+    const ours = lay('drop/shell-runs/l-owned.json', '{}')
+    assert.notEqual(asTeam('mv', ours, `${ours}.moved`), 0)
+    assert.notEqual(asTeam('rm', ours), 0)
+    assert.notEqual(asTeam('sh', '-c', `echo x > '${ours}'`), 0)
+    const note = join(root, 'drop', 'shell-runs', 'u1.json')
+    const body = JSON.stringify({ sessionId: 'u1', name: 'app-42', pid: null, run: { since: new Date().toISOString(), command: 'pnpm' } })
+    assert.equal(asTeam('sh', '-c', `printf '%s' '${body}' > '${note}'`), 0)
+    assert.deepEqual(readShellRuns(join(root, 'drop', 'shell-runs'), new Date(), true).map((one) => one.name), ['app-42'])
+    assert.equal(asTeam('rm', note), 0)
+    assert.equal(asTeam('sh', '-c', `echo x >> '${join(root, 'log', 'errors.log')}'`), 0)
+    assert.notEqual(asTeam('rm', join(root, 'log', 'errors.log')), 0)
+  })
+
+  it('cannot make the harness user read a link or a hard link of its own file as a report, or write through one', () => {
+    const secret = lay('cache/secret.json', '{"sessionId":"s","name":"leaked","pid":null,"run":{"since":"2026-01-01T00:00:00Z","command":"x"}}')
+    const drop = join(root, 'drop', 'shell-runs')
+    assert.equal(asTeam('ln', '-s', secret, join(drop, 'soft.json')), 0)
+    asTeam('ln', secret, join(drop, 'hard.json'))
+    assert.equal(readDropJson(join(drop, 'soft.json'), null), null)
+    assert.equal(readDropJson(join(drop, 'hard.json'), null), null)
+    assert.deepEqual(readShellRuns(drop, new Date(), true), [])
+    assert.equal(readFileSync(secret, 'utf8').includes('leaked'), true, 'the file is as it was')
+    asTeam('rm', '-f', join(drop, 'soft.json'), join(drop, 'hard.json'))
+  })
+
+  it('has a start folder it can write and empty, and a folder above it it cannot write; and its key folder is closed to the harness user as to any other account', () => {
+    const start = `/var/lib/scrum-start/${team}`
+    assert.equal(asTeam('sh', '-c', `echo x > '${start}/probe.sh' && rm '${start}/probe.sh'`), 0)
+    assert.notEqual(asTeam('touch', '/var/lib/scrum-start/planted'), 0)
+    const keys = `/home/${team}/.local/share/agency/agent-keys`
+    assert.equal(asTeam('sh', '-c', `echo key > '${keys}/probe.key'`), 0)
+    assert.throws(() => readdirSync(keys), /EACCES/)
+    assert.equal(asTeam('rm', `${keys}/probe.key`), 0)
   })
 })

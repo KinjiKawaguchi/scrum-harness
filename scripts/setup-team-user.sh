@@ -15,9 +15,10 @@
 #   /home/U                                  U's home; the group of U may enter and read it (L is added to that group), no other account may
 #   /home/U/.local/share/agency/agent-keys   the folder of U's agent keys: U only (mode 700), not even the group
 #   /home/U/repos, /home/U/worktrees         U's clones and worktrees (the group reads)
-#   --state-dir DIR                          the team's harness state: L owns it and U's group only reads it; what U's hooks write goes to the folders below,
-#                                            which are sticky (U can add files and change its own, and cannot rename, remove or link L's)
-#   DIR/team, DIR/identity, DIR/cache/shell-runs, DIR/cache/auth-refusals   those folders (mode 3770, L's, U's group)
+#   --state-dir DIR                          the team's harness state: L owns it and U's group only reads it; what U's hooks write goes to DIR/drop, below,
+#                                            and L writes nothing there (it reads the files as data, opened without following a link)
+#   DIR/drop, DIR/drop/shell-runs, DIR/drop/auth-refusals, DIR/drop/identity   those folders: DIR/drop is mode 750; the others are sticky (mode 3770,
+#                                            L's, U's group): U can add files and change its own, and cannot rename, remove or link L's
 #   DIR/log/errors.log                       one file L made and U's group may write; U cannot replace it
 #   /var/lib/scrum-start/U                   where L leaves the start scripts of long first messages for U to read and remove (L and the group of U only)
 #   /etc/sudoers.d/scrum-team-U              L may run commands as U without a password, and as no one else
@@ -70,7 +71,7 @@ owned_dir() {
   mode="$1"; owner="$2"; group="$3"; path="$4"
   # The folder is made with the permissions of the mode and the special bits (sticky, setgid) are set after, so that it is never open wider than the mode says.
   if [ "${#mode}" = 4 ]; then perm="${mode#?}"; else perm="$mode"; fi
-  if [ "$apply" = 1 ] && { [ -L "$path" ] || { [ -e "$path" ] && { [ ! -d "$path" ] || [ "$(stat -c %U:%G "$path")" != "$owner:$group" ]; }; }; }; then
+  if [ "$apply" = 1 ] && { [ -L "$path" ] || { [ -e "$path" ] && { [ ! -d "$path" ] || [ "$(stat -c %U:%G "$path" 2>/dev/null || stat -f %Su:%Sg "$path")" != "$owner:$group" ]; }; }; }; then
     die "$path exists and is a link, not a folder, or not $owner's with the group $group: it is refused"
   fi
   if [ "$apply" = 1 ] && [ -d "$path" ]; then chmod "$mode" "$path"; else step install -d -m "$perm" -o "$owner" -g "$group" "$path"; [ "$perm" = "$mode" ] || step chmod "$mode" "$path"; fi
@@ -81,6 +82,26 @@ keys="$home/.local/share/agency/agent-keys"
 start="/var/lib/scrum-start/$user"
 rule="/etc/sudoers.d/scrum-team-$user"
 
+# The owner and the mode of a path (GNU stat, else BSD stat).
+owner_of() { stat -c %U "$1" 2>/dev/null || stat -f %Su "$1" 2>/dev/null || true; }
+mode_of() { stat -c %a "$1" 2>/dev/null || stat -f %Mp%Lp "$1" 2>/dev/null || echo 777; }
+# The folders above the state folder are the harness user's or root's and are not written by anyone else: a folder that U can write could be swapped for a link.
+check_ancestors() {
+  path="$(dirname "$1")"
+  while [ "$path" != / ] && [ "$path" != . ]; do
+    if [ -e "$path" ]; then
+      [ ! -L "$path" ] || die "$path is a link, so $1 is refused"
+      owner="$(owner_of "$path")"
+      mode="$(mode_of "$path")"
+      [ "$owner" = root ] || [ "$owner" = "$lead" ] || die "$path is owned by $owner, not by root or $lead, so $1 is refused"
+      # Open for writing to the group or others: refused, unless it is sticky and root's, as /tmp is.
+      bits=$((0$mode))
+      if [ $((bits & 18)) != 0 ] && { [ $((bits & 512)) = 0 ] || [ "$owner" != root ]; }; then die "$path can be written by the group or others, so $1 is refused"; fi
+    fi
+    path="$(dirname "$path")"
+  done
+}
+[ -z "$state_dir" ] || check_ancestors "$state_dir"
 if [ "$state_dir" != '' ] && [ -e "$state_dir" ]; then
   [ "$(cat "$state_dir/.scrum-team-state" 2>/dev/null || true)" = "$user" ] || die "$state_dir exists and was not made by this script for $user, so it is refused: move it away, or let the script make it"
 fi
@@ -90,14 +111,17 @@ step passwd -l "$user"
 step usermod -aG "$user" "$lead"
 step chmod 750 "$home"
 # The folders of the user's own home are made as the user, so that nothing the user put there (a link) can make root change another file.
-step runuser -u "$user" -- sh -c "umask 027 && mkdir -p '$home/.local/share/agency' '$home/repos' '$home/worktrees' && mkdir -p -m 700 '$keys'"
+step runuser -u "$user" -- sh -c "cd / && umask 027 && mkdir -p '$home/.local/share/agency' '$home/repos' '$home/worktrees' && mkdir -p -m 700 '$keys'"
 if [ -n "$state_dir" ]; then
   owned_dir 750 "$lead" "$user" "$state_dir"
   owned_dir 750 "$lead" "$user" "$state_dir/cache"
   owned_dir 750 "$lead" "$user" "$state_dir/log"
-  step runuser -u "$lead" -- sh -c "umask 027 && printf '%s\n' '$user' > '$state_dir/.scrum-team-state'"
-  for folder in team identity cache/shell-runs cache/auth-refusals; do owned_dir 3770 "$lead" "$user" "$state_dir/$folder"; done
-  step runuser -u "$lead" -- sh -c "touch '$state_dir/log/errors.log' && chgrp '$user' '$state_dir/log/errors.log' && chmod 660 '$state_dir/log/errors.log'"
+  step runuser -u "$lead" -- sh -c "cd / && umask 027 && printf '%s\n' '$user' > '$state_dir/.scrum-team-state'"
+  owned_dir 750 "$lead" "$user" "$state_dir/drop"
+  for folder in shell-runs auth-refusals identity; do owned_dir 3770 "$lead" "$user" "$state_dir/drop/$folder"; done
+  # What U put in the drop folders is data: a link there is never followed by anything of L's, and is refused here so that it is looked at.
+  [ ! -d "$state_dir/drop" ] || [ -z "$(find "$state_dir/drop" -type l 2>/dev/null)" ] || die "$state_dir/drop holds a link; remove it (as $lead) and run again"
+  step runuser -u "$lead" -- sh -c "cd / && touch '$state_dir/log/errors.log' && chgrp '$user' '$state_dir/log/errors.log' && chmod 660 '$state_dir/log/errors.log'"
 fi
 owned_dir 755 root root /var/lib/scrum-start
 owned_dir 2770 "$lead" "$user" "$start"
