@@ -14,6 +14,15 @@ export function specOf(config: Config, name: string): MemberSpec {
   return { ...config.launch?.defaults, ...config.launch?.members[name] }
 }
 
+/**
+ * What a ticket session's settings come to: the defaults, then the launch entry of the member it works for (`--as`, or the member a record kept) when that
+ * member has one, then an entry of the session's own name. The member's entry carries its product, model, effort and funding, so that a Codex member's ticket
+ * runs on Codex; a member with no entry, or none named, leaves the defaults.
+ */
+export function ticketSpecOf(config: Config, name: string, member: string | undefined): MemberSpec {
+  return { ...config.launch?.defaults, ...(member === undefined ? {} : config.launch?.members[member]), ...config.launch?.members[name] }
+}
+
 function isDirectory(path: string): boolean {
   try {
     return statSync(path).isDirectory()
@@ -43,7 +52,7 @@ export type PlanOptions = {
    * A session made for one ticket: it runs in its own worktree (`dir`), which the harness made, so that folder's trust question is answered; its first message is
    * `message` (the ticket), and no member's brief or handoff is carried over; the node's MCP server is the one of the unit's worker identity `agent`.
    */
-  readonly ticket?: { readonly dir: string; readonly message: string; readonly agent: string; readonly denied?: readonly string[]; /** What the team sets for its sessions (see `launch.ticket.env`): under the account's and the harness's own variables */ readonly env?: Readonly<Record<string, string>> }
+  readonly ticket?: { readonly dir: string; readonly message: string; readonly agent: string; /** The member the session works for: its launch entry gives the session's product and settings (`ticketSpecOf`) */ readonly member?: string; readonly denied?: readonly string[]; /** What the team sets for its sessions (see `launch.ticket.env`): under the account's and the harness's own variables */ readonly env?: Readonly<Record<string, string>> }
 }
 
 /**
@@ -53,7 +62,7 @@ export type PlanOptions = {
  */
 export function planMember(config: Config, name: string, stateDir: string, path: string | undefined, launchers: Readonly<Record<Product, ProductLauncher>>, options: PlanOptions = {}): Planned {
   const { pickedEnv = {}, resume, model, ticket } = options
-  const spec = { ...specOf(config, name), ...(model === undefined ? {} : { model }), ...(ticket === undefined ? {} : { dir: ticket.dir, trustDirectory: true }) }
+  const spec = { ...(ticket === undefined ? specOf(config, name) : ticketSpecOf(config, name, ticket.member)), ...(model === undefined ? {} : { model }), ...(ticket === undefined ? {} : { dir: ticket.dir, trustDirectory: true }) }
   if (spec.dir === undefined) return { problem: `${name} has no directory: set launch.members.${name}.dir (or launch.defaults.dir)` }
   const dir = expandHome(spec.dir)
   if (!isDirectory(dir)) return { problem: `the directory of ${name} does not exist: ${dir}` }
