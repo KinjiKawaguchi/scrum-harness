@@ -6,7 +6,7 @@ import type { BoardItem } from '../board/types.ts'
 import { isRefreshDue, refreshSnapshot } from '../board/snapshot.ts'
 import { takeItem } from '../board/take.ts'
 import { hasCodeChanged, SOURCE_DIR } from '../code-change.ts'
-import { isOnBudgetHold } from '../members/standby.ts'
+import { isOnHold } from '../members/standby.ts'
 import { dispatchOf, type Config } from '../config.ts'
 import { followConfig } from '../config-follow.ts'
 import { loadContext } from '../findings/lint.ts'
@@ -61,7 +61,7 @@ export function dispatchStep(
   const quick = loadContext(p, config, now, ports.sessions)
   const quickMember = quick.members.find((member) => member.name === memberName)
   // A member the lead parked to save the week's usage is neither handed work nor nudged, whatever it has In Progress.
-  if (isOnBudgetHold(quick.standby ?? [], quick.snapshot, config, memberName, now)) return null
+  if (isOnHold(quick.standby ?? [], quick.snapshot, config, memberName, now)) return null
   if (quickMember === undefined || !idleGate(quickMember, quick.acks, config, now).isDue) return null
   if (!tryLock(p.dispatchLock)) return null
   try {
