@@ -27,9 +27,30 @@ export const WRAPPERS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
   ['taskset', new Set(['-c', '--cpu-list'])],
   ['ionice', new Set(['-c', '-n', '-t', '-p', '-P', '-u'])],
   ['unbuffer', new Set()],
+  ['chroot', new Set(['--userspec', '--groups'])],
+  ['nsenter', new Set(['-t', '--target', '-S', '--setuid', '-G', '--setgid', '-W', '--wd'])],
+  ['unshare', new Set(['-R', '--root', '-w', '--wd', '-S', '--setuid', '-G', '--setgid', '--propagation', '--setgroups', '--map-user', '--map-group', '--map-users', '--map-groups'])],
+  ['setpriv', new Set(['--reuid', '--regid', '--ruid', '--euid', '--rgid', '--egid', '--groups', '--inh-caps', '--bounding-set', '--ambient-caps', '--securebits', '--pdeathsig', '--selinux-label', '--apparmor-profile'])],
+  ['setarch', new Set()],
+  ['runcon', new Set(['-t', '--type', '-u', '--user', '-r', '--role', '-l', '--range'])],
+  ['cpulimit', new Set(['-l', '--limit', '-p', '--pid', '-e', '--exe'])],
+  ['chpst', new Set(['-u', '-U', '-b', '-e', '-/', '-C', '-n', '-l', '-L', '-m', '-d', '-o', '-p', '-f', '-c'])],
+  ['eatmydata', new Set()],
+  ['catchsegv', new Set()],
+  ['proot', new Set(['-r', '-R', '-b', '-B', '-w', '-q', '-k', '-i', '-v'])],
+  ['bwrap', new Set(['--tmpfs', '--proc', '--dev', '--dir', '--chdir', '--uid', '--gid', '--hostname', '--remount-ro', '--lock-file', '--sync-fd', '--userns', '--userns2', '--pidns', '--block-fd', '--info-fd', '--json-status-fd', '--seccomp', '--exec-label', '--file-label', '--cap-add', '--cap-drop', '--perms', '--argv0', '--unsetenv'])],
+])
+/** The options of a program put in front of a command that take two values (`bwrap --bind from to`), which are not the command either. */
+const PAIR_OPTIONS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
+  ['bwrap', new Set(['--bind', '--bind-try', '--dev-bind', '--dev-bind-try', '--ro-bind', '--ro-bind-try', '--symlink', '--setenv', '--file', '--bind-data', '--ro-bind-data', '--chmod'])],
 ])
 /** The words that come right after the options of a program that is put in front of a command and are its own: the lock file, the priority, the mask of processors. */
-const OWN_WORDS: ReadonlyMap<string, number> = new Map([['flock', 1], ['chrt', 1], ['taskset', 1]])
+const OWN_WORDS: ReadonlyMap<string, number> = new Map([['flock', 1], ['chrt', 1], ['taskset', 1], ['chroot', 1], ['runcon', 1]])
+/** Options that stand where the own word would (`taskset -c list command`, `runcon -t type command`): with one of them the program has no such word. */
+const OWN_WORD_REPLACED_BY: ReadonlyMap<string, ReadonlySet<string>> = new Map([
+  ['taskset', new Set(['-c', '--cpu-list'])],
+  ['runcon', new Set(['-t', '--type', '-u', '--user', '-r', '--role', '-l', '--range', '-c', '--compute'])],
+])
 export const SHELLS = new Set(['bash', 'sh', 'zsh', 'dash', 'ksh'])
 /** Commands that change every file they are given. */
 export const WRITES_ANY = new Set(['mv', 'ln', 'tar', 'touch', 'chmod', 'chown', 'truncate', 'tee', 'rm', 'rmdir', 'unlink', 'shred', 'patch', 'gzip', 'gunzip', 'bzip2', 'bunzip2', 'xz', 'unxz', 'zstd', 'mkfifo'])
@@ -60,12 +81,12 @@ export function unwrap(words: readonly string[]): { readonly rest: readonly stri
       let start = 0
       while (start < arguments_.length) {
         const word = arguments_[start] as string
-        if (word.startsWith('-')) start += valued.has(word) ? 2 : 1
+        if (word.startsWith('-')) start += PAIR_OPTIONS.get(basename(first))?.has(word) === true ? 3 : valued.has(word) ? 2 : 1
         else if (isAssignment(word) || (basename(first) === 'timeout' && /^\d+[smhd]?$/.test(word))) start += 1
         else break
       }
-      // `taskset -c list command` names the processors by its option and has no mask word.
-      const own = basename(first) === 'taskset' && arguments_.slice(0, start).some((word) => word === '-c' || word === '--cpu-list') ? 0 : (OWN_WORDS.get(basename(first)) ?? 0)
+      const replaced = OWN_WORD_REPLACED_BY.get(basename(first))
+      const own = replaced !== undefined && arguments_.slice(0, start).some((word) => replaced.has(word)) ? 0 : (OWN_WORDS.get(basename(first)) ?? 0)
       rest = arguments_.slice(Math.min(start + own, arguments_.length))
     } else break
   }
@@ -104,7 +125,8 @@ const HIDDEN_BEHIND = new Set([...SHELLS, 'eval', 'trap', 'xargs', ...GUARDED_PR
 /** The command that follows, from the first word that can be one, in a line of a program that is not known: judged as if it were the command itself. */
 function behindUnknown(command: SimpleCommand, words: readonly string[]): SimpleCommand | null {
   const name = basename(words[0] ?? '')
-  if (TEXT_TOOLS.has(name)) return null
+  // The words of a program that shows text, or that writes the files it is given, are names of files: it runs nothing among them.
+  if (TEXT_TOOLS.has(name) || WRITES_ANY.has(name) || WRITES_LAST.has(name)) return null
   const at = words.findIndex((word, index) => index > 0 && HIDDEN_BEHIND.has(basename(word)))
   return at === -1 ? null : { words: words.slice(at), redirects: command.redirects, ...(command.inputs === undefined ? {} : { inputs: command.inputs }) }
 }
@@ -221,7 +243,7 @@ function handedOn(command: SimpleCommand, depth: number): readonly SimpleCommand
 }
 
 /** The configuration keys of git whose value is a command line that git runs (an alias counts when it starts with `!`). */
-const GIT_COMMAND_KEYS = /^(core\.(pager|editor|sshcommand|fsmonitor|askpass)|diff\.external|sequence\.editor|gpg\.program|pager\..+|(difftool|mergetool)\..+\.cmd|diff\..+\.(textconv|command)|filter\..+\.(clean|smudge|process))$/i
+const GIT_COMMAND_KEYS = /^(core\.(pager|editor|sshcommand|fsmonitor|askpass|gitproxy)|diff\.external|sequence\.editor|gpg\.(.+\.)?program|pager\..+|(difftool|mergetool)\..+\.cmd|diff\..+\.(textconv|command)|filter\..+\.(clean|smudge|process)|merge\..+\.driver|trailer\..+\.command|interactive\.difffilter|uploadpack\.packobjectshook)$/i
 
 /** The command lines that `git -c key=value` makes git run: the values of the keys above, and an alias or a credential helper that starts with `!`. */
 function gitConfigCommands(arguments_: readonly string[]): readonly string[] {

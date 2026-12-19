@@ -64,7 +64,7 @@ describe('the team\'s user on a machine set up by the script', { skip: accounts?
     assert.notEqual(asTeam('sh', '-c', `echo x > '${ours}'`), 0)
     const note = join(root, 'drop', 'shell-runs', 'u1.json')
     assert.equal(asTeam('sh', '-c', `printf '%s' '${report('u1')}' > '${note}'`), 0)
-    assert.deepEqual(readShellRuns(join(root, 'drop', 'shell-runs'), new Date(), true).map((one) => one.name), ['app-42'])
+    assert.deepEqual(readShellRuns(join(root, 'drop', 'shell-runs'), new Date(), true, new Set(['app-42'])).map((one) => one.name), ['app-42'])
     assert.equal(asTeam('rm', note), 0)
     assert.equal(asTeam('sh', '-c', `echo x >> '${join(root, 'log', 'errors.log')}'`), 0)
     assert.notEqual(asTeam('rm', join(root, 'log', 'errors.log')), 0)
@@ -78,7 +78,7 @@ describe('the team\'s user on a machine set up by the script', { skip: accounts?
     assert.equal(asTeam('sh', '-c', `printf '%s' '${report('own')}' > '${join(drop, 'own.json')}'`), 0)
     assert.equal(asTeam('ln', join(drop, 'own.json'), join(drop, 'second-name.json')), 0, 'a second name of its own file can be made')
     for (const name of ['soft.json', 'own.json', 'second-name.json']) assert.equal(readDropJson(join(drop, name), null), null, name)
-    assert.equal(readShellRuns(drop, new Date(), true).some((one) => one.sessionId === 'secret'), false, 'the harness user\'s file is never taken as a report')
+    assert.equal(readShellRuns(drop, new Date(), true, new Set(['app-42', 'leaked'])).some((one) => one.sessionId === 'secret'), false, 'the harness user\'s file is never taken as a report')
     assert.equal(readFileSync(secret, 'utf8').includes('leaked'), true, 'the file is as it was')
     assert.equal(existsSync(join(drop, 'soft.json')), false, 'a link is removed')
   })
@@ -87,7 +87,7 @@ describe('the team\'s user on a machine set up by the script', { skip: accounts?
     const drop = join(root, 'drop', 'shell-runs')
     assert.equal(asTeam('mkfifo', join(drop, 'pipe.json')), 0)
     assert.equal(asTeam('mkdir', join(drop, 'dir.json')), 0)
-    const program = `import { readShellRuns } from ${JSON.stringify(new URL('../src/team/shell-wait.ts', import.meta.url).href)}; console.log(readShellRuns(${JSON.stringify(drop)}, new Date(), true).length)`
+    const program = `import { readShellRuns } from ${JSON.stringify(new URL('../src/team/shell-wait.ts', import.meta.url).href)}; console.log(readShellRuns(${JSON.stringify(drop)}, new Date(), true, new Set(['app-42'])).length)`
     const read = spawnSync(process.execPath, ['--experimental-strip-types', '--no-warnings', '--input-type=module', '-e', program], { encoding: 'utf8', timeout: 10_000 })
     assert.equal(read.stdout.trim(), '0', read.stderr)
     assert.ok(existsSync(join(drop, 'dir.json')), 'a folder is left where it is')
