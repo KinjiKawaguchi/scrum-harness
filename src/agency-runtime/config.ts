@@ -143,27 +143,57 @@ export function agentCheckOf(config: Config): AgentMessageCheck | null {
   return talkOf(config)?.agentMessageCheck ?? null
 }
 
-/** Reads the `runtime` section. A section of the wrong shape is ignored (undefined), so the other features keep working. */
-export function parseRuntime(raw: unknown): RuntimeConfig | undefined {
-  if (typeof raw !== 'object' || raw === null) return undefined
-  const { label, utcOffset, activity, finishedEpicDays, blockedReasons, talk, createTicket, nodeProof } = raw as Record<string, unknown>
+/** What the runtime section holds that is not read, and why; it is shown by M-RUNTIME-UNREAD, so that a setting that was written and is not in force is never silent. */
+export type RuntimeRead = { readonly runtime: RuntimeConfig | undefined; readonly problems: readonly string[] }
+
+const DROPPED = 'so the whole runtime section is ignored (only nodeProof is kept)'
+
+/** The single fields: a mistake in one drops the whole section. */
+const FIELD_RULES: readonly (readonly [string, (value: unknown) => boolean, string])[] = [
+  ['label', isNonEmptyString, 'a non-empty string'],
+  ['utcOffset', (value) => typeof value === 'string' && OFFSET.test(value), 'an offset such as "+09:00"'],
+  ['activity', (value) => typeof value === 'boolean', 'true or false'],
+  ['finishedEpicDays', (value) => typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 365, 'a whole number from 0 to 365'],
+]
+
+/** Reads `blockedReasons`: the picked texts, or null with what is wrong (the section is dropped then). */
+function readBlockedReasons(raw: unknown): { readonly picked: NonNullable<RuntimeConfig['blockedReasons']> | null; readonly problem?: string } {
+  if (typeof raw !== 'object' || raw === null) return { picked: null, problem: `blockedReasons is not an object, ${DROPPED}` }
+  const names = raw as Record<string, unknown>
+  const wrong = REASON_KEYS.find((key) => names[key] !== undefined && !isNonEmptyString(names[key]))
+  if (wrong !== undefined) return { picked: null, problem: `blockedReasons.${wrong} is not a non-empty string, ${DROPPED}` }
+  return { picked: Object.fromEntries(REASON_KEYS.flatMap((key) => (names[key] === undefined ? [] : [[key, names[key]]]))) }
+}
+
+/** Reads the `runtime` section, and says what is not read. A section of the wrong shape is ignored, so the other features keep working. */
+export function readRuntime(raw: unknown): RuntimeRead {
+  if (raw === undefined) return { runtime: undefined, problems: [] }
+  if (typeof raw !== 'object' || raw === null) return { runtime: undefined, problems: ['runtime is not an object, so the section is ignored'] }
+  const fields = raw as Record<string, unknown>
+  const { blockedReasons, talk, createTicket, nodeProof } = fields
   // A mistake in another field drops the section, and so every setting in it; the proof of the node is the one setting that is kept, since dropping it would turn it off.
-  const parsedProof = nodeProof === undefined ? null : parseNodeProof(nodeProof)
-  const refused: RuntimeConfig | undefined = parsedProof === null ? undefined : { nodeProof: parsedProof }
-  if (label !== undefined && !isNonEmptyString(label)) return refused
-  if (utcOffset !== undefined && !(typeof utcOffset === 'string' && OFFSET.test(utcOffset))) return refused
-  if (activity !== undefined && typeof activity !== 'boolean') return refused
-  if (finishedEpicDays !== undefined && !(typeof finishedEpicDays === 'number' && Number.isInteger(finishedEpicDays) && finishedEpicDays >= 0 && finishedEpicDays <= 365)) return refused
+  const proof = nodeProof === undefined ? null : parseNodeProof(nodeProof)
+  const refused: RuntimeConfig | undefined = proof === null ? undefined : { nodeProof: proof }
+  const wrongField = FIELD_RULES.find(([name, isGood]) => fields[name] !== undefined && !isGood(fields[name]))
+  if (wrongField !== undefined) return { runtime: refused, problems: [`${wrongField[0]} is not ${wrongField[2]}, ${DROPPED}`] }
+  const reasons = blockedReasons === undefined ? null : readBlockedReasons(blockedReasons)
+  if (reasons?.picked === null) return { runtime: refused, problems: [reasons.problem as string] }
   const parsedTalk = talk === undefined ? null : parseTalk(talk)
   const parsedCreate = createTicket === undefined ? null : parseCreateTicket(createTicket)
-  const head = { ...(label === undefined ? {} : { label }), ...(utcOffset === undefined ? {} : { utcOffset }), ...(activity === undefined ? {} : { activity }), ...(finishedEpicDays === undefined ? {} : { finishedEpicDays }), ...(parsedTalk === null ? {} : { talk: parsedTalk }), ...(parsedCreate === null ? {} : { createTicket: parsedCreate }), ...(parsedProof === null ? {} : { nodeProof: parsedProof }) }
-  if (blockedReasons === undefined) return head
-  if (typeof blockedReasons !== 'object' || blockedReasons === null) return refused
-  const names = blockedReasons as Record<string, unknown>
-  if (!REASON_KEYS.every((key) => names[key] === undefined || isNonEmptyString(names[key]))) return refused
-  const picked = Object.fromEntries(REASON_KEYS.flatMap((key) => (names[key] === undefined ? [] : [[key, names[key]]])))
-  return { ...head, blockedReasons: picked }
+  const problems = [
+    ...(talk !== undefined && parsedTalk === null ? ['talk is not valid (the keys, the member ids and the custody are checked), so messages stay off'] : []),
+    ...(createTicket !== undefined && parsedCreate === null ? ['createTicket is not { repo: "owner/name" }, so createTicket stays off'] : []),
+  ]
+  const head = {
+    ...Object.fromEntries(FIELD_RULES.flatMap(([name]) => (fields[name] === undefined ? [] : [[name, fields[name]]]))),
+    ...(parsedTalk === null ? {} : { talk: parsedTalk }),
+    ...(parsedCreate === null ? {} : { createTicket: parsedCreate }),
+    ...(proof === null ? {} : { nodeProof: proof }),
+  } as RuntimeConfig
+  return { runtime: reasons?.picked === undefined || reasons.picked === null ? head : { ...head, blockedReasons: reasons.picked }, problems }
 }
+
+export const parseRuntime = (raw: unknown): RuntimeConfig | undefined => readRuntime(raw).runtime
 
 export function runtimeOf(config: Config): RuntimeConfig {
   return config.runtime ?? {}
