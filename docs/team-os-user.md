@@ -48,6 +48,10 @@ The check of a reply for a secret is there to stop an accident: it reads each re
 
 After the harness is updated to a version with these folders, run the setup again (with the same full command): it makes them.
 
+### A team member that runs as the team's user
+
+`launch.members.<name>.user` (or `launch.defaults.user`) names an account of the machine, as `user` of a machine's entry does for ticket sessions, and `scrum member start <name>` then starts that member's window as that user, through `sudo -n -H -u`, in that user's home and under that user's own login. The member's session gets `SCRUM_STATE_DIR`, `SCRUM_NAME` and `SCRUM_DROP_DIR`; it gets neither the login the node picked, nor the harness user's `PATH`, nor `configDir`. Its messages and replies go through the drop folders as described above. It is not started with `launch.mcp` (the server's command and key are the harness user's), with `--resume` (its conversation is in that user's home), or under the funding pick; the account's Claude Code settings must hold the harness's hooks, as for a ticket session.
+
 A run of the setup that finds the sudo configuration unreadable after it installs the rule puts the rule that was there before back (or removes the new one when there was none), so a failing run does not take away a rule that worked.
 
 The sudo rule is what the options of the last run say: a run of the setup without `--tools-dir` writes the rule without the path line, so give the same options every time.
@@ -72,4 +76,4 @@ A run of the setup that is refused (a path the user cannot reach, say) has alrea
 - A session can write the folders of its own team's state that are meant for its reports, and no other file of it; the guard of the hook still keeps its tools from the team's configuration and message store, and the operating-system user is what keeps a session from reaching another team's state.
 - The harness's user can act as every team's user (the `sudo` rule): it is the trusted account, and a session of the lead is not a ticket session of a team. This separates the teams' sessions from one another; it does not separate a team from the harness's user.
 - Not yet: ending the processes of a session's worktree runs as the harness's user and cannot signal the team user's processes; the node's socket must be reachable by the team's user (a group of the node's, set by the node's owner).
-- Not yet: a session of the team's user that is asleep is not woken by a message (the watch that does it works in the harness's stores); it prints the message at its next event. A reply is taken at the next message or refresh, not at once. Ticket sessions are not given messages, as before. Starting a team member as the team's user is not done yet: only ticket sessions run as that user.
+- Not yet: a session of the team's user that is asleep is not woken by a message (the watch that does it works in the harness's stores); it prints the message at its next event. A reply is taken at the next message or refresh, not at once. Ticket sessions are not given messages, as before. A member that runs as the team's user is not woken by the harness's watch either, is not started under a startup watch, and has no heartbeat in the harness's records (its hooks report only through the drop folders), so the findings that read heartbeats do not see it.

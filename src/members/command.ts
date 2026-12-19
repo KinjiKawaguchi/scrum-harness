@@ -16,6 +16,7 @@ import { RESTART_NOTE, recordedSessionId, resumeSession } from './resume.ts'
 import { continueIdle } from './continue.ts'
 import { checkStuck } from './stuck.ts'
 import { finishExit, startWatched, type WatchdogDeps } from './lifecycle.ts'
+import { forgetMemberUser, recordMemberUser } from './user-members.ts'
 import { loadSnapshot } from '../board/snapshot.ts'
 import { standbyCommand, viewStandby, readStandby } from './standby.ts'
 import { watchdogOf } from './watchdog.ts'
@@ -71,6 +72,11 @@ function startOne(config: Config, ports: Ports, name: string, session: string, f
   const account = budgetNote + (outcome.kind === 'picked' ? `\n${name}: ${describePick(outcome.pick)}` : outcome.kind === 'failed' ? `\n${name}: the account could not be picked (${outcome.reason}); it starts on its own settings` : '')
   if (flags['dry-run'] === true) return describePlan(plan.name, plan.dir, plan.env, plan.argv, brief, plan.asUser) + account
   try {
+    // The harness's record of which members it started as the team's user: made before the window, so a session's first note is already served; a start as its own user takes it back.
+    if (watchdogDeps?.memberUsersPath !== undefined) {
+      if (spec.user === undefined) forgetMemberUser(watchdogDeps.memberUsersPath, name)
+      else recordMemberUser(watchdogDeps.memberUsersPath, { name, user: spec.user, at: watchdogDeps.now().toISOString() })
+    }
     if (outcome.kind === 'picked') noteSource(sourcesPath, watchdogDeps, name, { source: outcome.pick.source ?? '', state: outcome.pick.state })
     else if (sourcesPath !== undefined) forgetMemberSource(sourcesPath, name)
     // The startup watch reads the harness user's own records of sessions, which a session of the team's user does not leave: it would take the member for one that did not start.
