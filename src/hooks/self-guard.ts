@@ -47,7 +47,7 @@ const OUTPUT_FLAGS: ReadonlyMap<string, readonly string[]> = new Map([
 const WRITE_CALLS = /(?:writeFile|writeSync|appendFile|copyFile|rename|symlink|unlink|rmSync|\.write\(|shutil|\bopen\([^)]*['"][wax+]|>>?\s*['"]?\$?[~/\w])/
 
 /** The names under the state directory that only the message store has, which are written relative to it after a `cd`. */
-const STORE_NAMES = ['cache/shell-patterns', 'talk/messages', 'talk/inbox', 'talk/agent-messages', 'talk/agent-inbox', 'talk/definitions', 'talk/awaiting', 'talk/feed', 'talk/queued', 'talk/definition-version', 'cache/ticket-sessions.json']
+const STORE_NAMES = ['cache/shell-patterns', 'talk/messages', 'talk/inbox', 'talk/agent-messages', 'talk/agent-inbox', 'talk/definitions', 'talk/awaiting', 'talk/feed', 'talk/queued', 'talk/definition-version', 'cache/ticket-sessions.json', 'cache/node-proof']
 
 /** The path with every symlink of the parts that exist resolved, so a link into the store or over the configuration is the file it points at. */
 function canonical(path: string): string {
