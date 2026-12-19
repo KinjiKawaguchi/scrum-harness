@@ -1,4 +1,4 @@
-import type { Config } from '../config.ts'
+import { teamNamesOf, type Config } from '../config.ts'
 import { makeFinding, type Finding } from '../findings/types.ts'
 import { specOf } from './plan.ts'
 
@@ -8,7 +8,7 @@ import { specOf } from './plan.ts'
  * stops it and leaves tmux's own copying as it is. Low, with the team's tmux session as the subject. `isOpen` is what the server says (null or false: no finding).
  */
 export function lintUserClipboard(config: Config, isOpen: boolean): readonly Finding[] {
-  const users = [...new Set(Object.keys(config.launch?.members ?? {}).flatMap((name) => specOf(config, name).user ?? []))]
+  const users = [...new Set(teamNamesOf(config).flatMap((name) => specOf(config, name).user ?? []))]
   if (!isOpen || config.launch === undefined || users.length === 0) return []
   return [
     makeFinding({
