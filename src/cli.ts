@@ -36,7 +36,7 @@ import { jobsOf, scheduleCommand } from './schedule/command.ts'
 import { scheduleSetup } from './schedule/setup.ts'
 import { SCRUM_CLI } from './cli-path.ts'
 import { appendLine, logError, paths, type Paths } from './store.ts'
-import { aimsCommand } from './team/aims.ts'
+import { aimsOfState } from './team/aims.ts'
 import { resolveIdentity } from './team/identity.ts'
 import type { Ports } from './ports/index.ts'
 import { watchFor } from './watch-role.ts'
@@ -376,7 +376,7 @@ async function main(argv: readonly string[]): Promise<number> {
     case 'team':
       return needConfig((c, ports) => teamCommand(p, c, ports.sessions))
     case 'aims':
-      return needConfig((c) => aimsCommand(p.talk, c, loadSnapshot(p)?.items ?? [], new Date()))
+      return needConfig((c) => aimsOfState(p, c, loadSnapshot(p)?.items ?? [], new Date()))
     case 'graphql':
       return needConfig((_c, ports) => graphqlCommand(ports.board, new Date()))
     case 'freeze':
