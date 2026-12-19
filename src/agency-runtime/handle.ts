@@ -14,6 +14,7 @@ import { activity } from './activity.ts'
 import { participantMetrics } from './participant-metrics.ts'
 import { harnessRelease } from './release.ts'
 import { prioritize } from './prioritize.ts'
+import { applySettings } from './apply-settings.ts'
 import { conversation, message, noteDefinition } from './talk.ts'
 import { agentMessage } from './agent-message.ts'
 import { createTicket } from './create-ticket.ts'
@@ -106,6 +107,7 @@ function handle(request: RuntimeInput, deps: RuntimeDeps): RuntimeResponse<unkno
   if (request.op === 'close') return writeOnce(request, deps, () => close(request, deps))
   if (request.op === 'talkReply') return writeOnce(request, deps, () => talkReply(request, deps))
   if (request.op === 'agentMessage') return agentMessage(request, deps)
+  if (request.op === 'applySettings') return applySettings(request, deps)
   if (request.op === 'createTicket') return createTicket(request, deps)
   const error = decide(deps, request.decision)
   return error === null ? { result: {} } : { error }
