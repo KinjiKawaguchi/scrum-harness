@@ -185,6 +185,8 @@ if [ -n "$state_dir" ]; then
     [ -z "$odd" ] || die "$odd in $drop is not a plain file with one name; remove it (as $lead) and run again"
   fi
   owned_dir 2750 "$lead" "$user" "$state_dir/drop"
+  # The user id of U, for the reader of the drop folders: a note counts only when U's account wrote it, not a file of another account (the state of a former user) left there.
+  step runuser -u "$lead" -- sh -c "cd / && umask 027 && printf '%s\\n' \"\$(id -u '$user')\" > '$state_dir/drop/team-uid'"
   for folder in shell-runs auth-refusals identity; do owned_dir 3770 "$lead" "$user" "$state_dir/drop/$folder"; done
   # The configuration, when it is there already, is the harness user's file that the group reads: done as the harness user, so no link is followed as root.
   step runuser -u "$lead" -- sh -c "cd / && if [ -f '$state_dir/config.json' ] && [ ! -L '$state_dir/config.json' ]; then chgrp '$user' '$state_dir/config.json' && chmod 640 '$state_dir/config.json'; fi"
@@ -240,9 +242,17 @@ if [ "$apply" = 1 ]; then
   trap 'rm -f "$scratch"' EXIT
   rule_text > "$scratch"
   visudo -cf "$scratch" >/dev/null
+  previous="$(mktemp)"
+  trap 'rm -f "$scratch" "$previous"' EXIT
+  had_previous=0
+  if [ -f "$rule" ] && [ ! -L "$rule" ]; then cp "$rule" "$previous"; had_previous=1; fi
   install -m 440 -o root -g root "$scratch" "$rule"
-  # The whole of the sudo configuration is read again with the rule in it: one that does not parse together with the rest is taken away, not left to lock sudo.
-  visudo -c >/dev/null || { rm -f "$rule"; die "the sudo configuration does not parse with $rule: it was removed"; }
+  # The whole of the sudo configuration is read again with the rule in it: one that does not parse together with the rest is not left to lock sudo. The rule that was there
+  # before is put back (a run that fails does not take a working rule away); when there was none, the new one is removed.
+  if ! visudo -c >/dev/null; then
+    if [ "$had_previous" = 1 ]; then install -m 440 -o root -g root "$previous" "$rule"; else rm -f "$rule"; fi
+    die "the sudo configuration does not parse with the new $rule: the one before was put back"
+  fi
 else
   printf '%s\n' "install -m 440 -o root -g root <the lines below> $rule"
   rule_text | sed 's/^/  rule: /'

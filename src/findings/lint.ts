@@ -6,7 +6,7 @@ import { loadSnapshot } from '../board/snapshot.ts'
 import type { Snapshot } from '../board/types.ts'
 import { teamNamesOf, type Config } from '../config.ts'
 import type { SessionDirectory, WatchHookTimeout } from '../ports/index.ts'
-import { readJson, type Paths } from '../store.ts'
+import { readJson, readTeamUid, type Paths } from '../store.ts'
 import { readHeartbeats, recordSessionStates } from '../team/heartbeat.ts'
 import { lintReadyWaits } from '../team/ready.ts'
 import { lintLeadAbove } from '../team/lead-wait.ts'
@@ -260,6 +260,7 @@ export function loadContext(p: Paths, config: Config, now: Date, sessions: Sessi
   // What a team's user wrote in a drop folder counts only for a ticket session of this machine, and the finding names that user.
   const userSessions = userSessionsOf(readTicketSessions(p.ticketSessions))
   const ticketNames = new Set(userSessions.keys())
+  const teamUid = readTeamUid(p.dropTeamUid)
   const funding = [...readFundingDirs(p.fundingDirs).claude, '~/.claude']
   const knownLogins = new Set([...funding, ...funding.map(expandHome)])
   return {
@@ -287,8 +288,8 @@ export function loadContext(p: Paths, config: Config, now: Date, sessions: Sessi
     stateMarks: readStateMarks(p.memberStates),
     ticketOrphans: readOrphans(p.ticketOrphans),
     knownLogins,
-    authRefusals: [...readAuthRefusals(p.authRefusals, now), ...readAuthRefusals(p.dropAuthRefusals, now, true, ticketNames, (name) => userSessions.get(name), dropOwnUid), ...remote.authRefusals],
-    shellRuns: [...readShellRuns(p.shellRuns, now), ...readShellRuns(p.dropShellRuns, now, true, ticketNames, dropOwnUid), ...remote.shellRuns],
+    authRefusals: [...readAuthRefusals(p.authRefusals, now), ...readAuthRefusals(p.dropAuthRefusals, now, true, ticketNames, (name) => userSessions.get(name), dropOwnUid, teamUid), ...remote.authRefusals],
+    shellRuns: [...readShellRuns(p.shellRuns, now), ...readShellRuns(p.dropShellRuns, now, true, ticketNames, dropOwnUid, teamUid), ...remote.shellRuns],
     ticketCapacity: readCapacity(p.ticketCapacity),
     budget: currentBudget(readBudgetRecord(p.budget), now),
     turnErrors: findTurnErrors(signals, sessions, names, now),

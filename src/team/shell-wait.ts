@@ -61,7 +61,7 @@ const isStillThere = (file: ShellRunFile, since: string, now: Date): boolean =>
   file.pid === null ? now.getTime() - Date.parse(since) < UNKNOWN_PROCESS_HOURS * 3_600_000 : isPidAlive(file.pid)
 
 /** What the sessions that are still there wait for. The file of a session that is gone (or whose note is not one) is removed. */
-export function readShellRuns(dir: string, now: Date, isDrop = false, sessions: NoteNames = null, ownUid: number | undefined = process.getuid?.()): readonly ShellRunFile[] {
+export function readShellRuns(dir: string, now: Date, isDrop = false, sessions: NoteNames = null, ownUid: number | undefined = process.getuid?.(), teamUid?: number): readonly ShellRunFile[] {
   let names: readonly string[]
   try {
     names = readdirSync(dir).filter((name) => name.endsWith('.json'))
@@ -70,7 +70,7 @@ export function readShellRuns(dir: string, now: Date, isDrop = false, sessions: 
   }
   return names.flatMap((name) => {
     const path = join(dir, name)
-    const file = isDrop ? readDropJson<unknown>(path, null, ownUid) : readJson<unknown>(path, null)
+    const file = isDrop ? readDropJson<unknown>(path, null, ownUid, undefined, teamUid) : readJson<unknown>(path, null)
     // A note in a drop folder was written by the team's user, which may write anything: it counts only in the harness's own shape, and of a session that is named.
     if (isFile(file) && (!isDrop || (sessions !== null && isSoundShellNote(file, sessions))) && isStillThere(file, file.run.since, now)) return [file]
     if (isDrop) removeDropEntry(path)

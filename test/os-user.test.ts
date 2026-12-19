@@ -235,6 +235,7 @@ describe('the setup script of a team\'s user', () => {
     assert.ok(lines.some((line) => line.startsWith('useradd ') && line.includes('--create-home') && line.includes('--comment scrum-team-user=lead') && line.endsWith(' team-app')))
     assert.ok(lines.some((line) => /^install -m 440 -o root -g root .* \/etc\/sudoers\.d\/scrum-team-team-app$/.test(line)))
     assert.ok(lines.includes('  rule: lead ALL=(team-app) NOPASSWD: ALL'))
+    assert.ok(lines.some((line) => line.startsWith('runuser -u lead -- sh -c') && line.includes("id -u 'team-app'") && line.endsWith("/team-uid'")), 'the id of the user is written, as the harness user, for the reader of the drop folders')
     for (const line of lines) assert.doesNotMatch(line, /chpasswd|--password|useradd .* -p |passwd -[^l]/)
   })
 
