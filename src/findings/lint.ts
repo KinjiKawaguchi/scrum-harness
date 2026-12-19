@@ -54,6 +54,7 @@ import { lintLaunchConfig } from '../members/launch-check.ts'
 import { lintFreshness, lintTeamValue, lintTeamValues } from '../board/freshness.ts'
 import { readRefreshFailure, type RefreshFailure } from '../board/refresh-failure.ts'
 import { lintNodeProof } from '../agency-runtime/node-proof-check.ts'
+import { lintRuntimeUnread } from '../agency-runtime/unread-check.ts'
 import type { UnsignedRecord } from '../agency-runtime/node-proof.ts'
 import { lintUserClipboard } from '../members/clipboard-check.ts'
 import { lintTalkWithoutMcp } from '../members/mcp-check.ts'
@@ -216,6 +217,7 @@ export function lintAll(ctx: LintContext): LintResult {
     ...lintWatchHook(ctx.watchHooks ?? [], ctx.config),
     ...lintLaunchConfig(ctx.config),
     ...lintTalkWithoutMcp(ctx.config),
+    ...lintRuntimeUnread(ctx.config),
     ...lintNodeProof(ctx.config, ctx.nodeProofUnsigned ?? null, ctx.now),
     ...lintUserClipboard(ctx.config, ctx.isClipboardOpen === true),
     ...lintWorkerKeys(ctx.grants ?? null, ctx.config, ctx.now, ctx.madeKeys ?? []),
