@@ -66,7 +66,7 @@ function untakenWork(config: Config, snapshot: Snapshot, ticket: TicketConfig, s
   const going = new Set(sessions.filter((one) => one.isHandedOver !== true).map((one) => one.name))
   return snapshot.items.filter((item) => {
     if (!isOpenIssue(item, config) || item.status === config.statuses.doing) return false
-    const found = resolveTicket(config, ticket, `${item.repo}#${item.number}`)
+    const found = resolveTicket(config, ticket, `${item.repo}#${item.number}`, sessions)
     return !('problem' in found) && going.has(found.name)
   }).length
 }

@@ -9,6 +9,7 @@ import { watchPrompt } from './prompt-wait.ts'
 import { scratchFolders } from './build-config.ts'
 import { labelOf } from './ref.ts'
 import { revive, type ReviveBudget } from './revive.ts'
+import { writeSessionRepos } from './repo-names.ts'
 import { resolveTicket, type Resolved } from './resolve.ts'
 import { readTicketSessions, saveTicketSessions, withoutSession, withSession, type TicketSession } from './sessions.ts'
 
@@ -172,7 +173,7 @@ function endOne(config: Config, ports: Ports, deps: TicketDeps, budget: ReviveBu
   const launch = config.launch
   const ticket = launch?.ticket
   if (launch === undefined || ticket === undefined) return null
-  const found = resolveTicket(config, ticket, labelOf(session.ticket))
+  const found = resolveTicket(config, ticket, labelOf(session.ticket), [session])
   if ('problem' in found) return null
   if (ports.members.windows(launch.tmuxSession)?.includes(session.name) === true) return endRunning(config, ports, deps, budget, session, found, path, rule)
   if (session.isHandedOver === true) return followHandOver(config, ports, deps, session, found, path, rule)
@@ -189,6 +190,7 @@ export function endTicketSessions(config: Config, ports: Ports, deps: TicketDeps
   if (ticket === undefined || path === undefined) return []
   const rule = ticket.handoffLabel === undefined ? null : { handoffLabel: ticket.handoffLabel, requiredChecks: ticket.requiredChecks }
   const budget: ReviveBudget = { revived: 0 }
+  writeSessionRepos(config, path)
   return readTicketSessions(path).flatMap((session) => {
     const line = endOne(config, ports, deps, budget, session, path, rule)
     return line === null ? [] : [line]
