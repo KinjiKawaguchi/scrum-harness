@@ -56,6 +56,21 @@ jobs:
           sudo sh scripts/setup-team-user.sh --user team-app --lead-user "$lead" --state-dir /srv/app-state --tools-dir /srv/scrum-tools --checkout /srv/scrum-tools/scrum-harness --apply
           sh scripts/publish-team-tools.sh --tools-dir /srv/scrum-tools --tool "node=$(command -v node)" --apply
           sudo sh scripts/setup-team-user.sh --user team-app --lead-user "$lead" --state-dir /srv/app-state --tools-dir /srv/scrum-tools --checkout /srv/scrum-tools/scrum-harness --apply
+      - name: Refuse a sudo configuration that does not parse, before anything is made
+        run: |
+          # A visudo that always fails stands in for a broken configuration; the machine's own sudoers is not touched.
+          fake="$(mktemp -d)"
+          printf '#!/bin/sh\nexit 1\n' > "$fake/visudo"
+          chmod 755 "$fake/visudo"
+          lead="$(id -un)"
+          if sudo env "PATH=$fake:$PATH" sh scripts/setup-team-user.sh --user team-two --lead-user "$lead" --state-dir /srv/two-state --apply 2> "$fake/err"; then
+            echo "the setup went on with a sudo configuration that does not parse" >&2
+            exit 1
+          fi
+          cat "$fake/err"
+          grep -q 'the sudo configuration does not parse before this run' "$fake/err"
+          if id team-two 2>/dev/null; then echo "the account was made" >&2; exit 1; fi
+          if test -e /etc/sudoers.d/scrum-team-team-two; then echo "the rule was written" >&2; exit 1; fi
       - name: Show what the user can and cannot reach
         env:
           SCRUM_TWO_ACCOUNTS_STATE: /srv/app-state
