@@ -1,7 +1,7 @@
 import { beforeEach, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash, randomBytes } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, utimesSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { parseRuntime } from '../src/agency-runtime/config.ts'
@@ -11,9 +11,10 @@ import { lintNodeProof } from '../src/agency-runtime/node-proof-check.ts'
 import type { Config } from '../src/config.ts'
 import { paths, readJson, type Paths } from '../src/store.ts'
 import { canonicalJson } from '../src/talk/canonical.ts'
+import { isSignedBy, parsePublicKey, type PublicKey } from '../src/talk/keys.ts'
 import { fakePorts } from './fake-ports.ts'
 import { config as base, NOW } from './helpers.ts'
-import { ed25519Signer, p256Signer, type Signer } from './talk-fixture.ts'
+import { ed25519Signer, p256Signer, world, type Signer } from './talk-fixture.ts'
 
 const BODIES: Record<string, Record<string, unknown>> = {
   prioritize: { runtime: 'agency-runtime/1', org: 'acme', team: 'app', op: 'prioritize', target: 'app#12', priority: 'high', by: 'alice' },
@@ -93,6 +94,51 @@ describe('the proof of the node on a call that changes work', () => {
     assert.equal(check(signed('prioritize', next), 'prioritize', config), null)
     assert.equal(check(signed('prioritize', ed25519Signer()), 'prioritize', config)?.status, 403)
     assert.equal(check(signed('prioritize', node), 'prioritize', configOf('require', [next.publicKey]))?.status, 403)
+  })
+
+  it('is kept when another field of runtime is wrong and the section is dropped, as require with its key', () => {
+    for (const sibling of [{ label: '' }, { utcOffset: '+9:00' }, { blockedReasons: 'x' }, { activity: 'yes' }, { finishedEpicDays: -1 }]) {
+      const config = { ...base, runtime: parseRuntime({ ...sibling, nodeProof: { mode: 'require', key: node.publicKey } }) } as Config
+      assert.deepEqual(config.runtime, { nodeProof: { mode: 'require', keys: [node.publicKey] } }, JSON.stringify(sibling))
+      assert.equal(check(JSON.stringify(BODIES.prioritize), 'prioritize', config)?.status, 403, JSON.stringify(sibling))
+      assert.equal(check(signed('prioritize'), 'prioritize', config), null, JSON.stringify(sibling))
+    }
+    const unreadable = parseRuntime({ label: '', nodeProof: { mode: 'require' } })
+    assert.deepEqual(unreadable, { nodeProof: { mode: 'require', keys: [] } })
+    assert.equal(parseRuntime({ label: '' }), undefined)
+  })
+
+  it('is refused when the time has the shape of one and is not a date, whatever the window says', () => {
+    const body = BODIES.prioritize ?? {}
+    for (const at of ['2026-13-01T00:00:00Z', '2026-02-30T00:00:00Z', '9999-99-99T99:99:99Z', '2026-10-08T25:00:00Z', '2026-10-08T06:60:00Z']) {
+      const input = JSON.stringify({ ...body, proof: proofFor(body, node, at) })
+      assert.equal(check(input, 'prioritize', configOf('require'))?.message, 'the proof of the node is malformed', at)
+    }
+    assert.equal(check(JSON.stringify({ ...body, proof: proofFor(body, node, '2026-10-08T06:00:00Z') }), 'prioritize', configOf('require')), null)
+  })
+
+  it('is for the team the harness serves: a call that names another org or team is refused, though the same key signed it', () => {
+    const w = world()
+    const team = (changes: Record<string, unknown>): Config => ({ ...base, runtime: parseRuntime({ talk: { enabled: false, rootKey: w.root.publicKey, owner: 'owner', org: 'acme', team: 'app', ...changes }, nodeProof: { mode: 'require', key: node.publicKey } }) }) as Config
+    assert.equal(check(signed('prioritize'), 'prioritize', team({})), null)
+    assert.equal(check(signed('prioritize'), 'prioritize', team({ team: 'other' }))?.message, 'the proof of the node is for another team')
+    assert.equal(check(signed('prioritize'), 'prioritize', team({ org: 'other' }))?.message, 'the proof of the node is for another team')
+  })
+
+  it('is the same for the node and the harness: the shared example (a body, its canonical text, its hash, the text signed and the signature) checks here', () => {
+    const body = { runtime: 'agency-runtime/1', org: 'acme', team: 'app', op: 'prioritize', target: 'app#12', priority: 'high', by: 'alice', byParticipant: null, note: 'caf\u00e9 \u65e5\u672c', extra: { b: 1, a: [1, 2] } }
+    const canonical = `{"by":"alice","extra":{"a":[1,2],"b":1},"note":"caf\u00e9 \u65e5\u672c","op":"prioritize","org":"acme","priority":"high","runtime":"agency-runtime/1","target":"app#12","team":"app"}`
+    const hash = '46932fb845c6fe071591c57b023d89a8d113b5eec5fa375b0f03d9649dd64f6c'
+    const text = `agency-runtime-op/v1\n2026-12-19T18:00:00Z\n00112233445566778899aabbccddeeff\n${hash}`
+    const key = 'ZFj/TDvJm2JGH0aF8snybAUhRzXWFmLxBe1gsnG76nM='
+    const sig = 'qPo7nQJhYRbK6tlWPfpSbw0trV8zTGo0Okm9vARajTfS7XaMLiq64wzQsWuW3jUQew0/BbbtafMMKB9alCJECA=='
+    assert.equal(canonicalJson(body), canonical)
+    assert.equal(createHash('sha256').update(canonical, 'utf8').digest('hex'), hash)
+    assert.equal(isSignedBy(parsePublicKey(key) as PublicKey, text, sig), true)
+    const call = JSON.stringify({ ...body, proof: { at: '2026-12-19T18:00:00Z', id: '00112233445566778899aabbccddeeff', sig } })
+    assert.equal(check(call, 'prioritize', configOf('require', key), new Date('2026-12-19T18:00:30Z')), null)
+    const docs = readFileSync(new URL('../docs/agency-runtime.md', import.meta.url), 'utf8')
+    for (const literal of [hash, key, sig, '00112233445566778899aabbccddeeff', '2026-12-19T18:00:00Z']) assert.ok(docs.includes(literal), literal)
   })
 
   it('is taken once: the same proof again is refused, and a call with another id goes on', () => {

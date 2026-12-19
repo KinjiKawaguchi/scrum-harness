@@ -96,16 +96,21 @@ export function nodeProofRefusal(input: string, op: string, deps: { readonly p: 
   if (setting === undefined || setting.mode === 'off' || !WORK_OPS.includes(op)) return null
   const raw = JSON.parse(input) as Record<string, unknown>
   const { proof: given, ...body } = raw
+  const team = runtimeOf(deps.config).talk
   if (given === undefined) {
     if (setting.mode === 'require') return refuse(403, 'this call changes work and carries no proof from the node')
     noteUnsigned(deps.p, deps.now)
     return null
   }
   if (!isNodeProofReadable(setting)) return refuse(403, 'runtime.nodeProof does not hold a usable key of the node')
+  // The proof names the body, org and team included: a call made for another team's harness is not this one's, though the same node key signed it.
+  if (team !== undefined && (body.org !== team.org || body.team !== team.team)) return refuse(403, 'the proof of the node is for another team')
   const keys = setting.keys.flatMap((key) => parsePublicKey(key) ?? [])
   const proof = proofOf(given)
   if (proof === null) return refuse(403, 'the proof of the node is malformed')
   const at = new Date(proof.at)
+  // A time that has the shape and is not a date (month 13, February 30) is no time: it would pass the window below as NaN does.
+  if (Number.isNaN(at.getTime()) || `${at.toISOString().slice(0, 19)}Z` !== proof.at) return refuse(403, 'the proof of the node is malformed')
   if (Math.abs(at.getTime() - deps.now.getTime()) > PROOF_WINDOW_MS) return refuse(403, 'the proof of the node is outside the time it is taken in')
   let hash: string
   try {
