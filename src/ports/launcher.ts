@@ -15,7 +15,12 @@ export type LaunchRequest = {
   readonly mcp?: McpServer
   /** Tools the session is started without, in the product's own rule syntax (a ticket session is kept from the keys of the Workers) */
   readonly denied?: readonly string[]
+  /** The paths the session's own file access is kept from, for a product whose rules do not name tools (Codex) */
+  readonly kept?: KeptPaths
 }
+
+/** Absolute paths a session cannot touch at all (`hidden`) or can read and not change (`readOnly`). */
+export type KeptPaths = { readonly hidden: readonly string[]; readonly readOnly: readonly string[] }
 
 /** Builds the command line that starts a member of one product. Pure; it runs nothing. */
 export type ProductLauncher = (request: LaunchRequest, scrum?: string) => readonly string[]

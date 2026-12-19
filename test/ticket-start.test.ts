@@ -359,3 +359,55 @@ describe('the launch entry of the member a ticket session works for', () => {
     assert.match(argvOf(w.started[0]), /codex-model/)
   })
 })
+
+describe('how far a ticket session is trusted when it takes the launch entry of a member', () => {
+  const trusting = { dir, permissions: 'skip', sandbox: 'danger-full-access', trustDirectory: true }
+  const members = { ...launch.members, TrustingClaude: trusting, TrustingCodex: { ...trusting, product: 'codex', model: 'codex-model' } }
+  const configWith = (extra: Record<string, unknown> = {}) => parseConfig({ ...base, techlead: 'Lead', members: ['Alice'], launch: { ...launch, members: { ...members, ...extra } } }) as Config
+  const as = (member: string) => (p: ReturnType<typeof state>): TicketDeps => ({ ...depsOf(p), starter: member })
+  const argvOf = (plan: LaunchPlan | undefined): readonly string[] => plan?.argv ?? []
+
+  it('does not start a Claude Code session without permission prompts because the member runs without them', () => {
+    const w = world()
+    assert.match(startTicket(configWith(), w.ports, as('TrustingClaude')(state()), 'app#42', false), /^app-42: started/)
+    assert.equal(argvOf(w.started[0])[0], 'claude')
+    assert.equal(argvOf(w.started[0]).includes('--dangerously-skip-permissions'), false)
+  })
+
+  it('does not start a Codex session without its sandbox or approvals because the member runs without them, and takes its product and model', () => {
+    const w = world()
+    assert.match(startTicket(configWith(), w.ports, as('TrustingCodex')(state()), 'app#42', false), /^app-42: started/)
+    const argv = argvOf(w.started[0])
+    assert.equal(argv[0], 'codex')
+    assert.ok(argv.includes('codex-model'))
+    assert.equal(argv.includes('--dangerously-bypass-approvals-and-sandbox'), false)
+    assert.equal(argv.includes('danger-full-access'), false)
+  })
+
+  it('keeps a Codex session from the Workers\' keys and from writing the harness\'s store, in its permission profile', () => {
+    const p = state()
+    const w = world()
+    startTicket(configWith(), w.ports, as('TrustingCodex')(p), 'app#42', false)
+    const argv = argvOf(w.started[0])
+    const profile = argv.find((word) => word.startsWith('permissions.scrum-ticket=')) ?? ''
+    assert.ok(argv.includes('default_permissions="scrum-ticket"'), argv.join(' '))
+    assert.match(profile, /agent-keys"="none"/)
+    assert.ok(profile.includes(`${JSON.stringify(join(p.dir, 'talk'))}="read"`), profile)
+    assert.ok(profile.includes(`${JSON.stringify(join(p.dir, 'cache'))}="read"`), profile)
+  })
+
+  it('does not start a Codex session whose own entry says permissions skip, since nothing then keeps it from the keys', () => {
+    const w = world()
+    const text = startTicket(configWith({ 'app-42': { dir, permissions: 'skip' } }), w.ports, as('TrustingCodex')(state()), 'app#42', false)
+    assert.match(text, /^app-42: app-42 has permissions "skip" on Codex, which runs without the sandbox/)
+    assert.equal(w.started.length, 0)
+  })
+
+  it('still takes the member\'s configuration folder, which is the login the session runs under', () => {
+    const w = world()
+    const config = configWith({ TrustingClaude: { ...trusting, configDir: join(tmpdir(), 'login-b') } })
+    startTicket(config, w.ports, as('TrustingClaude')(state()), 'app#42', true)
+    assert.match(startTicket(config, w.ports, as('TrustingClaude')(state()), 'app#42', false), /^app-42: started/)
+    assert.equal(w.started[0]?.env.CLAUDE_CONFIG_DIR, join(tmpdir(), 'login-b'))
+  })
+})

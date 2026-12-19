@@ -10,7 +10,7 @@ import { selfGuardReason } from '../src/hooks/self-guard.ts'
 import { saveTicketSessions } from '../src/tickets/sessions.ts'
 import { fakePorts } from './fake-ports.ts'
 import { paths } from '../src/store.ts'
-import { deniedToolsOf, keyScopeOf } from '../src/tickets/key-scope.ts'
+import { deniedToolsOf, keptPathsOf, keyScopeOf } from '../src/tickets/key-scope.ts'
 import { config as base } from './helpers.ts'
 
 const HOME = mkdtempSync(join(tmpdir(), 'scrum-keyguard-home-'))
@@ -138,5 +138,10 @@ describe('the guard in the PreToolUse hook', () => {
     assert.equal(decision(handleHook('PreToolUse', call('ls'), deps('app-1'))), undefined)
     assert.equal(decision(handleHook('PreToolUse', call('agency agent-key list'), deps('app-2'))), undefined, 'a session with no record is not a ticket session')
     assert.equal(decision(handleHook('PreToolUse', call('agency agent-key list'), deps(null))), undefined)
+  })
+
+  it('are the same limits as paths for a product whose rules name no tools: the key folders hidden, the store and cache read-only', () => {
+    assert.deepEqual(keptPathsOf(scope), { hidden: scope.dirs, readOnly: [] })
+    assert.deepEqual(keptPathsOf(scope, p.dir), { hidden: scope.dirs, readOnly: [join(p.dir, 'talk'), join(p.dir, 'cache')] })
   })
 })

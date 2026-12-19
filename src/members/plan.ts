@@ -2,6 +2,7 @@ import { readFileSync, statSync } from 'node:fs'
 import type { Config } from '../config.ts'
 import { expandHome } from '../paths.ts'
 import type { LaunchPlan, ProductLauncher } from '../ports/index.ts'
+import type { KeptPaths } from '../ports/launcher.ts'
 import { withMessageRules } from '../talk/rules.ts'
 import type { MemberSpec, Product } from './config.ts'
 import { handoffLine, withLeadRules } from './lead-brief.ts'
@@ -14,13 +15,22 @@ export function specOf(config: Config, name: string): MemberSpec {
   return { ...config.launch?.defaults, ...config.launch?.members[name] }
 }
 
+/** What a ticket session takes from the launch entry of the member it works for: what it runs on and under which login, never how far it is trusted. */
+const INHERITED_FROM_MEMBER = ['product', 'model', 'warningModel', 'effort', 'configDir'] as const
+
+function inheritedFrom(member: MemberSpec | undefined): MemberSpec {
+  if (member === undefined) return {}
+  return Object.fromEntries(INHERITED_FROM_MEMBER.filter((key) => member[key] !== undefined).map((key) => [key, member[key]]))
+}
+
 /**
- * What a ticket session's settings come to: the defaults, then the launch entry of the member it works for (`--as`, or the member a record kept) when that
- * member has one, then an entry of the session's own name. The member's entry carries its product, model, effort and funding, so that a Codex member's ticket
- * runs on Codex; a member with no entry, or none named, leaves the defaults.
+ * What a ticket session's settings come to: the defaults, then what it takes of the launch entry of the member it works for (`--as`, or the member a record
+ * kept), then an entry of the session's own name. From the member it takes only `product`, `model`, `warningModel`, `effort` and `configDir`, so that a Codex
+ * member's ticket runs on Codex under the member's login; `permissions` and `sandbox` stay the member's own, since a member that runs without permission
+ * prompts is not a reason for a session that works on a ticket's words to do so. A member with no entry, or none named, leaves the defaults.
  */
 export function ticketSpecOf(config: Config, name: string, member: string | undefined): MemberSpec {
-  return { ...config.launch?.defaults, ...(member === undefined ? {} : config.launch?.members[member]), ...config.launch?.members[name] }
+  return { ...config.launch?.defaults, ...(member === undefined ? {} : inheritedFrom(config.launch?.members[member])), ...config.launch?.members[name] }
 }
 
 function isDirectory(path: string): boolean {
@@ -41,6 +51,12 @@ function briefOf(spec: MemberSpec): string | null {
   }
 }
 
+/** A Codex session that runs without its sandbox cannot be kept from the key folders by the sandbox, so it is not started. */
+function unkeptReason(name: string, spec: MemberSpec, kept: KeptPaths | undefined): string | null {
+  const isKept = kept !== undefined && kept.hidden.length + kept.readOnly.length > 0
+  return isKept && spec.product === 'codex' && spec.permissions === 'skip' ? `${name} has permissions "skip" on Codex, which runs without the sandbox that keeps a ticket session from the Workers' keys` : null
+}
+
 export type PlanOptions = {
   /** The account the node picked: what to set for the session */
   readonly pickedEnv?: Readonly<Record<string, string>>
@@ -52,7 +68,7 @@ export type PlanOptions = {
    * A session made for one ticket: it runs in its own worktree (`dir`), which the harness made, so that folder's trust question is answered; its first message is
    * `message` (the ticket), and no member's brief or handoff is carried over; the node's MCP server is the one of the unit's worker identity `agent`.
    */
-  readonly ticket?: { readonly dir: string; readonly message: string; readonly agent: string; /** The member the session works for: its launch entry gives the session's product and settings (`ticketSpecOf`) */ readonly member?: string; readonly denied?: readonly string[]; /** What the team sets for its sessions (see `launch.ticket.env`): under the account's and the harness's own variables */ readonly env?: Readonly<Record<string, string>> }
+  readonly ticket?: { readonly dir: string; readonly message: string; readonly agent: string; /** The member the session works for: its launch entry gives the session's product and settings (`ticketSpecOf`) */ readonly member?: string; readonly denied?: readonly string[]; /** The same limits as paths, for a product whose rules name no tools (`LaunchRequest.kept`) */ readonly kept?: KeptPaths; /** What the team sets for its sessions (see `launch.ticket.env`): under the account's and the harness's own variables */ readonly env?: Readonly<Record<string, string>> }
 }
 
 /**
@@ -70,8 +86,10 @@ export function planMember(config: Config, name: string, stateDir: string, path:
   if (written === null) return { problem: `the brief of ${name} cannot be read: ${spec.brief}` }
   const handoff = ticket === undefined ? handoffLine(spec) : ''
   const brief = withLeadRules(config, name, withMessageRules(config, [handoff, written].filter((part) => part !== '').join('\n\n')))
+  const unkept = ticket === undefined ? null : unkeptReason(name, spec, ticket.kept)
+  if (unkept !== null) return { problem: unkept }
   const mcp = mcpServerOf(config, ticket?.agent ?? name)
-  const argv = launchers[spec.product ?? 'claude-code']({ name, spec, brief, ...(resume === undefined ? {} : { resume: resume.sessionId }), ...(mcp === null ? {} : { mcp }), ...(ticket?.denied === undefined ? {} : { denied: ticket.denied }) })
+  const argv = launchers[spec.product ?? 'claude-code']({ name, spec, brief, ...(resume === undefined ? {} : { resume: resume.sessionId }), ...(mcp === null ? {} : { mcp }), ...(ticket?.denied === undefined ? {} : { denied: ticket.denied }), ...(ticket?.kept === undefined ? {} : { kept: ticket.kept }) })
   const env = {
     ...(ticket?.env ?? {}),
     SCRUM_STATE_DIR: stateDir,

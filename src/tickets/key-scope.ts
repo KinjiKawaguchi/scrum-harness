@@ -1,6 +1,7 @@
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { Config } from '../config.ts'
+import type { KeptPaths } from '../ports/launcher.ts'
 import { mcpServerOf } from '../members/mcp.ts'
 import { expandHome } from '../paths.ts'
 
@@ -44,3 +45,9 @@ export const deniedToolsOf = (scope: KeyScope, stateDir?: string): readonly stri
   'Bash(agency agent-key:*)',
   'Bash(agency mcp:*)',
 ]
+
+/** The same limits as `deniedToolsOf` says them in paths: the key folders are out of reach, and the harness's message store and cache can be read and not changed. */
+export const keptPathsOf = (scope: KeyScope, stateDir?: string): KeptPaths => ({
+  hidden: scope.dirs,
+  readOnly: stateDir === undefined ? [] : ['talk', 'cache'].map((name) => join(stateDir, name)),
+})
