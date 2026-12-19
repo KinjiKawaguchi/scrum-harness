@@ -1,5 +1,6 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -83,6 +84,19 @@ describe('scrum ticket start', () => {
     rmSync(lock)
     assert.match(startTicket(config, w.ports, depsOf(p), 'app#42', false), /^app-42: started/)
     assert.equal(existsSync(lock), false, 'the lock is let go')
+  })
+
+  it('is not stopped for good by the lock of a start that died without letting it go: a lock of a process that is gone is taken over', () => {
+    const p = state()
+    const w = world()
+    const lock = p.ticketStartLock('app-42')
+    mkdirSync(dirname(lock), { recursive: true })
+    // The pid of a process that has finished (killed, or the machine lost power): nothing lives under it.
+    const gone = spawnSync(process.execPath, ['-e', '0'])
+    writeFileSync(lock, String(gone.pid))
+    assert.match(startTicket(config, w.ports, depsOf(p), 'app#42', false), /^app-42: started/)
+    assert.equal(w.added.length, 1)
+    assert.equal(existsSync(lock), false)
   })
 
   it('lets the lock go when the worktree cannot be made', () => {
