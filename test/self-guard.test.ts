@@ -208,6 +208,18 @@ describe('what the guard keeps an agent from while the owner\'s messages are on'
     assert.equal(selfGuardReason(bash('cat ~/.claude/scrum-guard-test/config.json'), home), null)
   })
 
+  it('refuses the runtime command and socket on the runtime scope alone, and the store only on the store scope', () => {
+    const socket = 'printf x | nc -U /work/scrum-harness/.runtime.sock'
+    const only = (isStoreGuarded: boolean, isRuntimeGuarded: boolean) => ({ isStoreGuarded, isRuntimeGuarded, keys: null })
+    for (const command of ['scrum runtime', socket]) {
+      assert.notEqual(selfGuardReason(bash(command), p, only(false, true)), null, command)
+      assert.equal(selfGuardReason(bash(command), p, only(false, false)), null, command)
+      assert.equal(selfGuardReason(bash(command), p, only(true, false)), null, command)
+    }
+    assert.equal(selfGuardReason(bash(`echo x > ${configPath(p.dir)}`), p, only(false, true)), null)
+    assert.notEqual(selfGuardReason(bash(`echo x > ${configPath(p.dir)}`), p, only(true, false)), null)
+  })
+
   it('leaves what is ordinary work alone, and a read of the configuration', () => {
     for (const command of ['scrum lint', 'scrum request add --title x', 'cat ' + configPath(p.dir), `ls ${p.dir}/talk`, 'pnpm test test/runtime-tickets.test.ts', 'gh pr create --title x', 'agency status', 'git commit -m "document the runtime"'])
       assert.equal(selfGuardReason(bash(command), p), null, command)
@@ -238,6 +250,27 @@ describe('the guard in the PreToolUse hook', () => {
       assert.match(JSON.stringify(result.stdout), /the owner wants this done, they do it at their terminal/)
     }
     assert.equal(decision(handleHook('PreToolUse', file('Edit', configPath(p.dir)), deps('SWE1', on))), 'deny')
+  })
+
+  it('refuses the runtime command and socket to an agent of the team whenever the runtime offers an op that changes the team\'s work, with messages off', () => {
+    const offering = (ports: object, config: Config = baseConfig): HookDeps => ({ ...deps('SWE1', config), ports: { ...deps('SWE1', config).ports, ...ports } })
+    const writer = fakePorts().writer
+    const withCreate = { ...baseConfig, runtime: parseRuntime({ createTicket: { repo: baseConfig.repos?.[0] ?? 'example-org/app' } }) } as Config
+    const offers: readonly [string, HookDeps][] = [
+      ['a priority', offering({ writer: { ...writer, setPriority: () => undefined, canSetStatus: false } })],
+      ['a Status', offering({ writer: { ...writer, setPriority: undefined, canSetStatus: true } })],
+      ['a new ticket', offering({ writer: { ...writer, setPriority: undefined, canSetStatus: false }, ticketMaker: { make: () => { throw new Error('unused') } } }, withCreate)],
+    ]
+    for (const [what, one] of offers) {
+      for (const command of ['scrum runtime < move.json', 'printf x | nc -U /work/scrum-harness/.runtime.sock']) assert.equal(decision(handleHook('PreToolUse', bash(command), one)), 'deny', `${what}: ${command}`)
+      assert.equal(decision(handleHook('PreToolUse', bash('ls'), one)), undefined, what)
+      assert.equal(decision(handleHook('PreToolUse', file('Edit', join(p.dir, 'notes.md')), one)), undefined, `${what}: it keeps no store while messages are off`)
+      for (const identity of [null, { sessionId: 'sid-x', name: 'Stranger', pid: null }]) {
+        for (const command of ['scrum runtime', 'printf x | nc -U /work/scrum-harness/.runtime.sock']) assert.equal(decision(handleHook('PreToolUse', bash(command), { ...one, identity })), undefined, `${what}: outside the team: ${command}`)
+      }
+    }
+    const none = offering({ writer: { ...writer, setPriority: undefined, canSetStatus: false }, ticketMaker: null })
+    for (const command of ['scrum runtime', 'printf x | nc -U /work/scrum-harness/.runtime.sock']) assert.equal(decision(handleHook('PreToolUse', bash(command), none)), undefined, `nothing that changes work is offered: ${command}`)
   })
 
   it('does nothing outside the team, while messages are off, and for ordinary work', () => {
