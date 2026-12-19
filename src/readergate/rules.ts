@@ -40,6 +40,18 @@ export function lintReaderWaits(record: ReaderRecord | null, config: Config, now
   )
 }
 
+/** Whether `name` is one of the configured readers (the names are written in the issue body and the PASS line, in any case). */
+export const isReader = (config: Config, name: string): boolean => config.readerGate?.readers.some((one) => one.toLowerCase() === name.toLowerCase()) === true
+
+/** The pull requests that wait for a reader's PASS at their head, as `<repository>#<number>` with the title, oldest first; none when no read has been made. */
+export function readerWork(record: ReaderRecord | null): readonly string[] {
+  if (record === null) return []
+  return Object.entries(record.repos)
+    .flatMap(([repo, waiting]) => Object.entries(waiting).map(([number, pull]) => ({ subject: `${repo}#${number}`, pull })))
+    .sort((a, b) => Date.parse(a.pull.since) - Date.parse(b.pull.since))
+    .map(({ subject, pull }) => `${subject} (${pull.title})`)
+}
+
 /** Why an acknowledgement of the rule is refused, or null: the reason is the fixed phrase for the pull request, and it lasts at most two hours. */
 export function readerAckRefusal(subject: string, reason: string, forMs: number): string | null {
   if (reason !== readerAckReason(subject)) return `The reason of a ${READER_RULE} acknowledgement must be "${readerAckReason(subject)}"`
