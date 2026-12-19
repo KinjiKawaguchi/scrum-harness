@@ -116,7 +116,7 @@ function selfGuard(input: HookInput, deps: HookDeps): HookResult | null {
 function unreadableLine(input: HookInput, deps: HookDeps): HookResult | null {
   const command = bashCommand(input)
   if (deps.identity === null || command === null) return null
-  return isUnreadable(command) ? deny('it is a command line that the guard cannot read') : null
+  return isUnreadable(command) ? deny('it is a command line that the guard cannot read: write the command itself in the string, or put it in a script file') : null
 }
 
 /** Whether the session is the lead, a member or a ticket session of the team: the sessions whose waits are watched. */

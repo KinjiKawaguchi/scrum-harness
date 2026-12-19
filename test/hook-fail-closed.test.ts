@@ -113,6 +113,15 @@ describe('a command line the reader gave up on, at PreToolUse', () => {
     }
   })
 
+  it('refuses a shell or an eval handed a string that an expansion decides, with the way out in the message, and to the sessions of the team only', () => {
+    for (const line of ['bash -c "$X"', 'eval "$(ssh-agent -s)"']) {
+      const result = handleHook('PreToolUse', call(line), deps('SWE1', owned))
+      assert.equal(decision(result.stdout), 'deny', line)
+      assert.match(JSON.stringify(result.stdout), /write the command itself in the string, or put it in a script file/, line)
+      assert.notEqual(decision(handleHook('PreToolUse', call(line), { ...deps('SWE1', owned), identity: null }).stdout), 'deny', `${line}: no identity, no refusal`)
+    }
+  })
+
   it('is refused when shells or evals stand in one another past the depth that is read, and below it the guards decide on the words', () => {
     for (const wrap of [inShell, inEval]) {
       for (const times of [4, 5]) {
