@@ -105,32 +105,59 @@ function guardInputs(p: Paths): readonly string[] {
 }
 
 /** The names that only the guard's own files have, whatever folder a variable stands for in front of them. */
-const PROTECTED_NAMES = ['config.json', 'shell-patterns', ...STORE_NAMES]
+const PROTECTED_FILES = ['config.json', 'shell-patterns']
 
 /** Whether the parts of a path that are written out (what is not a variable or a substitution) name a protected file: `$dir/config.json`, `${base}/talk/inbox/x`. */
 function namesProtected(path: string): boolean {
   const literals = path.split(/\$\{[^}]*\}|\$\([^)]*\)?|\$[A-Za-z_][A-Za-z0-9_]*|\$/)
-  return literals.some((part) => PROTECTED_NAMES.some((name) => part.includes(name)))
+  return literals.some((part) => STORE_NAMES.some((name) => part.includes(name)) || part.split('/').some((segment) => PROTECTED_FILES.includes(segment)))
 }
 
 /** A word of a command as a path: `~`, `$HOME` and `$SCRUM_STATE_DIR` are what they stand for. A word with another variable in it is not read. */
-function expanded(word: string, p: Paths, cwd: string | null = null): string {
-  return word
-    .replace(/^~(?=\/|$)/, homedir())
-    .replace(/\$\{?HOME\}?/g, homedir())
-    .replace(/\$\{?SCRUM_STATE_DIR\}?/g, p.dir)
-    .replace(/\$\{?TMPDIR\}?/g, (process.env.TMPDIR ?? tmpdir()).replace(/\/$/, ''))
-    .replace(/\$\{?PWD\}?/g, cwd ?? process.cwd())
+function expanded(word: string, p: Paths, cwd: string | null = null, reassigned: ReadonlySet<string> = NONE): string {
+  const known = (name: string, value: string | null): ((text: string) => string) => (text) => (value === null || reassigned.has(name) ? text : text.replace(new RegExp(`\\$\\{?${name}\\}?`, 'g'), () => value))
+  const home = reassigned.has('HOME') ? null : homedir()
+  const steps = [
+    (text: string): string => (home === null ? text : text.replace(/^~(?=\/|$)/, home)),
+    known('HOME', home),
+    known('SCRUM_STATE_DIR', p.dir),
+    known('TMPDIR', (process.env.TMPDIR ?? tmpdir()).replace(/\/$/, '')),
+    // Where a `cd` that the line does not show went is not known, so `$PWD` stands for nothing then.
+    known('PWD', cwd === UNTRACED ? null : (cwd ?? process.cwd())),
+  ]
+  return steps.reduce((text, step) => step(text), word)
+}
+
+const NONE: ReadonlySet<string> = new Set()
+/** What the working folder is after a `cd` whose target the line does not show: relative words and `$PWD` stand for nothing that can be told. */
+const UNTRACED = '\u0000untraced'
+/** The variables the hook can tell the value of, that a line may set again before the command that uses them. */
+const KNOWN_VARIABLES = ['HOME', 'TMPDIR', 'PWD', 'SCRUM_STATE_DIR']
+
+/** The known variables that the line sets again anywhere (`HOME=x cmd`, `export HOME=x`, `env HOME=x cmd`, `unset HOME`): what they stand for at a later command is not what the hook sees. */
+function reassignedIn(commands: readonly SimpleCommand[]): ReadonlySet<string> {
+  const found = new Set<string>()
+  for (const command of commands) {
+    command.words.forEach((word, index) => {
+      const name = KNOWN_VARIABLES.find((one) => word.startsWith(`${one}=`) || word.startsWith(`${one}+=`) || (basename(command.words[0] ?? '') === 'unset' && index > 0 && word === one))
+      if (name !== undefined) found.add(name)
+    })
+  }
+  return found
 }
 
 /** Whether a word names the configuration or something in the message store. After a `cd` into somewhere, a relative word is that place's. */
-function isProtectedWord(word: string, p: Paths, cwd: string | null = null, refusesUnknownTargets = false): boolean {
-  const path = expanded(word.replace(/^of=/, ''), p, cwd)
+function isProtectedWord(word: string, p: Paths, cwd: string | null = null, refusesUnknownTargets = false, reassigned: ReadonlySet<string> = NONE): boolean {
+  const path = expanded(word.replace(/^of=/, ''), p, cwd, reassigned)
   if (path.includes('$')) return namesProtected(path) || refusesUnknownTargets
-  if (path.startsWith('/')) return isProtected(path, p)
+  if (path.startsWith('/')) return isProtected(path, p) || namesStoreFile(path)
+  if (cwd === UNTRACED) return !path.startsWith('-') && (namesStoreFile(path) || path.split('/').includes('config.json'))
   if (cwd !== null && !path.startsWith('-') && isProtected(resolve(cwd, path), p)) return true
-  return STORE_NAMES.some((name) => path.includes(name))
+  return namesStoreFile(path)
 }
+
+/** Whether a path names the guard's own files by the names they have in any folder: the store's names and the file of patterns. */
+const namesStoreFile = (path: string): boolean => STORE_NAMES.some((name) => path.includes(name)) || path.split('/').includes('shell-patterns')
 
 /** Where a `cd` (or `pushd`) goes, when it is a place a path can be told from: an absolute path, or one under the directory an earlier `cd` went to. */
 function movedTo(words: readonly string[], p: Paths, cwd: string | null): string | null {
@@ -138,10 +165,10 @@ function movedTo(words: readonly string[], p: Paths, cwd: string | null): string
   if (name !== 'cd' && name !== 'pushd') return cwd
   const target = nonOptions(words.slice(1))[0]
   if (target === undefined) return cwd
-  const path = expanded(target, p)
-  if (path.includes('$')) return cwd
+  const path = expanded(target, p, cwd)
+  if (path.includes('$')) return UNTRACED
   if (path.startsWith('/')) return resolve(path)
-  return cwd === null ? cwd : resolve(cwd, path)
+  return cwd === null || cwd === UNTRACED ? cwd : resolve(cwd, path)
 }
 
 const nonOptions = (words: readonly string[]): readonly string[] => words.filter((word) => !word.startsWith('-'))
@@ -224,8 +251,8 @@ const signs = (words: readonly string[]): boolean => {
 type Target = { readonly isWord: (word: string) => boolean; readonly spellings: readonly string[] }
 
 /** Whether a command writes the configuration or the message store. */
-const writesStore = (command: SimpleCommand, words: readonly string[], p: Paths, cwd: string | null, refusesUnknownTargets: boolean): boolean =>
-  writesTo(command, words, { isWord: (word) => isProtectedWord(word, p, cwd, refusesUnknownTargets), spellings: [...STORE_NAMES, configPath(p.dir), join(p.dir, 'talk'), '$SCRUM_STATE_DIR'] })
+const writesStore = (command: SimpleCommand, words: readonly string[], p: Paths, cwd: string | null, refusesUnknownTargets: boolean, reassigned: ReadonlySet<string>): boolean =>
+  writesTo(command, words, { isWord: (word) => isProtectedWord(word, p, cwd, refusesUnknownTargets, reassigned), spellings: [...STORE_NAMES, configPath(p.dir), join(p.dir, 'talk'), '$SCRUM_STATE_DIR'] })
 
 /** What a ticket session's worktree has that runs code at its next start (`projectHookFilesOf`), and the worktree: a relative word is the worktree's until a `cd`. */
 export type ProjectFiles = { readonly root: string; readonly files: readonly string[] }
@@ -376,8 +403,10 @@ export type GuardScope = {
 function bashReason(source: string, p: Paths, scope: GuardScope): string | null {
   const isRuntimeGuarded = scope.isRuntimeGuarded ?? scope.isStoreGuarded
   let cwd: string | null = null
+  const commands = allCommands(source)
+  const reassigned = reassignedIn(commands)
   const tools: KeyTools = { expand: (word) => { const path = expanded(word, p); return path.includes('$') ? null : path }, canonical, subcommand: agencySubcommand }
-  for (const command of allCommands(source)) {
+  for (const command of commands) {
     const words = effective(command.words)
     cwd = movedTo(words, p, cwd)
     const name = basename(words[0] ?? '')
@@ -388,8 +417,8 @@ function bashReason(source: string, p: Paths, scope: GuardScope): string | null 
     if (isRuntimeGuarded && !isTextTool(words) && words.some((word) => SOCKET_TOOLS.has(basename(word))) && words.some((word) => word.includes('.runtime.so'))) return "it talks to the harness's runtime socket, which the node alone uses"
     if (!scope.isStoreGuarded) continue
     if (signs(words)) return 'it signs with a key kept in a file, which would make the words of the owner appear'
-    if (writesStore(command, words, p, cwd, false)) return "it writes the harness's configuration or its message store"
-    if (scope.refusesUnknownTargets === true && writesStore(command, words, p, cwd, true)) return 'it writes to a path that a variable or a substitution decides, which can be any file: write the path out'
+    if (writesStore(command, words, p, cwd, false, reassigned)) return "it writes the harness's configuration or its message store"
+    if (scope.refusesUnknownTargets === true && writesStore(command, words, p, cwd, true, reassigned)) return 'it writes to a path that a variable or a substitution decides, which can be any file: write the path out'
   }
   return null
 }

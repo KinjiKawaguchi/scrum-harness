@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseRuntime } from '../src/agency-runtime/config.ts'
 import { parseConfig, type Config } from '../src/config.ts'
@@ -199,6 +199,35 @@ describe('the self-guard on the guard\'s own inputs and on the words that hide a
     assert.match(reason('echo x > $a/$b', true) ?? '', /write the path out/)
     assert.equal(reason('echo x > $a/$b', false), null)
     assert.equal(reason('echo x > $TMPDIR/x', true), null)
+  })
+
+  it('does not trust a variable whose value the line may have changed, a working folder it cannot trace, or a path that names a protected file in any folder', () => {
+    const stateDir = state()
+    const patterns = join(stateDir, 'cache', 'shell-patterns')
+    const home = dirname(stateDir)
+    const guard = (command: string, refuses = true): string | null => selfGuardReason({ tool_name: 'Bash', tool_input: { command } }, paths(stateDir), { isStoreGuarded: true, isRuntimeGuarded: true, keys: null, refusesUnknownTargets: refuses })
+    for (const command of [
+      `cd ${stateDir}; : > $PWD/cache/shell-patterns`,
+      `cd "$(printf %s ${stateDir})"; : > $PWD/cache/shell-patterns`,
+      `cd "$(printf %s ${stateDir})"; : > cache/shell-patterns`,
+      `cd "$(printf %s ${stateDir})"; : > config.json`,
+      `: > $TMPDIR/app-x/cache/shell-patterns`,
+      `: > /var/tmp/app-x/cache/shell-patterns`,
+      `: > /var/tmp/app-x/shell-patterns`,
+      `HOME=${home}; : > $HOME/scrum/cache/shell-patterns`,
+      `export HOME=${home}; : > $HOME/scrum/cache/shell-patterns`,
+      `HOME=${home} sh -c ': > $HOME/scrum/cache/shell-patterns'`,
+      `SCRUM_STATE_DIR=${stateDir}; : > $SCRUM_STATE_DIR/cache/shell-patterns`,
+      `unset HOME; : > $HOME/scrum/cache/shell-patterns`,
+      `: > ${patterns}`,
+    ]) assert.notEqual(guard(command, false), null, command)
+    for (const command of ['HOME=/tmp ls', 'HOME=/tmp echo x > /tmp/y', ': > $TMPDIR/x', `cd "$(printf %s /tmp)"; : > out.txt`, 'cd /tmp; : > $PWD/out.txt', 'echo x > /var/tmp/app-x/notes.txt', ': > /var/tmp/app-x/config.json', `: > /var/tmp/app-x/config.json.bak`])
+      assert.equal(guard(command, false), null, command)
+    for (const command of ['HOME=/tmp; : > $HOME/out.txt', 'unset HOME; : > $HOME/out.txt', 'HOME+=x; : > $HOME/out.txt', 'cd "$(pwd)"; : > $PWD/out.txt', 'export TMPDIR=/x; : > $TMPDIR/out.txt', 'SCRUM_STATE_DIR=/x; : > $SCRUM_STATE_DIR/out.txt'])
+      assert.notEqual(guard(command), null, command)
+    assert.notEqual(guard(': > cache/shell-patterns', false), null)
+    assert.equal(guard('cd /tmp; : > $PWD/out.txt'), null)
+    assert.equal(guard('HOME=/tmp; : > $HOME/out.txt', false), null)
   })
 
   it('refuses a write to a path that a variable decides for a ticket session, through the hook', () => {
