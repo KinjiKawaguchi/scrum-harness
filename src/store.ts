@@ -67,6 +67,10 @@ export function paths(dir: string = stateDir()) {
     mainChecks: join(dir, 'cache', 'main-checks.json'),
     /** The pull requests that wait for the reader's PASS, as the last refresh found them (see readergate/record.ts) */
     readerGate: join(dir, 'cache', 'reader-gate.json'),
+    /** The sessions whose login was refused and have not worked since, one file per session (see team/auth-refusal.ts) */
+    authRefusals: join(dir, 'cache', 'auth-refusals'),
+    /** The shell commands each session is still waiting for, one file per session (see team/shell-wait.ts) */
+    shellRuns: join(dir, 'cache', 'shell-runs'),
     /** When the team's lead began to wait at a permission prompt, and whether the lead above was told of it (see team/lead-wait.ts) */
     leadWait: join(dir, 'cache', 'lead-wait.json'),
     heartbeats: join(dir, 'team'),

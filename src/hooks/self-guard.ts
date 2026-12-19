@@ -5,7 +5,7 @@ import { configPath } from '../config.ts'
 import type { Paths } from '../store.ts'
 import type { KeyScope } from '../tickets/key-scope.ts'
 import { KEY_REASON, keysReason, type KeyTools } from './key-guard.ts'
-import { isSubstituted, simpleCommands, type SimpleCommand } from './shell-words.ts'
+import { isSubstituted, simpleCommands, TOO_DEEP, type SimpleCommand } from './shell-words.ts'
 
 /**
  * What the `PreToolUse` guard refuses an agent of the team while the owner's messages are on: the commands and file writes that would make the owner's
@@ -45,7 +45,7 @@ const WRAPPERS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
   ['time', new Set()],
   ['stdbuf', new Set(['-i', '-o', '-e'])],
 ])
-const SHELLS = new Set(['bash', 'sh', 'zsh', 'dash', 'ksh'])
+export const SHELLS = new Set(['bash', 'sh', 'zsh', 'dash', 'ksh'])
 /** A tool that can talk to a socket, or run code that can. */
 const SOCKET_TOOLS = new Set(['nc', 'ncat', 'socat', 'curl', 'python', 'python3', 'node', 'ruby', 'perl', 'php'])
 const INTERPRETERS = new Set(['python', 'python3', 'node', 'ruby', 'perl', 'php', 'osascript'])
@@ -116,7 +116,7 @@ function movedTo(words: readonly string[], p: Paths, cwd: string | null): string
 const nonOptions = (words: readonly string[]): readonly string[] => words.filter((word) => !word.startsWith('-'))
 
 /** What a command is, once what runs it is taken off: the assignments in front of it, `sudo`, `env`, `nohup` and the like. */
-function effective(words: readonly string[]): readonly string[] {
+export function effective(words: readonly string[]): readonly string[] {
   let rest = words
   while (rest.length > 0) {
     const first = rest[0] as string
@@ -278,20 +278,31 @@ function executedByFind(words: readonly string[]): readonly SimpleCommand[] {
 }
 
 /** The commands a line runs, with the ones inside `sh -c '...'` and `eval` read too. */
+/** How many shells or evals may stand in one another before the line is no longer read. */
+const MOST_SHELL_DEPTH = 3
+const UNREAD: SimpleCommand = { words: [TOO_DEEP], redirects: [] }
+
 function allCommands(source: string, depth = 0): readonly SimpleCommand[] {
   const commands = simpleCommands(source)
-  if (depth >= 3) return commands
-  const inner = commands.flatMap((command) => {
+  const isTooDeep = depth >= MOST_SHELL_DEPTH
+  // A shell or eval that stands deeper than the reader goes is not read; it is said so, since a line that is not read cannot be cleared.
+  const inner = (text: string): readonly SimpleCommand[] => (isTooDeep ? [UNREAD] : allCommands(text, depth + 1))
+  const reached = commands.flatMap((command) => {
     const words = effective(command.words)
     const name = basename(words[0] ?? '')
     if (SHELLS.has(name)) {
       const flag = words.findIndex((word) => /^-[a-z]*c$/.test(word))
-      return flag === -1 || words[flag + 1] === undefined ? [] : allCommands(words[flag + 1] as string, depth + 1)
+      return flag === -1 || words[flag + 1] === undefined ? [] : inner(words[flag + 1] as string)
     }
     if (name === 'find') return executedByFind(words)
-    return name === 'eval' ? allCommands(words.slice(1).join(' '), depth + 1) : []
+    return name === 'eval' ? inner(words.slice(1).join(' ')) : []
   })
-  return [...commands, ...inner]
+  return [...commands, ...reached]
+}
+
+/** Whether a command line holds something the guards cannot read: a line nested too deeply for the reader of words, or a shell or eval inside a shell or eval too many times. */
+export function isUnreadable(source: string): boolean {
+  return allCommands(source).some((command) => command.words.includes(TOO_DEEP))
 }
 
 /** What a session is kept from: the harness's own store while the owner's messages are on (`isStoreGuarded`), and the Workers' keys (`keys`, for a ticket session). */
