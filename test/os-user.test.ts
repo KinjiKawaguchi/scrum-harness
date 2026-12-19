@@ -232,7 +232,7 @@ describe('the setup script of a team\'s user', () => {
     const { status, lines } = forTeam('team-app')
     assert.equal(status, 0)
     assert.ok(lines.includes('passwd -l team-app'))
-    assert.ok(lines.some((line) => line.startsWith('useradd ') && line.includes('--create-home') && line.includes('--comment scrum-team-user:lead') && line.endsWith(' team-app')))
+    assert.ok(lines.some((line) => line.startsWith('useradd ') && line.includes('--create-home') && line.includes('--comment scrum-team-user=lead') && line.endsWith(' team-app')))
     assert.ok(lines.some((line) => /sudoers\.d\/scrum-team-team-app$/.test(line) && line.includes('lead ALL=(team-app) NOPASSWD: ALL')))
     for (const line of lines) assert.doesNotMatch(line, /chpasswd|--password|useradd .* -p |passwd -[^l]/)
   })

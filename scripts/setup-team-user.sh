@@ -7,7 +7,7 @@
 # (no password login at all), and the harness's user reaches it through a sudo rule that asks for none. Each login the user needs (the product's, `gh`) is made
 # by a person, as that user, once: `sudo -u team-app -H claude`, `sudo -u team-app -H gh auth login`.
 #
-# It makes the account itself and touches only an account it made: the account is marked in its comment field (`scrum-team-user:<lead>`), has a user id of 1000 or
+# It makes the account itself and touches only an account it made: the account is marked in its comment field (`scrum-team-user=<lead>`), has a user id of 1000 or
 # more, and belongs to no group but its own. An account that exists without that mark is refused, whatever its name: a sudo rule for the harness's user into an
 # administrator's or a person's account (or one in the docker group) would hand over that account.
 #
@@ -48,7 +48,7 @@ case "$state_dir" in '' | /*) ;; *) die "--state-dir must be an absolute path" ;
 case "$state_dir" in *[!A-Za-z0-9_./-]*) die "--state-dir may hold only letters, digits and _ . / -" ;; esac
 case "$state_dir" in *..*) die "--state-dir may not hold .." ;; esac
 
-mark="scrum-team-user:$lead"
+mark="scrum-team-user=$lead"
 exists=0
 if id "$user" >/dev/null 2>&1; then
   exists=1
