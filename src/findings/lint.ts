@@ -15,9 +15,9 @@ import { readFundingDirs } from '../members/funding-dirs.ts'
 import { expandHome } from '../paths.ts'
 import { placementOf } from '../tickets/machines.ts'
 import { readRemoteReports, remoteNotes } from '../tickets/remote-report.ts'
-import { localMachine } from '../tickets/start.ts'
 import { DEFAULT_REMOTE_REPORT_MINUTES } from '../tickets/config.ts'
 import { lintAuthRefusals, readAuthRefusals, type AuthRefusal } from '../team/auth-refusal.ts'
+import { userSessionsOf } from '../team/drop-notes.ts'
 import { lintShellWaits, readShellRuns, type ShellRunFile } from '../team/shell-wait.ts'
 import { aggregateMembers } from '../team/state.ts'
 import type { MemberState, SessionSignal } from '../team/types.ts'
@@ -256,8 +256,8 @@ export function loadContext(p: Paths, config: Config, now: Date, sessions: Sessi
   const machines = config.launch?.ticket?.machines ?? {}
   const remote = remoteNotes(readRemoteReports(p.remoteTicketSessions), now, (config.launch?.ticket?.remoteReportMinutes ?? DEFAULT_REMOTE_REPORT_MINUTES) * 60_000, (machine) => placementOf(machine, machines).machine?.user)
   // What a team's user wrote in a drop folder counts only for a ticket session of this machine, and the finding names that user.
-  const ticketNames = new Set(readTicketSessions(p.ticketSessions).map((one) => one.name))
-  const localUser = placementOf(localMachine(), machines).machine?.user
+  const userSessions = userSessionsOf(readTicketSessions(p.ticketSessions))
+  const ticketNames = new Set(userSessions.keys())
   const funding = [...readFundingDirs(p.fundingDirs).claude, '~/.claude']
   const knownLogins = new Set([...funding, ...funding.map(expandHome)])
   return {
@@ -285,7 +285,7 @@ export function loadContext(p: Paths, config: Config, now: Date, sessions: Sessi
     stateMarks: readStateMarks(p.memberStates),
     ticketOrphans: readOrphans(p.ticketOrphans),
     knownLogins,
-    authRefusals: [...readAuthRefusals(p.authRefusals, now), ...readAuthRefusals(p.dropAuthRefusals, now, true, ticketNames, localUser, dropOwnUid), ...remote.authRefusals],
+    authRefusals: [...readAuthRefusals(p.authRefusals, now), ...readAuthRefusals(p.dropAuthRefusals, now, true, ticketNames, (name) => userSessions.get(name), dropOwnUid), ...remote.authRefusals],
     shellRuns: [...readShellRuns(p.shellRuns, now), ...readShellRuns(p.dropShellRuns, now, true, ticketNames, dropOwnUid), ...remote.shellRuns],
     ticketCapacity: readCapacity(p.ticketCapacity),
     budget: currentBudget(readBudgetRecord(p.budget), now),

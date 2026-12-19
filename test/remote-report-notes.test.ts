@@ -10,13 +10,15 @@ import type { SessionSignal } from '../src/team/types.ts'
 import { parseTicket } from '../src/tickets/config.ts'
 import { parseRemoteReport, receiveRemoteReport, remoteNotes, saveRemoteReport, type RemoteReport } from '../src/tickets/remote-report.ts'
 import { noteOfThisMachine, reportOf, sendRemoteReport } from '../src/tickets/remote-send.ts'
+import { readAuthRefusals } from '../src/team/auth-refusal.ts'
+import { readShellRuns } from '../src/team/shell-wait.ts'
 import { saveTicketSessions, type TicketSession } from '../src/tickets/sessions.ts'
-import { localMachine } from '../src/tickets/start.ts'
 import { fakePorts } from './fake-ports.ts'
 import { config as base, NOW } from './helpers.ts'
 
 const iso = (minutesAgo: number): string => new Date(NOW.getTime() - minutesAgo * 60_000).toISOString()
 const session = (number: number): TicketSession => ({ name: `app-${number}`, ticket: { repo: 'app', number }, branch: `ticket/app-${number}`, base: 'main', worktree: `/w/app-${number}`, startedAt: iso(60) } as unknown as TicketSession)
+const asUser = (number: number, user = 'team-app'): TicketSession => ({ ...session(number), user })
 const signal = (name: string): SessionSignal => ({ sessionId: `id-${name}`, name, state: 'busy', since: iso(5), updatedAt: iso(5), isAlive: true } as unknown as SessionSignal)
 const live = [signal('app-42'), signal('app-43')]
 const wait = { name: 'app-42', since: iso(45), command: 'cargo' }
@@ -40,7 +42,7 @@ describe('a report of a machine that carries what its sessions\' hooks noted', (
     const bad: readonly unknown[] = [{ ...report(), shellWaits: 'x' }, { ...report(), shellWaits: Array.from({ length: 51 }, () => wait) }, { ...report(), other: [] }]
     for (const one of bad) assert.equal(parseRemoteReport(JSON.stringify(one)), null, JSON.stringify(one).slice(0, 80))
     const notes: readonly unknown[] = [
-      { ...wait, extra: 1 }, { ...wait, command: 'sleep 9999' }, { ...wait, command: 'cargo build --release' }, { ...wait, since: 'soon' }, { ...wait, name: '../x' }, 3, null,
+      { ...wait, extra: 1 }, { ...wait, command: 'sleep 9999' }, { ...wait, command: 'cargo build --release' }, { ...wait, since: 'soon' }, { ...wait, since: '2026-12-19T13:00:00Z' + ' '.repeat(40) }, { ...wait, name: '../x' }, 3, null,
     ]
     for (const one of notes) assert.deepEqual(parseRemoteReport(JSON.stringify({ ...report(), shellWaits: [one, wait] }))?.shellWaits, [wait], JSON.stringify(one))
     const logins: readonly unknown[] = [
@@ -108,9 +110,25 @@ describe('reportOf with what the hooks noted', () => {
 })
 
 describe('the notes of this machine\'s own team user', () => {
-  it('count for the ticket sessions of this machine only, in the harness\'s shape, and are thrown away otherwise', () => {
+  it('never stand in for a note of the harness\'s own session, and are not read at all without the names they may be of', () => {
+    const p = paths(mkdtempSync(join(tmpdir(), 'scrum-drop-own-')))
+    saveTicketSessions(p.ticketSessions, [session(50), asUser(42)])
+    mkdirSync(p.shellRuns, { recursive: true })
+    mkdirSync(p.dropShellRuns, { recursive: true })
+    mkdirSync(p.dropAuthRefusals, { recursive: true })
+    writeFileSync(join(p.shellRuns, 'own.json'), JSON.stringify({ ...shellNote('app-50', 'cargo', iso(40)), pid: process.pid }))
+    writeFileSync(join(p.dropShellRuns, 'fake.json'), JSON.stringify(shellNote('app-50', 'ls', iso(1))))
+    writeFileSync(join(p.dropShellRuns, 'real.json'), JSON.stringify(shellNote('app-42', 'make', iso(1))))
+    writeFileSync(join(p.dropAuthRefusals, 'real.json'), JSON.stringify(refusalNote('app-42', '/home/acme/.claude')))
+    const noted = noteOfThisMachine(p, NOW, -2)
+    assert.deepEqual(noted.shellRuns.map((one) => `${one.name} ${one.run.command}`).sort(), ['app-42 make', 'app-50 cargo'])
+    assert.deepEqual(readShellRuns(p.dropShellRuns, NOW, true, null, -2), [])
+    assert.deepEqual(readAuthRefusals(p.dropAuthRefusals, NOW, true, null, undefined, -2), [])
+  })
+
+  it('count for the ticket sessions that run as the user only (never one of the harness\'s own user), in the harness\'s shape, and are thrown away otherwise', () => {
     const p = paths(mkdtempSync(join(tmpdir(), 'scrum-drop-notes-')))
-    saveTicketSessions(p.ticketSessions, [session(42)])
+    saveTicketSessions(p.ticketSessions, [asUser(42), session(50)])
     mkdirSync(p.dropShellRuns, { recursive: true })
     mkdirSync(p.dropAuthRefusals, { recursive: true })
     const put = (dir: string, name: string, value: unknown): void => writeFileSync(join(dir, `${name}.json`), JSON.stringify(value))
@@ -120,10 +138,13 @@ describe('the notes of this machine\'s own team user', () => {
     put(p.dropShellRuns, 'long', shellNote('app-42', 'sleep 9999'))
     put(p.dropShellRuns, 'esc', shellNote('app-42', 'x\u001b[2J'))
     put(p.dropShellRuns, 'time', shellNote('app-42', 'cargo', 'sometime'))
+    put(p.dropShellRuns, 'mine', shellNote('app-50', 'cargo'))
+    put(p.dropShellRuns, 'old', shellNote('app-42', 'cargo', iso(45) + ' '.repeat(40)))
     put(p.dropShellRuns, 'pid', { ...shellNote('app-42', 'cargo'), pid: 'x' })
     put(p.dropShellRuns, 'neg', { ...shellNote('app-42', 'cargo'), pid: -3 })
     put(p.dropAuthRefusals, 'ok', refusalNote('app-42', '/home/acme/.claude'))
     put(p.dropAuthRefusals, 'lead', refusalNote('AgencyLead', '/home/acme/.claude'))
+    put(p.dropAuthRefusals, 'mine', refusalNote('app-50', '/home/acme/.claude'))
     put(p.dropAuthRefusals, 'esc', refusalNote('app-42', 'a\u001b[2Jb'))
     put(p.dropAuthRefusals, 'c1', refusalNote('app-42', 'a\u009bb'))
     put(p.dropAuthRefusals, 'bidi', refusalNote('app-42', 'a\u202eb'))
@@ -136,9 +157,9 @@ describe('the notes of this machine\'s own team user', () => {
 })
 
 describe('the notes of the team user on the node\'s own machine', () => {
-  it('make findings only of ticket sessions of that machine, in the harness\'s shape, and the finding names the user of the configuration', () => {
+  it('make findings only of the ticket sessions that run as that user, in the harness\'s shape, and the finding names the user the session was started as', () => {
     const p = paths(mkdtempSync(join(tmpdir(), 'scrum-drop-lint-')))
-    saveTicketSessions(p.ticketSessions, [session(42)])
+    saveTicketSessions(p.ticketSessions, [asUser(42), session(50)])
     mkdirSync(p.dropShellRuns, { recursive: true })
     mkdirSync(p.dropAuthRefusals, { recursive: true })
     const put = (dir: string, name: string, value: unknown): void => writeFileSync(join(dir, `${name}.json`), JSON.stringify(value))
@@ -146,11 +167,12 @@ describe('the notes of the team user on the node\'s own machine', () => {
     put(p.dropShellRuns, 'lead', shellNote('AgencyLead', 'cargo'))
     put(p.dropShellRuns, 'swe', shellNote('SWE1', 'cargo'))
     put(p.dropShellRuns, 'long', shellNote('app-42', 'sleep 9999', iso(46)))
+    put(p.dropShellRuns, 'mine', shellNote('app-50', 'cargo'))
     put(p.dropAuthRefusals, 'ok', refusalNote('app-42', '/home/app-user/.claude-evil'))
     put(p.dropAuthRefusals, 'lead', refusalNote('AgencyLead', '/home/app-user/.claude'))
+    put(p.dropAuthRefusals, 'mine', refusalNote('app-50', '/home/app-user/.claude'))
     put(p.dropAuthRefusals, 'esc', refusalNote('app-42', 'a\u001b[2Jb', iso(19)))
-    const config = { ...base, launch: { ...(base.launch ?? { tmuxSession: 'team', members: [] }), ticket: parseTicket({ worktrees: '/w', repos: { app: '/r/app' }, agent: 'AppWorker', machines: { [localMachine()]: { ssh: 'here', user: 'team-app' } } })! } } as typeof base
-    const found = lintAll(loadContext(p, config, NOW, fakePorts().sessions, undefined, -2)).active.filter((one) => /^M-(SHELL-WAIT|AUTH-REFUSED)/.test(one.rule))
+    const found = lintAll(loadContext(p, base, NOW, fakePorts().sessions, undefined, -2)).active.filter((one) => /^M-(SHELL-WAIT|AUTH-REFUSED)/.test(one.rule))
     assert.deepEqual(found.map((one) => `${one.rule} ${one.subject}`).sort(), ['M-AUTH-REFUSED app-42', 'M-SHELL-WAIT app-42'])
     const refused = found.find((one) => one.rule === 'M-AUTH-REFUSED')
     assert.match(refused?.fix ?? '', /sudo -u team-app -H claude/)

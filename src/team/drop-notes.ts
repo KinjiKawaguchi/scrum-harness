@@ -18,6 +18,10 @@ export const isNoteTime = (value: unknown): value is string => typeof value === 
 /** A login as a line may show it: not empty, not long, with no control, bidirectional or other hidden character. */
 export const isCleanLogin = (value: unknown): value is string => typeof value === 'string' && value.length > 0 && printable(value, LOGIN_MAX) === value
 
+/** The ticket sessions that run as a user of their own, by name: the only ones a note in a drop folder may be of, since the user writes nothing for a session of the harness's own user. */
+export const userSessionsOf = (sessions: readonly { readonly name: string; readonly user?: string }[]): ReadonlyMap<string, string> =>
+  new Map(sessions.flatMap((one): ReadonlyArray<readonly [string, string]> => (one.user === undefined ? [] : [[one.name, one.user]])))
+
 /** Names a note may be of: the ticket sessions of this machine, or null where the writer is the harness itself and any name is its own. */
 export type NoteNames = ReadonlySet<string> | null
 

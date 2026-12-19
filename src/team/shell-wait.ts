@@ -72,7 +72,7 @@ export function readShellRuns(dir: string, now: Date, isDrop = false, sessions: 
     const path = join(dir, name)
     const file = isDrop ? readDropJson<unknown>(path, null, ownUid) : readJson<unknown>(path, null)
     // A note in a drop folder was written by the team's user, which may write anything: it counts only in the harness's own shape, and of a session that is named.
-    if (isFile(file) && (!isDrop || isSoundShellNote(file, sessions)) && isStillThere(file, file.run.since, now)) return [file]
+    if (isFile(file) && (!isDrop || (sessions !== null && isSoundShellNote(file, sessions))) && isStillThere(file, file.run.since, now)) return [file]
     if (isDrop) removeDropEntry(path)
     else rmSync(path, { force: true })
     return []

@@ -1,7 +1,7 @@
 import type { Config } from '../config.ts'
 import type { Ports } from '../ports/index.ts'
 import type { AuthRefusal } from '../team/auth-refusal.ts'
-import { isSoundRefusalNote, isSoundShellNote, latestPerName } from '../team/drop-notes.ts'
+import { isSoundRefusalNote, isSoundShellNote, latestPerName, userSessionsOf } from '../team/drop-notes.ts'
 import type { ShellRunFile } from '../team/shell-wait.ts'
 import { aggregateMembers } from '../team/state.ts'
 import type { SessionSignal } from '../team/types.ts'
@@ -26,7 +26,9 @@ export type Noted = NonNullable<ReportDeps['noted']> extends () => infer T ? T :
 
 /** What the hooks of this machine's ticket sessions noted and that still stands: the harness's own notes, and the team's user's, which count for the ticket sessions only. */
 export function noteOfThisMachine(p: Paths, now: Date = new Date(), ownUid: number | undefined = process.getuid?.()): Noted {
-  const names = new Set(readTicketSessions(p.ticketSessions).map((one) => one.name))
+  const users = userSessionsOf(readTicketSessions(p.ticketSessions))
+  const names = new Set(users.keys())
+  // The user's notes are of the sessions that run as it, and the harness's own of the others, so the one never stands in for the other.
   return {
     shellRuns: [...readShellRuns(p.shellRuns, now), ...readShellRuns(p.dropShellRuns, now, true, names, ownUid)],
     authRefusals: [...readAuthRefusals(p.authRefusals, now), ...readAuthRefusals(p.dropAuthRefusals, now, true, names, undefined, ownUid)],
