@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { githubTicketTree } from '../src/adapters/github/ticket-tree.ts'
@@ -268,6 +268,17 @@ describe('scrum epic-team create, on every machine the template reaches', () => 
 
 describe('what epic-team create runs on the other machines', () => {
   const config = JSON.stringify({ ...base, techlead: 'Lead', members: [], launch: { tmuxSession: 'team', defaults: {}, members: {}, ticket } })
+
+  it('writes the configuration so that the owner writes it and the group reads it, whatever the umask is', () => {
+    const dir = join(mkdtempSync(join(tmpdir(), 'scrum-epic-mode-')), 'epic-9')
+    const before = process.umask(0o077)
+    try {
+      assert.equal(writeTeamConfig(dir, config).isOk, true)
+    } finally {
+      process.umask(before)
+    }
+    assert.equal(statSync(join(dir, 'config.json')).mode & 0o777, 0o640)
+  })
 
   it('writes the configuration into the state directory the environment names, once, and refuses what is not a configuration', () => {
     const dir = join(mkdtempSync(join(tmpdir(), 'scrum-epic-write-')), 'epic-9')
