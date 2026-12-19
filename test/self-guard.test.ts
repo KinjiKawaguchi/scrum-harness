@@ -252,6 +252,16 @@ describe('the guard in the PreToolUse hook', () => {
     assert.equal(decision(handleHook('PreToolUse', file('Edit', configPath(p.dir)), deps('SWE1', on))), 'deny')
   })
 
+  it('refuses a command line that is nested too deeply to be read, whatever follows it, instead of failing before it decides', () => {
+    const deep = `echo ${'$(('.repeat(6000)}1${'))'.repeat(6000)}; scrum runtime < in.json`
+    for (const name of ['SWE1', 'TechLead']) {
+      const result = handleHook('PreToolUse', bash(deep), deps(name, on))
+      assert.equal(decision(result), 'deny', name)
+      assert.match(JSON.stringify(result.stdout), /cannot read/)
+    }
+    assert.equal(decision(handleHook('PreToolUse', bash('echo $(echo hi); ls'), deps('SWE1', on))), undefined, 'a line that is not deep is let through')
+  })
+
   it('refuses the runtime command and socket to an agent of the team whenever the runtime offers an op that changes the team\'s work, with messages off', () => {
     const offering = (ports: object, config: Config = baseConfig): HookDeps => ({ ...deps('SWE1', config), ports: { ...deps('SWE1', config).ports, ...ports } })
     const writer = fakePorts().writer
