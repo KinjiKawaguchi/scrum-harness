@@ -26,6 +26,8 @@ export type PullRequestRead = {
   readonly checks: Readonly<Record<string, 'success' | 'failure' | 'pending'>>
   /** The commit at the head of the branch when it was read (for a merged pull request: the last one that was merged) */
   readonly headSha?: string
+  /** Its words, as its author wrote them (`Closes #N`, `Part of #N`); absent when the host did not say */
+  readonly body?: string
   /** Its comments, oldest first, with their authors: where the merge daemon says why it gave the pull request back */
   readonly comments?: readonly PullRequestComment[]
 }

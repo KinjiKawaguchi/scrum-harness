@@ -39,7 +39,7 @@ describe('tickets through gh', () => {
       calls.push(args)
       return '[]'
     }).pullRequestOf('acme/app', 'ticket/app-42')
-    assert.deepEqual([...calls], [['pr', 'list', '-R', 'acme/app', '--head', 'ticket/app-42', '--state', 'all', '--limit', '1', '--json', 'number,state,labels,statusCheckRollup,comments,headRefOid']])
+    assert.deepEqual([...calls], [['pr', 'list', '-R', 'acme/app', '--head', 'ticket/app-42', '--state', 'all', '--limit', '1', '--json', 'number,state,labels,statusCheckRollup,comments,headRefOid,body']])
   })
 
   it('reads the head commit of the pull request when the tracker gives it, and leaves it out when it does not', () => {
@@ -61,6 +61,9 @@ describe('tickets through gh', () => {
     assert.deepEqual(githubTicketSource(gh({ 'pr list': list })).pullRequestOf('acme/app', 'app-42'), { number: 9, state: 'open', labels: ['merge-ready', 'x'], checks: { 'pr-result': 'success', lint: 'pending', rust: 'failure', legacy: 'pending' }, comments: [] })
     const withComments = JSON.stringify([{ number: 9, state: 'OPEN', labels: [], comments: [{ body: 'first', author: { login: 'alice' } }, { body: 'The branch conflicts.', author: { login: 'merge-daemon' } }, { body: 'no author' }, { author: { login: 'x' } }] }])
     assert.deepEqual((githubTicketSource(gh({ 'pr list': withComments })).pullRequestOf('acme/app', 'app-42') as PullRequestRead).comments, [{ author: 'alice', body: 'first' }, { author: 'merge-daemon', body: 'The branch conflicts.' }, { author: '', body: 'no author' }])
+    const worded = JSON.stringify([{ number: 9, state: 'OPEN', labels: [], body: 'Why: one file.\n\nPart of #42' }])
+    assert.equal((githubTicketSource(gh({ 'pr list': worded })).pullRequestOf('acme/app', 'app-42') as PullRequestRead).body, 'Why: one file.\n\nPart of #42')
+    assert.equal((githubTicketSource(gh({ 'pr list': JSON.stringify([{ number: 9, state: 'OPEN', labels: [] }]) })).pullRequestOf('acme/app', 'app-42') as PullRequestRead).body, undefined)
     for (const [raw, state] of [['MERGED', 'merged'], ['CLOSED', 'closed']] as const) assert.equal((githubTicketSource(gh({ 'pr list': JSON.stringify([{ number: 1, state: raw }]) })).pullRequestOf('a/b', 'x') as { state: string }).state, state)
   })
 
