@@ -127,7 +127,8 @@ describe('the team\'s user on a machine set up by the script', { skip: accounts?
       assert.equal(done.status, 0, `${event}: ${done.stderr}`)
       assert.doesNotMatch(done.stderr, /EACCES|permission denied/i, event)
     }
-    assert.deepEqual(readdirSync(join(root, 'drop', 'identity')), ['u-session.json'], 'its identity is kept where it can write')
+    const errors = existsSync(join(root, 'log', 'errors.log')) ? readFileSync(join(root, 'log', 'errors.log'), 'utf8') : ''
+    assert.deepEqual(readdirSync(join(root, 'drop', 'identity')), ['u-session.json'], `its identity is kept where it can write; the log of errors: ${errors}`)
     assert.equal(existsSync(join(root, 'cache', 'heartbeats')), false, 'no heartbeat is written in the harness\'s folders')
   })
 
