@@ -186,8 +186,17 @@ export function readDropJson<T>(path: string, fallback: T, ownUid: number | unde
   }
 }
 
-/** The user id the setup script wrote for the team's user, or undefined when there is none (a state folder set up before it was written) or it is not a number. */
-export function readTeamUid(path: string): number | undefined {
+/**
+ * The user id the setup script wrote for the team's user, or undefined when there is none (a state folder set up before it was written) or it is not a number. The file
+ * is the harness user's: a link, or a file of another owner, is none (`owner` is the user it must belong to; a test gives another).
+ */
+export function readTeamUid(path: string, owner: number | undefined = process.getuid?.()): number | undefined {
+  try {
+    const stat = lstatSync(path)
+    if (!stat.isFile() || (owner !== undefined && stat.uid !== owner)) return undefined
+  } catch {
+    return undefined
+  }
   const text = readText(path).trim()
   return /^[0-9]{1,10}$/.test(text) ? Number(text) : undefined
 }

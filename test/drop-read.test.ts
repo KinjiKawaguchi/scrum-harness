@@ -66,6 +66,14 @@ describe('a report read from a drop folder, one check at a time', () => {
     assert.equal(read('1103\n'), 1103)
     for (const odd of ['', 'abc\n', '-1\n', '12 13\n', '99999999999\n', '1e3\n']) assert.equal(read(odd), undefined, JSON.stringify(odd))
     assert.equal(readTeamUid(join(dir, 'missing')), undefined)
+    // Only a plain file of the harness user: a link to a good file, a folder, and a file of another owner are none.
+    writeFileSync(join(dir, 'real'), '1103\n')
+    symlinkSync(join(dir, 'real'), join(dir, 'link'))
+    mkdirSync(join(dir, 'folder'))
+    assert.equal(readTeamUid(join(dir, 'real')), 1103)
+    assert.equal(readTeamUid(join(dir, 'link')), undefined, 'a link')
+    assert.equal(readTeamUid(join(dir, 'folder')), undefined, 'a folder')
+    assert.equal(readTeamUid(join(dir, 'real'), (process.getuid?.() ?? 0) + 1), undefined, 'a file of another owner')
   })
 
   it('is not read from a file that is too long, nor from one that holds too much as it is read', () => {
