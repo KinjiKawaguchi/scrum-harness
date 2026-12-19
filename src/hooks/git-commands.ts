@@ -1,0 +1,84 @@
+import { optionValues } from './option-programs.ts'
+
+/**
+ * The command lines that git runs because of what it is told: a setting given with `-c` or written with `git config`, and the options of its subcommands that hold a
+ * program (`rebase --exec`, `fetch --upload-pack`, `submodule foreach`). What is returned is text for the caller to read as a line of shell.
+ */
+
+/** The configuration keys of git whose value is a command line that git runs (an alias counts when it starts with `!`). */
+const GIT_COMMAND_KEYS = /^(core\.(pager|editor|sshcommand|fsmonitor|askpass|gitproxy)|diff\.external|sequence\.editor|gpg\.(.+\.)?program|pager\..+|(difftool|mergetool)\..+\.cmd|diff\..+\.(textconv|command)|filter\..+\.(clean|smudge|process)|merge\..+\.driver|trailer\..+\.command|interactive\.difffilter|uploadpack\.packobjectshook|sendemail\.smtpserver)$/i
+
+/** Global options of git that take a value, which are not the subcommand. */
+const GLOBAL_VALUED = new Set(['-C', '--git-dir', '--work-tree', '--namespace', '--exec-path', '--super-prefix', '--config-env'])
+
+/** The options of a subcommand that take a command line, one list per subcommand. */
+const SUBCOMMAND_OPTIONS: ReadonlyMap<string, readonly string[]> = new Map([
+  ['rebase', ['-x', '--exec']],
+  ['filter-branch', ['--env-filter', '--tree-filter', '--index-filter', '--parent-filter', '--msg-filter', '--commit-filter', '--tag-name-filter']],
+  ['difftool', ['-x', '--extcmd']],
+  ['fetch', ['--upload-pack']],
+  ['pull', ['--upload-pack']],
+  ['clone', ['--upload-pack', '-u']],
+  ['ls-remote', ['--upload-pack', '--exec']],
+  ['push', ['--receive-pack', '--exec']],
+  ['archive', ['--exec']],
+  ['grep', ['-O', '--open-files-in-pager']],
+  ['send-email', ['--smtp-server', '--to-cmd', '--cc-cmd', '--sendmail-cmd']],
+])
+
+/** Whether a setting is one that git runs: a key of the list, or an alias or a credential helper that starts with `!`. */
+function isCommandSetting(key: string, value: string): boolean {
+  return GIT_COMMAND_KEYS.test(key) || (/^(alias\..+|credential\..*helper)$/i.test(key) && value.startsWith('!'))
+}
+
+/** The line a setting's value stands for: the `!` of an alias taken off. */
+const lineOfValue = (value: string): string => (value.startsWith('!') ? value.slice(1) : value)
+
+/** The global options of a git line, and what follows them: the subcommand with its arguments, and the lines its `-c` settings make git run. */
+function split(arguments_: readonly string[]): { readonly settings: readonly string[]; readonly rest: readonly string[] } {
+  const settings: string[] = []
+  let index = 0
+  for (; index < arguments_.length; index += 1) {
+    const word = arguments_[index] as string
+    if (!word.startsWith('-')) break
+    if (GLOBAL_VALUED.has(word)) index += 1
+    else if (word === '-c') {
+      const setting = arguments_[index + 1] ?? ''
+      index += 1
+      const at = setting.indexOf('=')
+      const key = at === -1 ? setting : setting.slice(0, at)
+      const value = at === -1 ? '' : setting.slice(at + 1)
+      if (isCommandSetting(key, value)) settings.push(lineOfValue(value))
+    }
+  }
+  return { settings, rest: arguments_.slice(index) }
+}
+
+/** A word as one word of a shell line: left alone when it is plain, otherwise in single quotes. */
+const quoted = (word: string): string => (/^[A-Za-z0-9_@%+=:,./-]+$/.test(word) ? word : `'${word.replace(/'/g, `'\\''`)}'`)
+
+/** What follows `foreach` or `run`, up to the end: the command that git runs. `foreach` hands its words to a shell as they are; `run` runs them as the arguments they are. */
+function afterWord(words: readonly string[], word: string, isShellLine: boolean): readonly string[] {
+  const at = words.indexOf(word)
+  if (at === -1 || at + 1 >= words.length) return []
+  const rest = words.slice(at + 1)
+  return [isShellLine ? rest.join(' ') : rest.map(quoted).join(' ')]
+}
+
+/** What `git config key value` sets, when the key is one git runs. */
+function configLines(words: readonly string[]): readonly string[] {
+  const plain = words.filter((word) => !word.startsWith('-'))
+  const [key, value] = [plain[0] ?? '', plain[1] ?? '']
+  return value !== '' && isCommandSetting(key, value) ? [lineOfValue(value)] : []
+}
+
+/** The command lines that a git line hands on, for the caller to read as shell. Empty when there are none. */
+export function gitCommandLines(arguments_: readonly string[]): readonly string[] {
+  const { settings, rest } = split(arguments_)
+  const subcommand = rest[0] ?? ''
+  const words = rest.slice(1)
+  const options = SUBCOMMAND_OPTIONS.get(subcommand)
+  const fromOptions = options === undefined ? [] : optionValues(words, options).map(lineOfValue)
+  const fromWords = subcommand === 'submodule' ? afterWord(words, 'foreach', true) : subcommand === 'bisect' ? afterWord(words, 'run', false) : subcommand === 'config' ? configLines(words) : []
+  return [...settings, ...fromOptions, ...fromWords]
+}
