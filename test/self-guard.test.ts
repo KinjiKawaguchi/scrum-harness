@@ -202,7 +202,7 @@ describe('what the guard keeps an agent from while the owner\'s messages are on'
   })
 
   it('reads the home spelling of the path: ~/ and $HOME/', () => {
-    const home = { dir: join(homedir(), '.claude', 'scrum-guard-test') } as Paths
+    const home = paths(join(homedir(), '.claude', 'scrum-guard-test'))
     for (const command of ['echo x > ~/.claude/scrum-guard-test/config.json', 'echo x > $HOME/.claude/scrum-guard-test/talk/queued', 'rm -rf "${HOME}/.claude/scrum-guard-test/talk"'])
       assert.notEqual(selfGuardReason(bash(command), home), null, command)
     assert.equal(selfGuardReason(bash('cat ~/.claude/scrum-guard-test/config.json'), home), null)

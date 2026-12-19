@@ -150,10 +150,46 @@ talk_queued() { [ -e "$STATE/talk/queued" ] && [ -n "$(find "$STATE/talk/queued"
 # message store. Node decides; this only keeps it from starting for the calls that have nothing to do with them.
 # The pattern is loose on purpose (a tab, a quote or a `$(...)` in a command all reach node, which reads the command as it is meant) and is only used while the
 # owner's messages are on (line 7 of shell-patterns).
-SELF_GUARD_PATTERN='runtime|\.so|decide|device-(add|remove)|root-(rotate|recover)|config\.json|/talk|talk/(messages|inbox|agent-messages|agent-inbox|definitions|awaiting|feed|queued)|SCRUM_STATE_DIR|(^|[^a-zA-Z])ln([^a-zA-Z]|$)'
-self_guard() { [ "$(sed -n 7p "$STATE/cache/shell-patterns" 2>/dev/null)" = 1 ] && printf '%s' "$input" | grep -Eq "$SELF_GUARD_PATTERN"; }
+SELF_GUARD_PATTERN='shell-patterns|\.claude|scrum|runtime|\.so|decide|device-(add|remove)|root-(rotate|recover)|config\.json|/talk|talk/(messages|inbox|agent-messages|agent-inbox|definitions|awaiting|feed|queued)|SCRUM_STATE_DIR|(^|[^a-zA-Z])ln([^a-zA-Z]|$)'
+# What can write a word of a command so that the patterns above do not see it, and node reads as it is meant: a variable or a substitution (`$`, a backtick), a quote or a
+# backslash inside a word, a glob or a brace. The command is not read here: a text cannot be out-read against the shell, so a command with any of them is asked, whatever
+# its words are. The quote and backslash are looked at in the JSON the hook is given, where a real backslash is `\\` and a real double quote is `\"`; `\n` and the like are not.
+HIDING_QUOTE='(^|[^\\])[A-Za-z0-9_./=:@%+,-](['\'']|\\")([A-Za-z0-9_./=:@%+,-]|['\'']|\\"|\\\\)|(['\'']['\'']|\\"\\")[A-Za-z0-9_./=:@%+,-]'
+# Whether a PreToolUse call is asked of node. Node is asked when the call can have something to do with a guard (the patterns), or when what the call says could be
+# hiding it, and whenever what this decides by cannot be trusted: a file of patterns that is missing, unreadable, a link, not this user's, not whole, or one of the
+# folders it is read through (the state directory and the ones above it, down from the home) a link or not this user's. When it cannot be told, node is asked.
+pre_asks_node() {
+  patterns="$STATE/cache/shell-patterns"
+  [ -f "$patterns" ] && [ -r "$patterns" ] || return 0
+  set -- "$patterns" "$STATE/cache" "$STATE"
+  if [ -n "${HOME:-}" ]; then
+    here=$STATE
+    while [ -n "$here" ]; do
+      here=${here%/*}
+      case $here in "$HOME"/*) set -- "$@" "$here" ;; *) break ;; esac
+    done
+  fi
+  [ -z "$(find "$@" -maxdepth 0 \( -type l -o ! -user "$(id -u)" \) 2>/dev/null)" ] || return 0
+  { IFS= read -r _post; IFS= read -r pre; IFS= read -r _l3; IFS= read -r _l4; IFS= read -r _l5; IFS= read -r _l6; IFS= read -r selfline; } <"$patterns"
+  selfline=${selfline#"${selfline%%[![:space:]]*}"}
+  selfline=${selfline%"${selfline##*[![:space:]]}"}
+  [ -n "$pre" ] || return 0
+  case $selfline in 1 | 0) ;; *) return 0 ;; esac
+  printf '%s' "$input" | grep -Eq "$pre" && return 0
+  [ "$selfline" = 1 ] && printf '%s' "$input" | grep -Eq "$SELF_GUARD_PATTERN" && return 0
+  case $input in *'\u'[0-9a-fA-F]*) return 0 ;; esac
+  case $input in
+    *'"command"'*)
+      command=$(printf '%s' "$input" | sed -nE 's/.*"command" *: *"(([^"\\]|\\.)*)".*/\1/p' | head -n 1)
+      [ -n "$command" ] || return 0
+      case $command in *'$'* | *'`'* | *'\\'* | *'*'* | *'?'* | *'['* | *'{'*) return 0 ;; esac
+      printf '%s' "$command" | grep -Eq "$HIDING_QUOTE" && return 0
+      ;;
+  esac
+  return 1
+}
 if [ "$event" = PreToolUse ]; then
-  if { [ -n "$PRE_PATTERN" ] && printf '%s' "$input" | grep -Eq "$PRE_PATTERN"; } || self_guard; then
+  if pre_asks_node; then
     run "$@"
   fi
   exit 0

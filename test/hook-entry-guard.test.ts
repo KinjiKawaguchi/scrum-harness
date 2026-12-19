@@ -1,0 +1,310 @@
+import { afterEach, beforeEach, describe, it } from 'node:test'
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { basename, dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { parseRuntime } from '../src/agency-runtime/config.ts'
+import { parseConfig, type Config } from '../src/config.ts'
+import { handleHook, type HookDeps } from '../src/hooks/handlers.ts'
+import { selfGuardReason } from '../src/hooks/self-guard.ts'
+import { saveTicketSessions } from '../src/tickets/sessions.ts'
+import { paths } from '../src/store.ts'
+import { fakePorts } from './fake-ports.ts'
+import { config as baseConfig } from './helpers.ts'
+import { ed25519Signer } from './talk-fixture.ts'
+
+const BIN = fileURLToPath(new URL('../bin/scrum', import.meta.url))
+const WHOLE = '\nset-status\n0\n0\nLead\nSWE1\n1\n'
+
+/** bin/scrum with a `node` that only records that it was started: what the entry point asks of node for a PreToolUse call, whatever its words look like. */
+function entry(patterns: string | null = WHOLE) {
+  const home = mkdtempSync(join(tmpdir(), 'scrum-entry-'))
+  const state = join(home, '.claude', 'scrum')
+  mkdirSync(join(state, 'cache'), { recursive: true })
+  if (patterns !== null) writeFileSync(join(state, 'cache', 'shell-patterns'), patterns)
+  mkdirSync(join(home, 'bin'))
+  const started = join(home, 'started.log')
+  writeFileSync(join(home, 'bin', 'node'), `#!/bin/sh\necho started >>${started}\ncat >/dev/null\n`)
+  chmodSync(join(home, 'bin', 'node'), 0o755)
+  const ask = (raw: string, stateDir: string = state): boolean => {
+    rmSync(started, { force: true })
+    const env = { PATH: `${join(home, 'bin')}:/usr/bin:/bin`, HOME: home, SCRUM_STATE_DIR: stateDir }
+    const done = spawnSync('/bin/sh', [BIN, 'hook', 'PreToolUse'], { input: raw, env, encoding: 'utf8', timeout: 30_000 })
+    assert.equal(done.status, 0)
+    assert.equal(done.stdout, '')
+    return existsSync(started)
+  }
+  const call = (command: string): string => JSON.stringify({ session_id: 'sid-1', tool_name: 'Bash', tool_input: { command, description: 'x' }, tool_use_id: 't' })
+  return { home, state, ask, call, ran: (command: string, stateDir?: string) => ask(call(command), stateDir) }
+}
+
+describe('what bin/scrum asks of node for a PreToolUse call', () => {
+  it('asks node for the words the patterns name, however the shell is made to write them', () => {
+    const { ran } = entry()
+    for (const command of ['scrum runtime < in.json', 'scrum r""untime < in.json', "scrum r'u'ntime", 'scrum r\\untime', 'scrum ""runtime', 'a=runt;b=ime; scrum "$a$b"', 'scrum "$(printf runtime)"', 'scrum `printf runtime`', 'scrum ${x}', 'scrum run{time,}', 'scrum runti?e', 'scrum runtim[e]', 's""et-status 1'])
+      assert.equal(ran(command), true, command)
+  })
+
+  it('asks node for a command that can hide a word whatever the word is, each way on its own', () => {
+    const { ran, ask } = entry()
+    for (const command of ['echo $HOME', 'x=ls; $x', 'echo `date`', 'echo a\\ b', 'ls *.ts', 'ls ?', 'ls [ab]', 'echo {a,b}', 'echo a""b', "echo a'b'", 'echo ""a', 'echo a"b"c'])
+      assert.equal(ran(command), true, command)
+    assert.equal(ask('{"session_id":"s","tool_name":"Bash","tool_input":{"command":["not","a","string"]}}'), true, 'a command that is not read')
+  })
+
+  it('asks node when the words of the call are written as JSON escapes', () => {
+    const { ask } = entry()
+    assert.equal(ask('{"session_id":"s","tool_name":"Bash","tool_input":{"command":"scrum \\u0072untime"}}'), true)
+    assert.equal(ask('{"session_id":"s","tool_name":"Edit","tool_input":{"file_path":"/x/\\u0063onfig.json"}}'), true)
+  })
+
+  it('does not ask node for ordinary work, so that a call that has nothing to do with a guard costs nothing', () => {
+    const { ran, ask, call } = entry()
+    for (const command of ['ls -la', 'pnpm test', 'git commit -m "fix: a thing"', "echo 'a b' | cat", 'gh pr create --title "feat: x" --body "y"', 'echo "a"\n"b"', "cat <<'EOF'\nhi\nEOF", 'git status && git diff'])
+      assert.equal(ran(command), false, command)
+    assert.equal(ask('{"session_id":"s","tool_name":"Read","tool_input":{"file_path":"/x/y.ts"}}'), false)
+    assert.equal(ran(`echo ${'word '.repeat(40_000)}`), false, 'a long command is read whole, not skipped')
+    assert.equal(call('ls').includes('"command"'), true)
+  })
+
+  it('asks node when the file of patterns is not there, cannot be read, or is a link', () => {
+    const missing = entry(null)
+    assert.equal(missing.ran('ls'), true, 'missing')
+    const removed = entry()
+    rmSync(join(removed.state, 'cache'), { recursive: true })
+    assert.equal(removed.ran('ls'), true, 'the folder removed')
+    const unreadable = entry()
+    chmodSync(join(unreadable.state, 'cache', 'shell-patterns'), 0o000)
+    assert.equal(unreadable.ran('ls'), true, 'unreadable')
+    const linked = entry()
+    const real = join(linked.home, 'elsewhere')
+    writeFileSync(real, WHOLE)
+    rmSync(join(linked.state, 'cache', 'shell-patterns'))
+    symlinkSync(real, join(linked.state, 'cache', 'shell-patterns'))
+    assert.equal(linked.ran('ls'), true, 'a link')
+  })
+
+  it('asks node when the state directory, or a folder above it down from the home, is a link', () => {
+    const state = entry()
+    const link = join(state.home, 'state-link')
+    symlinkSync(state.state, link)
+    assert.equal(state.ran('ls', link), true, 'the state directory')
+    const above = entry()
+    const moved = join(above.home, 'claude-real')
+    rmSync(moved, { recursive: true, force: true })
+    mkdirSync(moved)
+    writeFileSync(join(above.home, 'unused'), '')
+    const inside = join(above.home, '.claude')
+    const target = mkdtempSync(join(tmpdir(), 'scrum-entry-target-'))
+    mkdirSync(join(target, 'scrum', 'cache'), { recursive: true })
+    writeFileSync(join(target, 'scrum', 'cache', 'shell-patterns'), WHOLE)
+    rmSync(inside, { recursive: true })
+    symlinkSync(target, inside)
+    assert.equal(above.ran('ls'), true, 'a folder above')
+  })
+
+  it('asks node for every call when the file is not whole: no line for the words, no line for the guard, or a line for the guard that is not 0 or 1', () => {
+    for (const patterns of ['\n\n0\n0\nLead\nSWE1\n1\n', '\nset-status\n0\n0\nLead\nSWE1\n', '\nset-status\n0\n0\nLead\nSWE1\n01\n', '\nset-status\n0\n0\nLead\nSWE1\nyes\n', '\nset-status\n0\n0\nLead\nSWE1\n\n', `\nset-status\n0\n0\nLead\nSWE1\n${'9'.repeat(5000)}\n`, ''])
+      assert.equal(entry(patterns).ran('ls'), true, JSON.stringify(patterns.slice(0, 40)))
+  })
+
+  it('reads the line for the guard with the blanks taken off, so that a 1 that looks like a 1 is one', () => {
+    for (const line of ['1 ', ' 1', '1\r', '1\t']) {
+      const { ran } = entry(`\nset-status\n0\n0\nLead\nSWE1\n${line}\n`)
+      assert.equal(ran('scrum runtime'), true, JSON.stringify(line))
+      assert.equal(ran('ls'), false, `${JSON.stringify(line)} for ordinary work`)
+    }
+    const off = entry('\nset-status\n0\n0\nLead\nSWE1\n0\n')
+    assert.equal(off.ran('scrum runtime'), false, 'with the guard off the words of the guard do not ask')
+    assert.equal(off.ran('s""et-status'), true, 'the words of the other guard still do')
+  })
+
+  it('asks node when the call of the file tools names the file of patterns, the state directory or a folder above it', () => {
+    const { ask } = entry()
+    for (const path of ['/h/.claude/scrum/cache/shell-patterns', '/h/.claude/scrum', '/h/.claude'])
+      assert.equal(ask(JSON.stringify({ session_id: 's', tool_name: 'Write', tool_input: { file_path: path, content: 'x' } })), true, path)
+  })
+})
+
+describe('the self-guard on the guard\'s own inputs and on the words that hide a subcommand', () => {
+  let home: string
+  let before: string | undefined
+  beforeEach(() => {
+    before = process.env.HOME
+    home = mkdtempSync(join(tmpdir(), 'scrum-entry-home-'))
+    process.env.HOME = home
+  })
+  afterEach(() => {
+    if (before === undefined) delete process.env.HOME
+    else process.env.HOME = before
+  })
+
+  const on = (): Config => ({ ...baseConfig, runtime: parseRuntime({ talk: { enabled: true, rootKey: ed25519Signer().publicKey, owner: 'owner', org: 'acme', team: 'app' } }) }) as Config
+  const decide = (command: string, name = 'SWE1', tool = 'Bash', input: object | null = null, config: Config = on()) => {
+    const p = paths(join(home, '.claude', 'scrum'))
+    const deps: HookDeps = {
+      p, config, now: new Date(), identity: { sessionId: `sid-${name}`, name, pid: null },
+      ports: { actions: fakePorts().actions, code: fakePorts().code, sessions: fakePorts().sessions }, spawnRefresh: () => undefined, spawnMoveRefused: () => undefined, spawnCheckpoint: () => undefined,
+    }
+    const result = handleHook('PreToolUse', { session_id: 's', tool_name: tool, tool_input: input ?? { command } }, deps)
+    return (result.stdout as { hookSpecificOutput?: { permissionDecision?: string } } | undefined)?.hookSpecificOutput?.permissionDecision
+  }
+  const state = (): string => join(home, '.claude', 'scrum')
+
+  it('refuses a runtime or signing subcommand that a variable or a substitution writes', () => {
+    for (const command of ['a=runt;b=ime; scrum "$a$b" < in.json', 'scrum "$(printf runtime)"', 'scrum `printf runtime`', 'agency "$x" --org acme', 'agency "$(printf decide)"', 'x=decide; ~/bin/agency "$x"'])
+      assert.equal(decide(command), 'deny', command)
+    for (const command of ['scrum board take acme#1', 'scrum lint', 'agency --help', 'agency status', 'echo "$HOME"'])
+      assert.equal(decide(command), undefined, command)
+  })
+
+  it('refuses the runtime and the signing commands wherever the program stands among the words of a simple command, and leaves a read or a mention alone', () => {
+    for (const command of ['{ scrum runtime; }', '! scrum runtime < in.json', 'time scrum runtime', 'f() { scrum runtime; }; f', 'coproc scrum runtime', 'if scrum runtime; then :; fi', 'command scrum runtime', 'exec scrum runtime', 'while scrum runtime; do :; done', '{ agency decide 5; }', '! agency device-add --org acme', 'time agency message send', 'case x in x) scrum runtime;; esac', 'nc -U /w/.runtime.sock', '{ nc -U /w/.runtime.sock; }', 'node --no-warnings src/cli.ts runtime', '{ node src/cli.ts runtime; }'])
+      assert.equal(decide(command), 'deny', command)
+    for (const command of ['scrum lint', 'grep runtime notes.txt', 'echo scrum runtime', 'cat scrum runtime', 'man scrum runtime', 'grep -r scrum runtime', 'agency --help', '{ scrum lint; }', 'scrum board take x'])
+      assert.equal(decide(command), undefined, command)
+  })
+
+  it('refuses a write to a protected file whose folder a variable stands for, and, while the owner\'s messages are on, a write whose target a variable decides', () => {
+    for (const command of ['d=~/.claude/scrum; echo x > $d/config.json', 'echo x > "$STATE/talk/inbox/x"', 'cp a ${base}/config.json', 'tee $(pwd)/cache/shell-patterns < a', 'mv a "$d/talk/messages/m"', 'rm -f $d/cache/shell-patterns'])
+      assert.equal(decide(command), 'deny', command)
+    for (const command of ['echo x > $OUT', 'cp a "$DEST"', 'tee -a $LOG < a', 'mv a $b'])
+      assert.equal(decide(command), 'deny', `talk on: ${command}`)
+    for (const command of ['cat $d/config.json', 'echo $d/config.json', 'ls $d/talk', 'echo x > ./out.txt', 'cp a b'])
+      assert.equal(decide(command), undefined, command)
+  })
+
+  it('does not refuse a write to a path that a variable decides when the owner\'s messages are off, unless it names a protected file', () => {
+    const off = { ...baseConfig, mergeNotice: { logins: ['train'], ids: [], label: 'merge-ready' } } as Config
+    assert.equal(decide('echo x > $OUT', 'SWE1', 'Bash', null, off), undefined)
+    assert.equal(decide('echo x > $d/config.json', 'SWE1', 'Bash', null, off), 'deny')
+  })
+
+  it('refuses a protected file given to a tool that writes by an output flag or as its destination, in each form of the flag', () => {
+    const cfg = join(state(), 'config.json')
+    for (const command of [`sort -o ${cfg} x`, `sort --output=${cfg} x`, `sort -o${cfg} x`, `sort --output ${cfg} x`, `patch ${cfg} x.diff`, `gzip ${cfg}`, `split x ${join(state(), 'talk', 'inbox', 'y')}`, `git log --output=${cfg}`, `git archive -o ${cfg} HEAD`, `gpg -o ${cfg} -d x`, `openssl enc -out ${cfg}`, `zip ${cfg} a`, `scp a ${cfg}`, `curl -o ${cfg} http://x`, `wget -O ${cfg} http://x`, `sed -i s/a/b/ ${cfg}`, `tee -a ${cfg} < a`, `install a ${cfg}`, `rsync a ${cfg}`, `tar -cf ${cfg} .`, `dd if=a of=${cfg}`])
+      assert.equal(decide(command), 'deny', command)
+    for (const command of ['sort -o /tmp/out x', 'sort x', 'git log --oneline', 'git archive -o /tmp/a.tar HEAD', `sort ${cfg}`, 'gzip /tmp/a', 'zip /tmp/a.zip b', 'curl -o /tmp/a http://x'])
+      assert.equal(decide(command), undefined, command)
+  })
+
+  it('resolves the variables the hook knows (HOME, TMPDIR, PWD, SCRUM_STATE_DIR) before it judges a write, and refuses one that another variable decides, for a ticket session as well', () => {
+    for (const command of ['echo x > $TMPDIR/x', 'echo x > ${TMPDIR}/y', 'echo x > $PWD/x', 'cp a $HOME/x.txt'])
+      assert.equal(decide(command), undefined, command)
+    for (const command of ['echo x > $HOME/.claude/scrum/config.json', 'echo x > $SCRUM_STATE_DIR/config.json', 'echo x > $a/$b'])
+      assert.equal(decide(command), 'deny', command)
+    const reason = (command: string, refuses: boolean): string | null => selfGuardReason({ tool_name: 'Bash', tool_input: { command } }, paths(state()), { isStoreGuarded: true, isRuntimeGuarded: true, keys: null, refusesUnknownTargets: refuses })
+    assert.match(reason('echo x > $a/$b', true) ?? '', /write the path out/)
+    assert.equal(reason('echo x > $a/$b', false), null)
+    assert.equal(reason('echo x > $TMPDIR/x', true), null)
+  })
+
+  it('does not trust a variable whose value the line may have changed, a working folder it cannot trace, or a path that names a protected file in any folder', () => {
+    const stateDir = state()
+    const patterns = join(stateDir, 'cache', 'shell-patterns')
+    const home = dirname(stateDir)
+    const guard = (command: string, refuses = true): string | null => selfGuardReason({ tool_name: 'Bash', tool_input: { command } }, paths(stateDir), { isStoreGuarded: true, isRuntimeGuarded: true, keys: null, refusesUnknownTargets: refuses })
+    for (const command of [
+      `cd ${stateDir}; : > $PWD/cache/shell-patterns`,
+      `cd "$(printf %s ${stateDir})"; : > $PWD/cache/shell-patterns`,
+      `cd "$(printf %s ${stateDir})"; : > cache/shell-patterns`,
+      `cd "$(printf %s ${stateDir})"; : > config.json`,
+      `: > $TMPDIR/app-x/cache/shell-patterns`,
+      `: > /var/tmp/app-x/cache/shell-patterns`,
+      `: > /var/tmp/app-x/shell-patterns`,
+      `HOME=${home}; : > $HOME/scrum/cache/shell-patterns`,
+      `export HOME=${home}; : > $HOME/scrum/cache/shell-patterns`,
+      `HOME=${home} sh -c ': > $HOME/scrum/cache/shell-patterns'`,
+      `SCRUM_STATE_DIR=${stateDir}; : > $SCRUM_STATE_DIR/cache/shell-patterns`,
+      `unset HOME; : > $HOME/scrum/cache/shell-patterns`,
+      `: > ${patterns}`,
+    ]) assert.notEqual(guard(command, false), null, command)
+    for (const command of ['HOME=/tmp ls', 'HOME=/tmp echo x > /tmp/y', ': > $TMPDIR/x', `cd "$(printf %s /tmp)"; : > out.txt`, 'cd /tmp; : > $PWD/out.txt', 'echo x > /var/tmp/app-x/notes.txt', ': > /var/tmp/app-x/config.json', `: > /var/tmp/app-x/config.json.bak`])
+      assert.equal(guard(command, false), null, command)
+    for (const command of ['HOME=/tmp; : > $HOME/out.txt', 'unset HOME; : > $HOME/out.txt', 'HOME+=x; : > $HOME/out.txt', 'cd "$(pwd)"; : > $PWD/out.txt', 'export TMPDIR=/x; : > $TMPDIR/out.txt', 'SCRUM_STATE_DIR=/x; : > $SCRUM_STATE_DIR/out.txt'])
+      assert.notEqual(guard(command), null, command)
+    assert.notEqual(guard(': > cache/shell-patterns', false), null)
+    assert.equal(guard('cd /tmp; : > $PWD/out.txt'), null)
+    assert.equal(guard('HOME=/tmp; : > $HOME/out.txt', false), null)
+  })
+
+  it('starts from the folder the hook is given, and takes a folder it cannot trace for unknown: a search path the line sets, popd, cd -, a place of the stack', () => {
+    const stateDir = state()
+    const at = (command: string, cwd: string | null, refuses = true): string | null => selfGuardReason({ tool_name: 'Bash', ...(cwd === null ? {} : { cwd }), tool_input: { command } }, paths(stateDir), { isStoreGuarded: true, isRuntimeGuarded: true, keys: null, refusesUnknownTargets: refuses })
+    assert.notEqual(at(': > config.json', stateDir), null)
+    assert.notEqual(at(': > ./cache/../config.json', stateDir), null)
+    assert.notEqual(at('cd ..; : > config.json', join(stateDir, 'cache')), null)
+    assert.equal(at(': > config.json', '/work/app'), null)
+    assert.equal(at('cp a testdata/releases/x/data/alice/config.json', '/work/app'), null)
+    assert.equal(at('cd /tmp; : > config.json', stateDir), null)
+    assert.equal(at('cd /work/app; : > config.json', stateDir), null)
+    assert.equal(at(': > config.json', null), null)
+    for (const command of [`CDPATH=${dirname(stateDir)} cd ${basename(stateDir)}; : > config.json`, `export CDPATH=${dirname(stateDir)}; cd ${basename(stateDir)}; : > config.json`, 'popd; : > config.json', 'cd -; : > config.json', 'pushd +1; : > config.json', 'pushd; : > config.json', 'cd /work/app; popd; : > config.json'])
+      assert.notEqual(at(command, '/work/app'), null, command)
+    assert.equal(at('cd; : > config.json', stateDir), null)
+    const project = { root: '/w/app', files: ['/w/app/.claude/settings.json'] }
+    const inProject = (command: string): string | null => selfGuardReason({ tool_name: 'Bash', cwd: '/w/app', tool_input: { command } }, paths(stateDir), { isStoreGuarded: true, isRuntimeGuarded: true, keys: null, project })
+    assert.notEqual(inProject('cd "$(pwd)"; : > .claude/settings.json'), null)
+    assert.notEqual(inProject(': > .claude/settings.json'), null)
+    assert.equal(inProject(': > notes.txt'), null)
+    for (const command of ['cd /tmp; : > out.txt', 'pushd /tmp; : > out.txt', 'cd; : > out.txt'])
+      assert.equal(at(command, '/work/app'), null, command)
+  })
+
+  it('keeps a change of folder inside the subshell or substitution it is made in, and takes the folder as unknown for the whole line when the line runs a file, a function or a string in its own shell', () => {
+    const stateDir = state()
+    const gone = join(mkdtempSync(join(tmpdir(), 'scrum-go-')), 'go.sh')
+    writeFileSync(gone, `cd ${stateDir}\n`)
+    const at = (command: string, cwd: string): string | null => selfGuardReason({ tool_name: 'Bash', cwd, tool_input: { command } }, paths(stateDir), { isStoreGuarded: true, isRuntimeGuarded: true, keys: null, refusesUnknownTargets: true })
+    for (const [command, cwd] of [
+      [`(cd ${stateDir}; : > config.json)`, '/tmp'],
+      [`(cd ${stateDir}) && cd ${stateDir}; : > config.json`, '/tmp'],
+      [`echo $(cd ${stateDir}; : > config.json)`, '/tmp'],
+      [`(cd /tmp); : > config.json`, stateDir],
+      [`echo \`cd /tmp\`; : > config.json`, stateDir],
+      [`echo $(cd /tmp); : > config.json`, stateDir],
+      [`. ${gone}; : > config.json`, '/tmp'],
+      [`source ${gone}; : > config.json`, '/tmp'],
+      [`f(){ cd ${stateDir};}; f; : > config.json`, '/tmp'],
+      [`function f { cd ${stateDir}; }; f; : > config.json`, '/tmp'],
+      [`eval 'cd ${stateDir}'; : > config.json`, '/tmp'],
+      [`builtin cd ${stateDir}; : > config.json`, '/tmp'],
+      [`command cd ${stateDir}; : > config.json`, '/tmp'],
+      [`trap 'cd ${stateDir}' EXIT; : > config.json`, '/tmp'],
+      [`exec cd ${stateDir}; : > config.json`, '/tmp'],
+      [`. ${gone}; : > cache/shell-patterns`, '/tmp'],
+    ] as const) assert.notEqual(at(command, cwd), null, command)
+    for (const [command, cwd] of [
+      [`(cd ${stateDir}); : > config.json`, '/tmp'],
+      [`echo $(cd ${stateDir}); : > config.json`, '/tmp'],
+      [`(cd /tmp; : > config.json)`, stateDir],
+      ['cd /tmp; : > config.json', stateDir],
+      ['ls . > out.txt', '/work/app'],
+      ['command -v node > out.txt', '/work/app'],
+    ] as const) assert.equal(at(command, cwd), null, command)
+  })
+
+  it('refuses a write to a path that a variable decides for a ticket session, through the hook', () => {
+    const ticket = parseConfig({ ...baseConfig, launch: { tmuxSession: 'team', defaults: { model: 'model-a' }, members: { TechLead: { dir: '/x' } }, ticket: { worktrees: '/w', repos: { 'example-org/app': '/r' }, agent: 'AppWorker', maxSessions: 4 } } }) as Config
+    const p = paths(state())
+    saveTicketSessions(p.ticketSessions, [{ name: 'app-42', ticket: { repo: 'app', number: 42 }, branch: 'ticket/app-42', base: 'main', worktree: '/w/app-42', startedAt: new Date().toISOString() }])
+    assert.equal(decide('echo x > $a/$b', 'app-42', 'Bash', null, ticket), 'deny')
+    assert.equal(decide('echo x > $TMPDIR/x', 'app-42', 'Bash', null, ticket), undefined)
+    assert.equal(decide('echo x > $a/$b', 'SWE1', 'Bash', null, { ...baseConfig, mergeNotice: { logins: ['train'], ids: [], label: 'merge-ready' } } as Config), undefined)
+  })
+
+  it('refuses to remove, move or link away the file of patterns, the folder it is in, the state directory, and the folders above it', () => {
+    const cache = join(state(), 'cache')
+    for (const command of [`rm ${join(cache, 'shell-patterns')}`, `rm -rf ${cache}`, `mv ${state()} ${state()}-gone`, `mv ~/.claude/scrum ~/x`, `mv ~/.claude ~/x`, `rm -rf ~/.claude/scrum`, `ln -sf /dev/null ${join(cache, 'shell-patterns')}`, `cd ${cache} && rm shell-patterns`, `cd ~/.claude && mv scrum x`, `echo x > ${join(cache, 'shell-patterns')}`, `cd ${state()} && mv . ../x`])
+      assert.equal(decide(command), 'deny', command)
+    for (const tool of ['Write', 'Edit']) assert.equal(decide('', 'SWE1', tool, { file_path: join(cache, 'shell-patterns'), content: 'x', old_string: 'a', new_string: 'b' }), 'deny', tool)
+  })
+
+  it('does not refuse what is inside those folders, which the node writes as its own cache, or a read of them', () => {
+    const cache = join(state(), 'cache')
+    for (const command of [`ls ${cache}`, `cat ${join(cache, 'shell-patterns')}`, `touch ${join(cache, 'node-compile', 'x')}`, `ls ~/.claude`, `cp a ~/.claude/other`])
+      assert.equal(decide(command), undefined, command)
+  })
+})
