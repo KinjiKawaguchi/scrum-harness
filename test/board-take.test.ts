@@ -130,6 +130,15 @@ describe('scrum board release', () => {
     assert.match(releaseItem({ p, config: noClear, writer: ports().writer, now: NOW }, loadSnapshot(p)!, itemOf(3) as BoardItem, 'Alice') ?? '', /scripts.clearValue are needed/)
   })
 
+  it('says what is missing when the Assigned to field has no option for scripts.clearValue: the assignee and Status stay as they were', () => {
+    const refusing = ports()
+    const failing = { ...refusing, writer: { ...refusing.writer, assign: () => { throw new Error('Command failed: board_tanto.sh app#3 None: no such option: None') } } }
+    const result = run(['release', 'app#3'], { as: 'Alice' }, failing)
+    assert.match(result, /^could not write app#3: the assignee was not cleared: scripts\.clearValue is "None", and the Assigned to field needs an option of that name for the script to write \(.*no such option: None\)/)
+    assert.deepEqual([itemOf(3)?.assignee, itemOf(3)?.status], ['Alice', 'In Progress'])
+    assert.deepEqual(written, [])
+  })
+
   it('leaves the Status of an item that is not In Progress alone', () => {
     run(['release', 'app#8'])
     assert.deepEqual(written, ['assign 8 None'])

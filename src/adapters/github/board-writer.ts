@@ -20,9 +20,21 @@ function scriptPath(config: Config, script: string): string {
   return join(dir.startsWith('~/') ? join(homedir(), dir.slice(2)) : dir, script)
 }
 
+/** What a script said on its standard error, in one line that fits a message: the reason the script gives for failing. Empty when it said nothing. */
+const reasonOf = (error: unknown): string => {
+  const said = (error as { readonly stderr?: unknown }).stderr
+  const first = (typeof said === 'string' ? said : Buffer.isBuffer(said) ? said.toString('utf8') : '').split('\n').find((line) => line.trim() !== '')
+  return first === undefined ? '' : first.trim().slice(0, 200)
+}
+
 export function realExec(config: Config): Exec {
   return (script, args) => {
-    execFileSync(scriptPath(config, script), [...args], { timeout: SCRIPT_TIMEOUT_MS, stdio: 'ignore', env: ghEnv(config.host) })
+    try {
+      execFileSync(scriptPath(config, script), [...args], { timeout: SCRIPT_TIMEOUT_MS, stdio: ['ignore', 'ignore', 'pipe'], env: ghEnv(config.host) })
+    } catch (error) {
+      const reason = reasonOf(error)
+      throw new Error(`${error instanceof Error ? error.message.split('\n')[0] : String(error)}${reason === '' ? '' : `: ${reason}`}`, { cause: error })
+    }
   }
 }
 

@@ -90,7 +90,7 @@ export function takeCommand(p: Paths, config: Config, ports: Ports, positional: 
     const problem = (isTake ? takeItem : releaseItem)({ p, config, writer: ports.writer, board: ports.board, now, assigneeNow: (one) => assigneeOnBoard(ports, one, now) }, board, item, member)
     if (problem !== null) return `not ${isTake ? 'taken' : 'released'}: ${problem}`
   } catch (error) {
-    return `could not write ${label(item)}: ${(error instanceof Error ? error.message : String(error)).slice(0, 200)}`
+    return `could not write ${label(item)}: ${(error instanceof Error ? error.message : String(error)).slice(0, 400)}`
   }
   return isTake ? `${label(item)}: In Progress, assigned to ${member}` : `${label(item)}: given back (${config.statuses.next}, no assignee)`
 }
