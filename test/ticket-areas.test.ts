@@ -54,7 +54,7 @@ function world(items: readonly BoardItem[], labelsOf: (number: number) => readon
   const ports_ = fakePorts({
     launchers: { 'claude-code': claudeCodeLauncher, codex: codexLauncher },
     members: { windows: () => [...windows], start: (_s: string, plan: LaunchPlan) => void (started.push(plan), windows.add(plan.name)), stop: (_s: string, name: string) => void windows.delete(name), screen: () => null, say: () => undefined, press: () => undefined },
-    tickets: { read: (_repo: string, number: number) => ({ ...open, labels: labelsOf(number) }), pullRequestOf: (_repo: string, branch: string) => prs.get(branch) ?? 'none' },
+    tickets: { baseCommitOf: () => 'a'.repeat(40), read: (_repo: string, number: number) => ({ ...open, labels: labelsOf(number) }), pullRequestOf: (_repo: string, branch: string) => prs.get(branch) ?? 'none' },
     worktrees: fakeWorktrees({ add: (request) => { mkdirSync(request.dir, { recursive: true }); made.add(request.dir) }, state: (d) => (made.has(d) ? 'clean' : null) }),
     machine: { read: () => ({ freeMemoryMB: 8192, freeDiskMB: 100_000, loadPerCpu: 0.5 }) },
   })

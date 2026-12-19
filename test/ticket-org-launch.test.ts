@@ -51,7 +51,7 @@ function host(windows: string[] = ['home'], pr: PullRequestRead | 'none' = 'none
   const ports = fakePorts({
     launchers: { 'claude-code': claudeCodeLauncher, codex: codexLauncher },
     members: { windows: () => windows, start: (_s: string, plan: LaunchPlan) => void (started.push(plan), windows.push(plan.name)), stop: () => undefined, screen: () => null, say: () => undefined, press: () => undefined },
-    tickets: { read: () => open, pullRequestOf: () => pr },
+    tickets: { baseCommitOf: () => 'a'.repeat(40), read: () => open, pullRequestOf: () => pr },
     worktrees: fakeWorktrees({ add: (request) => { mkdirSync(request.dir, { recursive: true }); made.add(request.dir) }, state: (d) => (made.has(d) ? 'clean' : null) }),
     machine: { read: () => ({ freeMemoryMB: 8192, freeDiskMB: 100_000, loadPerCpu: 0 }) },
   })

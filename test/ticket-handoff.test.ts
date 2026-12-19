@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { claudeCodeLauncher } from '../src/adapters/claude-code/launch.ts'
 import { codexLauncher } from '../src/adapters/codex/launch.ts'
 import { parseConfig, type Config } from '../src/config.ts'
-import type { LaunchPlan, PullRequestRead, TicketRead } from '../src/ports/index.ts'
+import type { LaunchPlan, PullRequestRead, TicketRead, TicketSource, Worktrees } from '../src/ports/index.ts'
 import { paths } from '../src/store.ts'
 import type { TicketDeps } from '../src/tickets/launch.ts'
 import { isPartOfTicket } from '../src/tickets/end.ts'
@@ -34,7 +34,7 @@ function depsOf(p: ReturnType<typeof paths>): TicketDeps {
   return { startFailuresPath: p.startFailures, paths: p, now: () => new Date(time), sleep: (milliseconds: number) => void (time += milliseconds), signals: () => ['app-1', 'app-2', 'app-3'].map(signal), machine: 'box' }
 }
 
-function setup(records: readonly TicketSession[], pr: PullRequestRead | 'none' | null, windows: readonly string[], options: { read?: TicketRead | null; existing?: boolean; useConfig?: Config } = {}) {
+function setup(records: readonly TicketSession[], pr: PullRequestRead | 'none' | null, windows: readonly string[], options: { read?: TicketRead | null; existing?: boolean; useConfig?: Config; worktrees?: Partial<Worktrees>; tickets?: Partial<TicketSource> } = {}) {
   const p = paths(mkdtempSync(join(tmpdir(), 'scrum-handoff-state-')))
   saveTicketSessions(p.ticketSessions, records)
   const stopped: string[] = []
@@ -44,8 +44,8 @@ function setup(records: readonly TicketSession[], pr: PullRequestRead | 'none' |
   const ports = fakePorts({
     launchers: LAUNCHERS,
     members: { windows: () => windows, start: (_s: string, plan: LaunchPlan) => void started.push(plan), stop: (_s: string, name: string) => void stopped.push(name), screen: () => null, say: () => undefined, press: () => undefined },
-    tickets: { read: () => (options.read === undefined ? open : options.read), pullRequestOf: () => pr },
-    worktrees: fakeWorktrees({ add: (request) => { mkdirSync(request.dir, { recursive: true }); added.push(request) }, remove: (_r: string, d: string) => void removed.push(d), state: () => (options.existing === true || added.length > 0 ? 'clean' : null) }),
+    tickets: { baseCommitOf: () => 'a'.repeat(40), read: () => (options.read === undefined ? open : options.read), pullRequestOf: () => pr, ...options.tickets },
+    worktrees: fakeWorktrees({ add: (request) => { mkdirSync(request.dir, { recursive: true }); added.push(request) }, remove: (_r: string, d: string) => void removed.push(d), state: () => (options.existing === true || added.length > 0 ? 'clean' : null) , ...options.worktrees }),
   })
   return { p, stopped, removed, added, started, lines: () => endTicketSessions(options.useConfig ?? config, ports, depsOf(p)) }
 }
@@ -93,6 +93,14 @@ describe('a pull request handed over to the merge daemon', () => {
 })
 
 describe('a pull request the merge daemon gave back', () => {
+  it('is compared, when the session is started again, with the commit GitHub names now', () => {
+    const compared: string[] = []
+    const asked: string[] = []
+    const w = setup([session('app-1', 1, { isHandedOver: true })], given, [], { worktrees: { changedFrom: (_dir: string, commit: string) => (compared.push(commit), []) }, tickets: { baseCommitOf: (_repo: string, branch: string) => (asked.push(branch), 'c'.repeat(40)) } })
+    assert.match(w.lines()[0] ?? '', /app-1: started/)
+    assert.deepEqual([compared, asked], [['c'.repeat(40)], ['main']])
+  })
+
   it('starts the session again on the branch, from the remote\'s copy of it, with the daemon\'s words in its first message', () => {
     const w = setup([session('app-1', 1, { isHandedOver: true })], given, [])
     const [first, second] = w.lines()[0]?.split('\n') ?? []

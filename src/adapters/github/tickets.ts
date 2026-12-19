@@ -36,6 +36,14 @@ export function githubTicketSource(run: GhRun): TicketSource {
         return null
       }
     },
+    baseCommitOf: (repo, branch) => {
+      try {
+        const commit = run(['api', `repos/${repo}/commits/${branch}`, '--jq', '.sha']).trim()
+        return /^[0-9a-f]{40}$/.test(commit) ? commit : null
+      } catch {
+        return null
+      }
+    },
     pullRequestOf: (repo, branch) => {
       try {
         const list = JSON.parse(run(['pr', 'list', '-R', repo, '--head', branch, '--state', 'all', '--limit', '1', '--json', 'number,state,labels,statusCheckRollup,comments,headRefOid,body'])) as readonly {

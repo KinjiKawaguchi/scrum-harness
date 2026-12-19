@@ -20,6 +20,7 @@ import { isSubstituted, simpleCommands, type SimpleCommand } from './shell-words
  * path that exists, the file it really is after symlinks.
  */
 
+const PROJECT_REASON = "it writes a file of the worktree that runs code the next time a session starts there (the project's hooks, settings or MCP servers), which a ticket session leaves to a person"
 const FILE_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit'])
 /** The tools that only read: judged for a key folder, not for the harness's own store (which the team may read). */
 const READ_TOOLS = new Set(['Read', 'Grep', 'Glob'])
@@ -173,9 +174,76 @@ const signs = (words: readonly string[]): boolean => {
   return (name === 'agency' || isSubstituted(words[0] ?? '')) && SIGNING_COMMANDS.has(agencySubcommand(rest)) && !printsOnlyItsHelp(rest)
 }
 
-/** Whether a command writes the configuration or the message store: a redirect whose target is one, a command that changes a file it is given, an interpreter with a write call. */
-function writesStore(command: SimpleCommand, words: readonly string[], p: Paths, cwd: string | null): boolean {
-  const protectedWord = (word: string): boolean => isProtectedWord(word, p, cwd)
+/** What a write is judged against: whether a word of a command names it, and the spellings by which an interpreter's code would. */
+type Target = { readonly isWord: (word: string) => boolean; readonly spellings: readonly string[] }
+
+/** Whether a command writes the configuration or the message store. */
+const writesStore = (command: SimpleCommand, words: readonly string[], p: Paths, cwd: string | null): boolean =>
+  writesTo(command, words, { isWord: (word) => isProtectedWord(word, p, cwd), spellings: [...STORE_NAMES, configPath(p.dir), join(p.dir, 'talk'), '$SCRUM_STATE_DIR'] })
+
+/** What a ticket session's worktree has that runs code at its next start (`projectHookFilesOf`), and the worktree: a relative word is the worktree's until a `cd`. */
+export type ProjectFiles = { readonly root: string; readonly files: readonly string[] }
+
+function projectTarget(project: ProjectFiles, p: Paths, cwd: string | null): Target {
+  // macOS compares names without regard to case, so `.CLAUDE` is `.claude` there.
+  const fold = (path: string): string => (process.platform === 'darwin' ? path.toLowerCase() : path)
+  const isInside = (target: string): boolean => project.files.some((file) => [file, canonical(file)].some((one) => fold(target) === fold(one) || fold(target).startsWith(`${fold(one)}${sep}`)))
+  const isWord = (word: string): boolean => {
+    const path = expanded(word.replace(/^of=/, ''), p)
+    if (path.includes('$') || path.startsWith('-')) return false
+    const absolute = resolve(cwd ?? project.root, path)
+    return isInside(absolute) || isInside(canonical(absolute))
+  }
+  return { isWord, spellings: project.files }
+}
+
+/** The `git` subcommand of a command line, after the options that take a directory or a setting. */
+function gitSubcommand(rest: readonly string[]): { readonly name: string; readonly after: readonly string[] } | null {
+  for (let index = 0; index < rest.length; index += 1) {
+    const word = rest[index] as string
+    if (word === '-C' || word === '-c') index += 1
+    else if (!word.startsWith('-')) return { name: word, after: rest.slice(index + 1) }
+  }
+  return null
+}
+
+/** Whether a word is the option of `tar` that extracts: `-x…`, `--extract`, or the old form `xzf` with no dash. */
+const extracts = (rest: readonly string[]): boolean => rest.some((word, index) => word === '--extract' || /^-[a-zA-Z]*x/.test(word) || (index === 0 && /^[a-zA-Z]*x[a-zA-Z]*$/.test(word)))
+
+/** Where `tar -x` or `unzip` puts what it unpacks: the folder its `-C`, `--directory` or `-d` names, else where it runs. */
+function unpackedInto(rest: readonly string[], cwd: string | null, root: string): string {
+  const at = rest.findIndex((word) => word === '-C' || word === '-d' || word.startsWith('--directory='))
+  const word = at === -1 ? undefined : rest[at]?.startsWith('--directory=') ? rest[at]?.slice('--directory='.length) : rest[at + 1]
+  return resolve(cwd ?? root, word ?? '.')
+}
+
+/**
+ * Commands that put files in the worktree without naming where: `git checkout` and `git restore` of a protected path (a word names it), `git apply`, `git am`
+ * and `git stash pop` or `apply` (what they write is in a patch or a stash that the line does not show), and `tar -x` or `unzip` into the worktree.
+ */
+function writesProjectByTool(words: readonly string[], project: ProjectFiles, target: Target, cwd: string | null): boolean {
+  const name = basename(words[0] ?? '')
+  const rest = words.slice(1)
+  if (name === 'git') {
+    const sub = gitSubcommand(rest)
+    if (sub === null) return false
+    if (['checkout', 'restore', 'switch'].includes(sub.name)) return sub.after.some(target.isWord)
+    return sub.name === 'apply' || sub.name === 'am' || (sub.name === 'stash' && ['pop', 'apply'].includes(sub.after[0] ?? ''))
+  }
+  if (name !== 'unzip' && !(name === 'tar' && extracts(rest))) return false
+  const into = unpackedInto(rest, cwd, project.root)
+  return into === resolve(project.root) || into.startsWith(`${resolve(project.root)}${sep}`)
+}
+
+/** Whether a command writes the worktree's project files, directly or by a tool that unpacks or restores files. */
+const writesProject = (command: SimpleCommand, words: readonly string[], project: ProjectFiles, p: Paths, cwd: string | null): boolean => {
+  const target = projectTarget(project, p, cwd)
+  return writesTo(command, words, target) || writesProjectByTool(words, project, target, cwd)
+}
+
+/** Whether a command writes what a command or file tool would: a redirect whose target is one, a command that changes a file it is given, an interpreter with a write call. */
+function writesTo(command: SimpleCommand, words: readonly string[], target: Target): boolean {
+  const protectedWord = target.isWord
   if (command.redirects.some(protectedWord)) return true
   const name = basename(words[0] ?? '')
   const rest = words.slice(1)
@@ -194,7 +262,7 @@ function writesStore(command: SimpleCommand, words: readonly string[], p: Paths,
   if (name === 'curl' || name === 'wget') return rest.some((word) => protectedWord(word)) && rest.some((word) => /^(-[a-zA-Z]*[oO]|--output)/.test(word))
   if (INTERPRETERS.has(name)) {
     const code = rest.filter((word) => !word.startsWith('-') || word.includes(' '))
-    return code.some((word) => (protectedWord(word) || [...STORE_NAMES, configPath(p.dir), join(p.dir, 'talk'), '$SCRUM_STATE_DIR'].some((spelling) => word.includes(spelling))) && WRITE_CALLS.test(word))
+    return code.some((word) => (protectedWord(word) || target.spellings.some((spelling) => word.includes(spelling))) && WRITE_CALLS.test(word))
   }
   return false
 }
@@ -232,6 +300,8 @@ export type GuardScope = {
   readonly keys: KeyScope | null
   /** Whether the runtime's command and socket are refused: with the store while the owner's messages are on, and whenever the runtime offers an op that changes the team's work. It is `isStoreGuarded` when not given. */
   readonly isRuntimeGuarded?: boolean
+  /** The files of a ticket session's worktree that it may not write */
+  readonly project?: ProjectFiles
 }
 
 function bashReason(source: string, p: Paths, scope: GuardScope): string | null {
@@ -244,6 +314,7 @@ function bashReason(source: string, p: Paths, scope: GuardScope): string | null 
     const name = basename(words[0] ?? '')
     const keyReason = scope.keys === null ? null : keysReason(command, words, scope.keys, cwd, tools)
     if (keyReason !== null) return keyReason
+    if (scope.project !== undefined && writesProject(command, words, scope.project, p, cwd)) return PROJECT_REASON
     if (isRuntimeGuarded && runsRuntime(words)) return "it calls the harness's runtime command, which the node alone uses"
     if (isRuntimeGuarded && SOCKET_TOOLS.has(name) && words.some((word) => word.includes('.runtime.so'))) return "it talks to the harness's runtime socket, which the node alone uses"
     if (!scope.isStoreGuarded) continue
@@ -271,6 +342,7 @@ export function selfGuardReason(input: Record<string, unknown>, p: Paths, scope:
   const tool = typeof input.tool_name === 'string' ? input.tool_name : ''
   if (FILE_TOOLS.has(tool)) {
     const files = filesOf(input)
+    if (scope.project !== undefined && files.some(projectTarget(scope.project, p, null).isWord)) return PROJECT_REASON
     if (scope.isStoreGuarded && files.some((path) => isProtected(path, p))) return "it writes the harness's configuration or its message store"
     return keysFileReason(files, scope)
   }
