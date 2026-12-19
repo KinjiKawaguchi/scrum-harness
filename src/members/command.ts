@@ -8,7 +8,7 @@ import { planMember, specOf } from './plan.ts'
 import { readTicketSessions } from '../tickets/sessions.ts'
 import type { Flags } from '../cli-commands.ts'
 import { refreshFundingDirs } from './funding-dirs.ts'
-import { describePick, forgetMemberSource, pickFor, readMemberSources, recordMemberSource, type MemberSource } from './funding.ts'
+import { describePick, forgetMemberSource, pickFor, type FundingOutcome, readMemberSources, recordMemberSource, type MemberSource } from './funding.ts'
 import { budgetGate } from '../budget/gate.ts'
 import { adoptCommand } from './adopt.ts'
 import { moveCommand } from './move.ts'
@@ -41,17 +41,21 @@ export const MEMBER_USAGE = `scrum member: the members of this team and where th
 const shellWord = (word: string): string => (/^[A-Za-z0-9_@%+=:,./-]+$/.test(word) ? word : `'${word.replace(/'/g, `'\\''`)}'`)
 
 /** What would run, as text. The brief is shown as a placeholder: it can be long, and it is not for the screen. */
-function describePlan(name: string, dir: string, env: Readonly<Record<string, string>>, argv: readonly string[], brief: string): string {
+function describePlan(name: string, dir: string, env: Readonly<Record<string, string>>, argv: readonly string[], brief: string, asUser?: string): string {
   const shown = argv.map((word) => (brief !== '' && word === brief ? `<brief: ${brief.length} characters>` : shellWord(word)))
   const vars = Object.entries(env).map(([key, value]) => `${key}=${key === 'PATH' ? '<this process\'s PATH>' : shellWord(value)}`)
-  return `${name}: in ${dir}\n  env ${vars.join(' ')} ${shown.join(' ')}`
+  return `${name}: in ${dir}${asUser === undefined ? '' : ` as the user ${asUser}`}\n  env ${vars.join(' ')} ${shown.join(' ')}`
 }
 
 /** Starts one member that is not running: asks the node which account it runs under, plans the launch, and starts it (watched, where there is a watchdog). */
 function startOne(config: Config, ports: Ports, name: string, session: string, flags: Flags, watchdogDeps: WatchdogDeps | undefined): string {
-  const gate = budgetGate(config, ports, specOf(config, name), watchdogDeps?.budgetPath, watchdogDeps?.now() ?? new Date())
+  const spec = specOf(config, name)
+  // A member of the team's user runs under that user's own login, in that user's home: the harness's funding pick and its resume of a session do not reach there (the team's weekly budget does).
+  const isOwnUser = spec.user !== undefined
+  if (isOwnUser && flags.resume === true) return `${name}: not started: --resume does not apply to a member that runs as the user ${spec.user} (its conversation is in that user's home)`
+  const gate = budgetGate(config, ports, spec, watchdogDeps?.budgetPath, watchdogDeps?.now() ?? new Date())
   if (gate.refusal !== undefined) return `${name}: not started: ${gate.refusal}`
-  const outcome = pickFor(ports, specOf(config, name))
+  const outcome: FundingOutcome = isOwnUser ? { kind: 'skipped' } : pickFor(ports, spec)
   const sourcesPath = watchdogDeps?.memberSourcesPath
   if (outcome.kind === 'none' || outcome.kind === 'unguarded') {
     if (flags['dry-run'] !== true) noteSource(sourcesPath, watchdogDeps, name, { source: '', state: 'refused', reason: outcome.reason })
@@ -65,14 +69,15 @@ function startOne(config: Config, ports: Ports, name: string, session: string, f
   const { plan, brief } = planned
   const budgetNote = gate.note === undefined ? '' : `\n${name}: ${gate.note}`
   const account = budgetNote + (outcome.kind === 'picked' ? `\n${name}: ${describePick(outcome.pick)}` : outcome.kind === 'failed' ? `\n${name}: the account could not be picked (${outcome.reason}); it starts on its own settings` : '')
-  if (flags['dry-run'] === true) return describePlan(plan.name, plan.dir, plan.env, plan.argv, brief) + account
+  if (flags['dry-run'] === true) return describePlan(plan.name, plan.dir, plan.env, plan.argv, brief, plan.asUser) + account
   try {
     if (outcome.kind === 'picked') noteSource(sourcesPath, watchdogDeps, name, { source: outcome.pick.source ?? '', state: outcome.pick.state })
     else if (sourcesPath !== undefined) forgetMemberSource(sourcesPath, name)
-    const watchdog = watchdogOf(planned.spec)
+    // The startup watch reads the harness user's own records of sessions, which a session of the team's user does not leave: it would take the member for one that did not start.
+    const watchdog = isOwnUser ? null : watchdogOf(planned.spec)
     if (watchdog !== null && watchdogDeps !== undefined && flags['no-wait'] !== true) return startWatched(ports, session, plan, planned.spec, watchdog, watchdogDeps).text + account
     ports.members.start(session, plan)
-    return `${name}: started in ${plan.dir}${account}`
+    return `${name}: started in ${plan.dir}${plan.asUser === undefined ? '' : ` as the user ${plan.asUser}`}${account}`
   } catch (error) {
     return `${name}: could not start: ${shortError(error)}`
   }
