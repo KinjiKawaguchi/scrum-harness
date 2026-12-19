@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, writeFileSync } from 'node:fs'
+import { linkSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { claudeCodeLauncher } from '../src/adapters/claude-code/launch.ts'
@@ -108,5 +108,27 @@ describe('scrum member start for a member that runs as a user', () => {
     const text = memberCommand(configWith({ user: 'team-app', startupSeconds: 10 }), ports(), ['start', 'SWE1'], {}, deps)
     assert.match(text, /^SWE1: started in .* as the user team-app$/)
     assert.equal(started.length, 1, 'started once, not closed and started again')
+  })
+})
+
+describe('the record of the members started as a user', () => {
+  const good = JSON.stringify([{ name: 'SWE1', user: 'team-app', at: NOW.toISOString() }])
+  const folder = mkdtempSync(join(tmpdir(), 'scrum-member-users-'))
+
+  it('is read from a plain file of the harness user, and from nothing else: a link, a file with a second name, a file of another owner, a long file and one that is not a list', () => {
+    const real = join(folder, 'real.json')
+    writeFileSync(real, good)
+    assert.equal(readMemberUsers(real).length, 1)
+    symlinkSync(real, join(folder, 'link.json'))
+    assert.deepEqual(readMemberUsers(join(folder, 'link.json')), [], 'a link')
+    writeFileSync(join(folder, 'twice.json'), good)
+    linkSync(join(folder, 'twice.json'), join(folder, 'second-name.json'))
+    assert.deepEqual(readMemberUsers(join(folder, 'twice.json')), [], 'a second name')
+    assert.deepEqual(readMemberUsers(real, (process.getuid?.() ?? 0) + 1), [], 'a file of another owner')
+    writeFileSync(join(folder, 'long.json'), JSON.stringify([{ name: 'x'.repeat(70_000), user: 'u', at: 'now' }]))
+    assert.deepEqual(readMemberUsers(join(folder, 'long.json')), [], 'a long file')
+    writeFileSync(join(folder, 'object.json'), '{"name":"SWE1"}')
+    assert.deepEqual(readMemberUsers(join(folder, 'object.json')), [])
+    assert.deepEqual(readMemberUsers(join(folder, 'missing.json')), [])
   })
 })

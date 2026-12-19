@@ -194,6 +194,25 @@ export function readDropJson<T>(path: string, fallback: T, ownUid: number | unde
 }
 
 /**
+ * JSON from a file that only the harness's user is to have made, and that decides something: opened without following a link and checked on the descriptor (a plain file
+ * with one name, owned by `owner`, no longer than `max` as read), else `fallback`. `owner` is the harness's user; a test gives another.
+ */
+export function readOwnJson<T>(path: string, fallback: T, max: number, owner: number | undefined = process.getuid?.()): T {
+  let descriptor: number | null = null
+  try {
+    descriptor = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+    const stat = fstatSync(descriptor)
+    if (!stat.isFile() || stat.nlink !== 1 || stat.size > max || (owner !== undefined && stat.uid !== owner)) return fallback
+    const text = readBounded(descriptor, max)
+    return text === null ? fallback : (JSON.parse(text) as T)
+  } catch {
+    return fallback
+  } finally {
+    if (descriptor !== null) closeSync(descriptor)
+  }
+}
+
+/**
  * The user id the setup script wrote for the team's user, or undefined when there is none (a state folder set up before it was written) or it is not a number. The file
  * is the harness user's: it is opened without following a link and checked on the descriptor, so a link, a folder, a file of another owner and one with a second name
  * are none (`owner` is the user it must belong to; a test gives another).
