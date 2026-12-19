@@ -2,7 +2,7 @@ import { chmodSync, existsSync, mkdirSync, readdirSync, rmSync, statSync } from 
 import { join } from 'node:path'
 import { makeFinding, type Finding } from '../findings/types.ts'
 import { programNameOf } from '../hooks/program-name.ts'
-import { isPidAlive, readDropJson, readJson, replaceFile, withLock } from '../store.ts'
+import { isPidAlive, readDropJson, readJson, removeDropEntry, replaceFile, withLock } from '../store.ts'
 import type { Identity } from './identity.ts'
 
 /**
@@ -71,7 +71,8 @@ export function readShellRuns(dir: string, now: Date, isDrop = false): readonly 
     const path = join(dir, name)
     const file = isDrop ? readDropJson<unknown>(path, null) : readJson<unknown>(path, null)
     if (isFile(file) && isStillThere(file, file.run.since, now)) return [file]
-    rmSync(path, { force: true })
+    if (isDrop) removeDropEntry(path)
+    else rmSync(path, { force: true })
     return []
   })
 }

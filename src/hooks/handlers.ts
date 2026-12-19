@@ -328,16 +328,25 @@ function noteSessionSigns(event: string, input: HookInput, deps: HookDeps): void
   }
 }
 
-function handleEvent(event: string, input: HookInput, deps: HookDeps): HookResult {
-  if (event === 'PreToolUse') return guard(input, deps)
-  const identity = deps.identity
-  const role = identity === null ? null : roleOf(identity.name, deps.config)
-  if (identity === null || role === null) return NOTHING
+/**
+ * What a session's event leaves in the harness's stores: its heartbeat, the pull requests it opened, a refused login, a checkpoint that is due. A session of a
+ * team's operating-system user writes none of it: the harness's stores are closed to that user, and its hook reports only through the drop folders.
+ */
+function noteSession(event: string, input: HookInput, identity: Identity, deps: HookDeps): void {
+  if (deps.p.isDropUser) return
   const state = heartbeatState(event, input)
   if (state !== null) writeHeartbeat(deps.p, identity, state, deps.now, deps.now, false, event === 'Notification' ? (promptLineOf(input) ?? undefined) : undefined)
   if (event === 'PostToolUse') notePullRequest(identity, input, deps)
   if ((isUsageRefusal(input) || isAuthRefusal(event, input)) && deps.config.launch?.funding?.autoMove === true) deps.spawnMoveRefused(baseName(identity.name))
   if (dueCheckpoint(loadRecords(deps.p), deps.config, deps.now) !== null) deps.spawnCheckpoint()
+}
+
+function handleEvent(event: string, input: HookInput, deps: HookDeps): HookResult {
+  if (event === 'PreToolUse') return guard(input, deps)
+  const identity = deps.identity
+  const role = identity === null ? null : roleOf(identity.name, deps.config)
+  if (identity === null || role === null) return NOTHING
+  noteSession(event, input, identity, deps)
   const result = withNotices(withMessages(role === 'techlead' ? techlead(event, input, deps) : NOTHING, event, identity, deps), event, identity, deps)
   if (event === 'Stop') withReply(result, input, identity, deps)
   return result

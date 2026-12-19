@@ -91,8 +91,10 @@ export function buildMachineProbe(platform: NodeJS.Platform = process.platform):
 }
 
 /** The program runner for git in the team's worktrees: as the operating-system user that this machine's entry of `launch.ticket.machines` names, else as the harness's own user. */
+export const localUserOf = (config: Config, local: string = localMachine()): string | undefined => placementOf(local, config.launch?.ticket?.machines ?? {}).machine?.user
+
 export function runOfLocalUser(config: Config, local: string = localMachine()): Run {
-  const user = placementOf(local, config.launch?.ticket?.machines ?? {}).machine?.user
+  const user = localUserOf(config, local)
   return user === undefined ? realRun : runAsUser(user, realRun)
 }
 
@@ -101,5 +103,5 @@ export function buildPorts(config: Config): Ports {
   const codexHomes = [...new Set([undefined, ...fundingDirsOf(config).codex.map(expandHome)])]
   // A board module, when the configuration names one, replaces the GitHub adapters it provides; the rest stays GitHub. A module that cannot be loaded throws: reading GitHub instead would read the wrong system.
   const board = { ...githubPorts(config), ...(config.adapters === undefined ? {} : adapterPorts(config.adapters, config)) }
-  return { ...board, ticketMaker: config.adapters === undefined ? board.ticketMaker : null, sessions: claudeCodeSessions(sessionsDirs(dirs), projectsDirs(dirs), settingsPaths(dirs)), transcripts: composeTranscripts([claudeCodeTranscripts(projectsDirs(dirs), sessionsDirs(dirs)), ...codexHomes.map((home) => codexTranscripts(home))]), members: tmuxHost(), worktrees: gitWorktrees(runOfLocalUser(config)), remote: sshRemote(realRun), machine: buildMachineProbe(), teams: sameProgramAsTeams(), projectTrust: claudeCodeProjectTrust(), workerKeys: buildWorkerKeys(), agentMessages: agencyAgentMessages(), grants: config.launch?.ticket?.grants === undefined ? null : agencyGrants(config.launch.ticket.grants.command, realRun), hasHooksIn: claudeHooksInstalled, hasTranscriptIn: claudeTranscriptIn, funding: config.launch?.funding === undefined ? null : agencyFundingPicker(config.launch.funding), budget: config.launch?.budget === undefined ? null : agencyBudgetReader(config.launch.budget), agentRecords: agencyAgentRecords(config), fundingSources: config.launch?.funding === undefined ? null : agencyFundingLister(config.launch.funding), launchers: { 'claude-code': claudeCodeLauncher, codex: codexLauncher }, notify: buildNotifier() }
+  return { ...board, ticketMaker: config.adapters === undefined ? board.ticketMaker : null, sessions: claudeCodeSessions(sessionsDirs(dirs), projectsDirs(dirs), settingsPaths(dirs)), transcripts: composeTranscripts([claudeCodeTranscripts(projectsDirs(dirs), sessionsDirs(dirs)), ...codexHomes.map((home) => codexTranscripts(home))]), members: tmuxHost(), worktrees: gitWorktrees(runOfLocalUser(config), undefined, localUserOf(config) !== undefined), remote: sshRemote(realRun), machine: buildMachineProbe(), teams: sameProgramAsTeams(), projectTrust: claudeCodeProjectTrust(), workerKeys: buildWorkerKeys(), agentMessages: agencyAgentMessages(), grants: config.launch?.ticket?.grants === undefined ? null : agencyGrants(config.launch.ticket.grants.command, realRun), hasHooksIn: claudeHooksInstalled, hasTranscriptIn: claudeTranscriptIn, funding: config.launch?.funding === undefined ? null : agencyFundingPicker(config.launch.funding), budget: config.launch?.budget === undefined ? null : agencyBudgetReader(config.launch.budget), agentRecords: agencyAgentRecords(config), fundingSources: config.launch?.funding === undefined ? null : agencyFundingLister(config.launch.funding), launchers: { 'claude-code': claudeCodeLauncher, codex: codexLauncher }, notify: buildNotifier() }
 }

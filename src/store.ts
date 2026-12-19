@@ -1,4 +1,4 @@
-import { appendFileSync, closeSync, constants, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, closeSync, constants, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { randomBytes } from 'node:crypto'
 import { dirname, join } from 'node:path'
 import { stateDir } from './config.ts'
@@ -13,6 +13,8 @@ export function paths(dir: string = stateDir(), drop: string | undefined = proce
     dir,
     /** Where the sessions of a team's operating-system user report: the harness's own user writes nothing here and reads it as data (see store.ts `readDropJson`) */
     dropDir: join(dir, 'drop'),
+    /** Whether this process runs as the team's operating-system user, which writes only into the drop folders and not into the harness's stores */
+    isDropUser: drop !== undefined,
     dropShellRuns: join(dir, 'drop', 'shell-runs'),
     dropAuthRefusals: join(dir, 'drop', 'auth-refusals'),
     snapshot: join(dir, 'cache', 'board.json'),
@@ -139,24 +141,50 @@ export function readJson<T>(path: string, fallback: T): T {
 }
 
 /** The most a file of a drop folder may hold: what a session reports is short. */
-const DROP_FILE_MAX = 64 * 1024
+export const DROP_FILE_MAX = 64 * 1024
 
 /**
- * Reads JSON that a session of another user left in a drop folder, as data and nothing else: the file is opened without following a link, and it must be a plain file
- * with one name (a second name is a hard link, which can be to a file of the harness user's), not the harness user's own, and no longer than `DROP_FILE_MAX`.
- * `fallback` when it is none of that or is not JSON.
+ * The text of an open file, at most `max` bytes of it: one byte more is asked for, so a file that grew after it was measured (or one that is longer than said) is
+ * told by a buffer that fills. null when it does.
+ */
+export function readBounded(descriptor: number, max: number): string | null {
+  const buffer = Buffer.alloc(max + 1)
+  let length = 0
+  while (length < buffer.length) {
+    const count = readSync(descriptor, buffer, length, buffer.length - length, null)
+    if (count === 0) return buffer.toString('utf8', 0, length)
+    length += count
+  }
+  return null
+}
+
+/**
+ * Reads JSON that a session of another user left in a drop folder, as data and nothing else: the file is opened without following a link and without waiting
+ * (a pipe that no one writes would hold the reader), and it must be a plain file with one name (a second name is a hard link, which can be to a file of the
+ * harness user's), not the harness user's own, and no longer than `DROP_FILE_MAX` as read. `fallback` when it is none of that or is not JSON.
+ * `ownUid` is the user whose files are not taken; a test gives one that no file has to set a check apart from the rest.
  */
 export function readDropJson<T>(path: string, fallback: T, ownUid: number | undefined = process.getuid?.()): T {
   let descriptor: number | null = null
   try {
-    descriptor = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW)
+    descriptor = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
     const stat = fstatSync(descriptor)
     if (!stat.isFile() || stat.nlink !== 1 || stat.size > DROP_FILE_MAX || stat.uid === ownUid) return fallback
-    return JSON.parse(readFileSync(descriptor, 'utf8')) as T
+    const text = readBounded(descriptor, DROP_FILE_MAX)
+    return text === null ? fallback : (JSON.parse(text) as T)
   } catch {
     return fallback
   } finally {
     if (descriptor !== null) closeSync(descriptor)
+  }
+}
+
+/** Removes a name from a drop folder, a plain file or a link and nothing below it (a folder put there stays), and never fails: a session can put anything there. */
+export function removeDropEntry(path: string): void {
+  try {
+    unlinkSync(path)
+  } catch {
+    // A folder, or a name that is gone: left as it is.
   }
 }
 
