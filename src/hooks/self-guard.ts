@@ -5,7 +5,7 @@ import { configPath } from '../config.ts'
 import type { Paths } from '../store.ts'
 import type { KeyScope } from '../tickets/key-scope.ts'
 import { KEY_REASON, keysReason, type KeyTools } from './key-guard.ts'
-import { allCommands, effective, executedByFind, SHELLS, unwrap } from './command-reach.ts'
+import { allCommands, effective, executedByFind, SHELLS, TEXT_TOOLS, unwrap, WRITES_ANY, WRITES_LAST } from './command-reach.ts'
 import { isSubstituted, type SimpleCommand } from './shell-words.ts'
 
 /**
@@ -35,10 +35,6 @@ const AGENCY_VALUE_OPTIONS = new Set(['--dir', '--config', '--node', '--org', '-
 /** A tool that can talk to a socket, or run code that can. */
 const SOCKET_TOOLS = new Set(['nc', 'ncat', 'socat', 'curl', 'python', 'python3', 'node', 'ruby', 'perl', 'php'])
 const INTERPRETERS = new Set(['python', 'python3', 'node', 'ruby', 'perl', 'php', 'osascript'])
-/** Commands that change every file they are given. */
-const WRITES_ANY = new Set(['mv', 'ln', 'tar', 'touch', 'chmod', 'chown', 'truncate', 'tee', 'rm', 'rmdir', 'unlink', 'shred', 'patch', 'gzip', 'gunzip', 'bzip2', 'bunzip2', 'xz', 'unxz', 'zstd', 'mkfifo'])
-/** Commands that write their last argument (the destination); their sources are only read. */
-const WRITES_LAST = new Set(['cp', 'install', 'rsync', 'ditto', 'scp', 'split', 'csplit'])
 /** Tools whose output flag names the file they write, with the flags: `sort -o f`, `--output=f`, `-of`. */
 const OUTPUT_FLAGS: ReadonlyMap<string, readonly string[]> = new Map([
   ['sort', ['-o', '--output']],
@@ -203,8 +199,6 @@ const nonOptions = (words: readonly string[]): readonly string[] => words.filter
 const isFilledIn = (word: string): boolean => isSubstituted(word) || word.includes('{}')
 const isRuntimeSubcommand = (word: string): boolean => RUNTIME_COMMANDS.has(word) || isFilledIn(word)
 
-/** Commands that only show their arguments or read what they are given, so that a protected program named among them is text and not run. */
-const TEXT_TOOLS = new Set(['echo', 'printf', 'grep', 'egrep', 'fgrep', 'rg', 'cat', 'head', 'tail', 'wc', 'ls', 'which', 'man', 'diff', 'sort'])
 const isTextTool = (words: readonly string[]): boolean => TEXT_TOOLS.has(basename(words[0] ?? ''))
 
 /**

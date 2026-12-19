@@ -20,8 +20,23 @@ export const WRAPPERS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
   ['builtin', new Set()],
   ['time', new Set()],
   ['stdbuf', new Set(['-i', '-o', '-e'])],
+  ['setsid', new Set()],
+  ['doas', new Set(['-u', '-C'])],
+  ['flock', new Set(['-w', '--timeout', '--wait', '-E', '--conflict-exit-code'])],
+  ['chrt', new Set()],
+  ['taskset', new Set(['-c', '--cpu-list'])],
+  ['ionice', new Set(['-c', '-n', '-t', '-p', '-P', '-u'])],
+  ['unbuffer', new Set()],
 ])
+/** The words that come right after the options of a program that is put in front of a command and are its own: the lock file, the priority, the mask of processors. */
+const OWN_WORDS: ReadonlyMap<string, number> = new Map([['flock', 1], ['chrt', 1], ['taskset', 1]])
 export const SHELLS = new Set(['bash', 'sh', 'zsh', 'dash', 'ksh'])
+/** Commands that change every file they are given. */
+export const WRITES_ANY = new Set(['mv', 'ln', 'tar', 'touch', 'chmod', 'chown', 'truncate', 'tee', 'rm', 'rmdir', 'unlink', 'shred', 'patch', 'gzip', 'gunzip', 'bzip2', 'bunzip2', 'xz', 'unxz', 'zstd', 'mkfifo'])
+/** Commands that write their last argument (the destination); their sources are only read. */
+export const WRITES_LAST = new Set(['cp', 'install', 'rsync', 'ditto', 'scp', 'split', 'csplit'])
+/** Commands that only show their arguments or read what they are given, so that a protected program named among them is text and not run. */
+export const TEXT_TOOLS = new Set(['echo', 'printf', 'grep', 'egrep', 'fgrep', 'rg', 'cat', 'head', 'tail', 'wc', 'ls', 'which', 'man', 'diff', 'sort'])
 /** Programs a guard keeps an agent from, which a program that takes its arguments from its input can be made to run with the word that is refused. */
 const GUARDED_PROGRAMS = new Set(['scrum', 'scrum.sh', 'agency', 'nc', 'ncat', 'socat'])
 /** How many shells or evals may stand in one another before the line is no longer read. */
@@ -49,7 +64,9 @@ export function unwrap(words: readonly string[]): { readonly rest: readonly stri
         else if (isAssignment(word) || (basename(first) === 'timeout' && /^\d+[smhd]?$/.test(word))) start += 1
         else break
       }
-      rest = arguments_.slice(start)
+      // `taskset -c list command` names the processors by its option and has no mask word.
+      const own = basename(first) === 'taskset' && arguments_.slice(0, start).some((word) => word === '-c' || word === '--cpu-list') ? 0 : (OWN_WORDS.get(basename(first)) ?? 0)
+      rest = arguments_.slice(Math.min(start + own, arguments_.length))
     } else break
   }
   return { rest, wrappers }
@@ -76,6 +93,17 @@ function optionValue(words: readonly string[], names: readonly string[]): string
     if (joined !== undefined) return word.slice(joined.length + 1)
   }
   return null
+}
+
+/** What a command that is not read by name may run among its words, for a program that puts another in front of a command and is not in the list of those: a shell, a guarded program, or a program that writes. */
+const HIDDEN_BEHIND = new Set([...SHELLS, 'eval', 'trap', 'xargs', ...GUARDED_PROGRAMS, ...WRITES_ANY, ...WRITES_LAST, 'dd'])
+
+/** The command that follows, from the first word that can be one, in a line of a program that is not known: judged as if it were the command itself. */
+function behindUnknown(command: SimpleCommand, words: readonly string[]): SimpleCommand | null {
+  const name = basename(words[0] ?? '')
+  if (TEXT_TOOLS.has(name)) return null
+  const at = words.findIndex((word, index) => index > 0 && HIDDEN_BEHIND.has(basename(word)))
+  return at === -1 ? null : { words: words.slice(at), redirects: command.redirects, ...(command.inputs === undefined ? {} : { inputs: command.inputs }) }
 }
 
 /** The string a `trap` runs when its signal comes: its first word once `--` is taken off. None for a reset (a signal alone, or `-` for the action). */
@@ -143,7 +171,10 @@ function handedOn(command: SimpleCommand, depth: number): readonly SimpleCommand
   const inner = (text: string): readonly SimpleCommand[] => (isTooDeep ? [UNREAD] : allCommands(text, depth + 1))
   const again = (found: readonly SimpleCommand[]): readonly SimpleCommand[] => found.flatMap((one) => (isTooDeep ? [UNREAD] : [one, ...handedOn(one, depth + 1)]))
   const string = envString(command.words)
-  const viaEnv = string === null ? [] : inner(string)
+  // `flock lockfile -c command` runs its string in a shell.
+  const flockAt = command.words.findIndex((word) => basename(word) === 'flock')
+  const flockString = wrappers.has('flock') && flockAt !== -1 ? optionValue(command.words.slice(flockAt + 1), ['-c', '--command']) : null
+  const viaEnv = [...(string === null ? [] : inner(string)), ...(flockString === null ? [] : inner(flockString))]
   if (SHELLS.has(name)) {
     const flag = words.findIndex((word) => /^-[a-z]*c$/.test(word))
     if (flag !== -1) return [...viaEnv, ...(words[flag + 1] === undefined ? [] : inner(words[flag + 1] as string))]
@@ -169,7 +200,10 @@ function handedOn(command: SimpleCommand, depth: number): readonly SimpleCommand
   }
   if (name === 'parallel') return [...viaEnv, ...parallelRuns(arguments_, again, inner)]
   if (wrappers.has('xargs') && GUARDED_PROGRAMS.has(name) && nonOptions(arguments_).length === 0) return [...viaEnv, UNREAD]
-  return viaEnv
+  // A shell that takes its commands from a process substitution leaves `source` and `.` with nothing to read.
+  if ((name === 'source' || name === '.') && nonOptions(arguments_).length === 0) return [...viaEnv, UNREAD]
+  const behind = behindUnknown(command, words)
+  return [...viaEnv, ...(behind === null ? [] : again([behind]))]
 }
 
 /** What `parallel` runs, with what it cannot be told marked as unread: items it takes from its input where the command it runs is one a guard keeps, or no command at all. */
