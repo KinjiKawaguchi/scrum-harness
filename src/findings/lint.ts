@@ -52,6 +52,7 @@ import { readStartFailures, type StartFailure } from '../members/start-failures.
 import { lintLaunchConfig } from '../members/launch-check.ts'
 import { lintFreshness, lintTeamValue, lintTeamValues } from '../board/freshness.ts'
 import { readRefreshFailure, type RefreshFailure } from '../board/refresh-failure.ts'
+import { lintTalkWithoutMcp } from '../members/mcp-check.ts'
 import { lintOrg, lintUnitSplit, readOrg, type OrgReading } from '../members/org-check.ts'
 import { readGrantFile, type MadeKey } from '../tickets/grant-file.ts'
 import { readMainRecord, type MainRecord } from '../mainwatch/record.ts'
@@ -206,6 +207,7 @@ export function lintAll(ctx: LintContext): LintResult {
     ...lintStuck(ctx.stuck ?? {}, ctx.now),
     ...lintWatchHook(ctx.watchHooks ?? [], ctx.config),
     ...lintLaunchConfig(ctx.config),
+    ...lintTalkWithoutMcp(ctx.config),
     ...lintWorkerKeys(ctx.grants ?? null, ctx.config, ctx.now, ctx.madeKeys ?? []),
     ...lintOrphanGrants(ctx.grants ?? null, ctx.config, ctx.epicTeams ?? null),
     ...lintUnitSplit(ctx.config),
