@@ -106,7 +106,7 @@ describe('a pull request the merge daemon gave back', () => {
     const [first, second] = w.lines()[0]?.split('\n') ?? []
     assert.match(first ?? '', /was given back by the merge daemon/)
     assert.match(second ?? '', /^app-1: started/)
-    assert.deepEqual(w.added, [{ repoPath: ticket.repos['example-org/app'], dir: join(worktrees, 'app-1'), branch: 'app-1', base: 'app-1' }])
+    assert.deepEqual(w.added, [{ repoPath: ticket.repos['example-org/app'], dir: join(worktrees, 'app-1'), branch: 'app-1', base: 'app-1', repo: 'example-org/app' }])
     assert.equal(w.started.length, 1)
     assert.match(JSON.stringify(w.started[0]), /The branch conflicts with main in list\.ts\./)
     assert.match(JSON.stringify(w.started[0]), /handed over and then given back/)
