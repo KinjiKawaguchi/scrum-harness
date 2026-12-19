@@ -1,3 +1,4 @@
+import { itemsByRef } from '../board/priority.ts'
 import type { BoardItem, Snapshot } from '../board/types.ts'
 import type { Config } from '../config.ts'
 import type { OwnerRequest } from '../requests/types.ts'
@@ -45,7 +46,7 @@ export function buildTeamView(input: ViewInput): TeamView {
     generatedAt: new Date(snapshot.fetchedAt).toISOString(),
     people: peopleOf(members, items, waiting, config, now, input.ticketWorker === undefined ? [] : [input.ticketWorker]),
     requests,
-    work: workItems(items, config, snapshot.fetchedAt, epicRefsOf(items), doneTimes),
+    work: workItems(items, config, snapshot.fetchedAt, epicRefsOf(items), doneTimes, itemsByRef(items)),
     epics: epicForecasts(items, config, doneTimes, now),
   }
 }

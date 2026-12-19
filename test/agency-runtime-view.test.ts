@@ -11,7 +11,7 @@ import { runRuntime, type RuntimeDeps } from '../src/agency-runtime/handle.ts'
 import type { TeamView } from '../src/agency-runtime/types.ts'
 import { teamViewProblem } from '../src/agency-runtime/validate.ts'
 import { paths, type Paths } from '../src/store.ts'
-import { keysOf, sample } from './agency-runtime-fixture.ts'
+import { keysOf, sample, sampleKeys } from './agency-runtime-fixture.ts'
 import { board, config, sessions, statuses } from './agency-runtime-board.ts'
 import { fakePorts } from './fake-ports.ts'
 import { NOW } from './helpers.ts'
@@ -53,7 +53,7 @@ describe('agency-runtime/1 view', () => {
   })
 
   it('uses only keys that the shared sample also uses', () => {
-    const known = keysOf(sample())
+    const known = sampleKeys()
     const unknown = [...keysOf(view())].filter((key) => !known.has(key))
     assert.deepEqual(unknown, [])
   })
@@ -121,7 +121,7 @@ describe('agency-runtime/1 view', () => {
 
   it('maps statuses, assignees, parents, and whole-number points', () => {
     const byRef = Object.fromEntries(view().work.map((item) => [item.ref, item]))
-    assert.deepEqual(byRef['app#12'], { ref: 'app#12', title: 'Store sessions', status: 'inProgress', assignee: 'SWE1', epic: 'app#100', points: 3 })
+    assert.deepEqual(byRef['app#12'], { ref: 'app#12', title: 'Store sessions', status: 'inProgress', assignee: 'SWE1', epic: 'app#100', parents: [{ ref: 'app#100', title: 'Persistent sessions' }], points: 3 })
     assert.equal(byRef['app#11']?.status, 'release')
     assert.equal(byRef['app#16']?.points, undefined)
   })
@@ -350,7 +350,7 @@ describe('agency-runtime/1 view: requests the team filed', () => {
     file('r-20261008-051000-p1p1', { title: 'Add a frontend agent', kind: 'proposal', document: '## Plan', options: approve })
     const result = view()
     assert.equal(teamViewProblem(result), null)
-    const known = keysOf(sample())
+    const known = sampleKeys()
     assert.deepEqual([...keysOf(result)].filter((key) => !known.has(key)), [])
   })
 })
