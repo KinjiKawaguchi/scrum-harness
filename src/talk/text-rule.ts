@@ -42,7 +42,7 @@ export const isHiddenChar = (codePoint: number): boolean => HIDDEN.some(([from, 
 const isKept = (codePoint: number): boolean => codePoint === 0x0a || codePoint === 0x09
 
 /** Each character of a text with whether it is hidden: a kept sequence is passed over whole, and every other character is judged on its own. */
-function judged(text: string): readonly { readonly character: string; readonly isHidden: boolean }[] {
+export function judged(text: string): readonly { readonly character: string; readonly isHidden: boolean }[] {
   const characters = [...text]
   const points = characters.map((character) => character.codePointAt(0) ?? 0)
   const result: { readonly character: string; readonly isHidden: boolean }[] = []

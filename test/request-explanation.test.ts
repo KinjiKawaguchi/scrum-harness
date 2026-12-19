@@ -246,6 +246,33 @@ describe('a mock part', () => {
     for (const bad of ['a\nb', 'a\tb', 'a\u001bb', 'a\u202eb', 'a\u200bb', 'a\ud800b']) refused(withParts(mock({ title: bad })), /control or hidden/)
   })
 
+  describe('the three subdivision flags (England, Scotland, Wales)', () => {
+    const flags = {
+      England: '\u{1f3f4}\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}',
+      Scotland: '\u{1f3f4}\u{e0067}\u{e0062}\u{e0073}\u{e0063}\u{e0074}\u{e007f}',
+      Wales: '\u{1f3f4}\u{e0067}\u{e0062}\u{e0077}\u{e006c}\u{e0073}\u{e007f}',
+    }
+    const places: readonly (readonly [string, (text: string) => unknown])[] = [
+      ['the html of a page', (text) => withParts(mock({ html: `<p>${text}</p>` }))],
+      ['the fallback of a page', (text) => withParts(mock({ fallback: `Shows ${text}` }))],
+      ['the summary', (text) => ({ summary: `Decide ${text}.`, background, parts: [] })],
+      ['a paragraph', (text) => withParts({ type: 'text', title: 'T', text: `The ${text} line.` })],
+    ]
+
+    it('pass whole in the html and the fallback of a page, the summary and a paragraph', () => {
+      for (const [, flag] of Object.entries(flags)) for (const [, make] of places) ok(make(flag))
+    })
+
+    it('are refused as soon as one tag character is alone, beside a flag or inside it, or the flag is of another subdivision', () => {
+      const lone = '\u{e0067}'
+      const other = '\u{1f3f4}\u{e0067}\u{e0062}\u{e0066}\u{e0072}\u{e007f}'
+      const cut = flags.England.slice(0, -2)
+      for (const [, make] of places) {
+        for (const bad of [lone, `${flags.Wales}${lone}`, `${lone}${flags.Wales}`, other, cut, `${flags.Scotland.slice(0, 4)}${lone}${flags.Scotland.slice(4)}`]) refused(make(bad), /control or hidden/)
+      }
+    })
+  })
+
   it('names mock among the types that exist when a type is not one of them', () => {
     refused(withParts({ type: 'movie' }), /text, delta, table, bars, checklist, caution, source, mock/)
   })
