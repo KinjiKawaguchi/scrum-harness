@@ -1,7 +1,7 @@
 import { beforeEach, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { readDropJson } from '../src/store.ts'
 import { readShellRuns } from '../src/team/shell-wait.ts'
@@ -10,9 +10,10 @@ import { readShellRuns } from '../src/team/shell-wait.ts'
 // SCRUM_TWO_ACCOUNTS_STATE=<the state folder the script made>. The `team-user` job of the workflow makes both with the script, with `--apply`, and runs this.
 const accounts = process.env.SCRUM_TWO_ACCOUNTS?.split(':')
 const state = process.env.SCRUM_TWO_ACCOUNTS_STATE
+const checkout = process.env.SCRUM_TWO_ACCOUNTS_CHECKOUT ?? ''
 const script = join(import.meta.dirname, '..', 'scripts', 'setup-team-user.sh')
 
-describe('the team\'s user on a machine set up by the script', { skip: accounts?.length !== 2 || state === undefined }, () => {
+describe('the team\'s user on a machine set up by the script', { skip: accounts?.length !== 2 || state === undefined || checkout === '' }, () => {
   const [lead = '', team = ''] = accounts ?? []
   const root = state ?? ''
   const asTeam = (...command: string[]): number | null => spawnSync('sudo', ['-n', '-u', team, '--', ...command], { encoding: 'utf8' }).status
@@ -22,7 +23,7 @@ describe('the team\'s user on a machine set up by the script', { skip: accounts?
     writeFileSync(path, text, { mode: 0o640 })
     return path
   }
-  const setUp = () => spawnSync('sudo', ['-n', 'sh', script, '--user', team, '--lead-user', lead, '--state-dir', root, '--apply'], { encoding: 'utf8' })
+  const setUp = () => spawnSync('sudo', ['-n', 'sh', script, '--user', team, '--lead-user', lead, '--state-dir', root, '--checkout', checkout, '--apply'], { encoding: 'utf8' })
   /** What a test left in the drop folders is taken away, as the harness's user, which owns them. */
   const clearDrop = (): void => {
     for (const folder of ['shell-runs', 'auth-refusals', 'identity']) for (const name of readdirSync(join(root, 'drop', folder))) rmSync(join(root, 'drop', folder, name), { recursive: true, force: true })
@@ -92,6 +93,25 @@ describe('the team\'s user on a machine set up by the script', { skip: accounts?
     assert.equal(asTeam('rm', '-rf', join(drop, 'pipe.json'), join(drop, 'dir.json')), 0)
   })
 
+  it('is not set up under a home folder that is closed to the team\'s user, and is outside it', () => {
+    const home = `/home/${lead}`
+    const before = statSync(home).mode & 0o777
+    const inside = join(home, 'zz-state')
+    chmodSync(home, 0o750)
+    try {
+      const refused = spawnSync('sudo', ['-n', 'sh', script, '--user', team, '--lead-user', lead, '--state-dir', inside, '--checkout', checkout, '--apply'], { encoding: 'utf8' })
+      assert.notEqual(refused.status, 0, refused.stdout)
+      assert.match(refused.stderr, new RegExp(`${team} cannot reach ${inside}`))
+    } finally {
+      chmodSync(home, before)
+      spawnSync('sudo', ['-n', 'rm', '-rf', inside])
+    }
+    const outside = setUp()
+    assert.equal(outside.status, 0, outside.stderr)
+    assert.equal(asTeam('test', '-x', root), 0, 'the user reaches the state folder outside the home')
+    assert.equal(asTeam('test', '-x', join(checkout, 'bin', 'scrum')), 0, 'and the checkout')
+  })
+
   it('is not set up again over a pipe, a folder, a link or a second name in a drop folder, and is once they are gone', () => {
     const drop = join(root, 'drop', 'auth-refusals')
     const own = join(drop, 'own.json')
@@ -123,13 +143,7 @@ describe('the team\'s user on a machine set up by the script', { skip: accounts?
     assert.equal(set.status, 0, set.stderr)
     assert.equal(spawnSync('stat', ['-c', '%G:%a', config], { encoding: 'utf8' }).stdout.trim(), `${team}:640`)
     assert.equal(asTeam('cat', config), 0, 'and can read it after')
-    // The checkout is the harness user's and may be closed to the team's user: the program is copied where every account can read it.
-    const code = mkdtempSync('/var/tmp/scrum-code-')
-    cpSync(join(import.meta.dirname, '..', 'src'), join(code, 'src'), { recursive: true })
-    cpSync(join(import.meta.dirname, '..', 'package.json'), join(code, 'package.json'))
-    chmodSync(code, 0o755)
-    spawnSync('chmod', ['-R', 'a+rX', code])
-    const cli = join(code, 'src', 'cli.ts')
+    const cli = join(checkout, 'src', 'cli.ts')
     const env = ['env', `SCRUM_STATE_DIR=${root}`, `SCRUM_DROP_DIR=${join(root, 'drop')}`, 'SCRUM_NAME=SWE1']
     for (const event of ['SessionStart', 'UserPromptSubmit', 'PostToolUse', 'Notification', 'Stop']) {
       const done = spawnSync('sudo', ['-n', '-u', team, ...env, process.execPath, '--experimental-strip-types', '--no-warnings', cli, 'hook', event], { encoding: 'utf8', input: JSON.stringify({ session_id: 'u-session', hook_event_name: event, tool_name: 'Read', tool_input: {}, stop_hook_active: false }), timeout: 30_000 })
