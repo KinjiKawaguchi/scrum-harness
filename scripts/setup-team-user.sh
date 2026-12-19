@@ -232,7 +232,7 @@ reach_all
 # not a rule for every run-as user, which would give root's `sudo` this path too), the programs the sessions of U find by name.
 rule_text() {
   printf '%s ALL=(%s) NOPASSWD: ALL\n' "$lead" "$user"
-  [ -z "$tools_dir" ] || printf 'Defaults>%s secure_path="%s"\n' "$user" "$session_path"
+  [ -z "$tools_dir" ] || printf 'Defaults%.0s secure_path="%s"\n' "$user" "$session_path"
 }
 
 if [ "$apply" = 1 ]; then
