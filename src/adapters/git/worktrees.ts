@@ -7,6 +7,9 @@ import { type Run, runOrThrow } from '../run.ts'
 import { realProcesses, stopProcessesIn, type OsProcesses } from './stop-processes.ts'
 import type { Worktrees } from '../../ports/index.ts'
 
+/** How long a step that writes a whole tree or reads a whole repository may take: a network disk at its limit needs minutes where a local one needs seconds. */
+const SLOW_DISK_MS = 15 * 60_000
+
 const REPO_NAME = /^[A-Za-z0-9][A-Za-z0-9-]*\/(?!\.{1,2}$)[A-Za-z0-9._-]+$/
 
 /**
@@ -27,26 +30,38 @@ export function gitWorktrees(plainRun: Run, os: OsProcesses = realProcesses): Wo
   /** The commit the repository's own address gives for `ref`, fetched without a remote of the clone; null when it cannot be. */
   const fetchedTip = (repoPath: string, repo: string | undefined, ref: string): string | null => {
     if (repo === undefined || !REPO_NAME.test(repo)) return null
-    if (git(repoPath, 'fetch', '--no-tags', '--quiet', `https://github.com/${repo}.git`, ref).status !== 0) return null
+    if (run('git', ['-C', repoPath, 'fetch', '--no-tags', '--quiet', `https://github.com/${repo}.git`, ref], SLOW_DISK_MS).status !== 0) return null
     const tip = git(repoPath, 'rev-parse', '--verify', '--quiet', 'FETCH_HEAD^{commit}')
     return tip.status === 0 && /^[0-9a-f]{40}$/.test(tip.stdout.trim()) ? tip.stdout.trim() : null
+  }
+  /** `git worktree add` with the time a slow disk needs: it writes every file of the tree. */
+  const addWorktree = (repoPath: string, args: readonly string[]): void => {
+    const result = run('git', ['-C', repoPath, 'worktree', 'add', ...args], SLOW_DISK_MS)
+    if (result.status !== 0) throw new Error(`git worktree add failed${result.status === null ? ` (not done in ${SLOW_DISK_MS / 60_000} minutes)` : ''}: ${(result.stderr || result.stdout).trim().slice(0, 300)}`)
+  }
+  /** What a failed `add` leaves behind that it made itself: the folder, its record in the clone, and the branch. What was there before is not touched. */
+  const cleanUp = (repoPath: string, dir: string, branch: string, wasDirThere: boolean, wasBranchThere: boolean): void => {
+    if (!wasDirThere && existsSync(dir)) rmSync(dir, { recursive: true, force: true })
+    git(repoPath, 'worktree', 'prune')
+    if (!wasBranchThere && has(repoPath, `refs/heads/${branch}`)) git(repoPath, 'branch', '-D', branch)
   }
   return {
     add: ({ repoPath, dir, branch, base, startAt, repo }) => {
       const why = refusal(repoPath)
       if (why !== null) throw new Error(why)
-      if (has(repoPath, `refs/heads/${branch}`)) {
-        runOrThrow(run, 'git', ['-C', repoPath, 'worktree', 'add', dir, branch])
-        return
+      const wasDirThere = existsSync(dir)
+      const wasBranchThere = has(repoPath, `refs/heads/${branch}`)
+      try {
+        if (wasBranchThere) return addWorktree(repoPath, [dir, branch])
+        if (startAt !== undefined) return addWorktree(repoPath, ['-b', branch, dir, startAt])
+        // The repository's own copy of the base is the better start, and a clone that cannot reach it still has its own.
+        const fetched = fetchedTip(repoPath, repo, base)
+        const from = fetched ?? (has(repoPath, `refs/remotes/origin/${base}`) ? `origin/${base}` : base)
+        addWorktree(repoPath, ['-b', branch, dir, from])
+      } catch (error) {
+        cleanUp(repoPath, dir, branch, wasDirThere, wasBranchThere)
+        throw error
       }
-      if (startAt !== undefined) {
-        runOrThrow(run, 'git', ['-C', repoPath, 'worktree', 'add', '-b', branch, dir, startAt])
-        return
-      }
-      // The repository's own copy of the base is the better start, and a clone that cannot reach it still has its own.
-      const fetched = fetchedTip(repoPath, repo, base)
-      const from = fetched ?? (has(repoPath, `refs/remotes/origin/${base}`) ? `origin/${base}` : base)
-      runOrThrow(run, 'git', ['-C', repoPath, 'worktree', 'add', '-b', branch, dir, from])
     },
     remove: (repoPath, dir) => {
       const why = refusal(repoPath)
@@ -66,7 +81,7 @@ export function gitWorktrees(plainRun: Run, os: OsProcesses = realProcesses): Wo
       if (!/^[0-9a-f]{40}$/.test(commit) || !REPO_NAME.test(repo)) return false
       return guarded(repoPath, false, () => {
         const isThere = (): boolean => git(repoPath, 'cat-file', '-e', `${commit}^{commit}`).status === 0
-        return isThere() || (git(repoPath, 'fetch', '--no-tags', '--quiet', `https://github.com/${repo}.git`, commit).status === 0 && isThere())
+        return isThere() || (run('git', ['-C', repoPath, 'fetch', '--no-tags', '--quiet', `https://github.com/${repo}.git`, commit], SLOW_DISK_MS).status === 0 && isThere())
       })
     },
     removeScratch,
