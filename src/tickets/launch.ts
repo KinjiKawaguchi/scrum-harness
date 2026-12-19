@@ -14,7 +14,7 @@ import { areaBriefsOf } from './areas.ts'
 import type { TicketConfig } from './config.ts'
 import { firstPrompt, type PromptFacts } from './first-prompt.ts'
 import { approveTrustedImports } from './import-trust.ts'
-import { deniedToolsOf, keptPathsOf, keyScopeOf, projectHookFilesOf } from './key-scope.ts'
+import { deniedToolsOf, keptPathsOf, keyScopeOf, PROJECT_HOOK_NAMES, projectHookFilesOf } from './key-scope.ts'
 import { envOf } from './build-config.ts'
 import { labelOf } from './ref.ts'
 import { orgLaunchRefusal } from './org-launch.ts'
@@ -103,6 +103,19 @@ type Begun = {
   readonly configDir: string | undefined
 }
 
+/**
+ * Why a session is not started in the worktree, or null: it holds a project hook, settings or MCP file that the base commit does not (`PROJECT_HOOK_NAMES`),
+ * which would run its code as the session starts. However the file came to be there, a person looks at it first; the guards that refuse a session the writing of
+ * it are a deterrent, and this is what holds.
+ */
+function projectHooksProblem(ports: Ports, dir: string, base: string): string | null {
+  const changed = ports.worktrees.changedFrom(dir, base, PROJECT_HOOK_NAMES)
+  if (changed === null) return `the worktree's project hook files could not be compared with ${base}, so no session is started in it until a person looks`
+  if (changed.length === 0) return null
+  const shown = changed.slice(0, 5).join(', ')
+  return `the worktree has ${shown}${changed.length > 5 ? ` and ${changed.length - 5} more` : ''} that ${base} does not have: they run code the next time a session starts there, so a person looks at them first`
+}
+
 /** Makes the worktree unless it is there, starts the window, and keeps the record; a worktree made here is removed again when the window cannot be started. */
 function begin(started: Begun, makePlan: () => ReturnType<typeof planMember>): string {
   const { ports, deps, repoPath, dir, from, account, config, record } = started
@@ -117,6 +130,11 @@ function begin(started: Begun, makePlan: () => ReturnType<typeof planMember>): s
     }
   }
   const undo = (): void => (isThere ? undefined : removeQuietly(ports, repoPath, dir))
+  const unsafe = projectHooksProblem(ports, dir, record.base)
+  if (unsafe !== null) {
+    undo()
+    return `${name}: not started: ${unsafe}`
+  }
   const planned = makePlan()
   if ('problem' in planned) {
     undo()

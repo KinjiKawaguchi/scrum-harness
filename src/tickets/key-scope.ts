@@ -60,4 +60,5 @@ export const keptPathsOf = (scope: KeyScope, stateDir?: string, projectFiles: re
  * it into place. A session that changes one of them runs its own code at its next start, outside the limits this session was given, so a ticket session is
  * kept from changing them; a change to them is a person's, made outside a ticket session.
  */
-export const projectHookFilesOf = (worktree: string): readonly string[] => ['.claude', '.codex', '.mcp.json'].map((name) => join(worktree, name))
+export const PROJECT_HOOK_NAMES: readonly string[] = ['.claude', '.codex', '.mcp.json']
+export const projectHookFilesOf = (worktree: string): readonly string[] => PROJECT_HOOK_NAMES.map((name) => join(worktree, name))

@@ -81,6 +81,14 @@ describe('a session that stopped before its ticket was done', () => {
     assert.equal(saved[0]?.deadSince, undefined)
   })
 
+  it('is not started again in a worktree that now holds a project hook file its base does not', () => {
+    const w = world([record(42)], { windows: [] })
+    const ports = { ...w.ports, worktrees: { ...w.ports.worktrees, changedFrom: () => ['.claude/settings.json'] } }
+    const lines = endTicketSessions(config, ports, w.deps)
+    assert.match(lines.join('\n'), /app-42: .*not started: the worktree has \.claude\/settings\.json that main does not have/)
+    assert.equal(w.started.length, 0)
+  })
+
   it('is not brought back once its record is removed by hand: only a record is started again', () => {
     const w = world([record(1)], { windows: [] })
     saveTicketSessions(w.p.ticketSessions, [])

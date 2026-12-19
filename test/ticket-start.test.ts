@@ -428,6 +428,28 @@ describe('how far a ticket session is trusted when it takes the launch entry of 
     for (const name of ['.claude', '.codex', '.mcp.json']) assert.match(profile, new RegExp(`app-42/${name.replace(/[./]/g, '\\$&')}"="read"`), name)
   })
 
+  it('does not start a session in a worktree that holds a project hook file the base does not, and removes a worktree it made', () => {
+    const asked: { dir: string; base: string; names: readonly string[] }[] = []
+    const removed: string[] = []
+    const refuse = (changed: readonly string[] | null) => {
+      const w = world()
+      const ports = { ...w.ports, worktrees: { ...w.ports.worktrees, changedFrom: (dir: string, base: string, names: readonly string[]) => (asked.push({ dir, base, names }), changed), remove: (_repo: string, dir: string) => void removed.push(dir) } }
+      return { w, text: startTicket(configWith(), ports, as('Alice')(state()), 'app#42', false) }
+    }
+    const planted = refuse(['.claude/settings.json'])
+    assert.match(planted.text, /^app-42: not started: the worktree has \.claude\/settings\.json that main does not have: .*a person looks at them first/)
+    assert.equal(planted.w.started.length, 0)
+    assert.deepEqual(removed, [join(worktrees, 'app-42')])
+    assert.deepEqual(asked[0], { dir: join(worktrees, 'app-42'), base: 'main', names: ['.claude', '.codex', '.mcp.json'] })
+    const unreadable = refuse(null)
+    assert.match(unreadable.text, /^app-42: not started: the worktree's project hook files could not be compared with main/)
+    assert.equal(unreadable.w.started.length, 0)
+    const many = refuse(['.claude/a', '.claude/b', '.claude/c', '.claude/d', '.claude/e', '.codex/f', '.mcp.json'])
+    assert.match(many.text, /and 2 more that main does not have/)
+    const none = refuse([])
+    assert.match(none.text, /^app-42: started/)
+  })
+
   it('still takes the member\'s configuration folder, which is the login the session runs under', () => {
     const w = world()
     const config = configWith({ TrustingClaude: { ...trusting, configDir: join(tmpdir(), 'login-b') } })
