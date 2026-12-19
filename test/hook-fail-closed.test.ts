@@ -1,13 +1,18 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import type { Config } from '../src/config.ts'
 import { COULD_NOT_DECIDE, guarded } from '../src/hooks/fail-closed.ts'
+import { handleHook, type HookDeps } from '../src/hooks/handlers.ts'
 import { MOST_DEPTH, simpleCommands, TOO_DEEP } from '../src/hooks/shell-words.ts'
 import { paths } from '../src/store.ts'
+import { bashActionReader } from '../src/adapters/github/action-reader.ts'
+import { fakePorts } from './fake-ports.ts'
+import { config as base, NOW } from './helpers.ts'
 
 const CLI = fileURLToPath(new URL('../src/cli.ts', import.meta.url))
 const decision = (stdout: unknown): string | undefined => (stdout as { hookSpecificOutput?: { permissionDecision?: string } } | undefined)?.hookSpecificOutput?.permissionDecision
@@ -56,6 +61,49 @@ describe('a hook that fails before it has decided', () => {
 
   it('through the command: with no configuration there is no team, and the call is let through', () => {
     assert.deepEqual(run('PreToolUse', null), { status: 0, stdout: '' })
+  })
+
+  const runWith = (event: string, config: object, prepare: (dir: string) => void = () => undefined) => {
+    const dir = mkdtempSync(join(tmpdir(), 'scrum-fail-closed-cli-'))
+    writeFileSync(join(dir, 'config.json'), JSON.stringify(config))
+    prepare(dir)
+    const done = spawnSync(process.execPath, ['--experimental-strip-types', '--no-warnings', CLI, 'hook', event], { env: { ...process.env, SCRUM_STATE_DIR: dir }, input: JSON.stringify({ session_id: 's', tool_name: 'Bash', tool_input: { command: 'ls' } }), encoding: 'utf8', timeout: 30_000 })
+    return { status: done.status, stdout: done.stdout }
+  }
+
+  it('through the command: a configuration whose ports cannot be built refuses a PreToolUse and does nothing for another event', () => {
+    const unbuildable = { ...base, adapters: { module: '/nonexistent/module.mjs' } }
+    const refused = runWith('PreToolUse', unbuildable)
+    assert.equal(refused.status, 0)
+    assert.equal(decision(JSON.parse(refused.stdout)), 'deny')
+    assert.deepEqual(runWith('PostToolUse', unbuildable), { status: 0, stdout: '' })
+  })
+
+  it('through the command: a file of words that cannot be written does not change what the hook decides, and does not end it with an error', () => {
+    const done = runWith('PreToolUse', base, (dir) => mkdirSync(join(dir, 'cache', 'shell-patterns'), { recursive: true }))
+    assert.deepEqual([done.status, done.stdout], [0, ''])
+  })
+})
+
+describe('a command line the reader gave up on, at PreToolUse', () => {
+  const owned = { ...base, mergeNotice: { logins: ['train'], ids: [], label: 'merge-ready' } } as Config
+  const deep = `echo ${'$(('.repeat(6000)}1${'))'.repeat(6000)}; gh pr create --title t --body Why`
+  const call = (command: string) => ({ session_id: 's', tool_name: 'Bash', tool_input: { command } })
+  const deps = (name: string | null, config: Config): HookDeps => ({
+    p: paths(mkdtempSync(join(tmpdir(), 'scrum-fail-closed-hook-'))), config, now: NOW, identity: name === null ? null : { sessionId: `sid-${name}`, name, pid: null },
+    ports: { actions: bashActionReader(config), code: fakePorts().code, sessions: fakePorts().sessions }, spawnRefresh: () => undefined, spawnCheckpoint: () => undefined, spawnMoveRefused: () => undefined,
+  })
+
+  it('is refused to a member, to the lead, and with the owner\'s messages off, before any guard reads words', () => {
+    for (const name of ['SWE1', 'TechLead']) {
+      assert.equal(decision(handleHook('PreToolUse', call(deep), deps(name, owned)).stdout), 'deny', name)
+      assert.equal(decision(handleHook('PreToolUse', call(deep), deps(name, base)).stdout), 'deny', `${name}, no merge notice`)
+    }
+  })
+
+  it('is let through to a session that is not of the team, and an ordinary line is not touched', () => {
+    assert.equal(handleHook('PreToolUse', call(deep), deps(null, owned)).stdout, undefined)
+    assert.equal(handleHook('PreToolUse', call('echo $(echo hi); ls'), deps('TechLead', owned)).stdout, undefined)
   })
 })
 

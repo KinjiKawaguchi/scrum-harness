@@ -5,7 +5,7 @@ import { configPath } from '../config.ts'
 import type { Paths } from '../store.ts'
 import type { KeyScope } from '../tickets/key-scope.ts'
 import { KEY_REASON, keysReason, type KeyTools } from './key-guard.ts'
-import { isSubstituted, simpleCommands, TOO_DEEP, type SimpleCommand } from './shell-words.ts'
+import { isSubstituted, simpleCommands, type SimpleCommand } from './shell-words.ts'
 
 /**
  * What the `PreToolUse` guard refuses an agent of the team while the owner's messages are on: the commands and file writes that would make the owner's
@@ -304,15 +304,11 @@ export type GuardScope = {
   readonly project?: ProjectFiles
 }
 
-/** What a command that the reader gave up on is refused for: a line the guard cannot read is a line it cannot clear. */
-const UNREADABLE_REASON = 'it is a command line that the guard cannot read'
-
 function bashReason(source: string, p: Paths, scope: GuardScope): string | null {
   const isRuntimeGuarded = scope.isRuntimeGuarded ?? scope.isStoreGuarded
   let cwd: string | null = null
   const tools: KeyTools = { expand: (word) => { const path = expanded(word, p); return path.includes('$') ? null : path }, canonical, subcommand: agencySubcommand }
   for (const command of allCommands(source)) {
-    if (command.words.includes(TOO_DEEP)) return UNREADABLE_REASON
     const words = effective(command.words)
     cwd = movedTo(words, p, cwd)
     const name = basename(words[0] ?? '')

@@ -20,6 +20,7 @@ import { readTicketSessions } from '../tickets/sessions.ts'
 import { productOf } from './product.ts'
 import { promptLineOf } from './prompt-line.ts'
 import { selfGuardReason } from './self-guard.ts'
+import { simpleCommands, TOO_DEEP } from './shell-words.ts'
 import { takeNotices } from '../notices/mailbox.ts'
 import { prOwnerReason } from './pr-owner-guard.ts'
 import { hasStopMeasure, noteStopMeasure } from './stop-measure.ts'
@@ -104,7 +105,19 @@ function selfGuard(input: HookInput, deps: HookDeps): HookResult | null {
   return reason === null ? null : deny(`this is refused to an agent of the team: ${reason}. The owner's messages and decisions reach the team through the node; if the owner wants this done, they do it at their terminal.`)
 }
 
+/**
+ * A line the reader of command words gave up on (it goes deeper than the reader reads) is refused to every session of the team, before any guard reads words: a guard
+ * that sees only the part that was read would let the rest through, and so would every guard added later.
+ */
+function unreadableLine(input: HookInput, deps: HookDeps): HookResult | null {
+  const command = bashCommand(input)
+  if (deps.identity === null || command === null) return null
+  return simpleCommands(command).some((one) => one.words.includes(TOO_DEEP)) ? deny('it is a command line that the guard cannot read') : null
+}
+
 function guard(input: HookInput, deps: HookDeps): HookResult {
+  const unreadable = unreadableLine(input, deps)
+  if (unreadable !== null) return unreadable
   const own = selfGuard(input, deps)
   if (own !== null) return own
   const ownerLine = prOwnerReason(input, deps.config, deps.identity?.name ?? null)
