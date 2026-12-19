@@ -52,6 +52,12 @@ export function aimsOfTeam(definition: Definition, unit: UnitEntry | undefined, 
   return unit !== undefined && unit.aims.length > 0 ? unit.aims : (definition.teamAims[team] ?? [])
 }
 
+/** How many entries of the team's plan are not shaped as an aim, from the same place `aimsOfTeam` reads. */
+export function skippedAimsOfTeam(definition: Definition, unit: UnitEntry | undefined, team: string): number {
+  if (unit !== undefined && unit.aims.length > 0) return unit.skippedAims
+  return (unit?.skippedAims ?? 0) + (definition.teamSkippedAims[team] ?? 0)
+}
+
 /**
  * The report: each epic the team's plan aims at, with its KPI, the unit's target and deadline, and that no reading is there; then each open epic of the board that aims
  * at none, said so, so that the lead can add an aim or say why it has none. `epics` are the open epics of the board by reference and title.
@@ -63,9 +69,12 @@ export function aimsReport(definition: Definition, unitId: string, team: string,
   const without = [...epics].filter(([ref]) => !aimed.has(ref))
   const head = `Aims of the team ${team} (unit ${unitId}, org definition version ${definition.version})`
   const none = aims.length === 0 ? ['The definition states no aim for this team.'] : []
+  const skipped = skippedAimsOfTeam(definition, unit, team)
+  const malformed = skipped === 0 ? [] : [`${skipped} ${skipped === 1 ? 'entry' : 'entries'} of the team's plan ${skipped === 1 ? 'is' : 'are'} not shaped as an aim (an epic and a KPI are both needed), so ${skipped === 1 ? 'it is' : 'they are'} left out.`]
   return [
     head,
     ...none,
+    ...malformed,
     ...aims.flatMap((aim) => ['', ...aimLines(aim, epics.get(aim.epic), unit, definition.kpis, today)]),
     ...without.flatMap(([ref, title]) => ['', `${ref} ${title}`, '  aims at no KPI: add an aim to the team\'s plan, or say why it has none']),
   ].join('\n')
