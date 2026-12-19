@@ -77,6 +77,8 @@ export type BoardWriter = {
   readonly canAssign: boolean
   readonly assign: (item: BoardItem, member: string) => void
   readonly setStatus: (item: BoardItem, status: string) => void
+  /** Optional (a writer without it cannot be moved by a tool that sets Status alone). Whether `setStatus` has a means of writing Status, without the assignee `canAssign` also needs. */
+  readonly canSetStatus?: boolean
   /** Whether a way to set the blocked reason exists. Without it, a decision cannot unblock an item. */
   readonly canSetReason: boolean
   readonly setReason: (item: BoardItem, reason: string) => void

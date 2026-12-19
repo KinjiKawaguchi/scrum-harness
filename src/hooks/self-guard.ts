@@ -295,9 +295,17 @@ function allCommands(source: string, depth = 0): readonly SimpleCommand[] {
 }
 
 /** What a session is kept from: the harness's own store while the owner's messages are on (`isStoreGuarded`), and the Workers' keys (`keys`, for a ticket session). */
-export type GuardScope = { readonly isStoreGuarded: boolean; readonly keys: KeyScope | null; /** The files of a ticket session's worktree that it may not write */ readonly project?: ProjectFiles }
+export type GuardScope = {
+  readonly isStoreGuarded: boolean
+  readonly keys: KeyScope | null
+  /** Whether the runtime's command and socket are refused: with the store while the owner's messages are on, and whenever the runtime offers an op that changes the team's work. It is `isStoreGuarded` when not given. */
+  readonly isRuntimeGuarded?: boolean
+  /** The files of a ticket session's worktree that it may not write */
+  readonly project?: ProjectFiles
+}
 
 function bashReason(source: string, p: Paths, scope: GuardScope): string | null {
+  const isRuntimeGuarded = scope.isRuntimeGuarded ?? scope.isStoreGuarded
   let cwd: string | null = null
   const tools: KeyTools = { expand: (word) => { const path = expanded(word, p); return path.includes('$') ? null : path }, canonical, subcommand: agencySubcommand }
   for (const command of allCommands(source)) {
@@ -307,9 +315,9 @@ function bashReason(source: string, p: Paths, scope: GuardScope): string | null 
     const keyReason = scope.keys === null ? null : keysReason(command, words, scope.keys, cwd, tools)
     if (keyReason !== null) return keyReason
     if (scope.project !== undefined && writesProject(command, words, scope.project, p, cwd)) return PROJECT_REASON
+    if (isRuntimeGuarded && runsRuntime(words)) return "it calls the harness's runtime command, which the node alone uses"
+    if (isRuntimeGuarded && SOCKET_TOOLS.has(name) && words.some((word) => word.includes('.runtime.so'))) return "it talks to the harness's runtime socket, which the node alone uses"
     if (!scope.isStoreGuarded) continue
-    if (runsRuntime(words)) return "it calls the harness's runtime command, which the node alone uses"
-    if (SOCKET_TOOLS.has(name) && words.some((word) => word.includes('.runtime.so'))) return "it talks to the harness's runtime socket, which the node alone uses"
     if (signs(words)) return 'it signs with a key kept in a file, which would make the words of the owner appear'
     if (writesStore(command, words, p, cwd)) return "it writes the harness's configuration or its message store"
   }

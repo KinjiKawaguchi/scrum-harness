@@ -1,4 +1,5 @@
 import { talkOf } from '../agency-runtime/config.ts'
+import { offersWorkOps } from '../agency-runtime/work-ops.ts'
 import { checkGuard } from '../board/commands.ts'
 import { loadSnapshot } from '../board/snapshot.ts'
 import type { Config } from '../config.ts'
@@ -29,7 +30,7 @@ export type HookDeps = {
   readonly now: Date
   readonly identity: Identity | null
   /** Uses the reading of operations (actions), the issues that a PR touches (code), and activity (sessions) */
-  readonly ports: Pick<Ports, 'actions' | 'code' | 'sessions'> & Partial<Pick<Ports, 'board' | 'issues' | 'transcripts' | 'agentRecords'>>
+  readonly ports: Pick<Ports, 'actions' | 'code' | 'sessions'> & Partial<Pick<Ports, 'board' | 'issues' | 'transcripts' | 'agentRecords' | 'writer' | 'ticketMaker'>>
   /** Starts the board re-fetch in the background */
   readonly spawnRefresh: () => void
   /** Starts the checkpoint recording in the background */
@@ -90,11 +91,14 @@ function selfGuard(input: HookInput, deps: HookDeps): HookResult | null {
   if (identity === null) return null
   const ticketSession = config.launch?.ticket === undefined ? undefined : readTicketSessions(deps.p.ticketSessions).find((one) => one.name === identity.name)
   const isTicketSession = ticketSession !== undefined
-  const isStoreGuarded = (talkOf(config) !== null || config.mergeNotice !== undefined) && (roleOf(identity.name, config) !== null || isTicketSession)
-  if (!isStoreGuarded && !isTicketSession) return null
+  const isTeamAgent = roleOf(identity.name, config) !== null || isTicketSession
+  const isStoreGuarded = (talkOf(config) !== null || config.mergeNotice !== undefined) && isTeamAgent
+  // The runtime's ops that change the team's work trust their caller as the node, so no agent of the team calls the runtime by hand while one is offered, messages or not.
+  const isRuntimeGuarded = isStoreGuarded || (isTeamAgent && offersWorkOps(config, deps.ports))
+  if (!isRuntimeGuarded && !isTicketSession) return null
   const keys = isTicketSession ? keyScopeOf(config) : isStoreGuarded ? noticeKeyScopeOf(config) : null
   const project = ticketSession === undefined ? undefined : { root: ticketSession.worktree, files: projectHookFilesOf(ticketSession.worktree) }
-  const reason = selfGuardReason(input, deps.p, { isStoreGuarded, keys, ...(project === undefined ? {} : { project }) })
+  const reason = selfGuardReason(input, deps.p, { isStoreGuarded, keys, isRuntimeGuarded, ...(project === undefined ? {} : { project }) })
   return reason === null ? null : deny(`this is refused to an agent of the team: ${reason}. The owner's messages and decisions reach the team through the node; if the owner wants this done, they do it at their terminal.`)
 }
 

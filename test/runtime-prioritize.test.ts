@@ -123,6 +123,18 @@ describe('the prioritize op', () => {
     assert.deepEqual(written, [])
   })
 
+  it('does not set the priority, in either order of the board, of a ticket of another owner\'s repository that has the same reference, and gives no prioritizeWith for it', () => {
+    for (const order of ['other first', 'own first']) {
+      const same = [other(7, { repo: 'bob/app' }), own(7)]
+      const board = order === 'other first' ? same : [...same].reverse()
+      writeFileSync(join(shared, 'board-k1.json'), JSON.stringify({ version: 1, key: 'k1', fetchedAt: NOW.toISOString(), board: { items: board, openIssues: [] } }))
+      written.length = 0
+      const { exitCode, body } = run({ target: 'app#7', priority: 'highest' })
+      assert.deepEqual([exitCode, body.error?.status, written], [1, 404, []], order)
+      assert.equal(JSON.stringify(tickets()).includes('"prioritizeWith":"app#7"'), false, order)
+    }
+  })
+
   it('refuses, as an unknown ticket, a ticket the team does not list, a reference it made up, and a decider who is not the owner', () => {
     for (const extra of [{ target: 'app#4' }, { target: 'app#99' }, { byParticipant: 'SWE1' }]) {
       const { exitCode, body } = run(extra)

@@ -15,8 +15,21 @@ import { workStatusOf } from './work.ts'
 /** The place for a ticket in no epic, as `Tickets.createWith` gives it. An epic's is its own reference, which always holds a `#`, so the two never meet. */
 export const NEW_TICKET_TARGET = 'new'
 
+/** The labels that more than one of the items have: a reference names no one of them, since it drops the owner of the repository (`acme/app#2` and `bob/app#2` are both `app#2`). */
+const sharedLabels = (items: readonly BoardItem[]): ReadonlySet<string> => new Set([...Map.groupBy(items, label)].filter(([, same]) => same.length > 1).map(([name]) => name))
+
+/** The one item of the board that a reference names, or undefined when there is none or when more than one has it (then it is not told apart, and it is no target). */
+export function itemNamed(items: readonly BoardItem[], ref: string): BoardItem | undefined {
+  const same = items.filter((item) => label(item) === ref)
+  return same.length === 1 ? same[0] : undefined
+}
+
 /** What a team's tickets say, with the places a ticket may be made: `createWith` on the answer and on each epic, given only while the runtime lists `createTicket`. */
-export type TicketsAnswer = Omit<Tickets, 'epics'> & { readonly createWith?: string; readonly epics: Array<Epic & { readonly createWith?: string }> }
+export type TicketsAnswer = Omit<Tickets, 'epics' | 'withoutEpic'> & {
+  readonly createWith?: string
+  readonly epics: Array<Omit<Epic, 'children'> & { readonly createWith?: string; readonly moveWith?: string; readonly children: Array<Ticket & { readonly moveWith?: string }> }>
+  readonly withoutEpic: Array<Ticket & { readonly moveWith?: string }>
+}
 
 /** The limits of an answer, as the contract has them: a node refuses an answer beyond them whole. */
 export const MOST_EPICS = 500
@@ -57,13 +70,15 @@ function isListedWithoutEpic(item: BoardItem, config: Config, now: Date): boolea
 }
 
 /**
- * The tickets the team answers for (with `prioritizeWith` when `canPrioritize`), from the whole board (every team's items): the epics whose Team is the team's with every child, and the team's open tickets in no epic, with the done ones that closed in the last `DONE_WITHOUT_EPIC_DAYS` days.
+ * The tickets the team answers for (with `prioritizeWith` when `canPrioritize`, and `moveWith` when `canMove`), from the whole board (every team's items): the epics whose Team is the team's with every child, and the team's open tickets in no epic, with the done ones that closed in the last `DONE_WITHOUT_EPIC_DAYS` days.
  * `now` is the time of the request, which the age of a done ticket is counted to.
  */
-export function ticketsOf(items: readonly BoardItem[], config: Config, org: string, team: string, generatedAt: string, canPrioritize = false, now: Date = new Date(generatedAt), canCreate = false): TicketsAnswer | RuntimeError {
+export function ticketsOf(items: readonly BoardItem[], config: Config, org: string, team: string, generatedAt: string, canPrioritize = false, now: Date = new Date(generatedAt), canCreate = false, canMove = false): TicketsAnswer | RuntimeError {
   const itemOf = itemsByRef(items)
   const tickets = items.filter((item) => isTicket(item, config))
   const refs = new Set(tickets.map(label))
+  // A reference that two items share names neither as a target: `prioritizeWith` and `moveWith` are left out, so the node never offers it, and the ops answer 404.
+  const shared = sharedLabels(items)
   /** The epic at the top of an item's chain of parents that are on the board, or null when it has no parent on the board. */
   const rootOf = (item: BoardItem): string | null => {
     const chain: string[] = []
@@ -87,7 +102,8 @@ export function ticketsOf(items: readonly BoardItem[], config: Config, org: stri
       ...(typeof item.points === 'number' && Number.isInteger(item.points) && item.points >= 0 ? { points: item.points } : {}),
       ...(priority === undefined ? {} : { priority }),
       ...(effective === undefined ? {} : { effectivePriority: effective }),
-      ...(canPrioritize && isTarget(ref) ? { prioritizeWith: ref } : {}),
+      ...(canPrioritize && isTarget(ref) && !shared.has(ref) ? { prioritizeWith: ref } : {}),
+      ...(canMove && isTarget(ref) && !shared.has(ref) ? { moveWith: ref } : {}),
       pullRequests: pullRequestsOf(ref, openByIssue),
     }
   }
@@ -125,7 +141,7 @@ export function readTickets(deps: RuntimeDeps, org: string, team: string): { rea
   const items = whole === null ? (snapshot?.items ?? []) : whole.board.items
   const generatedAt = new Date(whole === null ? (snapshot?.fetchedAt ?? now.toISOString()) : whole.fetchedAt).toISOString()
   const canCreate = createTicketOf(config) !== null && ports.ticketMaker !== null
-  const answer = ticketsOf(items, config, org, team, generatedAt, ports.writer.setPriority !== undefined, now, canCreate)
+  const answer = ticketsOf(items, config, org, team, generatedAt, ports.writer.setPriority !== undefined, now, canCreate, ports.writer.canSetStatus === true)
   return 'status' in answer ? { error: answer } : { items, answer }
 }
 
