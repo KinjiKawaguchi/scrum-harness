@@ -42,7 +42,7 @@ describe('a report of a machine that carries what its sessions\' hooks noted', (
     const bad: readonly unknown[] = [{ ...report(), shellWaits: 'x' }, { ...report(), shellWaits: Array.from({ length: 51 }, () => wait) }, { ...report(), other: [] }]
     for (const one of bad) assert.equal(parseRemoteReport(JSON.stringify(one)), null, JSON.stringify(one).slice(0, 80))
     const notes: readonly unknown[] = [
-      { ...wait, extra: 1 }, { ...wait, command: 'sleep 9999' }, { ...wait, command: 'cargo build --release' }, { ...wait, since: 'soon' }, { ...wait, since: '2026-12-19T13:00:00Z' + ' '.repeat(40) }, { ...wait, name: '../x' }, 3, null,
+      { ...wait, extra: 1 }, { ...wait, command: 'sleep 9999' }, { ...wait, command: 'cargo build --release' }, { ...wait, since: 'soon' }, { ...wait, since: '2026-12-19T13:00:00Z' + ' '.repeat(40) }, { ...wait, since: `${iso(45)} ` }, { ...wait, since: `2026-12-19T13:00:00.${'0'.repeat(30)}Z` }, { ...wait, name: '../x' }, 3, null,
     ]
     for (const one of notes) assert.deepEqual(parseRemoteReport(JSON.stringify({ ...report(), shellWaits: [one, wait] }))?.shellWaits, [wait], JSON.stringify(one))
     const logins: readonly unknown[] = [
