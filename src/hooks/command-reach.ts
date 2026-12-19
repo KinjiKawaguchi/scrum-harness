@@ -122,24 +122,12 @@ function optionValue(words: readonly string[], names: readonly string[]): string
 /** What a command that is not read by name may run among its words, for a program that puts another in front of a command and is not in the list of those: a shell, a guarded program, or a program that writes. */
 const HIDDEN_BEHIND = new Set([...SHELLS, 'eval', 'trap', 'xargs', ...GUARDED_PROGRAMS, ...WRITES_ANY, ...WRITES_LAST, 'dd'])
 
-/**
- * Whether the word at `index` can be a program that is run and not a path: a bare name or an absolute path, wherever it stands in the line (a program that is not known
- * may take any words before the one it runs, so a position cannot tell). A relative path (`build/bash`, `./sh`) names a file or a folder.
- */
-function isProgramPosition(words: readonly string[], index: number): boolean {
-  const word = words[index] as string
-  return !word.includes('/') || word.startsWith('/')
-}
-
-/** Whether the word after `index` hands a string to the shell at `index` (`-c`, `-lc`, `-ec`), wherever the shell stands. */
-const isShellString = (words: readonly string[], index: number): boolean => SHELLS.has(basename(words[index] as string)) && /^-[A-Za-z]*c[A-Za-z]*$/.test(words[index + 1] ?? '')
-
 /** The command that follows, from the first word that can be one, in a line of a program that is not known: judged as if it were the command itself. */
 function behindUnknown(command: SimpleCommand, words: readonly string[]): SimpleCommand | null {
   const name = basename(words[0] ?? '')
   // The words of a program that shows text, or that writes the files it is given, are names of files: it runs nothing among them.
   if (TEXT_TOOLS.has(name) || WRITES_ANY.has(name) || WRITES_LAST.has(name)) return null
-  const at = words.findIndex((word, index) => index > 0 && HIDDEN_BEHIND.has(basename(word)) && (!SHELLS.has(basename(word)) || isProgramPosition(words, index) || isShellString(words, index)))
+  const at = words.findIndex((word, index) => index > 0 && HIDDEN_BEHIND.has(basename(word)))
   return at === -1 ? null : { words: words.slice(at), redirects: command.redirects, ...(command.inputs === undefined ? {} : { inputs: command.inputs }) }
 }
 
