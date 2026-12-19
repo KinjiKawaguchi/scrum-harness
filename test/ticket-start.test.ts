@@ -63,7 +63,7 @@ describe('scrum ticket start', () => {
     const w = world()
     const text = startTicket(config, w.ports, depsOf(p), 'app#42', false)
     assert.match(text, /^app-42: started/)
-    assert.deepEqual(w.added, [{ repoPath: ticket.repos['example-org/app'], dir: join(worktrees, 'app-42'), branch: 'ticket/app-42', base: 'main', startAt: 'a'.repeat(40) }])
+    assert.deepEqual(w.added, [{ repoPath: ticket.repos['example-org/app'], dir: join(worktrees, 'app-42'), branch: 'ticket/app-42', base: 'main', repo: 'example-org/app', startAt: 'a'.repeat(40) }])
     assert.equal(w.started.length, 1)
     assert.equal(w.started[0]?.dir, join(worktrees, 'app-42'))
     assert.match(JSON.stringify(w.started[0]), /--as.*AppWorker|AppWorker/)

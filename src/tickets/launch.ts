@@ -130,7 +130,7 @@ function begin(started: Begun, makePlan: () => ReturnType<typeof planMember>): s
   const isThere = ports.worktrees.state(dir) !== null
   if (!isThere) {
     try {
-      ports.worktrees.add({ repoPath, dir, branch, base: from, ...(from === record.base ? { startAt: baseSha } : {}) })
+      ports.worktrees.add({ repoPath, dir, branch, base: from, repo, ...(from === record.base ? { startAt: baseSha } : {}) })
     } catch (error) {
       return `${name}: not started: the worktree could not be made: ${message(error)}`
     }

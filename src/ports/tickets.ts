@@ -102,9 +102,9 @@ export type StoppedProcess = { readonly pid: number; readonly name: string }
 export type Worktrees = {
   /**
    * Makes `dir` a worktree of the clone at `repoPath` on `branch`: as it is when the branch exists, else made from `startAt` when given (a commit that GitHub
-   * named, so no ref of the clone decides what the worktree starts from), else from `base`. Throws when it cannot.
+   * named, so no ref of the clone decides what the worktree starts from), else from `base`, which is fetched by the address of `repo` when it is named. Throws when it cannot, and when the clone's git configuration runs a program.
    */
-  readonly add: (request: { readonly repoPath: string; readonly dir: string; readonly branch: string; readonly base: string; readonly startAt?: string }) => void
+  readonly add: (request: { readonly repoPath: string; readonly dir: string; readonly branch: string; readonly base: string; readonly startAt?: string; readonly repo?: string }) => void
   /** Removes the worktree. Throws when it holds changes: removing never loses work. */
   readonly remove: (repoPath: string, dir: string) => void
   /**
