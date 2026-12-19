@@ -321,7 +321,7 @@ describe('the setup script of a team\'s user', () => {
     assert.ok(lines.some((line) => /^install -d -m 755 -o lead -g \S+ \/opt\/scrum-tools$/.test(line)), lines.join('\n'))
     assert.ok(lines.some((line) => /^install -d -m 755 -o lead -g \S+ \/opt\/scrum-tools\/bin$/.test(line)))
     assert.ok(lines.includes('runuser -u team-app -- test -x /opt/scrum-tools/bin'))
-    const path = '/opt/scrum-tools/bin:/home/team-app/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'
+    const path = '/opt/scrum-tools/bin:/home/team-app/.local/bin:/home/team-app/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'
     assert.ok(lines.includes(`runuser -u team-app -- env PATH=${path} /opt/scrum-tools/scrum-harness/bin/scrum help`), 'the check runs with the path the sessions will have')
     assert.ok(lines.some((line) => line.includes(`Defaults>team-app secure_path="${path}"`)), 'the rule')
     assert.equal(printed('--user', 'team-app', '--lead-user', 'lead').lines.some((line) => line.includes('secure_path')), false, 'no tools folder, no path of its own')

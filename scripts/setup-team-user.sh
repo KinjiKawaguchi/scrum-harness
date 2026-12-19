@@ -112,9 +112,9 @@ home="/home/$user"
 keys="$home/.local/share/agency/agent-keys"
 start="/var/lib/scrum-start/$user"
 rule="/etc/sudoers.d/scrum-team-$user"
-# What the sessions of U find by name: the tools folder first (when there is one), then U's own programs (the product it installs for itself), then the system's.
+# What the sessions of U find by name: the tools folder first (when there is one), then U's own programs (the product it installs for itself, and what its toolchains put in `.cargo/bin`), then the system's.
 system_path="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
-if [ -n "$tools_dir" ]; then session_path="$tools_dir/bin:$home/.local/bin:$system_path"; else session_path="$system_path"; fi
+if [ -n "$tools_dir" ]; then session_path="$tools_dir/bin:$home/.local/bin:$home/.cargo/bin:$system_path"; else session_path="$system_path"; fi
 
 # The owner and the mode of a path (GNU stat, else BSD stat).
 owner_of() { stat -c %U "$1" 2>/dev/null || stat -f %Su "$1" 2>/dev/null || true; }
@@ -137,6 +137,8 @@ check_ancestors() {
 }
 # The harness user's home folder is the way to everything of its that is open to others, so others may not enter it: a mode that gives them anything is said, not changed.
 lead_home="$(getent passwd "$lead" 2>/dev/null | cut -d: -f6 || true)"
+# The home folder may be a link to the folder it is made in (a home on another disk): it is the folder that is looked at.
+[ -z "$lead_home" ] || [ ! -d "$lead_home" ] || lead_home="$(cd "$lead_home" && pwd -P)"
 if [ -n "$lead_home" ] && [ -d "$lead_home" ]; then
   case "$(mode_of "$lead_home")" in
     *[1-7]) echo "warning: the home folder of $lead ($lead_home) can be entered by other accounts; make it mode 750 or 700 (chmod 750 $lead_home)" >&2 ;;
