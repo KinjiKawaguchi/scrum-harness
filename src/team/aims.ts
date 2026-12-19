@@ -20,6 +20,9 @@ export const NO_READING = 'none: no measurement of this KPI reaches the harness,
 export const FIGURE_STALE_DAYS = 7
 const DAY_MS = 86_400_000
 
+/** Said at the end of a reading that comes from figures nothing vouched for, so that a line quoted on its own keeps it. */
+export const UNAUTHENTICATED_MARK = ' (unauthenticated)'
+
 /** What an aim says of the KPI's reading: the figure the node handed with its time and source, or why there is none (nothing measured, or not shown to this team). */
 export function readingText(entry: FigureEntry | undefined, kpi: KpiEntry | undefined, asOf: string | null): string {
   if (entry === undefined || entry.kind === 'none' || asOf === null) return NO_READING
@@ -53,7 +56,7 @@ function aimLines(aim: AimEntry, title: string | undefined, unit: UnitEntry | un
     `${aim.epic}${title === undefined ? '' : ` ${title}`}`,
     `  aims at: ${kpi === undefined ? `${aim.kpi} (the definition does not list this KPI)` : describeKpi(kpi)}`,
     `  target: ${targetLine(target, kpi, today)}`,
-    `  reading: ${readingText(figures?.entries.find((one) => one.kpi === aim.kpi), kpi, figures?.asOf ?? null)}`,
+    `  reading: ${readingText(figures?.entries.find((one) => one.kpi === aim.kpi), kpi, figures?.asOf ?? null)}${figures !== null && !figures.isAuthenticated ? UNAUTHENTICATED_MARK : ''}`,
   ]
 }
 
