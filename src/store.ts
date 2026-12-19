@@ -110,6 +110,8 @@ export function paths(dir: string = stateDir()) {
     /** A lock held while reading, correcting, and writing the detection state. So that watch processes do not notify twice */
     alertsLock: join(dir, 'cache', 'alerts.lock'),
     /** The lock of each member's watch process */
+    /** A lock held while a ticket session's worktree is looked for and made, so that two starts of the same ticket do not both find it missing */
+    ticketStartLock: (name: string) => join(dir, 'cache', 'ticket-start', `${name}.lock`),
     memberWatchLock: (name: string) => join(dir, 'cache', `dispatch-watch-${name}.lock`),
   }
 }
