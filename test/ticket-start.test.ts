@@ -1,8 +1,8 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { claudeCodeLauncher } from '../src/adapters/claude-code/launch.ts'
 import { codexLauncher } from '../src/adapters/codex/launch.ts'
 import { parseConfig, type Config } from '../src/config.ts'
@@ -70,6 +70,27 @@ describe('scrum ticket start', () => {
     assert.match(JSON.stringify(w.started[0]), /on the branch ticket\/app-42/)
     assert.match(JSON.stringify(w.started[0]), /the checks pr-result are green at the head of the branch.*add the label \\"merge-ready\\"/)
     assert.deepEqual(readTicketSessions(p.ticketSessions).map((one) => [one.name, one.branch, one.base]), [['app-42', 'ticket/app-42', 'main']])
+  })
+
+  it('does not make the worktree while another start of the same ticket holds its lock, and says so; the lock is let go afterwards', () => {
+    const p = state()
+    const w = world()
+    const lock = p.ticketStartLock('app-42')
+    mkdirSync(dirname(lock), { recursive: true })
+    writeFileSync(lock, String(process.ppid))
+    assert.match(startTicket(config, w.ports, depsOf(p), 'app#42', false), /^app-42: not started: another start of this ticket is making its worktree/)
+    assert.deepEqual([w.added.length, w.started.length], [0, 0])
+    rmSync(lock)
+    assert.match(startTicket(config, w.ports, depsOf(p), 'app#42', false), /^app-42: started/)
+    assert.equal(existsSync(lock), false, 'the lock is let go')
+  })
+
+  it('lets the lock go when the worktree cannot be made', () => {
+    const p = state()
+    const w = world()
+    const failing = { ...w.ports, worktrees: { ...w.ports.worktrees, add: () => { throw new Error('disk full') } } }
+    assert.match(startTicket(config, failing, depsOf(p), 'app#42', false), /the worktree could not be made: disk full/)
+    assert.equal(existsSync(p.ticketStartLock('app-42')), false)
   })
 
   it('shows what would start with --dry-run, and makes and records nothing', () => {

@@ -10,6 +10,9 @@ import type { Worktrees } from '../../ports/index.ts'
 /** How long a step that writes a whole tree or reads a whole repository may take: a network disk at its limit needs minutes where a local one needs seconds. */
 const SLOW_DISK_MS = 15 * 60_000
 
+/** Whether git refused the add because the folder, the branch or the worktree is there: another start made it, and nothing of this call's was written. */
+const isRefusedAsThere = (error: unknown): boolean => /already exists|already checked out|already used by worktree|already registered/i.test(error instanceof Error ? error.message : String(error))
+
 const REPO_NAME = /^[A-Za-z0-9][A-Za-z0-9-]*\/(?!\.{1,2}$)[A-Za-z0-9._-]+$/
 
 /**
@@ -39,8 +42,12 @@ export function gitWorktrees(plainRun: Run, os: OsProcesses = realProcesses): Wo
     const result = run('git', ['-C', repoPath, 'worktree', 'add', ...args], SLOW_DISK_MS)
     if (result.status !== 0) throw new Error(`git worktree add failed${result.status === null ? ` (not done in ${SLOW_DISK_MS / 60_000} minutes)` : ''}: ${(result.stderr || result.stdout).trim().slice(0, 300)}`)
   }
-  /** What a failed `add` leaves behind that it made itself: the folder, its record in the clone, and the branch. What was there before is not touched. */
-  const cleanUp = (repoPath: string, dir: string, branch: string, wasDirThere: boolean, wasBranchThere: boolean): void => {
+  /**
+   * What a failed `add` leaves behind that it made itself: the folder, its record in the clone, and the branch. What was there before is not touched, and
+   * neither is a worktree that git reports as made by someone else meanwhile (`isRefusedAsThere`): such a refusal made nothing of this call's.
+   */
+  const cleanUp = (repoPath: string, dir: string, branch: string, wasDirThere: boolean, wasBranchThere: boolean, error: unknown): void => {
+    if (isRefusedAsThere(error)) return
     if (!wasDirThere && existsSync(dir)) rmSync(dir, { recursive: true, force: true })
     git(repoPath, 'worktree', 'prune')
     if (!wasBranchThere && has(repoPath, `refs/heads/${branch}`)) git(repoPath, 'branch', '-D', branch)
@@ -59,14 +66,15 @@ export function gitWorktrees(plainRun: Run, os: OsProcesses = realProcesses): Wo
         const from = fetched ?? (has(repoPath, `refs/remotes/origin/${base}`) ? `origin/${base}` : base)
         addWorktree(repoPath, ['-b', branch, dir, from])
       } catch (error) {
-        cleanUp(repoPath, dir, branch, wasDirThere, wasBranchThere)
+        cleanUp(repoPath, dir, branch, wasDirThere, wasBranchThere, error)
         throw error
       }
     },
     remove: (repoPath, dir) => {
       const why = refusal(repoPath)
       if (why !== null) throw new Error(why)
-      runOrThrow(run, 'git', ['-C', repoPath, 'worktree', 'remove', dir])
+      const result = run('git', ['-C', repoPath, 'worktree', 'remove', dir], SLOW_DISK_MS)
+      if (result.status !== 0) throw new Error(`git worktree remove failed${result.status === null ? ` (not done in ${SLOW_DISK_MS / 60_000} minutes)` : ''}: ${(result.stderr || result.stdout).trim().slice(0, 300)}`)
     },
     removeMergedBranch: (repoPath, branch, mergedHead) =>
       guarded(repoPath, 'kept' as const, () => {

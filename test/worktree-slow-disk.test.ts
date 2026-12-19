@@ -67,6 +67,42 @@ describe('making a worktree on a slow disk', () => {
     assert.equal(existsSync(join(dir, 'mine.txt')), true, 'the folder stays')
   })
 
+  it('does not take away the worktree and the work of a start of the same ticket that finished first: a refusal because it is there made nothing of its own', () => {
+    const c = clone()
+    const dir = join(c.root, 'app-4')
+    // The second start looked, found nothing, and then the first start made the worktree and its session began to work in it.
+    let isFirstDone = false
+    const run: Run = (command, args, timeoutMs, input, env) => {
+      if (!isFirstDone && args.includes('rev-parse') && args.includes('refs/heads/ticket/app-4')) {
+        isFirstDone = true
+        gitWorktrees(realRun).add({ repoPath: c.repo, dir, branch: 'ticket/app-4', base: 'main', startAt: c.sha })
+        writeFileSync(join(dir, 'work.txt'), 'not committed yet')
+        return { status: 1, stdout: '', stderr: '' }
+      }
+      return realRun(command, args, timeoutMs, input, env)
+    }
+    assert.throws(() => gitWorktrees(run).add({ repoPath: c.repo, dir, branch: 'ticket/app-4', base: 'main', startAt: c.sha }), /already/)
+    assert.equal(existsSync(join(dir, 'work.txt')), true, 'the work of the first start stays')
+    assert.equal(git(c.repo, 'branch', '--list', 'ticket/app-4').trim().endsWith('ticket/app-4'), true, 'its branch stays')
+    assert.equal(git(c.repo, 'worktree', 'list', '--porcelain').includes('app-4'), true, 'its record stays')
+  })
+
+  it('gives `git worktree remove` minutes too, and says when it was cut off', () => {
+    const c = clone()
+    const dir = join(c.root, 'app-5')
+    gitWorktrees(realRun).add({ repoPath: c.repo, dir, branch: 'ticket/app-5', base: 'main', startAt: c.sha })
+    const limits: (number | undefined)[] = []
+    const cutOff: Run = (command, args, timeoutMs, input, env) => {
+      if (args.includes('worktree') && args.includes('remove')) {
+        limits.push(timeoutMs)
+        return { status: null, stdout: '', stderr: '' }
+      }
+      return realRun(command, args, timeoutMs, input, env)
+    }
+    assert.throws(() => gitWorktrees(cutOff).remove(c.repo, dir), /git worktree remove failed \(not done in 15 minutes\)/)
+    assert.deepEqual(limits.map((limit) => (limit ?? 0) >= 10 * 60_000), [true])
+  })
+
   it('also gives the fetch of the commit and of the base minutes', () => {
     const limits: (number | undefined)[] = []
     const run: Run = (_command, args, timeoutMs) => {

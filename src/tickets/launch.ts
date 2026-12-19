@@ -20,6 +20,7 @@ import { labelOf } from './ref.ts'
 import { orgLaunchRefusal } from './org-launch.ts'
 import { trustedComments, untrustedReason } from './trust.ts'
 import type { Resolved } from './resolve.ts'
+import { releaseLock, tryLock } from '../store.ts'
 import { readTicketSessions, saveTicketSessions, withSession } from './sessions.ts'
 
 /** What a start needs besides the team's own: the machine it runs on (the first label of its hostname, which a ticket's `Runs on:` line is compared with). */
@@ -118,23 +119,39 @@ function projectHooksProblem(ports: Ports, dir: string, baseCommit: string, base
   return `the worktree has ${shown}${changed.length > 5 ? ` and ${changed.length - 5} more` : ''} that ${base} does not have: they run code the next time a session starts there, so a person looks at them first`
 }
 
+/**
+ * Looks for the ticket's worktree and makes it when it is missing, under the ticket's start lock: two starts of one ticket that both found it missing would both
+ * make it, and the one that lost must not take away what the winner works in. A text is why it was not made; otherwise whether it was there already.
+ */
+function makeWorktree(started: Begun, baseSha: string): { readonly isThere: boolean } | string {
+  const { ports, deps, repoPath, dir, from, config, record, repo } = started
+  const name = record.name
+  const lock = deps.paths?.ticketStartLock(name)
+  if (lock !== undefined && !tryLock(lock)) return `${name}: not started: another start of this ticket is making its worktree`
+  try {
+    const isThere = ports.worktrees.state(dir) !== null
+    if (isThere) return { isThere }
+    ports.worktrees.add({ repoPath, dir, branch: record.branch, base: from, repo, ...(from === record.base ? { startAt: baseSha } : {}) })
+    return { isThere }
+  } catch (error) {
+    return `${name}: not started: the worktree could not be made: ${message(error)}`
+  } finally {
+    if (lock !== undefined) releaseLock(lock)
+  }
+}
+
 /** Makes the worktree unless it is there, starts the window, and keeps the record; a worktree made here is removed again when the window cannot be started. */
 function begin(started: Begun, makePlan: () => ReturnType<typeof planMember>): string {
-  const { ports, deps, repoPath, dir, from, account, config, record, repo } = started
-  const { name, branch } = record
+  const { ports, deps, repoPath, dir, account, config, record, repo } = started
+  const { name } = record
   const session = config.launch?.tmuxSession ?? ''
   // The base is what GitHub says it is at every start (a start, a restart, a take-back), never a ref of the clone, which a session can move.
   const baseSha = ports.tickets.baseCommitOf(repo, record.base)
   if (baseSha === null) return `${name}: not started: GitHub did not name the commit of ${record.base}, so the worktree's project hook files cannot be compared with it`
   if (!ports.worktrees.fetchCommit(repoPath, repo, baseSha)) return `${name}: not started: the commit ${baseSha.slice(0, 12)} of ${record.base} could not be fetched from ${repo}`
-  const isThere = ports.worktrees.state(dir) !== null
-  if (!isThere) {
-    try {
-      ports.worktrees.add({ repoPath, dir, branch, base: from, repo, ...(from === record.base ? { startAt: baseSha } : {}) })
-    } catch (error) {
-      return `${name}: not started: the worktree could not be made: ${message(error)}`
-    }
-  }
+  const made = makeWorktree(started, baseSha)
+  if (typeof made === 'string') return made
+  const { isThere } = made
   const undo = (): void => (isThere ? undefined : removeQuietly(ports, repoPath, dir))
   const unsafe = projectHooksProblem(ports, dir, baseSha, record.base)
   if (unsafe !== null) {
