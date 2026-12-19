@@ -96,6 +96,15 @@ function guardInputs(p: Paths): readonly string[] {
   return [p.shellPatterns, dirname(p.shellPatterns), p.dir, ...above]
 }
 
+/** The names that only the guard's own files have, whatever folder a variable stands for in front of them. */
+const PROTECTED_NAMES = ['config.json', 'shell-patterns', ...STORE_NAMES]
+
+/** Whether the parts of a path that are written out (what is not a variable or a substitution) name a protected file: `$dir/config.json`, `${base}/talk/inbox/x`. */
+function namesProtected(path: string): boolean {
+  const literals = path.split(/\$\{[^}]*\}|\$\([^)]*\)?|\$[A-Za-z_][A-Za-z0-9_]*|\$/)
+  return literals.some((part) => PROTECTED_NAMES.some((name) => part.includes(name)))
+}
+
 /** A word of a command as a path: `~`, `$HOME` and `$SCRUM_STATE_DIR` are what they stand for. A word with another variable in it is not read. */
 function expanded(word: string, p: Paths): string {
   return word
@@ -105,9 +114,9 @@ function expanded(word: string, p: Paths): string {
 }
 
 /** Whether a word names the configuration or something in the message store. After a `cd` into somewhere, a relative word is that place's. */
-function isProtectedWord(word: string, p: Paths, cwd: string | null = null): boolean {
+function isProtectedWord(word: string, p: Paths, cwd: string | null = null, refusesUnknownTargets = false): boolean {
   const path = expanded(word.replace(/^of=/, ''), p)
-  if (path.includes('$')) return false
+  if (path.includes('$')) return namesProtected(path) || refusesUnknownTargets
   if (path.startsWith('/')) return isProtected(path, p)
   if (cwd !== null && !path.startsWith('-') && isProtected(resolve(cwd, path), p)) return true
   return STORE_NAMES.some((name) => path.includes(name))
@@ -152,12 +161,20 @@ export function effective(words: readonly string[]): readonly string[] {
 /** Whether a subcommand is one of the runtime's, or is a word the line does not show (a variable or a substitution can stand for any of them). */
 const isRuntimeSubcommand = (word: string): boolean => RUNTIME_COMMANDS.has(word) || isSubstituted(word)
 
+/** Commands that only show their arguments or read what they are given, so that a protected program named among them is text and not run. */
+const TEXT_TOOLS = new Set(['echo', 'printf', 'grep', 'egrep', 'fgrep', 'rg', 'cat', 'head', 'tail', 'wc', 'ls', 'which', 'man', 'diff', 'sort'])
+const isTextTool = (words: readonly string[]): boolean => TEXT_TOOLS.has(basename(words[0] ?? ''))
+
+/**
+ * Whether a simple command runs the runtime: the program is named anywhere among its words, not only first, since what stands in front of it (`{`, `!`, `time`, a
+ * function's body, a keyword) cannot be counted out, and a subcommand of the runtime, or one that is not written out, follows it.
+ */
 function runsRuntime(words: readonly string[]): boolean {
-  const name = basename(words[0] ?? '')
-  const rest = words.slice(1)
-  if (name === 'scrum' || name === 'scrum.sh' || isSubstituted(words[0] ?? '')) return isRuntimeSubcommand(nonOptions(rest)[0] ?? '')
-  const script = name === 'node' ? rest.findIndex((word) => basename(word) === 'cli.ts') : -1
-  return script !== -1 && isRuntimeSubcommand(nonOptions(rest.slice(script + 1))[0] ?? '')
+  if (isTextTool(words)) return false
+  return words.some((word, index) => {
+    const isProgram = ['scrum', 'scrum.sh'].includes(basename(word)) || basename(word) === 'cli.ts' || (index === 0 && isSubstituted(word))
+    return isProgram && isRuntimeSubcommand(nonOptions(words.slice(index + 1))[0] ?? '')
+  })
 }
 
 /** Where the first non-option argument of the `agency` CLI is, skipping the options that take a value; -1 when there is none. */
@@ -184,19 +201,21 @@ function printsOnlyItsHelp(rest: readonly string[]): boolean {
 }
 
 const signs = (words: readonly string[]): boolean => {
-  const name = basename(words[0] ?? '')
-  const rest = words.slice(1)
-  if (name !== 'agency' && !isSubstituted(words[0] ?? '')) return false
-  const subcommand = agencySubcommand(rest)
-  return (SIGNING_COMMANDS.has(subcommand) || isSubstituted(subcommand)) && !printsOnlyItsHelp(rest)
+  if (isTextTool(words)) return false
+  return words.some((word, index) => {
+    if (basename(word) !== 'agency' && !(index === 0 && isSubstituted(word))) return false
+    const rest = words.slice(index + 1)
+    const subcommand = agencySubcommand(rest)
+    return (SIGNING_COMMANDS.has(subcommand) || isSubstituted(subcommand)) && !printsOnlyItsHelp(rest)
+  })
 }
 
 /** What a write is judged against: whether a word of a command names it, and the spellings by which an interpreter's code would. */
 type Target = { readonly isWord: (word: string) => boolean; readonly spellings: readonly string[] }
 
 /** Whether a command writes the configuration or the message store. */
-const writesStore = (command: SimpleCommand, words: readonly string[], p: Paths, cwd: string | null): boolean =>
-  writesTo(command, words, { isWord: (word) => isProtectedWord(word, p, cwd), spellings: [...STORE_NAMES, configPath(p.dir), join(p.dir, 'talk'), '$SCRUM_STATE_DIR'] })
+const writesStore = (command: SimpleCommand, words: readonly string[], p: Paths, cwd: string | null, refusesUnknownTargets: boolean): boolean =>
+  writesTo(command, words, { isWord: (word) => isProtectedWord(word, p, cwd, refusesUnknownTargets), spellings: [...STORE_NAMES, configPath(p.dir), join(p.dir, 'talk'), '$SCRUM_STATE_DIR'] })
 
 /** What a ticket session's worktree has that runs code at its next start (`projectHookFilesOf`), and the worktree: a relative word is the worktree's until a `cd`. */
 export type ProjectFiles = { readonly root: string; readonly files: readonly string[] }
@@ -328,6 +347,8 @@ export type GuardScope = {
   readonly keys: KeyScope | null
   /** Whether the runtime's command and socket are refused: with the store while the owner's messages are on, and whenever the runtime offers an op that changes the team's work. It is `isStoreGuarded` when not given. */
   readonly isRuntimeGuarded?: boolean
+  /** Whether a write whose target a variable or a substitution decides is refused, since it can be any file: while the owner's messages are on */
+  readonly refusesUnknownTargets?: boolean
   /** The files of a ticket session's worktree that it may not write */
   readonly project?: ProjectFiles
 }
@@ -344,10 +365,10 @@ function bashReason(source: string, p: Paths, scope: GuardScope): string | null 
     if (keyReason !== null) return keyReason
     if (scope.project !== undefined && writesProject(command, words, scope.project, p, cwd)) return PROJECT_REASON
     if (isRuntimeGuarded && runsRuntime(words)) return "it calls the harness's runtime command, which the node alone uses"
-    if (isRuntimeGuarded && SOCKET_TOOLS.has(name) && words.some((word) => word.includes('.runtime.so'))) return "it talks to the harness's runtime socket, which the node alone uses"
+    if (isRuntimeGuarded && !isTextTool(words) && words.some((word) => SOCKET_TOOLS.has(basename(word))) && words.some((word) => word.includes('.runtime.so'))) return "it talks to the harness's runtime socket, which the node alone uses"
     if (!scope.isStoreGuarded) continue
     if (signs(words)) return 'it signs with a key kept in a file, which would make the words of the owner appear'
-    if (writesStore(command, words, p, cwd)) return "it writes the harness's configuration or its message store"
+    if (writesStore(command, words, p, cwd, scope.refusesUnknownTargets === true)) return "it writes the harness's configuration or its message store"
   }
   return null
 }

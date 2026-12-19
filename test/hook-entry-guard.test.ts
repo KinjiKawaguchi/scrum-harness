@@ -140,10 +140,10 @@ describe('the self-guard on the guard\'s own inputs and on the words that hide a
   })
 
   const on = (): Config => ({ ...baseConfig, runtime: parseRuntime({ talk: { enabled: true, rootKey: ed25519Signer().publicKey, owner: 'owner', org: 'acme', team: 'app' } }) }) as Config
-  const decide = (command: string, name = 'SWE1', tool = 'Bash', input: object | null = null) => {
+  const decide = (command: string, name = 'SWE1', tool = 'Bash', input: object | null = null, config: Config = on()) => {
     const p = paths(join(home, '.claude', 'scrum'))
     const deps: HookDeps = {
-      p, config: on(), now: new Date(), identity: { sessionId: `sid-${name}`, name, pid: null },
+      p, config, now: new Date(), identity: { sessionId: `sid-${name}`, name, pid: null },
       ports: { actions: fakePorts().actions, code: fakePorts().code, sessions: fakePorts().sessions }, spawnRefresh: () => undefined, spawnMoveRefused: () => undefined, spawnCheckpoint: () => undefined,
     }
     const result = handleHook('PreToolUse', { session_id: 's', tool_name: tool, tool_input: input ?? { command } }, deps)
@@ -156,6 +156,28 @@ describe('the self-guard on the guard\'s own inputs and on the words that hide a
       assert.equal(decide(command), 'deny', command)
     for (const command of ['scrum board take acme#1', 'scrum lint', 'agency --help', 'agency status', 'echo "$HOME"'])
       assert.equal(decide(command), undefined, command)
+  })
+
+  it('refuses the runtime and the signing commands wherever the program stands among the words of a simple command, and leaves a read or a mention alone', () => {
+    for (const command of ['{ scrum runtime; }', '! scrum runtime < in.json', 'time scrum runtime', 'f() { scrum runtime; }; f', 'coproc scrum runtime', 'if scrum runtime; then :; fi', 'command scrum runtime', 'exec scrum runtime', 'while scrum runtime; do :; done', '{ agency decide 5; }', '! agency device-add --org acme', 'time agency message send', 'case x in x) scrum runtime;; esac', 'nc -U /w/.runtime.sock', '{ nc -U /w/.runtime.sock; }', 'node --no-warnings src/cli.ts runtime', '{ node src/cli.ts runtime; }'])
+      assert.equal(decide(command), 'deny', command)
+    for (const command of ['scrum lint', 'grep runtime notes.txt', 'echo scrum runtime', 'cat scrum runtime', 'man scrum runtime', 'grep -r scrum runtime', 'agency --help', '{ scrum lint; }', 'scrum board take x'])
+      assert.equal(decide(command), undefined, command)
+  })
+
+  it('refuses a write to a protected file whose folder a variable stands for, and, while the owner\'s messages are on, a write whose target a variable decides', () => {
+    for (const command of ['d=~/.claude/scrum; echo x > $d/config.json', 'echo x > "$STATE/talk/inbox/x"', 'cp a ${base}/config.json', 'tee $(pwd)/cache/shell-patterns < a', 'mv a "$d/talk/messages/m"', 'rm -f $d/cache/shell-patterns'])
+      assert.equal(decide(command), 'deny', command)
+    for (const command of ['echo x > $OUT', 'cp a "$DEST"', 'tee -a $LOG < a', 'mv a $b'])
+      assert.equal(decide(command), 'deny', `talk on: ${command}`)
+    for (const command of ['cat $d/config.json', 'echo $d/config.json', 'ls $d/talk', 'echo x > ./out.txt', 'cp a b'])
+      assert.equal(decide(command), undefined, command)
+  })
+
+  it('does not refuse a write to a path that a variable decides when the owner\'s messages are off, unless it names a protected file', () => {
+    const off = { ...baseConfig, mergeNotice: { logins: ['train'], ids: [], label: 'merge-ready' } } as Config
+    assert.equal(decide('echo x > $OUT', 'SWE1', 'Bash', null, off), undefined)
+    assert.equal(decide('echo x > $d/config.json', 'SWE1', 'Bash', null, off), 'deny')
   })
 
   it('refuses to remove, move or link away the file of patterns, the folder it is in, the state directory, and the folders above it', () => {
