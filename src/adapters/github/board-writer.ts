@@ -71,6 +71,7 @@ export function githubBoardWriter(config: Config, exec: Exec, run: GhRun): Board
   const { setStatus, setAssignee, setReason } = config.scripts
   return {
     canAssign: setStatus !== undefined && setAssignee !== undefined,
+    canSetStatus: setStatus !== undefined,
     assign: (item, member) => {
       if (setAssignee === undefined) throw new Error('scripts.setAssignee is not configured')
       exec(setAssignee, [itemArgument(config, item), member])

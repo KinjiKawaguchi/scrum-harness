@@ -16,7 +16,11 @@ import { workStatusOf } from './work.ts'
 export const NEW_TICKET_TARGET = 'new'
 
 /** What a team's tickets say, with the places a ticket may be made: `createWith` on the answer and on each epic, given only while the runtime lists `createTicket`. */
-export type TicketsAnswer = Omit<Tickets, 'epics'> & { readonly createWith?: string; readonly epics: Array<Epic & { readonly createWith?: string }> }
+export type TicketsAnswer = Omit<Tickets, 'epics' | 'withoutEpic'> & {
+  readonly createWith?: string
+  readonly epics: Array<Omit<Epic, 'children'> & { readonly createWith?: string; readonly moveWith?: string; readonly children: Array<Ticket & { readonly moveWith?: string }> }>
+  readonly withoutEpic: Array<Ticket & { readonly moveWith?: string }>
+}
 
 /** The limits of an answer, as the contract has them: a node refuses an answer beyond them whole. */
 export const MOST_EPICS = 500
@@ -57,10 +61,10 @@ function isListedWithoutEpic(item: BoardItem, config: Config, now: Date): boolea
 }
 
 /**
- * The tickets the team answers for (with `prioritizeWith` when `canPrioritize`), from the whole board (every team's items): the epics whose Team is the team's with every child, and the team's open tickets in no epic, with the done ones that closed in the last `DONE_WITHOUT_EPIC_DAYS` days.
+ * The tickets the team answers for (with `prioritizeWith` when `canPrioritize`, and `moveWith` when `canMove`), from the whole board (every team's items): the epics whose Team is the team's with every child, and the team's open tickets in no epic, with the done ones that closed in the last `DONE_WITHOUT_EPIC_DAYS` days.
  * `now` is the time of the request, which the age of a done ticket is counted to.
  */
-export function ticketsOf(items: readonly BoardItem[], config: Config, org: string, team: string, generatedAt: string, canPrioritize = false, now: Date = new Date(generatedAt), canCreate = false): TicketsAnswer | RuntimeError {
+export function ticketsOf(items: readonly BoardItem[], config: Config, org: string, team: string, generatedAt: string, canPrioritize = false, now: Date = new Date(generatedAt), canCreate = false, canMove = false): TicketsAnswer | RuntimeError {
   const itemOf = itemsByRef(items)
   const tickets = items.filter((item) => isTicket(item, config))
   const refs = new Set(tickets.map(label))
@@ -88,6 +92,7 @@ export function ticketsOf(items: readonly BoardItem[], config: Config, org: stri
       ...(priority === undefined ? {} : { priority }),
       ...(effective === undefined ? {} : { effectivePriority: effective }),
       ...(canPrioritize && isTarget(ref) ? { prioritizeWith: ref } : {}),
+      ...(canMove && isTarget(ref) ? { moveWith: ref } : {}),
       pullRequests: pullRequestsOf(ref, openByIssue),
     }
   }
@@ -125,7 +130,7 @@ export function readTickets(deps: RuntimeDeps, org: string, team: string): { rea
   const items = whole === null ? (snapshot?.items ?? []) : whole.board.items
   const generatedAt = new Date(whole === null ? (snapshot?.fetchedAt ?? now.toISOString()) : whole.fetchedAt).toISOString()
   const canCreate = createTicketOf(config) !== null && ports.ticketMaker !== null
-  const answer = ticketsOf(items, config, org, team, generatedAt, ports.writer.setPriority !== undefined, now, canCreate)
+  const answer = ticketsOf(items, config, org, team, generatedAt, ports.writer.setPriority !== undefined, now, canCreate, ports.writer.canSetStatus === true)
   return 'status' in answer ? { error: answer } : { items, answer }
 }
 

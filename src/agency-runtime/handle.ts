@@ -13,6 +13,7 @@ import { isRuntimeError, parseRuntimeRequest } from './request.ts'
 import { activity } from './activity.ts'
 import { participantMetrics } from './participant-metrics.ts'
 import { harnessRelease } from './release.ts'
+import { moveTicket } from './move-ticket.ts'
 import { prioritize } from './prioritize.ts'
 import { applySettings } from './apply-settings.ts'
 import { conversation, message, noteDefinition } from './talk.ts'
@@ -50,13 +51,14 @@ export type RuntimeDeps = {
 
 const OPS = ['describe', 'view', 'decide', 'tokenUsage', 'activity', 'participantMetrics', 'members', 'tickets', 'talkSettings', 'ask', 'reply', 'close']
 /**
- * The ops this harness offers: `prioritize` only when the board can take a priority, `message`, `conversation` and `talkReply` only when messages are on and
+ * The ops this harness offers: `prioritize` only when the board can take a priority, `moveTicket` only when it can write Status, `message`, `conversation` and `talkReply` only when messages are on and
  * pinned, and `agentMessage` only when `runtime.talk.agentMessageCheck` is set too: without the node to check a message against, nothing tells one the node handed
  * over from a file someone wrote into the store. `createTicket` only when `runtime.createTicket` names a repository and the tracker can make a ticket.
  */
 const opsOf = (deps: RuntimeDeps): string[] => [
   ...OPS,
   ...(deps.ports.writer.setPriority === undefined ? [] : ['prioritize']),
+  ...(deps.ports.writer.canSetStatus === true ? ['moveTicket'] : []),
   ...(talkOf(deps.config) === null ? [] : ['message', 'conversation', 'talkReply']),
   ...(agentCheckOf(deps.config) === null ? [] : ['agentMessage']),
   // `createTicket` only where the runtime can keep its promises: it is set to make tickets in one of the team's repositories, and the tracker can make one.
@@ -100,6 +102,7 @@ function handle(request: RuntimeInput, deps: RuntimeDeps): RuntimeResponse<unkno
   if (request.op === 'members') return members(deps)
   if (request.op === 'talkSettings') return { result: talkSettings(deps) }
   if (request.op === 'prioritize') return prioritize(request, deps)
+  if (request.op === 'moveTicket') return moveTicket(request, deps)
   if (request.op === 'message') return message(request, deps)
   if (request.op === 'conversation') return conversation(request, deps)
   if (request.op === 'ask') return writeOnce(request, deps, (id) => ask(request, deps, id))
