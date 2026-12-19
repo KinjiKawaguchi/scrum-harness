@@ -15,6 +15,15 @@ import { workStatusOf } from './work.ts'
 /** The place for a ticket in no epic, as `Tickets.createWith` gives it. An epic's is its own reference, which always holds a `#`, so the two never meet. */
 export const NEW_TICKET_TARGET = 'new'
 
+/** The labels that more than one of the items have: a reference names no one of them, since it drops the owner of the repository (`acme/app#2` and `bob/app#2` are both `app#2`). */
+const sharedLabels = (items: readonly BoardItem[]): ReadonlySet<string> => new Set([...Map.groupBy(items, label)].filter(([, same]) => same.length > 1).map(([name]) => name))
+
+/** The one item of the board that a reference names, or undefined when there is none or when more than one has it (then it is not told apart, and it is no target). */
+export function itemNamed(items: readonly BoardItem[], ref: string): BoardItem | undefined {
+  const same = items.filter((item) => label(item) === ref)
+  return same.length === 1 ? same[0] : undefined
+}
+
 /** What a team's tickets say, with the places a ticket may be made: `createWith` on the answer and on each epic, given only while the runtime lists `createTicket`. */
 export type TicketsAnswer = Omit<Tickets, 'epics' | 'withoutEpic'> & {
   readonly createWith?: string
@@ -68,6 +77,8 @@ export function ticketsOf(items: readonly BoardItem[], config: Config, org: stri
   const itemOf = itemsByRef(items)
   const tickets = items.filter((item) => isTicket(item, config))
   const refs = new Set(tickets.map(label))
+  // A reference that two items share names neither as a target: `prioritizeWith` and `moveWith` are left out, so the node never offers it, and the ops answer 404.
+  const shared = sharedLabels(items)
   /** The epic at the top of an item's chain of parents that are on the board, or null when it has no parent on the board. */
   const rootOf = (item: BoardItem): string | null => {
     const chain: string[] = []
@@ -91,8 +102,8 @@ export function ticketsOf(items: readonly BoardItem[], config: Config, org: stri
       ...(typeof item.points === 'number' && Number.isInteger(item.points) && item.points >= 0 ? { points: item.points } : {}),
       ...(priority === undefined ? {} : { priority }),
       ...(effective === undefined ? {} : { effectivePriority: effective }),
-      ...(canPrioritize && isTarget(ref) ? { prioritizeWith: ref } : {}),
-      ...(canMove && isTarget(ref) ? { moveWith: ref } : {}),
+      ...(canPrioritize && isTarget(ref) && !shared.has(ref) ? { prioritizeWith: ref } : {}),
+      ...(canMove && isTarget(ref) && !shared.has(ref) ? { moveWith: ref } : {}),
       pullRequests: pullRequestsOf(ref, openByIssue),
     }
   }

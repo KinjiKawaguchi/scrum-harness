@@ -14,6 +14,7 @@ import { activity } from './activity.ts'
 import { participantMetrics } from './participant-metrics.ts'
 import { harnessRelease } from './release.ts'
 import { moveTicket } from './move-ticket.ts'
+import { canCreateTicket, canMoveTicket, canPrioritize } from './work-ops.ts'
 import { prioritize } from './prioritize.ts'
 import { applySettings } from './apply-settings.ts'
 import { conversation, message, noteDefinition } from './talk.ts'
@@ -57,12 +58,12 @@ const OPS = ['describe', 'view', 'decide', 'tokenUsage', 'activity', 'participan
  */
 const opsOf = (deps: RuntimeDeps): string[] => [
   ...OPS,
-  ...(deps.ports.writer.setPriority === undefined ? [] : ['prioritize']),
-  ...(deps.ports.writer.canSetStatus === true ? ['moveTicket'] : []),
+  ...(canPrioritize(deps.ports) ? ['prioritize'] : []),
+  ...(canMoveTicket(deps.ports) ? ['moveTicket'] : []),
   ...(talkOf(deps.config) === null ? [] : ['message', 'conversation', 'talkReply']),
   ...(agentCheckOf(deps.config) === null ? [] : ['agentMessage']),
   // `createTicket` only where the runtime can keep its promises: it is set to make tickets in one of the team's repositories, and the tracker can make one.
-  ...(createTicketOf(deps.config) === null || deps.ports.ticketMaker === null ? [] : ['createTicket']),
+  ...(canCreateTicket(deps.config, deps.ports) ? ['createTicket'] : []),
 ]
 const fail = (status: number, message: string): { readonly error: RuntimeError } => ({ error: { status, message } })
 

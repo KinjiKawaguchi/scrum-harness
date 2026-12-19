@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { githubBoardWriter } from '../src/adapters/github/board-writer.ts'
 import { runRuntime, type RuntimeDeps } from '../src/agency-runtime/handle.ts'
 import { parseRuntimeRequest } from '../src/agency-runtime/request.ts'
+import { itemNamed } from '../src/agency-runtime/tickets.ts'
 import type { Tickets } from '../src/agency-runtime/types.ts'
 import { loadSnapshot, saveSnapshot } from '../src/board/snapshot.ts'
 import type { BoardItem } from '../src/board/types.ts'
@@ -39,6 +40,16 @@ describe('the GitHub board writer', () => {
   it('can set Status when scripts.setStatus is configured, with or without a script for the assignee, and cannot without it', () => {
     assert.deepEqual([writer({ setStatus: 'set-status.sh' }).canSetStatus, writer({ setStatus: 'set-status.sh', setAssignee: 'assign.sh' }).canSetStatus, writer({ setAssignee: 'assign.sh' }).canSetStatus, writer({}).canSetStatus], [true, true, false, false])
     assert.equal(writer({ setStatus: 'set-status.sh' }).canAssign, false)
+  })
+})
+
+describe('the item a reference names', () => {
+  it('is the one item that has it, and none when two items of different owners\' repositories have it or none does', () => {
+    const items = [other(7, { repo: 'bob/app' }), own(7), own(8)]
+    assert.equal(itemNamed(items, 'app#8')?.number, 8)
+    assert.equal(itemNamed(items, 'app#7'), undefined)
+    assert.equal(itemNamed([...items].reverse(), 'app#7'), undefined)
+    assert.equal(itemNamed(items, 'app#99'), undefined)
   })
 })
 
@@ -117,6 +128,18 @@ describe('the moveTicket op', () => {
       assert.deepEqual([exitCode, body.error?.status], [1, 404], JSON.stringify(extra))
     }
     assert.deepEqual(written, [])
+  })
+
+  it('does not move, in either order of the board, a ticket of another owner\'s repository that has the same reference, and gives no moveWith for it', () => {
+    for (const order of ['other first', 'own first']) {
+      const same = [other(7, { repo: 'bob/app' }), own(7)]
+      const board = order === 'other first' ? same : [...same].reverse()
+      writeFileSync(join(shared, 'board-k1.json'), JSON.stringify({ version: 1, key: 'k1', fetchedAt: NOW.toISOString(), board: { items: board, openIssues: [] } }))
+      written.length = 0
+      const { exitCode, body } = run({ target: 'app#7', status: 'done' })
+      assert.deepEqual([exitCode, body.error?.status, written], [1, 404, []], order)
+      assert.equal(JSON.stringify(call({ op: 'tickets' }).result).includes('"moveWith":"app#7"'), false, order)
+    }
   })
 
   it('answers 503, which the node retries, when the board cannot take it, cannot be written now, or has not been read; and leaves the copies as they were', () => {
