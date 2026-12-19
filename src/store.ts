@@ -1,4 +1,4 @@
-import { appendFileSync, closeSync, constants, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, closeSync, existsSync, constants, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { randomBytes } from 'node:crypto'
 import { dirname, join } from 'node:path'
 import { stateDir } from './config.ts'
@@ -197,16 +197,26 @@ export function readText(path: string): string {
 }
 
 /** Writes to a temporary file and then replaces, so that a reader does not see a half-written file. */
+/**
+ * The mode of a file the harness makes in its state folder, whatever the umask of the process says: the owner writes it and every account that can open the folder
+ * reads it. The folder is what closes it to others, and a team's operating-system user, which is not the owner's, reads the records its hook needs this way.
+ */
+const STATE_FILE_MODE = 0o644
+
 export function writeJson(path: string, value: unknown): void {
   mkdirSync(dirname(path), { recursive: true })
   const tmp = `${path}.${process.pid}.tmp`
   writeFileSync(tmp, `${JSON.stringify(value, null, 1)}\n`)
+  // A mode given to the write is cut by the umask; setting it after is not.
+  chmodSync(tmp, STATE_FILE_MODE)
   renameSync(tmp, path)
 }
 
 export function appendLine(path: string, line: string): void {
   mkdirSync(dirname(path), { recursive: true })
+  const isNew = !existsSync(path)
   appendFileSync(path, `${line}\n`)
+  if (isNew) chmodSync(path, STATE_FILE_MODE)
 }
 
 export function isPidAlive(pid: number): boolean {

@@ -19,7 +19,7 @@ describe('the team\'s user on a machine set up by the script', { skip: accounts?
   const lay = (relative: string, text: string): string => {
     const path = join(root, relative)
     mkdirSync(join(path, '..'), { recursive: true })
-    writeFileSync(path, text, { mode: 0o640 })
+    writeFileSync(path, text, { mode: 0o644 })
     return path
   }
   const setUp = () => spawnSync('sudo', ['-n', 'sh', script, '--user', team, '--lead-user', lead, '--state-dir', root, '--apply'], { encoding: 'utf8' })
@@ -113,7 +113,7 @@ describe('the team\'s user on a machine set up by the script', { skip: accounts?
   })
 
   it('runs its hooks for every event with what they report in the drop folders, and writes nothing else of the harness\'s', () => {
-    writeFileSync(join(root, 'config.json'), readFileSync(join(import.meta.dirname, '..', 'config.example.json'), 'utf8'), { mode: 0o640 })
+    writeFileSync(join(root, 'config.json'), readFileSync(join(import.meta.dirname, '..', 'config.example.json'), 'utf8'), { mode: 0o644 })
     // The checkout is the harness user's and may be closed to the team's user: the program is copied where every account can read it.
     const code = mkdtempSync('/var/tmp/scrum-code-')
     cpSync(join(import.meta.dirname, '..', 'src'), join(code, 'src'), { recursive: true })

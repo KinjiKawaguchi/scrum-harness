@@ -1,13 +1,13 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, closeSync, existsSync, linkSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, closeSync, existsSync, linkSync, mkdirSync, mkdtempSync, openSync, readdirSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { gitWorktrees } from '../src/adapters/git/worktrees.ts'
 import { removeScratch } from '../src/adapters/git/scratch.ts'
 import { handleHook, type HookDeps } from '../src/hooks/handlers.ts'
-import { DROP_FILE_MAX, paths, readBounded, readDropJson, removeDropEntry } from '../src/store.ts'
+import { appendLine, DROP_FILE_MAX, paths, readBounded, readDropJson, removeDropEntry, writeJson } from '../src/store.ts'
 import { readShellRuns } from '../src/team/shell-wait.ts'
 import { bashActionReader } from '../src/adapters/github/action-reader.ts'
 import { fakePorts } from './fake-ports.ts'
@@ -125,6 +125,21 @@ describe('the hook of a session of the team\'s user', () => {
       assert.doesNotThrow(() => handleHook(event, { tool_name: 'Read', tool_input: {}, stop_hook_active: false }, asDeps(dir, 'SWE1')), event)
     assert.equal(existsSync(join(dir, 'cache', 'heartbeats')), false)
     assert.equal(existsSync(join(dir, 'log', 'pr-authors.jsonl')), false, 'the pull request it opened is not recorded by it')
+  })
+})
+
+describe('the files the harness makes in its state folder', () => {
+  it('are read by every account that opens the folder, whatever the umask of the process', () => {
+    const dir = folder()
+    const before = process.umask(0o077)
+    try {
+      writeJson(join(dir, 'a.json'), { a: 1 })
+      appendLine(join(dir, 'b.log'), 'x')
+    } finally {
+      process.umask(before)
+    }
+    assert.equal(statSync(join(dir, 'a.json')).mode & 0o777, 0o644)
+    assert.equal(statSync(join(dir, 'b.log')).mode & 0o777, 0o644)
   })
 })
 
