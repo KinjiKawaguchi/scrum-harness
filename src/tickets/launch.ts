@@ -20,7 +20,7 @@ import { labelOf } from './ref.ts'
 import { orgLaunchRefusal } from './org-launch.ts'
 import { trustedComments, untrustedReason } from './trust.ts'
 import type { Resolved } from './resolve.ts'
-import { releaseLock, tryLock } from '../store.ts'
+import { releaseStartLock, takeStartLock } from './start-lock.ts'
 import { readTicketSessions, saveTicketSessions, withSession } from './sessions.ts'
 
 /** What a start needs besides the team's own: the machine it runs on (the first label of its hostname, which a ticket's `Runs on:` line is compared with). */
@@ -127,7 +127,7 @@ function makeWorktree(started: Begun, baseSha: string): { readonly isThere: bool
   const { ports, deps, repoPath, dir, from, config, record, repo } = started
   const name = record.name
   const lock = deps.paths?.ticketStartLock(name)
-  if (lock !== undefined && !tryLock(lock)) return `${name}: not started: another start of this ticket is making its worktree`
+  if (lock !== undefined && !takeStartLock(lock)) return `${name}: not started: another start of this ticket is making its worktree`
   try {
     const isThere = ports.worktrees.state(dir) !== null
     if (isThere) return { isThere }
@@ -136,7 +136,7 @@ function makeWorktree(started: Begun, baseSha: string): { readonly isThere: bool
   } catch (error) {
     return `${name}: not started: the worktree could not be made: ${message(error)}`
   } finally {
-    if (lock !== undefined) releaseLock(lock)
+    if (lock !== undefined) releaseStartLock(lock)
   }
 }
 

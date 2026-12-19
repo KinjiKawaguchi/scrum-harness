@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { claudeCodeLauncher } from '../src/adapters/claude-code/launch.ts'
@@ -14,6 +14,7 @@ import { resolveTicket } from '../src/tickets/resolve.ts'
 import { readTicketSessions, saveTicketSessions, type TicketSession } from '../src/tickets/sessions.ts'
 import type { TicketDeps } from '../src/tickets/launch.ts'
 import { startTicket } from '../src/tickets/start.ts'
+import { processStartedAt, takeStartLock } from '../src/tickets/start-lock.ts'
 import { fakePorts, fakeWorktrees } from './fake-ports.ts'
 import { saveSnapshot } from '../src/board/snapshot.ts'
 import type { BoardItem } from '../src/board/types.ts'
@@ -97,6 +98,42 @@ describe('scrum ticket start', () => {
     assert.match(startTicket(config, w.ports, depsOf(p), 'app#42', false), /^app-42: started/)
     assert.equal(w.added.length, 1)
     assert.equal(existsSync(lock), false)
+  })
+
+  it('is not stopped by a lock whose pid runs another process: the process started after the lock was written, so it is not the holder', () => {
+    const p = state()
+    const w = world()
+    const lock = p.ticketStartLock('app-42')
+    mkdirSync(dirname(lock), { recursive: true })
+    // The pid of a live process (the parent of this one), in a lock written before that process started: the holder died and its pid was given again.
+    writeFileSync(lock, String(process.ppid))
+    utimesSync(lock, 0, 0)
+    assert.match(startTicket(config, w.ports, depsOf(p), 'app#42', false), /^app-42: started/)
+    assert.equal(w.added.length, 1)
+  })
+
+  it('holds for a process that started before the lock was written, and when the start time cannot be told', () => {
+    const lock = join(mkdtempSync(join(tmpdir(), 'scrum-start-lock-')), 'app-42.lock')
+    writeFileSync(lock, String(process.ppid))
+    assert.equal(takeStartLock(lock), false, 'a live holder that started earlier')
+    assert.equal(takeStartLock(lock, () => Date.now() - 86_400_000), false, 'a holder that started a day ago')
+    utimesSync(lock, 0, 0)
+    assert.equal(takeStartLock(lock, () => null), false, 'a live pid holds when its start is not known')
+    assert.equal(takeStartLock(lock, () => Date.now()), true, 'a process that started after the lock was written is not its holder')
+  })
+
+  it('allows for the clock\'s second: a process that started within two seconds after the lock\'s time is still taken for its holder', () => {
+    const lock = join(mkdtempSync(join(tmpdir(), 'scrum-start-lock-')), 'app-42.lock')
+    writeFileSync(lock, String(process.ppid))
+    const written = statSync(lock).mtimeMs
+    assert.equal(takeStartLock(lock, () => written + 1_000), false)
+    assert.equal(takeStartLock(lock, () => written + 5_000), true)
+  })
+
+  it('tells when a process started', () => {
+    const started = processStartedAt(process.pid)
+    assert.ok(started !== null && Math.abs(started - (Date.now() - process.uptime() * 1000)) < 5_000, `started ${started}`)
+    assert.equal(processStartedAt(2 ** 22 + 12345), null)
   })
 
   it('lets the lock go when the worktree cannot be made', () => {
