@@ -6,7 +6,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { readDropJson, readTeamUid } from '../src/store.ts'
 import { readShellRuns } from '../src/team/shell-wait.ts'
-import { replyNoteOf, sessionNoteOf } from '../src/talk/drop-session.ts'
 
 // Two real accounts are needed to show that the user cannot reach the harness user's files: set SCRUM_TWO_ACCOUNTS=<harness user>:<team user> and
 // SCRUM_TWO_ACCOUNTS_STATE=<the state folder the script made>. The `team-user` job of the workflow makes both with the script, with `--apply`, and runs this.
@@ -108,9 +107,11 @@ describe('the team\'s user on a machine set up by the script', { skip: accounts?
     const run = spawnSync('sudo', ['-n', '-u', team, '--', join(tools, 'bin', 'node'), '--experimental-strip-types', '--no-warnings', '--input-type=module', '-e', program], { encoding: 'utf8', timeout: 20_000 })
     assert.equal(run.stdout.trim(), JSON.stringify(['a frame for the member', null]), run.stderr)
     assert.equal(statSync(join(root, 'drop', 'shown', `swe1--${name}`)).uid, teamUid, 'the mark that it was taken is the team user\'s file')
-    const note = sessionNoteOf(readDropJson<unknown>(join(root, 'drop', 'sessions', 'swe1.json'), null, process.getuid?.(), undefined, teamUid))
-    assert.equal(typeof note?.takenAt, 'string', 'the harness user reads when the frame was taken')
-    assert.equal(replyNoteOf(readDropJson<unknown>(join(root, 'drop', 'replies', 'sid-1.json'), null, process.getuid?.(), undefined, teamUid))?.text, 'what the member said')
+    // The harness user reads them with the group of the team's user that the setup gave it: a process of the harness user started after the setup has it, and the one running this test was started before.
+    const here = (file: string): string => JSON.stringify(new URL(`../src/${file}`, import.meta.url).href)
+    const reading = `import { readDropJson } from ${here('store.ts')}; import { replyNoteOf, sessionNoteOf } from ${here('talk/drop-session.ts')}; const read = (name) => readDropJson(${JSON.stringify(join(root, 'drop'))} + '/' + name, null, process.getuid(), undefined, ${teamUid}); console.log(JSON.stringify([typeof sessionNoteOf(read('sessions/swe1.json'))?.takenAt, replyNoteOf(read('replies/sid-1.json'))?.text]))`
+    const read = spawnSync('sudo', ['-n', '-u', lead, '--', process.execPath, '--experimental-strip-types', '--no-warnings', '--input-type=module', '-e', reading], { encoding: 'utf8', timeout: 20_000 })
+    assert.equal(read.stdout.trim(), JSON.stringify(['string', 'what the member said']), `the harness user reads when the frame was taken and what the member said: ${read.stderr}`)
   })
 
   it('cannot hold the reading of the drop folder with a pipe, or break it with a folder', () => {
