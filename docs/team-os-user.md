@@ -38,9 +38,13 @@ The setup also writes the user id of the team's user in `<state>/drop/team-uid` 
 
 ### Messages for a member's session that runs as the team's user
 
+Only a member that the harness started as the team's user (its own record, made when it starts the member) is given messages; a note in `drop/sessions` for any other member is not used and is removed.
+
 A message is stored, checked and answered by the harness's user as for any member: the signature, the time, the node's word for an agent's message, the record and the feed all stay in its stores, which are closed to the team's user. The two sides meet in the drop folders. A member's session says that it is there in `drop/sessions`; at each message that arrives (and at each refresh) the harness's user takes the member's queued messages as a hook would, marks them delivered and leaves the frame to print in `drop/inbox/<member>/`, a folder only it can write (mode 2750; the team's user can read a frame and cannot add, change, rename or remove one). The session's hook prints a frame at its next event, and makes one file in `drop/shown` for it with an exclusive create, so two hooks that run together cannot both print it. One frame waits at a time: the next messages are taken once the session has taken it.
 
 What the session says last at its `Stop` goes to `drop/replies`, and only a session that has printed a frame leaves one. The harness's user takes it as the reply to the frames the session printed when it was said after the last take, and holds it as it holds any reply that looks like a secret. A frame that is not taken within an hour is thrown away, with the message it carries marked delivered: a session that ends before its next event never prints it, as a process that dies between the lock and the print never does.
+
+The check of a reply for a secret is there to stop an accident: it reads each reply on its own, and it does not stop an agent that means to leak one, in this path or in any session of the harness's user.
 
 After the harness is updated to a version with these folders, run the setup again (with the same full command): it makes them.
 

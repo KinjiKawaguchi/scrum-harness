@@ -8,6 +8,7 @@ import type { Config } from '../src/config.ts'
 import { handleHook, type HookDeps } from '../src/hooks/handlers.ts'
 import { noteDropSession, ownSessionNote, takeDropFrames, writeDropReply } from '../src/talk/drop-session.ts'
 import { serveDropSessions } from '../src/talk/drop-serve.ts'
+import { recordMemberUser } from '../src/members/user-members.ts'
 import { readFeed, readMessage } from '../src/talk/store.ts'
 import { talkWithOf } from '../src/talk/target.ts'
 import { paths, type Paths } from '../src/store.ts'
@@ -39,6 +40,8 @@ describe('the messages of a member that runs as the team\'s user', () => {
     config = talkConfig(baseConfig, w)
     // The user id the setup wrote: the account that wrote the notes, which is this process's.
     mkdirSync(p.dropShown, { recursive: true })
+    // The harness started the member as the team's user.
+    recordMemberUser(p.memberUsers, { name: MEMBER, user: 'team-app', at: NOW.toISOString() })
     writeFileSync(p.dropTeamUid, `${REAL}\n`)
   })
 
@@ -149,6 +152,22 @@ describe('the messages of a member that runs as the team\'s user', () => {
     assert.deepEqual(inbox(), [])
     assert.equal(existsSync(join(p.dropInbox, talkWithOf('nobody-here'))), false)
     assert.equal(readMessage(p.talk, ID)?.state, 'queued')
+  })
+
+  it('serves only a member the harness started as the team\'s user: a note for another leaves its message queued, no frame, and no reply taken, and the note is removed', () => {
+    queue(w, p.talk, [{ id: idOf(1), to: 'TechLead' }])
+    noteDropSession(p, 'TechLead', 'sid-lead', minutes(-1), minutes(-1))
+    writeDropReply(p, 'sid-lead', 'a reply', NOW)
+    serve()
+    assert.equal(readMessage(p.talk, idOf(1))?.state, 'queued')
+    assert.equal(existsSync(join(p.dropInbox, 'TechLead')), false)
+    assert.equal(existsSync(join(p.dropSessions, 'TechLead.json')), false, 'the note was removed')
+    assert.equal(readFeed(p.talk).some((entry) => entry.kind === 'reply'), false)
+    // Once the harness has started it so, it is served.
+    recordMemberUser(p.memberUsers, { name: 'TechLead', user: 'team-app', at: NOW.toISOString() })
+    noteDropSession(p, 'TechLead', 'sid-lead', NOW)
+    serve()
+    assert.equal(readMessage(p.talk, idOf(1))?.state, 'delivered')
   })
 
   it('keeps when the hook last took a frame through the notes it writes after', () => {

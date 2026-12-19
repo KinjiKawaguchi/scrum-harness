@@ -51,6 +51,8 @@ export function paths(dir: string = stateDir(), drop: string | undefined = proce
     startFailures: join(dir, 'cache', 'member-start-failed.json'),
     /** The account each member started on, or why its start was refused (see members/funding.ts) */
     memberSources: join(dir, 'cache', 'member-source.json'),
+    /** The members the harness started as the team's operating-system user, and as which user (see members/user-members.ts) */
+    memberUsers: join(dir, 'cache', 'member-users.json'),
     /** The login directories of the node's funding sources (see members/funding-dirs.ts) */
     fundingDirs: join(dir, 'cache', 'funding-dirs.json'),
     /** When a move of each member was last tried (see members/move.ts) */
