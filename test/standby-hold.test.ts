@@ -6,12 +6,13 @@ import { join } from 'node:path'
 import type { Exec } from '../src/adapters/github/board-writer.ts'
 import { saveSnapshot } from '../src/board/snapshot.ts'
 import type { Config } from '../src/config.ts'
+import { lintAll } from '../src/findings/lint.ts'
 import { dispatchStep } from '../src/dispatch/run.ts'
 import { memberCommand } from '../src/members/command.ts'
 import { parseLaunch } from '../src/members/config.ts'
 import { continueIdle } from '../src/members/continue.ts'
 import type { WatchdogDeps } from '../src/members/lifecycle.ts'
-import { isOnBudgetHold, isOnStandby, readStandby, standbyCommand, standbyNote, viewStandby, type Standby } from '../src/members/standby.ts'
+import { isOnHold, isOnStandby, readStandby, standbyCommand, standbyNote, viewStandby, type Standby } from '../src/members/standby.ts'
 import { paths, writeJson, type Paths } from '../src/store.ts'
 import { writeHeartbeat } from '../src/team/heartbeat.ts'
 import type { SessionSignal } from '../src/team/types.ts'
@@ -28,13 +29,13 @@ describe('a standby that is a budget hold', () => {
   it('holds while the member has an item In Progress, which ends a plain standby', () => {
     assert.equal(isOnStandby([plain], working, config, 'CodexA', NOW), false)
     assert.equal(isOnStandby([hold()], working, config, 'CodexA', NOW), true)
-    assert.equal(isOnBudgetHold([hold()], working, config, 'CodexA', NOW), true)
-    assert.equal(isOnBudgetHold([plain], snapshot([]), config, 'CodexA', NOW), false)
+    assert.equal(isOnHold([hold()], working, config, 'CodexA', NOW), true)
+    assert.equal(isOnHold([plain], snapshot([]), config, 'CodexA', NOW), false)
   })
 
   it('also holds for an item in Next, and ends at its time, after which a plain standby\'s rule applies', () => {
     const next = snapshot([issue(8, { status: base.statuses.next, assignee: 'CodexA' })])
-    assert.equal(isOnBudgetHold([hold(minutesAfter(60))], next, config, 'CodexA', NOW), true)
+    assert.equal(isOnHold([hold(minutesAfter(60))], next, config, 'CodexA', NOW), true)
     const later = viewStandby([hold(minutesAfter(60))], next, config, minutesAfter(61))
     assert.deepEqual([later.active.length, later.ended.map((one) => one.why)], [0, ['until']])
   })
@@ -108,5 +109,38 @@ describe('a member on a budget hold with an item In Progress', () => {
     writeJson(p.memberStandby, [hold(minutesAfter(60))])
     assert.equal(dispatchStep(p, enabled, 'CodexA', NOW, dispatchPorts(enabled, exec, () => null)), null)
     assert.match(dispatchStep(p, enabled, 'CodexA', minutesAfter(61), dispatchPorts(enabled, exec, () => null))?.message ?? '', /Continue app#7 Ongoing job/)
+  })
+})
+
+describe('a hold for a wait', () => {
+  const wait = (until?: Date): Standby => ({ name: 'CodexA', reason: 'waits for a commit signature', since: minutesAfter(-30).toISOString(), by: 'TechLead', isWaitHold: true, ...(until === undefined ? {} : { until: until.toISOString() }) })
+  const idleMembers = [{ name: 'CodexA', state: 'idle', since: minutesAfter(-60).toISOString(), sessions: 1 }] as never
+  const idleRules = (standby: readonly Standby[], now: Date) => lintAll({ snapshot: working, members: idleMembers, acks: [], config, now, standby }).active.filter((finding) => finding.rule === 'T-IDLE')
+
+  it('raises no T-IDLE while the member holds an item In Progress, until the hold runs out, and then raises it again', () => {
+    assert.equal(idleRules([wait(minutesAfter(60))], NOW).length, 0)
+    assert.equal(idleRules([wait(minutesAfter(60))], minutesAfter(59)).length, 0)
+    assert.equal(idleRules([wait(minutesAfter(60))], minutesAfter(61)).length, 1)
+  })
+
+  it('raises T-IDLE for the same member on a plain standby that has an item In Progress, and again when the hold is lifted', () => {
+    assert.equal(idleRules([plain], NOW).length, 1)
+    assert.equal(idleRules([], NOW).length, 1)
+  })
+
+  it('is a hold: nothing is handed to the member, and an answer to a request it filed does not end it', () => {
+    assert.equal(isOnHold([wait(minutesAfter(60))], working, config, 'CodexA', NOW), true)
+    assert.deepEqual(viewStandby([wait(minutesAfter(60))], working, config, NOW, new Map([['CodexA', minutesAfter(-1).toISOString()]])).ended, [])
+  })
+
+  it('is put by `scrum member standby --hold --until <time> --reason <text>`, and shown as a hold; without --until it is refused', () => {
+    const p = paths(mkdtempSync(join(tmpdir(), 'scrum-wait-hold-')))
+    const request = { name: 'CodexA', off: false, reason: 'waits for a commit signature', caller: '', isWaitHold: true } as const
+    assert.match(standbyCommand(p.memberStandby, config, { ...request, until: undefined }, NOW), /^--hold needs --until/)
+    assert.deepEqual(readStandby(p.memberStandby), [])
+    const text = standbyCommand(p.memberStandby, config, { ...request, until: '2h' }, NOW)
+    assert.match(text, /^CodexA: on a hold for a wait until .*\(waits for a commit signature\); it holds while the member has an item In Progress/)
+    assert.equal(readStandby(p.memberStandby)[0]?.isWaitHold, true)
+    assert.match(standbyNote(readStandby(p.memberStandby)[0]), /^ \[hold since .* until .*: waits for a commit signature\]$/)
   })
 })
