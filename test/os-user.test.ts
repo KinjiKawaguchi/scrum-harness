@@ -2,7 +2,7 @@ import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { tmpdir, userInfo } from 'node:os'
 import { join } from 'node:path'
 import { runAsUser } from '../src/adapters/as-user.ts'
 import { agencyWorkerKeys } from '../src/adapters/agency/worker-keys.ts'
@@ -233,7 +233,8 @@ describe('the setup script of a team\'s user', () => {
     assert.equal(status, 0)
     assert.ok(lines.includes('passwd -l team-app'))
     assert.ok(lines.some((line) => line.startsWith('useradd ') && line.includes('--create-home') && line.includes('--comment scrum-team-user=lead') && line.endsWith(' team-app')))
-    assert.ok(lines.some((line) => /sudoers\.d\/scrum-team-team-app$/.test(line) && line.includes('lead ALL=(team-app) NOPASSWD: ALL')))
+    assert.ok(lines.some((line) => /^install -m 440 -o root -g root .* \/etc\/sudoers\.d\/scrum-team-team-app$/.test(line)))
+    assert.ok(lines.includes('  rule: lead ALL=(team-app) NOPASSWD: ALL'))
     for (const line of lines) assert.doesNotMatch(line, /chpasswd|--password|useradd .* -p |passwd -[^l]/)
   })
 
@@ -323,9 +324,21 @@ describe('the setup script of a team\'s user', () => {
     assert.ok(lines.includes('runuser -u team-app -- test -x /srv/scrum-tools/bin'))
     const path = '/srv/scrum-tools/bin:/home/team-app/.local/bin:/home/team-app/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'
     assert.ok(lines.includes(`runuser -u team-app -- env PATH=${path} /srv/scrum-tools/scrum-harness/bin/scrum help`), 'the check runs with the path the sessions will have')
-    assert.ok(lines.some((line) => line.includes(`Defaults>team-app secure_path="${path}"`)), 'the rule')
-    assert.equal(printed('--user', 'team-app', '--lead-user', 'lead').lines.some((line) => line.includes('secure_path')), false, 'no tools folder, no path of its own')
+    // The rule is printed by the function that writes it, so these are the lines of the file, and the second is for the team's user alone (`>`), never for every run-as user.
+    assert.deepEqual(lines.filter((line) => line.startsWith('  rule: ')), ['  rule: lead ALL=(team-app) NOPASSWD: ALL', `  rule: Defaults>team-app secure_path="${path}"`])
+    assert.deepEqual(printed('--user', 'team-app', '--lead-user', 'lead').lines.filter((line) => line.startsWith('  rule: ')), ['  rule: lead ALL=(team-app) NOPASSWD: ALL'], 'no tools folder, no path of its own')
     for (const bad of ['tools', '/opt/../x', '/opt/a b', '/opt/a*']) assert.equal(printed('--user', 'team-app', '--lead-user', 'lead', '--tools-dir', bad).status, 2, bad)
+  })
+
+  it('refuses a tools folder under a folder that others can write, since a folder they can write could be swapped for a link, and one under a folder that is closed to them is fine', { skip: !/^[a-z_][a-z0-9_-]{0,31}$/.test(userInfo().username) }, () => {
+    const me = userInfo().username
+    const open = mkdtempSync(join(tmpdir(), 'scrum-tools-ancestor-'))
+    chmodSync(open, 0o777)
+    const refused = printed('--user', 'team-app', '--lead-user', me, '--tools-dir', join(open, 'tools'))
+    assert.equal(refused.status, 2, refused.stderr)
+    assert.match(refused.stderr, /can be written by the group or others/)
+    chmodSync(open, 0o755)
+    assert.equal(printed('--user', 'team-app', '--lead-user', me, '--tools-dir', join(open, 'tools')).status, 0)
   })
 
   it('looks at the nearest folder of the state folder that is there before it makes anything, so that nothing is made under a folder that is closed to the user', () => {

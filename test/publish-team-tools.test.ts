@@ -68,10 +68,13 @@ describe('the publishing of the programs a team\'s user runs', { skip: isRoot },
     assert.equal(made.status, 0, made.stderr)
     const link = join(tools, 'scrum-harness')
     assert.equal(lstatSync(link).isSymbolicLink(), true)
-    assert.match(readlinkSync(link), /^checkouts\/[0-9]+$/)
+    assert.match(readlinkSync(link), /^checkouts\/nogit-[0-9]+$/)
     assert.deepEqual(readdirSync(link).sort(), ['bin', 'package.json', 'src'])
     assert.equal(statSync(join(link, 'bin', 'scrum')).mode & 0o111, 0o111)
     assert.equal(spawnSync(join(link, 'bin', 'scrum'), { encoding: 'utf8' }).stdout, 'scrum\n')
+    for (const path of [link, join(link, 'bin'), join(link, 'bin', 'scrum'), join(link, 'src'), join(link, 'src', 'cli.ts'), join(link, 'package.json')]) {
+      assert.equal(statSync(path).mode & 0o022, 0, `${path} is not writable by the group or others`)
+    }
     assert.match(run('--apply').stdout, /unchanged: checkout/)
   })
 
@@ -85,13 +88,49 @@ describe('the publishing of the programs a team\'s user runs', { skip: isRoot },
       const made = run('--apply')
       assert.equal(made.status, 0, made.stderr)
       stamps.push(readlinkSync(join(tools, 'scrum-harness')).replace('checkouts/', ''))
-      assert.match(stamps[index] ?? '', /^[0-9a-f]{12}$/)
+      assert.match(stamps[index] ?? '', /^[0-9a-f]{12}-[0-9]+$/)
       // The folders have different times, so the newest are the last made.
       spawnSync('touch', ['-d', `@${1_700_000_000 + index * 10}`, join(tools, 'checkouts', stamps[index] ?? '')])
     }
     assert.equal(new Set(stamps).size, 6)
     assert.deepEqual(readdirSync(join(tools, 'checkouts')).sort(), stamps.slice(2).sort())
     assert.equal(readFileSync(join(tools, 'scrum-harness', 'src', 'cli.ts'), 'utf8'), 'export const n = 5\n')
+  })
+
+  it('gives the same commit with other files a folder of its own and moves the link in one step, so that the folder a call runs from is never replaced', () => {
+    spawnSync('git', ['init', '-q'], { cwd: source })
+    spawnSync('git', ['add', '-A'], { cwd: source })
+    spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-q', '-m', 'c'], { cwd: source })
+    run('--apply')
+    const first = readlinkSync(join(tools, 'scrum-harness'))
+    writeFileSync(join(source, 'src', 'cli.ts'), 'export const changed = 1\n')
+    const made = run('--apply')
+    assert.equal(made.status, 0, made.stderr)
+    const second = readlinkSync(join(tools, 'scrum-harness'))
+    assert.notEqual(second, first)
+    assert.equal(first.split('-')[0], second.split('-')[0], 'the same commit')
+    assert.equal(readFileSync(join(tools, first, 'src', 'cli.ts'), 'utf8'), 'export {}\n', 'the folder of before is as it was')
+    assert.equal(readFileSync(join(tools, 'scrum-harness', 'src', 'cli.ts'), 'utf8'), 'export const changed = 1\n')
+    assert.deepEqual(readdirSync(tools).sort(), ['bin', 'checkouts', 'scrum-harness'], 'no name for the link is left')
+    assert.match(run().stdout, /ln -s checkouts\/\S+ \S*\.scrum-harness\.new/, 'without --apply, the way it is done is shown')
+  })
+
+  it('keeps the checkout in use when it is the oldest folder', () => {
+    run('--apply')
+    const current = readlinkSync(join(tools, 'scrum-harness')).replace('checkouts/', '')
+    spawnSync('touch', ['-d', '@1600000000', join(tools, 'checkouts', current)])
+    for (let index = 0; index < 4; index += 1) {
+      mkdirSync(join(tools, 'checkouts', `other${index}`))
+      spawnSync('touch', ['-d', `@${1_700_000_000 + index * 10}`, join(tools, 'checkouts', `other${index}`)])
+    }
+    assert.equal(run('--apply').status, 0)
+    assert.deepEqual(readdirSync(join(tools, 'checkouts')).sort(), [current, 'other1', 'other2', 'other3'].sort())
+  })
+
+  it('refuses a tools folder that is a link', () => {
+    const linked = join(area, 'linked')
+    symlinkSync(tools, linked)
+    assert.equal(spawnSync('sh', [script, '--tools-dir', linked, '--checkout', source, '--apply'], { encoding: 'utf8' }).status, 2)
   })
 
   it('refuses what is not a program of its own to put there: a relative path, a name with a slash, a missing file, no folder, a checkout that is none', () => {

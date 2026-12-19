@@ -228,15 +228,23 @@ reach_all() {
 }
 reach_all
 
+# The file of the rule, written and printed by this one function: the dry run shows the lines that apply writes. L may run commands as U; and, for U only (`Defaults>U`,
+# not a rule for every run-as user, which would give root's `sudo` this path too), the programs the sessions of U find by name.
+rule_text() {
+  printf '%s ALL=(%s) NOPASSWD: ALL\n' "$lead" "$user"
+  [ -z "$tools_dir" ] || printf 'Defaults>%s secure_path="%s"\n' "$user" "$session_path"
+}
+
 if [ "$apply" = 1 ]; then
   scratch="$(mktemp)"
   trap 'rm -f "$scratch"' EXIT
-  printf '%s ALL=(%s) NOPASSWD: ALL\n' "$lead" "$user" > "$scratch"
-  # The programs the sessions of U find by name: for U only, whoever runs as U through sudo gets this path and no other.
-  [ -z "$tools_dir" ] || printf 'Defaults>%s secure_path="%s"\n' "$user" "$session_path" >> "$scratch"
+  rule_text > "$scratch"
   visudo -cf "$scratch" >/dev/null
   install -m 440 -o root -g root "$scratch" "$rule"
+  # The whole of the sudo configuration is read again with the rule in it: one that does not parse together with the rest is taken away, not left to lock sudo.
+  visudo -c >/dev/null || { rm -f "$rule"; die "the sudo configuration does not parse with $rule: it was removed"; }
 else
-  printf '%s\n' "install -m 440 -o root -g root <the rule: $lead ALL=($user) NOPASSWD: ALL${tools_dir:+, and Defaults>$user secure_path=\"$session_path\"}> $rule"
+  printf '%s\n' "install -m 440 -o root -g root <the lines below> $rule"
+  rule_text | sed 's/^/  rule: /'
 fi
 echo "done: set machines.<machine>.user to $user, and log in as $user once (claude, gh) as the notes at the top of this script say. $lead joins the group of $user at its next login."

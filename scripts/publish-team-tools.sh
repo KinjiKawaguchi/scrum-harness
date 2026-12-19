@@ -57,23 +57,28 @@ for entry in $tools; do
 done
 
 # The checkout: a folder of its own for each commit, and a link to the one in use.
-# Named for the commit; a checkout that is no repository is named for its content, so that the same files are the same folder.
-stamp="$(git -C "$checkout" rev-parse --short=12 HEAD 2>/dev/null || (cd "$checkout" && find bin src package.json -type f | LC_ALL=C sort | xargs cat | cksum | cut -d' ' -f1))"
-case "$stamp" in *[!A-Za-z0-9]*) die "the commit of $checkout is not a name I can use" ;; esac
+# Named for the commit and for the content of the files, so that the same files are the same folder and a folder that a call is running from is never replaced: other
+# content, even of the same commit, is a folder of its own.
+revision="$(git -C "$checkout" rev-parse --short=12 HEAD 2>/dev/null || echo nogit)"
+content="$(cd "$checkout" && { find bin src package.json -type f | LC_ALL=C sort | while IFS= read -r file; do printf '%s\n' "$file"; cat "$file"; done; } | cksum | cut -d' ' -f1)"
+stamp="$revision-$content"
+case "$stamp" in *[!A-Za-z0-9-]*) die "the commit of $checkout is not a name I can use" ;; esac
 copy="$tools_dir/checkouts/$stamp"
-if [ -d "$copy" ] && diff -r "$checkout/src" "$copy/src" >/dev/null 2>&1 && diff -r "$checkout/bin" "$copy/bin" >/dev/null 2>&1; then
+if [ -d "$copy" ]; then
   echo "unchanged: checkout $stamp"
 else
   say rm -rf "$copy.new"
   say mkdir -p "$copy.new"
   say cp -R "$checkout/bin" "$checkout/src" "$checkout/package.json" "$copy.new"
   say chmod -R a+rX,go-w "$copy.new"
-  say rm -rf "$copy"
   say mv "$copy.new" "$copy"
   echo "published: checkout $stamp"
 fi
-say ln -sfn "checkouts/$stamp" "$tools_dir/scrum-harness"
+# The link is made beside its name and renamed over it, in one step: a call that starts meanwhile finds the old copy or the new one.
+say rm -f "$tools_dir/.scrum-harness.new"
+say ln -s "checkouts/$stamp" "$tools_dir/.scrum-harness.new"
+if [ "$apply" = 1 ]; then mv -Tf "$tools_dir/.scrum-harness.new" "$tools_dir/scrum-harness" 2>/dev/null || mv -fh "$tools_dir/.scrum-harness.new" "$tools_dir/scrum-harness"; else echo "mv -Tf $tools_dir/.scrum-harness.new $tools_dir/scrum-harness"; fi
 # The three before the newest are kept, and the one in use always.
 if [ "$apply" = 1 ]; then
-  for old in $(ls -1t "$tools_dir/checkouts" | grep -Ev '\.new$' | tail -n +5); do [ "$old" = "$stamp" ] || rm -rf "$tools_dir/checkouts/$old"; done
+  for old in $(ls -1t "$tools_dir/checkouts" | grep -Ev '\.new$' | grep -Fvx "$stamp" | tail -n +4); do rm -rf "$tools_dir/checkouts/$old"; done
 fi
