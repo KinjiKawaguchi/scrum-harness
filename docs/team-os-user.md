@@ -34,6 +34,10 @@ To renew after an update of the harness, of `node`, of `gh` or of the product's 
 
 The tools folder is the harness user's alone to write, and that matters for the harness user too: when the node's command on this machine runs `/opt/scrum-tools/scrum-harness/bin/scrum`, the harness user runs what is in it. The setup refuses a folder under one that others can write, the two-account job checks that the team's user can change nothing in it (the programs, the checkout, the link, the folder itself), and `sudo` as root or as the harness user keeps its own path.
 
+The setup also writes the user id of the team's user in `<state>/drop/team-uid` (the harness user's file, which the team's user cannot change), and a note in a drop folder counts only when a file of that account wrote it: what another account left there (the team's state moved from one user to another, a file of a former user) is not taken for it and is removed. A state folder set up before this file was written has none, and its notes are read as before until the setup is run again.
+
+A run of the setup that finds the sudo configuration unreadable after it installs the rule puts the rule that was there before back (or removes the new one when there was none), so a failing run does not take away a rule that worked.
+
 The sudo rule is what the options of the last run say: a run of the setup without `--tools-dir` writes the rule without the path line, so give the same options every time.
 
 The node's own data is not among them: the folder the node's `agency` program reads, and the commands the node alone runs, stay with the harness user (see above).
