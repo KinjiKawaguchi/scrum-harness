@@ -11,6 +11,7 @@ import type { ProjectTrust } from './project-trust.ts'
 import type { MachineProbe } from './machine-load.ts'
 import type { MemberHost } from './members.ts'
 import type { Product } from '../members/config.ts'
+import type { ReaderGate } from './reader-gate.ts'
 import type { MainChecks } from './main-checks.ts'
 import type { SessionDirectory } from './sessions.ts'
 import type { TicketMaker } from './ticket-maker.ts'
@@ -72,6 +73,8 @@ export type Ports = {
   readonly tickets: TicketSource
   /** The checks of a repository's main branch */
   readonly mainChecks: MainChecks
+  /** The pull requests that a reader gate may hold back (see readergate/record.ts) */
+  readonly readerGate: ReaderGate
   /** Which ticket a ticket is a sub-issue of */
   readonly ticketTree: TicketTree
   /** The worktrees of ticket sessions */
