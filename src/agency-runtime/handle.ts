@@ -25,7 +25,7 @@ import { createTicket } from './create-ticket.ts'
 import { talkReply } from './talk-reply.ts'
 import { writeOnce } from './write-id.ts'
 import { agentCheckOf, createTicketOf, talkOf } from './config.ts'
-import { nodeProofRefusal, offersNodeProof } from './node-proof.ts'
+import { figuresTrust, nodeProofRefusal, offersNodeProof, type FiguresTrust } from './node-proof.ts'
 import { talkSettings } from './talk-settings.ts'
 import { members } from './members.ts'
 import { tickets } from './tickets.ts'
@@ -100,7 +100,7 @@ function serving<T>(answer: RuntimeResponse<T>, deps: RuntimeDeps): RuntimeRespo
   return answer
 }
 
-function handle(request: RuntimeInput, deps: RuntimeDeps): RuntimeResponse<unknown> {
+function handle(request: RuntimeInput, deps: RuntimeDeps, trust: FiguresTrust): RuntimeResponse<unknown> {
   if (request.op === 'describe') {
     const version = harnessRelease()
     const description: Describe & { readonly features: readonly string[] } = { features: ['writeId', ...(offersNodeProof(deps.config) ? ['nodeProof'] : []), 'figures'], runtimes: [RUNTIME_VERSION], ops: opsOf(deps), label: labelOf(request, deps.config), ...(version === null ? {} : { version }) }
@@ -108,7 +108,7 @@ function handle(request: RuntimeInput, deps: RuntimeDeps): RuntimeResponse<unkno
   }
   if (request.op === 'view') {
     noteDefinition(request, deps)
-    noteFigures(request, deps)
+    noteFigures(request, deps, trust)
     return view(request, deps)
   }
   if (request.op === 'tokenUsage') return tokenUsage(request, deps)
@@ -145,7 +145,7 @@ export function runRuntime(input: string, deps: RuntimeDeps | null): RuntimeOutp
     if (deps === null) return fail(503, 'scrum-harness is not configured')
     try {
       const refused = nodeProofRefusal(input, request.op, deps)
-      return refused === null ? handle(request, deps) : { error: refused }
+      return refused === null ? handle(request, deps, request.op === 'view' ? figuresTrust(input, deps) : 'refused') : { error: refused }
     } catch (error) {
       return fail(503, `the runtime cannot act now: ${(error instanceof Error ? error.message : String(error)).slice(0, 200)}`)
     }
