@@ -159,7 +159,7 @@ describe('starting a member', () => {
     const planned = planMember(config, 'SWE1', '/state/team', '/usr/bin:/opt/bin', LAUNCHERS)
     assert.ok('plan' in planned)
     assert.deepEqual(planned.plan.argv, ['claude', '-n', 'SWE1', '--model', 'model-a', '--effort', 'high', SECRET_BRIEF])
-    assert.deepEqual(planned.plan.env, { SCRUM_STATE_DIR: '/state/team', SCRUM_NAME: 'SWE1', PATH: '/usr/bin:/opt/bin' })
+    assert.deepEqual(planned.plan.env, { SCRUM_STATE_DIR: '/state/team', SCRUM_NAME: 'SWE1', CARGO_TARGET_DIR: '/state/team/cargo-target/SWE1', CARGO_INCREMENTAL: '0', PATH: '/usr/bin:/opt/bin' })
     assert.equal(planned.plan.dir, config.launch?.members.SWE1?.dir)
   })
 
@@ -167,7 +167,7 @@ describe('starting a member', () => {
     const planned = planMember(launchConfig({ model: 'model-b', configDir: '/data/claude-b', permissions: 'skip' }), 'SWE1', '/s', undefined, LAUNCHERS)
     assert.ok('plan' in planned)
     assert.deepEqual(planned.plan.argv.slice(0, 6), ['claude', '--dangerously-skip-permissions', '-n', 'SWE1', '--model', 'model-b'])
-    assert.deepEqual(planned.plan.env, { SCRUM_STATE_DIR: '/s', SCRUM_NAME: 'SWE1', CLAUDE_CONFIG_DIR: '/data/claude-b' })
+    assert.deepEqual(planned.plan.env, { SCRUM_STATE_DIR: '/s', SCRUM_NAME: 'SWE1', CARGO_TARGET_DIR: '/s/cargo-target/SWE1', CARGO_INCREMENTAL: '0', CLAUDE_CONFIG_DIR: '/data/claude-b' })
     assert.equal(planMember(launchConfig(), 'SWE1', '/s', undefined, LAUNCHERS).hasOwnProperty('plan'), true)
     const asks = planMember(launchConfig(), 'SWE1', '/s', undefined, LAUNCHERS)
     assert.equal('plan' in asks && asks.plan.argv.includes('--dangerously-skip-permissions'), false)
@@ -209,7 +209,7 @@ describe('starting a member', () => {
     const started: LaunchPlan[] = []
     const text = memberCommand(launchConfig(), portsOf(['home'], started), ['start', 'SWE1'], { 'dry-run': true })
     assert.deepEqual(started, [])
-    assert.match(text, /env SCRUM_STATE_DIR=\S+ SCRUM_NAME=SWE1 PATH=<this process's PATH> claude -n SWE1 --model model-a --effort high <brief: \d+ characters>/)
+    assert.match(text, /env SCRUM_STATE_DIR=\S+ SCRUM_NAME=SWE1 CARGO_TARGET_DIR=\S+ CARGO_INCREMENTAL=0 PATH=<this process's PATH> claude -n SWE1 --model model-a --effort high <brief: \d+ characters>/)
     assert.equal(text.includes('SECRET-BRIEF-TEXT'), false)
   })
 

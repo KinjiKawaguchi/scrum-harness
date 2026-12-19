@@ -44,7 +44,7 @@ describe('the plan of a member that runs as a user', () => {
     const planned = plan(configWith({ user: 'team-app' }), 'SWE2', { CLAUDE_CONFIG_DIR: '/home/lead/.claude-one' })
     if ('problem' in planned) throw new Error(planned.problem)
     assert.equal(planned.plan.asUser, undefined)
-    assert.deepEqual(planned.plan.env, { SCRUM_STATE_DIR: '/srv/app-state', SCRUM_NAME: 'SWE2', CLAUDE_CONFIG_DIR: '/home/lead/.claude-one', PATH: '/usr/bin' })
+    assert.deepEqual(planned.plan.env, { SCRUM_STATE_DIR: '/srv/app-state', SCRUM_NAME: 'SWE2', CARGO_TARGET_DIR: '/srv/app-state/cargo-target/SWE2', CARGO_INCREMENTAL: '0', CLAUDE_CONFIG_DIR: '/home/lead/.claude-one', PATH: '/usr/bin' })
   })
 
   it('is refused with launch.mcp, whose command and key are the harness user\'s', () => {
