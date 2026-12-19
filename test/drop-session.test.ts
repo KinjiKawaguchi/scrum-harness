@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { runRuntime } from '../src/agency-runtime/handle.ts'
 import type { Config } from '../src/config.ts'
+import { parseLaunch } from '../src/members/config.ts'
 import { handleHook, type HookDeps } from '../src/hooks/handlers.ts'
 import { noteDropSession, ownSessionNote, takeDropFrames, writeDropReply } from '../src/talk/drop-session.ts'
 import { serveDropSessions } from '../src/talk/drop-serve.ts'
@@ -28,6 +29,11 @@ describe('the messages of a member that runs as the team\'s user', () => {
   let p: Paths
   let w: World
   let config: Config
+  /** The configuration that names the user each of these members runs as (`launch.members.<name>.user`) */
+  const withUsers = (users: Readonly<Record<string, string>>): Config => ({
+    ...talkConfig(baseConfig, w),
+    launch: parseLaunch({ tmuxSession: 'team', members: Object.fromEntries(Object.entries(users).map(([name, user]) => [name, { user }])) }),
+  })
   const minutes = (n: number): Date => new Date(NOW.getTime() + n * 60_000)
   const serve = (now: Date = NOW): void => serveDropSessions(p, config, now, null, OTHER)
   const take = (now: Date = NOW): string | null => takeDropFrames(p, MEMBER, SESSION, now, OTHER)
@@ -37,7 +43,7 @@ describe('the messages of a member that runs as the team\'s user', () => {
     const dir = mkdtempSync(join(tmpdir(), 'scrum-drop-session-'))
     p = paths(dir)
     w = world()
-    config = talkConfig(baseConfig, w)
+    config = withUsers({ [MEMBER]: 'team-app' })
     // The user id the setup wrote: the account that wrote the notes, which is this process's.
     mkdirSync(p.dropShown, { recursive: true })
     // The harness started the member as the team's user.
@@ -163,9 +169,26 @@ describe('the messages of a member that runs as the team\'s user', () => {
     assert.equal(existsSync(join(p.dropInbox, 'TechLead')), false)
     assert.equal(existsSync(join(p.dropSessions, 'TechLead.json')), false, 'the note was removed')
     assert.equal(readFeed(p.talk).some((entry) => entry.kind === 'reply'), false)
-    // Once the harness has started it so, it is served.
+    // Once the harness has started it so, and the configuration says the same, it is served.
+    config = withUsers({ [MEMBER]: 'team-app', TechLead: 'team-app' })
     recordMemberUser(p.memberUsers, { name: 'TechLead', user: 'team-app', at: NOW.toISOString() })
     noteDropSession(p, 'TechLead', 'sid-lead', NOW)
+    serve()
+    assert.equal(readMessage(p.talk, idOf(1))?.state, 'delivered')
+  })
+
+  it('serves a member only while the configuration still says the user the record has: not once the user was taken out or changed, whatever started the member since', () => {
+    for (const users of [{}, { [MEMBER]: 'another-user' }] as readonly Record<string, string>[]) {
+      config = withUsers(users)
+      queue(w, p.talk, [{ id: idOf(1) }])
+      noteDropSession(p, MEMBER, SESSION, NOW)
+      serve()
+      assert.equal(readMessage(p.talk, idOf(1))?.state, 'queued', JSON.stringify(users))
+      assert.deepEqual(inbox(), [])
+      assert.equal(existsSync(join(p.dropSessions, `${MEMBER}.json`)), false, 'the note was removed')
+    }
+    config = withUsers({ [MEMBER]: 'team-app' })
+    noteDropSession(p, MEMBER, SESSION, NOW)
     serve()
     assert.equal(readMessage(p.talk, idOf(1))?.state, 'delivered')
   })

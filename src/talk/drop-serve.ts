@@ -3,7 +3,8 @@ import { existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Config } from '../config.ts'
 import type { AgentRecordReader } from '../ports/index.ts'
-import { readMemberUsers } from '../members/user-members.ts'
+import { specOf } from '../members/plan.ts'
+import { readMemberUsers, type MemberUser } from '../members/user-members.ts'
 import { logError, readDropJson, readTeamUid, removeDropEntry, writeJson, type Paths } from '../store.ts'
 import { deliverFor } from './agent-deliver.ts'
 import { replyNoteOf, sessionNoteOf, type SessionNote, type StagedFrame } from './drop-session.ts'
@@ -64,6 +65,14 @@ function sweep(p: Paths, now: Date): void {
   }
 }
 
+/**
+ * The members whose notes are used: the record says that the harness started the member as a user, and the configuration says the same user now. A record that the configuration
+ * no longer agrees with (the user was taken out, or changed, and the member not started again) is left unused, whatever started the member since.
+ */
+function servedMembers(config: Config, record: readonly MemberUser[]): readonly string[] {
+  return record.filter((member) => specOf(config, member.name).user === member.user).map((member) => member.name)
+}
+
 type One = { readonly p: Paths; readonly config: Config; readonly now: Date; readonly records: AgentRecordReader | null; readonly teamUid: number | undefined; readonly ownUid: number | undefined }
 
 /** What the session said at its last `Stop`, when that was after it last took a frame; null when it has said nothing since (a reply read earlier answers no frame it took). */
@@ -96,7 +105,7 @@ export function serveDropSessions(p: Paths, config: Config, now: Date, records: 
   const one: One = { p, config, now, records, teamUid: readTeamUid(p.dropTeamUid), ownUid }
   const targets = talkTargets(config)
   // A note is used only for a member that the harness started as the team's user; a note for any other is not used, and is removed.
-  const users = new Set(readMemberUsers(p.memberUsers).map((member) => member.name))
+  const users = new Set(servedMembers(config, readMemberUsers(p.memberUsers)))
   for (const file of listOf(p.dropSessions).slice(0, MAX_SESSIONS)) {
     const target = file.endsWith('.json') ? file.slice(0, -'.json'.length) : null
     const participant = target === null ? undefined : targets.get(target)

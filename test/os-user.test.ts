@@ -47,7 +47,8 @@ describe('a window that runs as another user', () => {
     const calls: string[][] = []
     tmuxHost((command, args) => (calls.push([command, ...args]), ok)).start('team', plan)
     assert.deepEqual(calls[0]?.slice(0, 2), ['tmux', 'has-session'])
-    const created = calls[1] ?? []
+    assert.deepEqual(calls[1], ['tmux', 'set-option', '-s', 'set-clipboard', 'external'], 'what the user\'s session writes to its terminal is not taken to the clipboard of the terminal tmux is shown on')
+    const created = calls[2] ?? []
     assert.deepEqual(created.slice(0, 7), ['tmux', 'new-window', '-d', '-t', '=team', '-n', 'app-42'])
     assert.notEqual(created[7], '-c', 'the folder is the user\'s, which the harness\'s own user may not enter')
     assert.deepEqual(created.slice(7, 7 + SUDO.length), SUDO)
@@ -67,7 +68,7 @@ describe('a window that runs as another user', () => {
     const long: LaunchPlan = { ...plan, argv: ['claude', '-n', 'app-42', `it's long ${'x'.repeat(9000)}`] }
     const calls: string[][] = []
     tmuxHost((command, args) => (calls.push([command, ...args]), ok), () => undefined, () => folder).start('team', long)
-    const words = calls[1] ?? []
+    const words = calls[2] ?? []
     const script = words.at(-1) ?? ''
     assert.equal(words.at(-2), 'sh')
     assert.ok(script.startsWith(`${folder}/start-`))
@@ -106,6 +107,7 @@ describe('a window that runs as another user', () => {
     tmuxHost((command, args) => (calls.push([command, ...args]), ok)).start('team', { ...plan, asUser: undefined })
     assert.deepEqual((calls[1] ?? []).slice(7, 10), ['-c', plan.dir, 'env'])
     assert.ok(!(calls[1] ?? []).includes('sudo'))
+    assert.ok(!calls.some((call) => call.includes('set-clipboard')), 'a window of the harness user is left as it is')
   })
 })
 
