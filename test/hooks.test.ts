@@ -1,6 +1,6 @@
 import { beforeEach, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, readdirSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { bashActionReader } from '../src/adapters/github/action-reader.ts'
@@ -260,6 +260,14 @@ describe('a turn that ended because the login was refused', () => {
     assert.deepEqual(readAuthRefusals(p.authRefusals, NOW).map((one) => `${one.name} ${one.login}`), ['SWE1 ~/.claude'])
     handleHook('UserPromptSubmit', { prompt: 'go on' }, deps('SWE1', { config: funding(false) }))
     assert.deepEqual(readAuthRefusals(p.authRefusals, NOW), [])
+  })
+
+  it('a note that cannot be made does not stop the hook or move the member off the refusal it must act on', () => {
+    mkdirSync(join(p.dir, 'cache'), { recursive: true })
+    writeFileSync(p.authRefusals, 'a file where the folder of the notes should be')
+    const moved: string[] = []
+    handleHook('StopFailure', refusal, deps('SWE1', { config: funding(true), spawnMoveRefused: (name: string) => void moved.push(name) }))
+    assert.deepEqual(moved, ['SWE1'])
   })
 
   it('notes a ticket session, which no move restarts, and no one outside the team', () => {

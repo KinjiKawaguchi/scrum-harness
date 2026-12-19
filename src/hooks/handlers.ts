@@ -286,7 +286,26 @@ function withReply(result: HookResult, input: HookInput, identity: Identity, dep
  * Injects findings only to the TechLead. The write guard applies regardless of role.
  */
 export function handleHook(event: string, input: HookInput, deps: HookDeps): HookResult {
-  if (deps.identity !== null && isTeamSession(deps)) noteAuthRefusal(deps.p.authRefusals, deps.identity, event, input, deps.login ?? '~/.claude', deps.now)
+  const result = handleEvent(event, input, deps)
+  if (!isRefusal(result)) noteSessionSigns(event, input, deps)
+  return result
+}
+
+const isRefusal = (result: HookResult): boolean => (result.stdout as { hookSpecificOutput?: { permissionDecision?: unknown } } | undefined)?.hookSpecificOutput?.permissionDecision === 'deny'
+
+/**
+ * What the hooks note of a session for the findings (a refused login). It is done after the guard has spoken, and a failure of it (a full disk, a folder that
+ * is a file) is logged and goes no further: a note that cannot be made must never take the place of a refusal, nor stop the hook.
+ */
+function noteSessionSigns(event: string, input: HookInput, deps: HookDeps): void {
+  try {
+    if (deps.identity !== null && isTeamSession(deps)) noteAuthRefusal(deps.p.authRefusals, deps.identity, event, input, deps.login ?? '~/.claude', deps.now)
+  } catch (error) {
+    logError(deps.p, 'hook note', error)
+  }
+}
+
+function handleEvent(event: string, input: HookInput, deps: HookDeps): HookResult {
   if (event === 'PreToolUse') return guard(input, deps)
   const identity = deps.identity
   const role = identity === null ? null : roleOf(identity.name, deps.config)

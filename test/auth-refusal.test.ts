@@ -46,6 +46,16 @@ describe('an authentication refusal', () => {
     assert.equal(readAuthRefusals(dir, NOW).length, 1)
   })
 
+  it('leaves the note of another name alone: a call that names the same session id neither removes nor overwrites it', () => {
+    noteAuthRefusal(dir, identity, 'StopFailure', refused, '~/.claude-b', NOW)
+    const other = { ...identity, name: 'app-43' }
+    noteAuthRefusal(dir, other, 'UserPromptSubmit', {}, '~/.claude-c', at(1))
+    noteAuthRefusal(dir, other, 'StopFailure', refused, '~/.claude-c', at(1))
+    assert.deepEqual(readAuthRefusals(dir, NOW).map((one) => `${one.name} ${one.login}`), ['app-42 ~/.claude-b'])
+    noteAuthRefusal(dir, identity, 'UserPromptSubmit', {}, '~/.claude-b', at(2))
+    assert.deepEqual(readAuthRefusals(dir, NOW), [])
+  })
+
   it('makes no file for a session that was not refused', () => {
     noteAuthRefusal(dir, identity, 'UserPromptSubmit', {}, '~/.claude-b', NOW)
     assert.deepEqual(readdirSync(dir), [])

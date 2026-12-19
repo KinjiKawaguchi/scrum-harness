@@ -34,8 +34,11 @@ export function noteAuthRefusal(dir: string, identity: Identity, event: string, 
   const isRefused = isAuthRefusal(event, input)
   if (!isRefused && !RECOVERS.includes(event)) return
   const write = () => {
+    // The note of one session is another's to leave alone: a session id is not a secret, so the name that wrote the note is the one that may change or remove it.
+    const before = readJson<unknown>(path, null)
+    if (isRefusal(before) && before.name !== identity.name) return
     if (isRefused) writeJson(path, { sessionId: identity.sessionId, name: identity.name, pid: identity.pid, at: now.toISOString(), login: printable(login, LOGIN_MAX) } satisfies AuthRefusal)
-    else if (isRefusal(readJson<unknown>(path, null))) writeJson(path, null)
+    else if (isRefusal(before)) writeJson(path, null)
   }
   if (withLock(`${path}.lock`, 1000, write) === null) write()
 }
