@@ -27,6 +27,7 @@ import { talkOf } from './agency-runtime/config.ts'
 import { alertsOf } from './alerts/config.ts'
 import { dispatchOf } from './config.ts'
 import { checkIdleAck, type IdleAckCheck } from './dispatch/idle-ack.ts'
+import { idleAckRefusal } from './dispatch/idle-ack-work.ts'
 import { checkOverrunAck } from './sprint/overrun-ack.ts'
 import type { ActionReader, BoardSource, IssueThread, Ports, SessionDirectory } from './ports/index.ts'
 import { readTicketSessions } from './tickets/sessions.ts'
@@ -108,6 +109,8 @@ export function ackCommand(
   }
   const idle = rule === 'T-IDLE' ? checkIdle(config, reason, until.getTime() - now.getTime(), now) : null
   if (idle !== null && !idle.ok) return idle.message
+  const work = rule === 'T-IDLE' && config !== null ? idleAckRefusal(p, config, subject, now) : null
+  if (work !== null) return work
   const slotAt = idle?.ok === true ? idle.slotAt : null
   const waitsOn = idle?.ok === true ? (idle.waitsOn ?? null) : null
   const overrun = rule === OVERRUN_RULE ? checkOverrunAck(p, subject, config, now, issues) : null
