@@ -42,7 +42,7 @@ function waitingFinding(member: MemberState, minutes: number, config: Config): F
     keySuffix: member.since ?? '',
     severity: 'high',
     minutes,
-    message: `${member.name} has been stopped at a permission prompt for ${minutes} minutes`,
+    message: `${member.name} has been stopped at a permission prompt for ${minutes} minutes${member.prompt === undefined ? '' : `: ${member.prompt}`}`,
     fix: `Tell ${config.ownerLabel} (PushNotification). Do not approve on their behalf from the TechLead`,
   })
 }

@@ -18,6 +18,7 @@ import { askingSentence, chatAskReason } from './ask-owner.ts'
 import { keyScopeOf, noticeKeyScopeOf, projectHookFilesOf } from '../tickets/key-scope.ts'
 import { readTicketSessions } from '../tickets/sessions.ts'
 import { productOf } from './product.ts'
+import { promptLineOf } from './prompt-line.ts'
 import { selfGuardReason } from './self-guard.ts'
 import { takeNotices } from '../notices/mailbox.ts'
 import { prOwnerReason } from './pr-owner-guard.ts'
@@ -279,7 +280,7 @@ export function handleHook(event: string, input: HookInput, deps: HookDeps): Hoo
   const role = identity === null ? null : roleOf(identity.name, deps.config)
   if (identity === null || role === null) return NOTHING
   const state = heartbeatState(event, input)
-  if (state !== null) writeHeartbeat(deps.p, identity, state, deps.now)
+  if (state !== null) writeHeartbeat(deps.p, identity, state, deps.now, deps.now, false, event === 'Notification' ? (promptLineOf(input) ?? undefined) : undefined)
   if (event === 'PostToolUse') notePullRequest(identity, input, deps)
   if (event === 'StopFailure' && isUsageRefusal(input) && deps.config.launch?.funding?.autoMove === true) deps.spawnMoveRefused(baseName(identity.name))
   if (dueCheckpoint(loadRecords(deps.p), deps.config, deps.now) !== null) deps.spawnCheckpoint()
