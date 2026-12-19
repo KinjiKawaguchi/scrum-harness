@@ -74,6 +74,10 @@ describe('a report read from a drop folder, one check at a time', () => {
     assert.equal(readTeamUid(join(dir, 'link')), undefined, 'a link')
     assert.equal(readTeamUid(join(dir, 'folder')), undefined, 'a folder')
     assert.equal(readTeamUid(join(dir, 'real'), (process.getuid?.() ?? 0) + 1), undefined, 'a file of another owner')
+    linkSync(join(dir, 'real'), join(dir, 'second-name'))
+    assert.equal(readTeamUid(join(dir, 'real')), undefined, 'a file with a second name')
+    writeFileSync(join(dir, 'long'), `${'1'.repeat(200)}\n`)
+    assert.equal(readTeamUid(join(dir, 'long')), undefined, 'a file that is too long to be a number')
   })
 
   it('is not read from a file that is too long, nor from one that holds too much as it is read', () => {

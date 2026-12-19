@@ -24,9 +24,10 @@
 #                                            program, the data it reads); each is checked as U, and each may be given more than once
 #   --state-dir DIR                          the team's harness state: L owns it and U's group only reads it (mode 2750: the group bit is set, so a file L makes in
 #                                            it has U's group, mode 640, and config.json is given that group and mode); what U's hooks write goes to DIR/drop, below,
-#                                            and L writes nothing there (it reads the files as data, opened without following a link)
-#   DIR/drop, DIR/drop/shell-runs, DIR/drop/auth-refusals, DIR/drop/identity   those folders: DIR/drop is mode 2750; the others are sticky (mode 3770,
-#                                            L's, U's group): U can add files and change its own, and cannot rename, remove or link L's
+#                                            and L writes nothing there but the frames in DIR/drop/inbox (it reads the rest as data, opened without following a link)
+#   DIR/drop, DIR/drop/shell-runs, DIR/drop/auth-refusals, DIR/drop/identity, DIR/drop/sessions, DIR/drop/shown, DIR/drop/replies   those folders: DIR/drop is mode 2750; the
+#                                            others are sticky (mode 3770, L's, U's group): U can add files and change its own, and cannot rename, remove or link L's
+#   DIR/drop/inbox                           the frames of the messages for U's sessions: L writes it, U's group only reads it (mode 2750)
 #   DIR/log/errors.log                       one file L made and U's group may write; U cannot replace it
 #   /var/lib/scrum-start/U                   where L leaves the start scripts of long first messages for U to read and remove (L and the group of U only)
 #   /etc/sudoers.d/scrum-team-U              L may run commands as U without a password, and as no one else
@@ -181,13 +182,15 @@ if [ -n "$state_dir" ]; then
   # folder, a pipe, a second name of a file) is refused here, before the folders are made again, so that it is looked at.
   drop="$state_dir/drop"
   if [ -d "$drop" ]; then
-    odd="$(find "$drop" -mindepth 1 \( \( ! -type f ! -type d \) -o \( -type d ! -path "$drop/shell-runs" ! -path "$drop/auth-refusals" ! -path "$drop/identity" \) -o \( -type f -links +1 \) \) 2>/dev/null | head -n 1)"
+    odd="$(find "$drop" -mindepth 1 \( \( ! -type f ! -type d \) -o \( -type d ! -path "$drop/shell-runs" ! -path "$drop/auth-refusals" ! -path "$drop/identity" ! -path "$drop/sessions" ! -path "$drop/shown" ! -path "$drop/replies" ! -path "$drop/inbox" ! -path "$drop/inbox/*" \) -o \( -type f -links +1 \) \) 2>/dev/null | head -n 1)"
     [ -z "$odd" ] || die "$odd in $drop is not a plain file with one name; remove it (as $lead) and run again"
   fi
   owned_dir 2750 "$lead" "$user" "$state_dir/drop"
   # The user id of U, for the reader of the drop folders: a note counts only when U's account wrote it, not a file of another account (the state of a former user) left there.
   step runuser -u "$lead" -- sh -c "cd / && umask 027 && printf '%s\\n' \"\$(id -u '$user')\" > '$state_dir/drop/team-uid'"
-  for folder in shell-runs auth-refusals identity; do owned_dir 3770 "$lead" "$user" "$state_dir/drop/$folder"; done
+  for folder in shell-runs auth-refusals identity sessions shown replies; do owned_dir 3770 "$lead" "$user" "$state_dir/drop/$folder"; done
+  # The frames of the messages for U's sessions: L writes them and U's group only reads them (mode 2750, so a file L makes in it has U's group); U cannot add, change or remove one.
+  owned_dir 2750 "$lead" "$user" "$state_dir/drop/inbox"
   # The configuration, when it is there already, is the harness user's file that the group reads: done as the harness user, so no link is followed as root.
   step runuser -u "$lead" -- sh -c "cd / && if [ -f '$state_dir/config.json' ] && [ ! -L '$state_dir/config.json' ]; then chgrp '$user' '$state_dir/config.json' && chmod 640 '$state_dir/config.json'; fi"
   step runuser -u "$lead" -- sh -c "cd / && touch '$state_dir/log/errors.log' && chgrp '$user' '$state_dir/log/errors.log' && chmod 660 '$state_dir/log/errors.log'"

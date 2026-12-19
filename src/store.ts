@@ -19,6 +19,11 @@ export function paths(dir: string = stateDir(), drop: string | undefined = proce
     dropAuthRefusals: join(dir, 'drop', 'auth-refusals'),
     /** The user id of the team's operating-system user, written by the setup script: a note in a drop folder counts only when that user's account wrote it */
     dropTeamUid: join(dir, 'drop', 'team-uid'),
+    /** What a member's session of the team's user leaves for the harness's user (`sessions`: that it is there; `shown`: the frames it took; `replies`: what it said last), and what the harness's user leaves for it (`inbox`: the frames of messages, in a folder only the harness's user can write; see talk/drop-session.ts) */
+    dropSessions: join(dir, 'drop', 'sessions'),
+    dropShown: join(dir, 'drop', 'shown'),
+    dropReplies: join(dir, 'drop', 'replies'),
+    dropInbox: join(dir, 'drop', 'inbox'),
     snapshot: join(dir, 'cache', 'board.json'),
     /** A copy of the board copy from the last successful re-fetch. Only the re-fetch writes it (it does not change even when a hook or dispatch corrects Status and rewrites board.json) */
     fetchedSnapshot: join(dir, 'cache', 'board-fetched.json'),
@@ -188,17 +193,22 @@ export function readDropJson<T>(path: string, fallback: T, ownUid: number | unde
 
 /**
  * The user id the setup script wrote for the team's user, or undefined when there is none (a state folder set up before it was written) or it is not a number. The file
- * is the harness user's: a link, or a file of another owner, is none (`owner` is the user it must belong to; a test gives another).
+ * is the harness user's: it is opened without following a link and checked on the descriptor, so a link, a folder, a file of another owner and one with a second name
+ * are none (`owner` is the user it must belong to; a test gives another).
  */
 export function readTeamUid(path: string, owner: number | undefined = process.getuid?.()): number | undefined {
+  let descriptor: number | null = null
   try {
-    const stat = lstatSync(path)
-    if (!stat.isFile() || (owner !== undefined && stat.uid !== owner)) return undefined
+    descriptor = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+    const stat = fstatSync(descriptor)
+    if (!stat.isFile() || stat.nlink !== 1 || (owner !== undefined && stat.uid !== owner)) return undefined
+    const text = readBounded(descriptor, 64)?.trim()
+    return text !== undefined && /^[0-9]{1,10}$/.test(text) ? Number(text) : undefined
   } catch {
     return undefined
+  } finally {
+    if (descriptor !== null) closeSync(descriptor)
   }
-  const text = readText(path).trim()
-  return /^[0-9]{1,10}$/.test(text) ? Number(text) : undefined
 }
 
 /** Removes a name from a drop folder, a plain file or a link and nothing below it (a folder put there stays), and never fails: a session can put anything there. */
