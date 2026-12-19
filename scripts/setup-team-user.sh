@@ -151,6 +151,8 @@ if [ "$state_dir" != '' ] && [ -e "$state_dir" ]; then
   [ "$(cat "$state_dir/.scrum-team-state" 2>/dev/null || true)" = "$user" ] || die "$state_dir exists and was not made by this script for $user, so it is refused: move it away, or let the script make it"
 fi
 
+# The sudo configuration must parse before this run changes anything: one that is broken already would otherwise be taken for a fault of the new rule at the end, and the rule removed for it.
+if [ "$apply" = 1 ]; then visudo -c >/dev/null || die "the sudo configuration does not parse before this run: mend it first (visudo -c says where), then run this again"; else printf '%s\n' "visudo -c"; fi
 [ "$exists" = 1 ] || step useradd --create-home --home-dir "$home" --user-group --shell /bin/bash --comment "$mark" "$user"
 step passwd -l "$user"
 step usermod -aG "$user" "$lead"
