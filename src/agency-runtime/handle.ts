@@ -3,7 +3,8 @@ import { teamNamesOf, type Config } from '../config.ts'
 import { collectSignals } from '../findings/lint.ts'
 import type { Ports } from '../ports/index.ts'
 import { readRequests } from '../requests/store.ts'
-import type { Paths } from '../store.ts'
+import { logError, type Paths } from '../store.ts'
+import { serveDropSessions } from '../talk/drop-serve.ts'
 import { aggregateMembers } from '../team/state.ts'
 import { runtimeOf } from './config.ts'
 import { readDoneTimes } from './done-at.ts'
@@ -39,7 +40,7 @@ export type RuntimeDeps = {
   readonly p: Paths
   readonly config: Config
   readonly now: Date
-  readonly ports: Pick<Ports, 'board' | 'writer' | 'issues' | 'sessions' | 'transcripts' | 'ticketMaker' | 'members'>
+  readonly ports: Pick<Ports, 'board' | 'writer' | 'issues' | 'sessions' | 'transcripts' | 'ticketMaker' | 'members' | 'agentRecords'>
   /** Starts a board refresh in the background, so a call never waits for the board. */
   readonly spawnRefresh: () => void
   /** Starts reading the agents' transcripts in the background, for the same reason. */
@@ -86,6 +87,17 @@ function view(request: RuntimeInput, deps: RuntimeDeps): RuntimeResponse<unknown
   return problem === null ? { result: teamView } : fail(503, `the team view is not valid: ${problem}`)
 }
 
+/** After a message was stored, what a session of the team's user is to print of it is left for that session; the answer to the node does not wait for it and does not change. */
+function serving<T>(answer: RuntimeResponse<T>, deps: RuntimeDeps): RuntimeResponse<T> {
+  if ('error' in answer) return answer
+  try {
+    serveDropSessions(deps.p, deps.config, deps.now, deps.ports.agentRecords ?? null)
+  } catch (error) {
+    logError(deps.p, 'talk drop', error)
+  }
+  return answer
+}
+
 function handle(request: RuntimeInput, deps: RuntimeDeps): RuntimeResponse<unknown> {
   if (request.op === 'describe') {
     const version = harnessRelease()
@@ -104,13 +116,13 @@ function handle(request: RuntimeInput, deps: RuntimeDeps): RuntimeResponse<unkno
   if (request.op === 'talkSettings') return { result: talkSettings(deps) }
   if (request.op === 'prioritize') return prioritize(request, deps)
   if (request.op === 'moveTicket') return moveTicket(request, deps)
-  if (request.op === 'message') return message(request, deps)
+  if (request.op === 'message') return serving(message(request, deps), deps)
   if (request.op === 'conversation') return conversation(request, deps)
   if (request.op === 'ask') return writeOnce(request, deps, (id) => ask(request, deps, id))
   if (request.op === 'reply') return writeOnce(request, deps, () => reply(request, deps))
   if (request.op === 'close') return writeOnce(request, deps, () => close(request, deps))
   if (request.op === 'talkReply') return writeOnce(request, deps, () => talkReply(request, deps))
-  if (request.op === 'agentMessage') return agentMessage(request, deps)
+  if (request.op === 'agentMessage') return serving(agentMessage(request, deps), deps)
   if (request.op === 'applySettings') return applySettings(request, deps)
   if (request.op === 'createTicket') return createTicket(request, deps)
   const error = decide(deps, request.decision)

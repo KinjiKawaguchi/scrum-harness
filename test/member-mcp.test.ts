@@ -73,7 +73,8 @@ describe('the entry a member is started with', () => {
   })
 
   it('is not there without launch.mcp, for either product', () => {
-    for (const name of ['SWE1', 'SWE2']) assert.equal(argvOf(configWith(), name).some((word) => word.includes('mcp')), false)
+    // The words that give a session the server: Claude Code's `--mcp-config`, and Codex's `mcp_servers.agency` setting. A word that only has "mcp" in a path (the folder of a checkout) is not one.
+    for (const name of ['SWE1', 'SWE2']) assert.equal(argvOf(configWith(), name).some((word) => word === '--mcp-config' || word.startsWith('mcp_servers.')), false)
   })
 
   it('is shown by start --dry-run for each member, with its own name and no other', () => {

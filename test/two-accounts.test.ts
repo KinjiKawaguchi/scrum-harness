@@ -28,7 +28,7 @@ describe('the team\'s user on a machine set up by the script', { skip: accounts?
   const setUp = () => spawnSync('sudo', ['-n', 'sh', script, '--user', team, '--lead-user', lead, '--state-dir', root, '--tools-dir', tools, '--checkout', checkout, '--apply'], { encoding: 'utf8' })
   /** What a test left in the drop folders is taken away, as the harness's user, which owns them. */
   const clearDrop = (): void => {
-    for (const folder of ['shell-runs', 'auth-refusals', 'identity']) for (const name of readdirSync(join(root, 'drop', folder))) rmSync(join(root, 'drop', folder, name), { recursive: true, force: true })
+    for (const folder of ['shell-runs', 'auth-refusals', 'identity', 'sessions', 'shown', 'replies', 'inbox']) for (const name of readdirSync(join(root, 'drop', folder))) rmSync(join(root, 'drop', folder, name), { recursive: true, force: true })
   }
   const report = (name: string) => JSON.stringify({ sessionId: name, name: 'app-42', pid: null, run: { since: new Date().toISOString(), command: 'pnpm' } })
 
@@ -90,6 +90,28 @@ describe('the team\'s user on a machine set up by the script', { skip: accounts?
     assert.equal(readShellRuns(drop, new Date(), true, new Set(['app-42', 'leaked'])).some((one) => one.sessionId === 'secret'), false, 'the harness user\'s file is never taken as a report')
     assert.equal(readFileSync(secret, 'utf8').includes('leaked'), true, 'the file is as it was')
     assert.equal(existsSync(join(drop, 'soft.json')), false, 'a link is removed')
+  })
+
+  it('prints the frame the harness user left for it once, leaves what it said for the harness user to read, and cannot add, change or remove a frame', () => {
+    const teamUid = Number(spawnSync('id', ['-u', team], { encoding: 'utf8' }).stdout.trim())
+    const name = `${new Date().toISOString().replaceAll(':', '-')}-0123456789ab.json`
+    const frame = lay(`drop/inbox/swe1/${name}`, JSON.stringify({ frame: 'a frame for the member', expiresAt: new Date(Date.now() + 600_000).toISOString() }))
+    assert.notEqual(asTeam('sh', '-c', `echo x > '${frame}'`), 0, 'write the frame')
+    assert.notEqual(asTeam('mv', frame, `${frame}.moved`), 0, 'rename the frame')
+    assert.notEqual(asTeam('rm', frame), 0, 'remove the frame')
+    assert.notEqual(asTeam('touch', join(root, 'drop', 'inbox', 'swe1', 'planted.json')), 0, 'add a frame')
+    assert.notEqual(asTeam('mkdir', join(root, 'drop', 'inbox', 'other')), 0, 'add a folder of frames')
+    assert.notEqual(asTeam('mv', join(root, 'drop', 'inbox'), join(root, 'drop', 'inbox2')), 0, 'move the folder away')
+    const url = (file: string): string => JSON.stringify(new URL(`file://${join(tools, 'scrum-harness', 'src', file)}`).href)
+    const program = `import { paths } from ${url('store.ts')}; import { takeDropFrames, writeDropReply } from ${url('talk/drop-session.ts')}; const p = paths(${JSON.stringify(root)}, ${JSON.stringify(join(root, 'drop'))}); const now = new Date(); console.log(JSON.stringify([takeDropFrames(p, 'swe1', 'sid-1', now), takeDropFrames(p, 'swe1', 'sid-1', now)])); writeDropReply(p, 'sid-1', 'what the member said', new Date())`
+    const run = spawnSync('sudo', ['-n', '-u', team, '--', join(tools, 'bin', 'node'), '--experimental-strip-types', '--no-warnings', '--input-type=module', '-e', program], { encoding: 'utf8', timeout: 20_000 })
+    assert.equal(run.stdout.trim(), JSON.stringify(['a frame for the member', null]), run.stderr)
+    assert.equal(statSync(join(root, 'drop', 'shown', `swe1--${name}`)).uid, teamUid, 'the mark that it was taken is the team user\'s file')
+    // The harness user reads them with the group of the team's user that the setup gave it: a process of the harness user started after the setup has it, and the one running this test was started before.
+    const here = (file: string): string => JSON.stringify(new URL(`../src/${file}`, import.meta.url).href)
+    const reading = `import { readDropJson } from ${here('store.ts')}; import { replyNoteOf, sessionNoteOf } from ${here('talk/drop-session.ts')}; const read = (name) => readDropJson(${JSON.stringify(join(root, 'drop'))} + '/' + name, null, process.getuid(), undefined, ${teamUid}); console.log(JSON.stringify([typeof sessionNoteOf(read('sessions/swe1.json'))?.takenAt, replyNoteOf(read('replies/sid-1.json'))?.text]))`
+    const read = spawnSync('sudo', ['-n', '-u', lead, '--', process.execPath, '--experimental-strip-types', '--no-warnings', '--input-type=module', '-e', reading], { encoding: 'utf8', timeout: 20_000 })
+    assert.equal(read.stdout.trim(), JSON.stringify(['string', 'what the member said']), `the harness user reads when the frame was taken and what the member said: ${read.stderr}`)
   })
 
   it('cannot hold the reading of the drop folder with a pipe, or break it with a folder', () => {

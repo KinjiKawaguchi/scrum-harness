@@ -264,7 +264,9 @@ describe('the setup script of a team\'s user', () => {
     assert.ok(lines.includes('install -d -m 750 -o lead -g team-app /srv/team-app-state/drop'))
     for (const folder of ['', '/cache', '/log', '/drop']) assert.ok(lines.includes(`chmod 2750 /srv/team-app-state${folder}`), `the group bit is set on ${folder || 'the state folder'}`)
     assert.ok(lines.some((line) => line.startsWith('runuser -u lead --') && line.includes('chgrp \'team-app\' \'/srv/team-app-state/config.json\'') && line.includes('chmod 640 \'/srv/team-app-state/config.json\'') && line.includes('! -L')), 'the configuration is given the group and mode, as the harness user, and never through a link')
-    for (const folder of ['shell-runs', 'auth-refusals', 'identity']) {
+    assert.ok(lines.includes('install -d -m 750 -o lead -g team-app /srv/team-app-state/drop/inbox'), 'the frames for the sessions are the harness user\'s alone to write')
+    assert.ok(lines.includes('chmod 2750 /srv/team-app-state/drop/inbox'))
+    for (const folder of ['shell-runs', 'auth-refusals', 'identity', 'sessions', 'shown', 'replies']) {
       assert.ok(lines.includes(`install -d -m 770 -o lead -g team-app /srv/team-app-state/drop/${folder}`), folder)
       assert.ok(lines.includes(`chmod 3770 /srv/team-app-state/drop/${folder}`), `${folder} is sticky`)
     }

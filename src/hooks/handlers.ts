@@ -8,6 +8,7 @@ import { logError, type Paths } from '../store.ts'
 import { dueCheckpoint, loadRecords } from '../sprint/record.ts'
 import { writeHeartbeat } from '../team/heartbeat.ts'
 import { deliverFor } from '../talk/agent-deliver.ts'
+import { noteDropSession, ownSessionNote, takeDropFrames, writeDropReply } from '../talk/drop-session.ts'
 import { captureReply } from '../talk/reply.ts'
 import { talkWithFor } from '../talk/target.ts'
 import { baseName } from '../usage/attribution.ts'
@@ -210,7 +211,8 @@ function withMessages(result: HookResult, event: string, identity: Identity, dep
   const member = baseName(identity.name)
   if (!DELIVERS_ON.has(event) || talkOf(deps.config) === null || talkWithFor(deps.config, member) === null) return result
   try {
-    const frames = deliverFor(deps.p.talk, deps.config, member, deps.now, identity.sessionId, deps.ports.agentRecords ?? null)
+    // A session of the team's user prints what the harness's user left for it, and takes nothing from the stores, which are closed to it (talk/drop-session.ts).
+    const frames = deps.p.isDropUser ? takeDropFrames(deps.p, member, identity.sessionId, deps.now) : deliverFor(deps.p.talk, deps.config, member, deps.now, identity.sessionId, deps.ports.agentRecords ?? null)
     if (frames === null) return result
     const before = contextOf(result)
     return inject(event, before === '' ? frames : `${before}\n\n${frames}`)
@@ -270,13 +272,27 @@ function replyFromTranscript(input: HookInput, sessionId: string, deps: HookDeps
 function lastWords(input: HookInput, sessionId: string, member: string | null, deps: HookDeps, since: Date): string | null {
   const given = typeof input.last_assistant_message === 'string' && input.last_assistant_message.trim() !== '' ? input.last_assistant_message : null
   // Only the Stop that takes the reply to a delivered message is measured (`member` is null for the lead's check of its chat).
-  const isMeasuring = member !== null && !hasStopMeasure(deps.p.talk, member)
+  const isMeasuring = member !== null && !deps.p.isDropUser && !hasStopMeasure(deps.p.talk, member)
   if (given !== null && !isMeasuring) return given
   const read = replyFromTranscript(input, sessionId, deps, since)
   if (member !== null && isMeasuring && read !== null) {
     noteStopMeasure(deps.p.talk, { member, product: productOf(deps, member), measuredAt: deps.now.toISOString(), payloadHasLastMessage: given !== null, payloadKeys: Object.keys(input), transcriptReadyAfterMs: read.readyAfterMs, waitedMs: read.waitedMs })
   }
   return given ?? read?.text ?? null
+}
+
+/**
+ * At `Stop` in a session of the team's user: what the agent said last is left for the harness's user, who takes it as the reply to the frames this session printed. Only a
+ * session that has printed one leaves it. Never fails the hook.
+ */
+function leaveReply(input: HookInput, identity: Identity, member: string, deps: HookDeps): void {
+  try {
+    if (talkWithFor(deps.config, member) === null || ownSessionNote(deps.p, member, identity.sessionId)?.takenAt === undefined) return
+    const text = lastWords(input, identity.sessionId, member, deps, new Date(deps.now.getTime() - CHAT_LOOKBACK_MS))
+    if (text !== null) writeDropReply(deps.p, identity.sessionId, text, deps.now)
+  } catch (error) {
+    logError(deps.p, 'talk reply', error)
+  }
 }
 
 /**
@@ -287,6 +303,10 @@ function withReply(result: HookResult, input: HookInput, identity: Identity, dep
   const member = baseName(identity.name)
   if ((result.stdout as { decision?: unknown } | undefined)?.decision === 'block') return
   if (talkOf(deps.config) === null) return
+  if (deps.p.isDropUser) {
+    leaveReply(input, identity, member, deps)
+    return
+  }
   try {
     captureReply(deps.p.talk, deps.config, member, identity.sessionId, deps.now, (since) => lastWords(input, identity.sessionId, member, deps, since))
   } catch (error) {
@@ -328,12 +348,26 @@ function noteSessionSigns(event: string, input: HookInput, deps: HookDeps): void
   }
 }
 
+/** A member's session of the team's user tells the harness's user that it is there, so that its messages are left for it. Never fails the hook. */
+function noteDropSessionOf(identity: Identity, deps: HookDeps): void {
+  const member = baseName(identity.name)
+  if (talkOf(deps.config) === null || talkWithFor(deps.config, member) === null) return
+  try {
+    noteDropSession(deps.p, member, identity.sessionId, deps.now)
+  } catch (error) {
+    logError(deps.p, 'talk session note', error)
+  }
+}
+
 /**
  * What a session's event leaves in the harness's stores: its heartbeat, the pull requests it opened, a refused login, a checkpoint that is due. A session of a
  * team's operating-system user writes none of it: the harness's stores are closed to that user, and its hook reports only through the drop folders.
  */
 function noteSession(event: string, input: HookInput, identity: Identity, deps: HookDeps): void {
-  if (deps.p.isDropUser) return
+  if (deps.p.isDropUser) {
+    noteDropSessionOf(identity, deps)
+    return
+  }
   const state = heartbeatState(event, input)
   if (state !== null) writeHeartbeat(deps.p, identity, state, deps.now, deps.now, false, event === 'Notification' ? (promptLineOf(input) ?? undefined) : undefined)
   if (event === 'PostToolUse') notePullRequest(identity, input, deps)
