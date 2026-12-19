@@ -1,6 +1,5 @@
 import { readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { withStoreLock } from '../talk/store.ts'
 import type { AppliedSettings } from './check.ts'
 
 /** What the harness has applied: the version of the definition and the settings the definition gave. Only the node's user reads the folder. */
@@ -19,11 +18,10 @@ export function readApplied(dir: string): AppliedRecord | null {
   }
 }
 
-/** Keeps `record`, unless the one kept is of a newer version: no version goes back. False when the store is busy. */
-export function writeApplied(dir: string, record: AppliedRecord): boolean {
-  return withStoreLock(dir, () => {
-    if ((readApplied(dir)?.version ?? 0) > record.version) return
-    writeFileSync(`${fileOf(dir)}.tmp`, `${JSON.stringify(record)}\n`, { mode: 0o600 })
-    renameSync(`${fileOf(dir)}.tmp`, fileOf(dir))
-  })
+/** Keeps `record`; the caller holds the store's lock (`withStoreLock`). False when the one kept is of a newer version: no version goes back. */
+export function writeAppliedLocked(dir: string, record: AppliedRecord): boolean {
+  if ((readApplied(dir)?.version ?? 0) > record.version) return false
+  writeFileSync(`${fileOf(dir)}.tmp`, `${JSON.stringify(record)}\n`, { mode: 0o600 })
+  renameSync(`${fileOf(dir)}.tmp`, fileOf(dir))
+  return true
 }

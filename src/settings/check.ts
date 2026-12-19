@@ -3,9 +3,9 @@ import { readHanded, type Participant } from './handed.ts'
 
 /**
  * Settings a node hands (`applySettings`) checked against the signed definition they come with. The harness takes nothing that decides from the node's word:
- * for a team the definition describes (it names an owner), owner and participants are worked out from the definition and settings that differ are refused;
- * for a team it does not describe they are taken as handed, but each participant must still be what the definition says its id is, so that a node that
- * hands another party makes no one a member who decides. A team's practices and each agent's job, brief and what it runs on are always the definition's.
+ * the team must be one the definition describes (it names an owner): owner and participants are worked out from the definition and settings that differ are
+ * refused, so that a node that hands another party makes no one a member who decides. For a team it does not describe the harness takes nothing and refuses
+ * (`owner`). A team's practices and each agent's job, brief and what it runs on are always the definition's.
  */
 
 export type SettingsRefusal = 'malformed' | 'owner' | 'participants' | 'agents' | 'practices' | 'custody'
@@ -51,14 +51,13 @@ const definedParticipants = (definition: Definition, named: Readonly<Record<stri
     .toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
     .flatMap(([name, id]) => participantOf(definition, name, id) ?? [])
 
-function participantsProblem(handed: readonly Participant[], definition: Definition, described: readonly Participant[] | null): SettingsRefusal | null {
+function participantsProblem(handed: readonly Participant[], described: readonly Participant[]): SettingsRefusal | null {
   const names = new Set(handed.map((one) => one.name))
   if (names.size !== handed.length || handed.some((one) => RESERVED_NAMES.has(one.name))) return 'participants'
-  if (described !== null && (described.length !== handed.length || described.some((one) => !names.has(one.name)))) return 'participants'
+  if (described.length !== handed.length || described.some((one) => !names.has(one.name))) return 'participants'
   for (const one of handed) {
-    // A described team's participant is what the definition names under that name; another team's is what the definition says its id is.
-    const want = described === null ? participantOf(definition, one.name, one.id) : described.find((defined) => defined.name === one.name)
-    if (want === undefined || want === null || want.kind !== one.kind || want.id !== one.id) return 'participants'
+    const want = described.find((defined) => defined.name === one.name)
+    if (want === undefined || want.kind !== one.kind || want.id !== one.id) return 'participants'
     if (!isSameParticipant(want, one)) return 'agents'
   }
   return null
@@ -77,14 +76,15 @@ export function checkSettings(raw: unknown, definition: Definition, team: string
   if (handed === null) return refuse('malformed')
   const unit = definition.units.find((one) => one.id === team)
   const entry = unit?.team ?? null
-  if ((handed.practices ?? null) !== (entry?.practices ?? null)) return refuse('practices')
-  if (custodyProblem(handed.talkCustody, unit?.talkCustody ?? null)) return refuse('custody')
-  const owner = entry?.owner ?? handed.owner
+  // A team the definition does not describe has no owner the harness can take from it, and the node's word decides nothing.
+  const owner = entry?.owner ?? null
+  if (owner === null) return refuse('owner')
   const isMember = definition.people.some((person) => person.id === owner && !person.isNode)
   if (handed.owner !== owner || !isMember) return refuse('owner')
-  const described = entry?.owner == null ? null : definedParticipants(definition, entry.participants ?? {})
-  const problem = participantsProblem(handed.participants, definition, described)
+  const problem = participantsProblem(handed.participants, definedParticipants(definition, entry?.participants ?? {}))
   if (problem !== null) return refuse(problem)
+  if ((handed.practices ?? null) !== (entry?.practices ?? null)) return refuse('practices')
+  if (custodyProblem(handed.talkCustody, unit?.talkCustody ?? null)) return refuse('custody')
   const talkCustody = [...new Set(handed.talkCustody)].toSorted()
   return { ok: true, settings: { owner, participants: handed.participants, talkCustody, ...(handed.practices === undefined ? {} : { practices: handed.practices }) } }
 }

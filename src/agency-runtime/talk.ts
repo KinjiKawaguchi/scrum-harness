@@ -14,7 +14,7 @@ const refusal = (status: number, message: string): RuntimeError => ({ status, me
 type Answer<T> = { readonly result: T } | { readonly error: RuntimeError }
 
 /** Keeps the definition a message was verified against, when it is newer than the one kept, so that delivery can verify the message again. */
-export function keepDefinition(dir: string, definition: unknown, version: number): void {
+function keepDefinition(dir: string, definition: unknown, version: number): void {
   if (version >= readHighestVersion(dir)) writeDefinition(dir, version, definition)
 }
 

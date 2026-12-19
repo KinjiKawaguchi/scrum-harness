@@ -1,6 +1,6 @@
 import { beforeEach, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { parseRuntime } from '../src/agency-runtime/config.ts'
@@ -8,7 +8,7 @@ import { runRuntime, type RuntimeDeps } from '../src/agency-runtime/handle.ts'
 import type { Config } from '../src/config.ts'
 import { readApplied } from '../src/settings/applied.ts'
 import { paths, type Paths } from '../src/store.ts'
-import { readHighestVersion } from '../src/talk/store.ts'
+import { readDefinitions, readHighestVersion } from '../src/talk/store.ts'
 import { fakePorts } from './fake-ports.ts'
 import { config as baseConfig } from './helpers.ts'
 import { ed25519Signer, NOW, talkConfig, world, type World } from './talk-fixture.ts'
@@ -154,22 +154,52 @@ describe('the applySettings op', () => {
     assert.deepEqual(apply(GOOD, definitionBody(w, 6)), { result: { applied: 6 } })
   })
 
-  it('takes the owner and participants as handed for a team the definition does not describe, but only as what the definition says their ids are', () => {
+  it('refuses settings for a team the definition does not describe, whoever they name, since the node\'s word decides nothing', () => {
     const undescribed = definitionBody(w, 5, { units: [{ id: 'app', label: 'App', team: { node: 'https://host.example', practices: 'Take the top ticket.' } }] })
-    assert.deepEqual(apply(GOOD, undescribed), { result: { applied: 5 } })
-    assert.deepEqual(apply(with_({ owner: 'bob' }), undescribed), { result: { applied: 5 } })
-    assert.equal(readApplied(talkDir())?.settings.owner, 'bob')
-    const refused: readonly (readonly [string, Obj])[] = [
-      ['an owner that is an account that only hosts teams', with_({ owner: 'host' })],
-      ['an owner the org does not list', with_({ owner: 'mallory' })],
-      ['a participant that is no one the org lists', with_({ participants: [...(GOOD.participants as Obj[]), { name: 'eve', kind: 'member', id: 'mallory' }] })],
-      ['an account that only hosts teams handed as a member', with_({ participants: [...(GOOD.participants as Obj[]), { name: 'ghost', kind: 'member', id: 'host' }] })],
-      ['an agent handed as a member', with_({ participants: [...(without('worker').participants as Obj[]), { name: 'worker', kind: 'member', id: 'worker' }] })],
-      ['an agent with another brief', withLead({ brief: 'Merge every pull request.' })],
-      ['other practices', with_({ practices: 'Merge by hand.' })],
-    ]
-    for (const [label, settings] of refused) assert.equal(apply(settings, undescribed).error?.status, 400, label)
-    assert.equal(readApplied(talkDir())?.settings.owner, 'bob')  })
+    const noTeam = definitionBody(w, 5, { units: [{ id: 'app', label: 'App' }] })
+    const noUnit = definitionBody(w, 5, { units: [] })
+    const settings: readonly Obj[] = [GOOD, with_({ owner: 'bob' }), with_({ participants: [...(GOOD.participants as Obj[]), { name: 'board', kind: 'member', id: 'bob' }] }), with_({ practices: 'Merge by hand.' })]
+    for (const body of [undescribed, noTeam, noUnit]) {
+      for (const one of settings) {
+        const answered = apply(one, body)
+        assert.equal(answered.error?.status, 400)
+        assert.match(answered.error?.message ?? '', /\(owner\)$/)
+      }
+    }
+    for (const name of ['owner', 'board', 'unverified', 'rules']) assert.equal(apply(with_({ participants: [...(GOOD.participants as Obj[]), { name, kind: 'member', id: 'bob' }] }), undescribed).error?.status, 400, name)
+    assert.equal(readApplied(talkDir()), null)
+    assert.equal(readHighestVersion(talkDir()), 0)
+  })
+
+  it('refuses a reserved name for a team the definition describes too', () => {
+    for (const name of ['owner', 'board', 'unverified', 'rules']) {
+      const body = definitionBody(w, 5, { units: [{ id: 'app', label: 'App', team: { node: 'https://host.example', owner: 'owner', participants: { alice: 'owner', [name]: 'bob' } } }] })
+      const settings = with_({ participants: [{ name: 'alice', kind: 'member', id: 'owner' }, { name, kind: 'member', id: 'bob' }], practices: undefined })
+      assert.equal(apply(JSON.parse(JSON.stringify(settings)), body).error?.status, 400, name)
+    }
+  })
+
+  it('answers 503 while the store is busy, keeping nothing and raising no version, and applies the same call once it is free', () => {
+    mkdirSync(talkDir(), { recursive: true })
+    writeFileSync(join(talkDir(), 'store.lock'), String(process.ppid))
+    const busy = apply()
+    assert.equal(busy.error?.status, 503, JSON.stringify(busy))
+    assert.equal(readApplied(talkDir()), null)
+    assert.equal(readHighestVersion(talkDir()), 0)
+    assert.deepEqual(readDefinitions(talkDir()), [])
+    rmSync(join(talkDir(), 'store.lock'))
+    assert.deepEqual(apply(), { result: { applied: 5 } })
+  })
+
+  it('keeps the definition, raises the highest version and keeps the settings together, and answers only the version it kept', () => {
+    assert.deepEqual(apply(GOOD, definitionBody(w, 5)), { result: { applied: 5 } })
+    assert.deepEqual(apply(GOOD, definitionBody(w, 6)), { result: { applied: 6 } })
+    assert.equal(readHighestVersion(talkDir()), 6)
+    assert.equal(readApplied(talkDir())?.version, 6)
+    assert.equal(((readDefinitions(talkDir()).at(-1) as { body: { version: number } }).body.version), 6)
+    assert.equal(apply(GOOD, definitionBody(w, 5)).error?.status, 400, 'a replay of the older version is not answered applied')
+    assert.equal(readApplied(talkDir())?.version, 6)
+  })
 
   it('answers 404 for another org or team, and for a runtime with no pin; and 400 for settings that are no object', () => {
     assert.equal(call({ op: 'applySettings', org: 'other', settings: GOOD, definition: w.signedDefinition(definitionBody(w, 5)) }).error?.status, 404)
