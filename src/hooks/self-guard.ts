@@ -132,7 +132,7 @@ const NONE: ReadonlySet<string> = new Set()
 /** What the working folder is after a `cd` whose target the line does not show: relative words and `$PWD` stand for nothing that can be told. */
 const UNTRACED = '\u0000untraced'
 /** The variables the hook can tell the value of, that a line may set again before the command that uses them. */
-const KNOWN_VARIABLES = ['HOME', 'TMPDIR', 'PWD', 'SCRUM_STATE_DIR']
+const KNOWN_VARIABLES = ['HOME', 'TMPDIR', 'PWD', 'SCRUM_STATE_DIR', 'CDPATH']
 
 /** The known variables that the line sets again anywhere (`HOME=x cmd`, `export HOME=x`, `env HOME=x cmd`, `unset HOME`): what they stand for at a later command is not what the hook sees. */
 function reassignedIn(commands: readonly SimpleCommand[]): ReadonlySet<string> {
@@ -160,11 +160,22 @@ function isProtectedWord(word: string, p: Paths, cwd: string | null = null, refu
 const namesStoreFile = (path: string): boolean => STORE_NAMES.some((name) => path.includes(name)) || path.split('/').includes('shell-patterns')
 
 /** Where a `cd` (or `pushd`) goes, when it is a place a path can be told from: an absolute path, or one under the directory an earlier `cd` went to. */
-function movedTo(words: readonly string[], p: Paths, cwd: string | null): string | null {
+/** Whether a `cd`, `pushd` or `popd` goes where the line does not say: back (`cd -`, `popd`), to a place of the stack (`pushd +1`), or by a search path the line sets. */
+function movesUntraceably(words: readonly string[], reassigned: ReadonlySet<string>): boolean {
   const name = basename(words[0] ?? '')
-  if (name !== 'cd' && name !== 'pushd') return cwd
+  const rest = words.slice(1)
+  if (name === 'popd') return true
+  if (name === 'cd') return rest.includes('-') || reassigned.has('CDPATH')
+  if (name === 'pushd') return rest.length === 0 || rest.some((word) => /^[+-]\d+$/.test(word))
+  return false
+}
+
+function movedTo(words: readonly string[], p: Paths, cwd: string | null, reassigned: ReadonlySet<string> = NONE): string | null {
+  const name = basename(words[0] ?? '')
+  if (name !== 'cd' && name !== 'pushd' && name !== 'popd') return cwd
+  if (movesUntraceably(words, reassigned)) return UNTRACED
   const target = nonOptions(words.slice(1))[0]
-  if (target === undefined) return cwd
+  if (target === undefined) return name === 'cd' ? homedir() : cwd
   const path = expanded(target, p, cwd)
   if (path.includes('$')) return UNTRACED
   if (path.startsWith('/')) return resolve(path)
@@ -400,19 +411,20 @@ export type GuardScope = {
   readonly project?: ProjectFiles
 }
 
-function bashReason(source: string, p: Paths, scope: GuardScope): string | null {
+function bashReason(source: string, p: Paths, scope: GuardScope, startCwd: string | null): string | null {
   const isRuntimeGuarded = scope.isRuntimeGuarded ?? scope.isStoreGuarded
-  let cwd: string | null = null
+  let cwd: string | null = startCwd
   const commands = allCommands(source)
   const reassigned = reassignedIn(commands)
   const tools: KeyTools = { expand: (word) => { const path = expanded(word, p); return path.includes('$') ? null : path }, canonical, subcommand: agencySubcommand }
   for (const command of commands) {
     const words = effective(command.words)
-    cwd = movedTo(words, p, cwd)
+    cwd = movedTo(words, p, cwd, reassigned)
+    const knownCwd = cwd === UNTRACED ? null : cwd
     const name = basename(words[0] ?? '')
-    const keyReason = scope.keys === null ? null : keysReason(command, words, scope.keys, cwd, tools)
+    const keyReason = scope.keys === null ? null : keysReason(command, words, scope.keys, knownCwd, tools)
     if (keyReason !== null) return keyReason
-    if (scope.project !== undefined && writesProject(command, words, scope.project, p, cwd)) return PROJECT_REASON
+    if (scope.project !== undefined && writesProject(command, words, scope.project, p, knownCwd)) return PROJECT_REASON
     if (isRuntimeGuarded && runsRuntime(words)) return "it calls the harness's runtime command, which the node alone uses"
     if (isRuntimeGuarded && !isTextTool(words) && words.some((word) => SOCKET_TOOLS.has(basename(word))) && words.some((word) => word.includes('.runtime.so'))) return "it talks to the harness's runtime socket, which the node alone uses"
     if (!scope.isStoreGuarded) continue
@@ -448,5 +460,6 @@ export function selfGuardReason(input: Record<string, unknown>, p: Paths, scope:
   if (READ_TOOLS.has(tool)) return keysFileReason(filesOf(input), scope)
   if (tool !== 'Bash') return null
   const command = (input.tool_input as { command?: unknown } | undefined)?.command
-  return typeof command === 'string' ? bashReason(command, p, scope) : null
+  const hookCwd = typeof input.cwd === 'string' && input.cwd.startsWith('/') ? resolve(input.cwd) : null
+  return typeof command === 'string' ? bashReason(command, p, scope, hookCwd) : null
 }

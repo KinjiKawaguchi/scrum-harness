@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseRuntime } from '../src/agency-runtime/config.ts'
 import { parseConfig, type Config } from '../src/config.ts'
@@ -228,6 +228,29 @@ describe('the self-guard on the guard\'s own inputs and on the words that hide a
     assert.notEqual(guard(': > cache/shell-patterns', false), null)
     assert.equal(guard('cd /tmp; : > $PWD/out.txt'), null)
     assert.equal(guard('HOME=/tmp; : > $HOME/out.txt', false), null)
+  })
+
+  it('starts from the folder the hook is given, and takes a folder it cannot trace for unknown: a search path the line sets, popd, cd -, a place of the stack', () => {
+    const stateDir = state()
+    const at = (command: string, cwd: string | null, refuses = true): string | null => selfGuardReason({ tool_name: 'Bash', ...(cwd === null ? {} : { cwd }), tool_input: { command } }, paths(stateDir), { isStoreGuarded: true, isRuntimeGuarded: true, keys: null, refusesUnknownTargets: refuses })
+    assert.notEqual(at(': > config.json', stateDir), null)
+    assert.notEqual(at(': > ./cache/../config.json', stateDir), null)
+    assert.notEqual(at('cd ..; : > config.json', join(stateDir, 'cache')), null)
+    assert.equal(at(': > config.json', '/work/app'), null)
+    assert.equal(at('cp a testdata/releases/x/data/alice/config.json', '/work/app'), null)
+    assert.equal(at('cd /tmp; : > config.json', stateDir), null)
+    assert.equal(at('cd /work/app; : > config.json', stateDir), null)
+    assert.equal(at(': > config.json', null), null)
+    for (const command of [`CDPATH=${dirname(stateDir)} cd ${basename(stateDir)}; : > config.json`, `export CDPATH=${dirname(stateDir)}; cd ${basename(stateDir)}; : > config.json`, 'popd; : > config.json', 'cd -; : > config.json', 'pushd +1; : > config.json', 'pushd; : > config.json', 'cd /work/app; popd; : > config.json'])
+      assert.notEqual(at(command, '/work/app'), null, command)
+    assert.equal(at('cd; : > config.json', stateDir), null)
+    const project = { root: '/w/app', files: ['/w/app/.claude/settings.json'] }
+    const inProject = (command: string): string | null => selfGuardReason({ tool_name: 'Bash', cwd: '/w/app', tool_input: { command } }, paths(stateDir), { isStoreGuarded: true, isRuntimeGuarded: true, keys: null, project })
+    assert.notEqual(inProject('cd "$(pwd)"; : > .claude/settings.json'), null)
+    assert.notEqual(inProject(': > .claude/settings.json'), null)
+    assert.equal(inProject(': > notes.txt'), null)
+    for (const command of ['cd /tmp; : > out.txt', 'pushd /tmp; : > out.txt', 'cd; : > out.txt'])
+      assert.equal(at(command, '/work/app'), null, command)
   })
 
   it('refuses a write to a path that a variable decides for a ticket session, through the hook', () => {
