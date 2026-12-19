@@ -1,7 +1,7 @@
 import { beforeEach, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash, randomBytes } from 'node:crypto'
-import { mkdtempSync } from 'node:fs'
+import { mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { parseRuntime } from '../src/agency-runtime/config.ts'
@@ -58,6 +58,27 @@ describe('the figures of a view call, and the proof of the node', () => {
         assert.equal(readFigures(p), null, `${mode}: no figure is kept`)
       }
     }
+  })
+
+  it('keeps the figures of the node\'s own view: the shared example, as Agency\'s node writes and proves it', () => {
+    const key = '6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw='
+    const sig = '8XgXBnNBy5nSJ52gtpGOfPIs5+Z4mpDRB7Uq1kcY4WkC++z8sK5VQJ72bllpx+kRisaJhnvlLzXOq2UAwnxOCg=='
+    const hash = 'e8f4eb5fb5a61f4a3f797a5b72c91e65ef76648cd8381aad824e6309fe6353ef'
+    const body = {
+      runtime: 'agency-runtime/1', org: 'acme', team: 'app', op: 'view', teamTurn: true, asOf: '2026-12-19T12:00:00Z',
+      figures: [{ kpi: 'activation', value: '41.5', at: '2026-12-18T00:00:00Z', source: 'manual' }, { kpi: 'revenue', withheld: true }, { kpi: 'latency' }],
+    }
+    assert.equal(createHash('sha256').update(canonicalJson(body), 'utf8').digest('hex'), hash)
+    const docs = readFileSync(new URL('../docs/agency-runtime.md', import.meta.url), 'utf8')
+    for (const literal of [hash, key, sig, '00112233445566778899aabbccddeeff', canonicalJson(body)]) assert.ok(docs.includes(literal), literal)
+    const config = { ...base, runtime: parseRuntime({ nodeProof: { mode: 'require', key } }) } as Config
+    const input = JSON.stringify({ ...body, proof: { at: '2026-12-19T18:00:00Z', id: '00112233445566778899aabbccddeeff', sig } })
+    const deps = { p, config, now: new Date('2026-12-19T18:00:30Z'), ports: fakePorts(), spawnRefresh: () => undefined, spawnUsageIndex: () => undefined }
+    runRuntime(input, deps)
+    const kept = readFigures(p)
+    assert.deepEqual(kept?.entries.map((one) => `${one.kpi}:${one.kind}`), ['activation:value', 'revenue:withheld', 'latency:none'])
+    assert.equal(kept?.isAuthenticated, true)
+    assert.equal(figuresTrust(input, { p, config, now: new Date('2026-12-19T18:00:30Z') }), 'refused', 'the same proof is taken once')
   })
 
   it('takes a call that cannot be read as unproven', () => {
