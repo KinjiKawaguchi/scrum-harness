@@ -24,6 +24,7 @@ import { createTicket } from './create-ticket.ts'
 import { talkReply } from './talk-reply.ts'
 import { writeOnce } from './write-id.ts'
 import { agentCheckOf, createTicketOf, talkOf } from './config.ts'
+import { nodeProofRefusal, offersNodeProof } from './node-proof.ts'
 import { talkSettings } from './talk-settings.ts'
 import { members } from './members.ts'
 import { tickets } from './tickets.ts'
@@ -101,7 +102,7 @@ function serving<T>(answer: RuntimeResponse<T>, deps: RuntimeDeps): RuntimeRespo
 function handle(request: RuntimeInput, deps: RuntimeDeps): RuntimeResponse<unknown> {
   if (request.op === 'describe') {
     const version = harnessRelease()
-    const description: Describe & { readonly features: readonly string[] } = { features: ['writeId'], runtimes: [RUNTIME_VERSION], ops: opsOf(deps), label: labelOf(request, deps.config), ...(version === null ? {} : { version }) }
+    const description: Describe & { readonly features: readonly string[] } = { features: ['writeId', ...(offersNodeProof(deps.config) ? ['nodeProof'] : [])], runtimes: [RUNTIME_VERSION], ops: opsOf(deps), label: labelOf(request, deps.config), ...(version === null ? {} : { version }) }
     return { result: description }
   }
   if (request.op === 'view') {
@@ -141,7 +142,8 @@ export function runRuntime(input: string, deps: RuntimeDeps | null): RuntimeOutp
     if (isRuntimeError(request)) return { error: request }
     if (deps === null) return fail(503, 'scrum-harness is not configured')
     try {
-      return handle(request, deps)
+      const refused = nodeProofRefusal(input, request.op, deps)
+      return refused === null ? handle(request, deps) : { error: refused }
     } catch (error) {
       return fail(503, `the runtime cannot act now: ${(error instanceof Error ? error.message : String(error)).slice(0, 200)}`)
     }

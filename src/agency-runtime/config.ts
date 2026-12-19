@@ -2,6 +2,7 @@ import type { Config } from '../config.ts'
 import { offsetMinutes } from '../dispatch/idle-ack.ts'
 import { isConfigPath } from '../paths.ts'
 import { parsePublicKey } from '../talk/keys.ts'
+import { MAX_NODE_KEYS, type NodeProofSetting } from './node-proof.ts'
 
 /**
  * Settings for the agency-runtime/1 commands. All optional.
@@ -54,6 +55,11 @@ export type RuntimeConfig = {
   readonly talk?: TalkConfig
   /** The tickets the app creates. Off by default. */
   readonly createTicket?: CreateTicketConfig
+  /**
+   * Whether a call that changes the team's work (`prioritize`, `moveTicket`, `createTicket`) must carry a proof from the node (node-proof.ts). `off` when the
+   * section is not there; a section that cannot be read is `require` with no key, so that a mistake in it never opens what it was written to close.
+   */
+  readonly nodeProof?: NodeProofSetting
   readonly blockedReasons?: {
     readonly external?: string
     readonly waitingOnPrevious?: string
@@ -93,6 +99,23 @@ function parseTalk(raw: unknown): TalkConfig | null {
 
 const REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/
 
+const PROOF_MODES = ['off', 'warn', 'require'] as const
+
+/**
+ * Reads `nodeProof`: `{ mode, key }`, where `key` is the node's public key (not the root key), or a list of two while the node's key is replaced, and is needed
+ * unless the mode is `off`. Anything else is `require` with no key.
+ */
+function parseNodeProof(raw: unknown): NodeProofSetting {
+  const unreadable: NodeProofSetting = { mode: 'require', keys: [] }
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return unreadable
+  const { mode, key, ...rest } = raw as Record<string, unknown>
+  if (Object.keys(rest).length > 0 || !(PROOF_MODES as readonly unknown[]).includes(mode)) return unreadable
+  const keys = typeof key === 'string' ? [key] : Array.isArray(key) ? key : []
+  const isGood = keys.length >= 1 && keys.length <= MAX_NODE_KEYS && keys.every((one) => typeof one === 'string' && parsePublicKey(one) !== null)
+  if (mode === 'off') return { mode: 'off', keys: isGood ? (keys as string[]) : [] }
+  return isGood ? { mode: mode as 'warn' | 'require', keys: keys as string[] } : unreadable
+}
+
 /** Reads `createTicket`: `{ repo }` and nothing else. One that is not of this shape is no setting, so the op stays off. */
 function parseCreateTicket(raw: unknown): CreateTicketConfig | null {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null
@@ -123,14 +146,15 @@ export function agentCheckOf(config: Config): AgentMessageCheck | null {
 /** Reads the `runtime` section. A section of the wrong shape is ignored (undefined), so the other features keep working. */
 export function parseRuntime(raw: unknown): RuntimeConfig | undefined {
   if (typeof raw !== 'object' || raw === null) return undefined
-  const { label, utcOffset, activity, finishedEpicDays, blockedReasons, talk, createTicket } = raw as Record<string, unknown>
+  const { label, utcOffset, activity, finishedEpicDays, blockedReasons, talk, createTicket, nodeProof } = raw as Record<string, unknown>
   if (label !== undefined && !isNonEmptyString(label)) return undefined
   if (utcOffset !== undefined && !(typeof utcOffset === 'string' && OFFSET.test(utcOffset))) return undefined
   if (activity !== undefined && typeof activity !== 'boolean') return undefined
   if (finishedEpicDays !== undefined && !(typeof finishedEpicDays === 'number' && Number.isInteger(finishedEpicDays) && finishedEpicDays >= 0 && finishedEpicDays <= 365)) return undefined
   const parsedTalk = talk === undefined ? null : parseTalk(talk)
   const parsedCreate = createTicket === undefined ? null : parseCreateTicket(createTicket)
-  const head = { ...(label === undefined ? {} : { label }), ...(utcOffset === undefined ? {} : { utcOffset }), ...(activity === undefined ? {} : { activity }), ...(finishedEpicDays === undefined ? {} : { finishedEpicDays }), ...(parsedTalk === null ? {} : { talk: parsedTalk }), ...(parsedCreate === null ? {} : { createTicket: parsedCreate }) }
+  const parsedProof = nodeProof === undefined ? null : parseNodeProof(nodeProof)
+  const head = { ...(label === undefined ? {} : { label }), ...(utcOffset === undefined ? {} : { utcOffset }), ...(activity === undefined ? {} : { activity }), ...(finishedEpicDays === undefined ? {} : { finishedEpicDays }), ...(parsedTalk === null ? {} : { talk: parsedTalk }), ...(parsedCreate === null ? {} : { createTicket: parsedCreate }), ...(parsedProof === null ? {} : { nodeProof: parsedProof }) }
   if (blockedReasons === undefined) return head
   if (typeof blockedReasons !== 'object' || blockedReasons === null) return undefined
   const names = blockedReasons as Record<string, unknown>

@@ -51,6 +51,10 @@ export function paths(dir: string = stateDir(), drop: string | undefined = proce
     startFailures: join(dir, 'cache', 'member-start-failed.json'),
     /** The account each member started on, or why its start was refused (see members/funding.ts) */
     memberSources: join(dir, 'cache', 'member-source.json'),
+    /** The ids of the proofs of the node that were taken, one empty file each, kept for as long as a proof can still pass (see agency-runtime/node-proof.ts) */
+    nodeProofIds: join(dir, 'cache', 'node-proof-ids'),
+    /** When the last call that changes work was taken without a proof of the node, and how many were (the mode `warn`) */
+    nodeProofUnsigned: join(dir, 'cache', 'node-proof-unsigned.json'),
     /** The members the harness started as the team's operating-system user, and as which user (see members/user-members.ts) */
     memberUsers: join(dir, 'cache', 'member-users.json'),
     /** The login directories of the node's funding sources (see members/funding-dirs.ts) */
