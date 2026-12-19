@@ -20,8 +20,17 @@ const REPO_NAME = /^[A-Za-z0-9][A-Za-z0-9-]*\/(?!\.{1,2}$)[A-Za-z0-9._-]+$/
  * runs a program. A branch that exists is checked out as it is; a new one is made from the commit it is given, else from the remote's copy of the base, which is
  * fetched by the repository's own address when the repository is named, never from a remote of the clone's configuration.
  */
-export function gitWorktrees(plainRun: Run, os: OsProcesses = realProcesses): Worktrees {
+export function gitWorktrees(plainRun: Run, os: OsProcesses = realProcesses, isRunAsUser = false): Worktrees {
   const run = hardenedRun(plainRun)
+  /**
+   * Removes a folder tree. When the programs run as a team's operating-system user, the tree is that user's and the harness's own user may not write in it,
+   * so the removal is a program run as that user and not a call of this process.
+   */
+  const removeTree = (dir: string): void => {
+    if (!isRunAsUser) return rmSync(dir, { recursive: true, force: true })
+    const done = plainRun('rm', ['-rf', '--', dir], SLOW_DISK_MS)
+    if (done.status !== 0) throw new Error(`rm failed${done.status === null ? ` (not done in ${SLOW_DISK_MS / 60_000} minutes)` : ''}: ${(done.stderr || done.stdout).trim().slice(0, 300)}`)
+  }
   const git = (cwd: string, ...args: readonly string[]) => run('git', ['-C', cwd, ...args])
   const has = (repoPath: string, ref: string): boolean => git(repoPath, 'rev-parse', '--verify', '--quiet', ref).status === 0
   /** Why no git is run in the clone at `dir`, or null. */
@@ -48,7 +57,7 @@ export function gitWorktrees(plainRun: Run, os: OsProcesses = realProcesses): Wo
    */
   const cleanUp = (repoPath: string, dir: string, branch: string, wasDirThere: boolean, wasBranchThere: boolean, error: unknown): void => {
     if (isRefusedAsThere(error)) return
-    if (!wasDirThere && existsSync(dir)) rmSync(dir, { recursive: true, force: true })
+    if (!wasDirThere && existsSync(dir)) removeTree(dir)
     git(repoPath, 'worktree', 'prune')
     if (!wasBranchThere && has(repoPath, `refs/heads/${branch}`)) git(repoPath, 'branch', '-D', branch)
   }
@@ -92,10 +101,10 @@ export function gitWorktrees(plainRun: Run, os: OsProcesses = realProcesses): Wo
         return isThere() || (run('git', ['-C', repoPath, 'fetch', '--no-tags', '--quiet', `https://github.com/${repo}.git`, commit], SLOW_DISK_MS).status === 0 && isThere())
       })
     },
-    removeScratch,
+    removeScratch: (path) => removeScratch(path, removeTree),
     removeLeftover: (dir) => {
       if (!existsSync(dir) || existsSync(join(dir, '.git'))) return false
-      rmSync(dir, { recursive: true })
+      removeTree(dir)
       return true
     },
     state: (dir) => {

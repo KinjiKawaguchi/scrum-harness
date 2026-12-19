@@ -16,6 +16,7 @@ import { firstPrompt, type PromptFacts } from './first-prompt.ts'
 import { approveTrustedImports } from './import-trust.ts'
 import { deniedToolsOf, keptPathsOf, keyScopeOf, PROJECT_HOOK_NAMES, projectHookFilesOf } from './key-scope.ts'
 import { envOf } from './build-config.ts'
+import { placementOf } from './machines.ts'
 import { labelOf } from './ref.ts'
 import { orgLaunchRefusal } from './org-launch.ts'
 import { trustedComments, untrustedReason } from './trust.ts'
@@ -77,18 +78,20 @@ export function launchSession(config: Config, ports: Ports, deps: TicketDeps, re
   const outcome = pickFor(ports, spec)
   if (outcome.kind === 'none' || outcome.kind === 'unguarded') return `${name}: not started: ${outcome.reason}`
   const dir = join(expandHome(ticket.worktrees), name)
+  // A machine that names a user runs the team's sessions as that user, under that user's own login: the account the node picked is not theirs to use.
+  const user = placementOf(deps.machine, ticket.machines ?? {}).machine?.user
   const state = deps.paths.dir
   // The plan names the worktree's folder and checks that it is there, so it is made once the worktree is.
   const makePlan = () => planMember(config, name, stateDir(), process.env.PATH, ports.launchers, {
     pickedEnv: outcome.kind === 'picked' ? outcome.pick.env : {},
     ...(gate.model === undefined ? {} : { model: gate.model }),
-    ticket: { dir, agent: ticket.agent, ...(member === undefined ? {} : { member }), message: firstPrompt({ ticket: { ref, title: read.title, body: read.body, comments, othersLeftOut: others }, branch, base, handoff: handoffOf(ticket), ...(areas.length === 0 ? {} : { areas }), ...(returned === undefined ? {} : { returned }), ...(restarted === true ? { restarted } : {}) }), denied: deniedToolsOf(keyScopeOf(config), state, projectHookFilesOf(dir)), kept: keptPathsOf(keyScopeOf(config), state, projectHookFilesOf(dir)), env: envOf(ticket.env, found.repo, name) },
+    ticket: { dir, agent: ticket.agent, ...(user === undefined ? {} : { user }), ...(member === undefined ? {} : { member }), message: firstPrompt({ ticket: { ref, title: read.title, body: read.body, comments, othersLeftOut: others }, branch, base, handoff: handoffOf(ticket), ...(areas.length === 0 ? {} : { areas }), ...(returned === undefined ? {} : { returned }), ...(restarted === true ? { restarted } : {}) }), denied: deniedToolsOf(keyScopeOf(config), state, projectHookFilesOf(dir)), kept: keptPathsOf(keyScopeOf(config), state, projectHookFilesOf(dir)), env: envOf(ticket.env, found.repo, name) },
   })
   const account = outcome.kind === 'picked' ? `\n${name}: ${describePick(outcome.pick)}` : outcome.kind === 'failed' ? `\n${name}: the account could not be picked (${outcome.reason}); it starts on its own settings` : ''
   if (isDryRun) return `${name}: would start in ${dir} on ${branch} from ${from}, on ${spec.product ?? 'claude-code'}${member === undefined ? '' : ` as the launch entry of ${member}`}${account}`
   const record = { name, ticket: ref, repo: found.repo, branch, base, worktree: dir, ...(member === undefined ? {} : { member }), ...(outcome.kind === 'picked' && outcome.pick.source !== undefined ? { source: outcome.pick.source } : {}), startedAt: deps.now().toISOString() }
   const configDir = spec.configDir === undefined ? (outcome.kind === 'picked' ? outcome.pick.env.CLAUDE_CONFIG_DIR : undefined) : expandHome(spec.configDir)
-  return begin({ config, ports, deps, repoPath: found.repoPath, dir, from, account, record, configDir, repo: found.repo }, makePlan)
+  return begin({ config, ports, deps, repoPath: found.repoPath, dir, from, account, record, configDir, repo: found.repo, isUserSession: user !== undefined }, makePlan)
 }
 
 type Begun = {
@@ -104,6 +107,8 @@ type Begun = {
   readonly configDir: string | undefined
   /** The repository the ticket is of (`owner/name`), for the base commit that GitHub names */
   readonly repo: string
+  /** The session runs as an operating-system user of its own, whose trust answers the harness does not write */
+  readonly isUserSession: boolean
 }
 
 /**
@@ -163,7 +168,7 @@ function begin(started: Begun, makePlan: () => ReturnType<typeof planMember>): s
     undo()
     return `${name}: ${planned.problem}`
   }
-  const importsNote = approveImports(ports, config.launch?.ticket, dir, started.configDir)
+  const importsNote = started.isUserSession ? '' : approveImports(ports, config.launch?.ticket, dir, started.configDir)
   try {
     const watchdog = watchdogOf(planned.spec)
     const result = watchdog === null ? (ports.members.start(session, planned.plan), { isStarted: true, text: `${name}: started in ${dir}` }) : startWatched(ports, session, planned.plan, planned.spec, watchdog, deps)

@@ -1,4 +1,4 @@
-import { appendFileSync, linkSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, closeSync, existsSync, constants, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { randomBytes } from 'node:crypto'
 import { dirname, join } from 'node:path'
 import { stateDir } from './config.ts'
@@ -6,9 +6,17 @@ import { stateDir } from './config.ts'
 export type Paths = ReturnType<typeof paths>
 
 /** Locations inside the state directory (~/.claude/scrum). */
-export function paths(dir: string = stateDir()) {
+export function paths(dir: string = stateDir(), drop: string | undefined = process.env.SCRUM_DROP_DIR) {
+  // A session that runs as another operating-system user (see tickets/machines.ts) writes what its hooks report under `drop` and nowhere else of the state directory.
+  const dropped = (...parts: readonly string[]): string => join(drop ?? dir, ...(drop === undefined ? ['cache'] : []), ...parts)
   return {
     dir,
+    /** Where the sessions of a team's operating-system user report: the harness's own user writes nothing here and reads it as data (see store.ts `readDropJson`) */
+    dropDir: join(dir, 'drop'),
+    /** Whether this process runs as the team's operating-system user, which writes only into the drop folders and not into the harness's stores */
+    isDropUser: drop !== undefined,
+    dropShellRuns: join(dir, 'drop', 'shell-runs'),
+    dropAuthRefusals: join(dir, 'drop', 'auth-refusals'),
     snapshot: join(dir, 'cache', 'board.json'),
     /** A copy of the board copy from the last successful re-fetch. Only the re-fetch writes it (it does not change even when a hook or dispatch corrects Status and rewrites board.json) */
     fetchedSnapshot: join(dir, 'cache', 'board-fetched.json'),
@@ -68,9 +76,9 @@ export function paths(dir: string = stateDir()) {
     /** The pull requests that wait for the reader's PASS, as the last refresh found them (see readergate/record.ts) */
     readerGate: join(dir, 'cache', 'reader-gate.json'),
     /** The sessions whose login was refused and have not worked since, one file per session (see team/auth-refusal.ts) */
-    authRefusals: join(dir, 'cache', 'auth-refusals'),
+    authRefusals: dropped('auth-refusals'),
     /** The shell commands each session is still waiting for, one file per session (see team/shell-wait.ts) */
-    shellRuns: join(dir, 'cache', 'shell-runs'),
+    shellRuns: dropped('shell-runs'),
     /** When the team's lead began to wait at a permission prompt, and whether the lead above was told of it (see team/lead-wait.ts) */
     leadWait: join(dir, 'cache', 'lead-wait.json'),
     heartbeats: join(dir, 'team'),
@@ -84,7 +92,7 @@ export function paths(dir: string = stateDir()) {
     notices: join(dir, 'notices'),
     /** What each write an agent made through the node was answered, by its `writeId` (see agency-runtime/write-id.ts). Only the harness's user reads it */
     writes: join(dir, 'writes'),
-    identity: join(dir, 'identity'),
+    identity: drop === undefined ? join(dir, 'identity') : join(drop, 'identity'),
     acks: join(dir, 'acks.json'),
     notified: join(dir, 'notify', 'notified.json'),
     blocked: join(dir, 'notify', 'blocked.json'),
@@ -132,6 +140,58 @@ export function readJson<T>(path: string, fallback: T): T {
   }
 }
 
+/** The most a file of a drop folder may hold: what a session reports is short. */
+export const DROP_FILE_MAX = 64 * 1024
+
+/**
+ * The text of an open file, at most `max` bytes of it: one byte more is asked for, so a file that grew after it was measured (or one that is longer than said) is
+ * told by a buffer that fills. null when it does.
+ */
+export function readBounded(descriptor: number, max: number): string | null {
+  const buffer = Buffer.alloc(max + 1)
+  let length = 0
+  while (length < buffer.length) {
+    const count = readSync(descriptor, buffer, length, buffer.length - length, null)
+    if (count === 0) return buffer.toString('utf8', 0, length)
+    length += count
+  }
+  return null
+}
+
+/**
+ * Reads JSON that a session of another user left in a drop folder, as data and nothing else: the file is opened without following a link and without waiting
+ * (a pipe that no one writes would hold the reader), and it must be a plain file with one name (a second name is a hard link, which can be to a file of the
+ * harness user's), not the harness user's own, and no longer than `DROP_FILE_MAX` as read. `fallback` when it is none of that or is not JSON.
+ * `ownUid` is the user whose files are not taken; a test gives one that no file has to set a check apart from the rest. `afterMeasured` is called between the
+ * measuring of the file and its reading, which is where the user can make the file longer; a test does that there.
+ * The checks of the kind and of the size at the measuring give the same result as the bounded read for a folder, a pipe and a long file, and are kept as the plain
+ * statement of what is taken.
+ */
+export function readDropJson<T>(path: string, fallback: T, ownUid: number | undefined = process.getuid?.(), afterMeasured: (descriptor: number) => void = () => undefined): T {
+  let descriptor: number | null = null
+  try {
+    descriptor = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+    const stat = fstatSync(descriptor)
+    if (!stat.isFile() || stat.nlink !== 1 || stat.size > DROP_FILE_MAX || stat.uid === ownUid) return fallback
+    afterMeasured(descriptor)
+    const text = readBounded(descriptor, DROP_FILE_MAX)
+    return text === null ? fallback : (JSON.parse(text) as T)
+  } catch {
+    return fallback
+  } finally {
+    if (descriptor !== null) closeSync(descriptor)
+  }
+}
+
+/** Removes a name from a drop folder, a plain file or a link and nothing below it (a folder put there stays), and never fails: a session can put anything there. */
+export function removeDropEntry(path: string): void {
+  try {
+    unlinkSync(path)
+  } catch {
+    // A folder, or a name that is gone: left as it is.
+  }
+}
+
 export function readText(path: string): string {
   try {
     return readFileSync(path, 'utf8')
@@ -141,16 +201,27 @@ export function readText(path: string): string {
 }
 
 /** Writes to a temporary file and then replaces, so that a reader does not see a half-written file. */
+/**
+ * The mode of a file the harness makes in its state folder, whatever the umask of the process says: the owner writes it and the group of the folder reads it. The
+ * setup script makes the state folder's group the team's operating-system user's (with the group bit set on the folder, so a file made in it has that group),
+ * which is how that user reads the records its hook needs. The folder closes it to everyone else.
+ */
+const STATE_FILE_MODE = 0o640
+
 export function writeJson(path: string, value: unknown): void {
   mkdirSync(dirname(path), { recursive: true })
   const tmp = `${path}.${process.pid}.tmp`
   writeFileSync(tmp, `${JSON.stringify(value, null, 1)}\n`)
+  // A mode given to the write is cut by the umask; setting it after is not.
+  chmodSync(tmp, STATE_FILE_MODE)
   renameSync(tmp, path)
 }
 
 export function appendLine(path: string, line: string): void {
   mkdirSync(dirname(path), { recursive: true })
+  const isNew = !existsSync(path)
   appendFileSync(path, `${line}\n`)
+  if (isNew) chmodSync(path, STATE_FILE_MODE)
 }
 
 export function isPidAlive(pid: number): boolean {
