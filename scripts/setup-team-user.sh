@@ -250,8 +250,12 @@ if [ "$apply" = 1 ]; then
   # The whole of the sudo configuration is read again with the rule in it: one that does not parse together with the rest is not left to lock sudo. The rule that was there
   # before is put back (a run that fails does not take a working rule away); when there was none, the new one is removed.
   if ! visudo -c >/dev/null; then
-    if [ "$had_previous" = 1 ]; then install -m 440 -o root -g root "$previous" "$rule"; else rm -f "$rule"; fi
-    die "the sudo configuration does not parse with the new $rule: the one before was put back"
+    if [ "$had_previous" = 1 ]; then
+      install -m 440 -o root -g root "$previous" "$rule"
+      die "the sudo configuration does not parse with the new $rule: the one before was put back"
+    fi
+    rm -f "$rule"
+    die "the sudo configuration does not parse with the new $rule: it was removed, and there was none before"
   fi
 else
   printf '%s\n' "install -m 440 -o root -g root <the lines below> $rule"
