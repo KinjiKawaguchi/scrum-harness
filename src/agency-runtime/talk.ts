@@ -14,8 +14,8 @@ const refusal = (status: number, message: string): RuntimeError => ({ status, me
 type Answer<T> = { readonly result: T } | { readonly error: RuntimeError }
 
 /** Keeps the definition a message was verified against, when it is newer than the one kept, so that delivery can verify the message again. */
-function keepDefinition(dir: string, definition: unknown, version: number): void {
-  if (version >= readHighestVersion(dir)) writeDefinition(dir, version, definition)
+function keepDefinition(dir: string, definition: unknown, version: number, now: Date): void {
+  if (version >= readHighestVersion(dir)) writeDefinition(dir, version, definition, now)
 }
 
 /** Settles what has run past its time. It is a help: a store that cannot be written now does not stop the call. */
@@ -85,7 +85,7 @@ export function message(request: MessageRequest, deps: RuntimeDeps): Answer<Reco
     id: verified.id, to: verified.to, participant, at: verified.at, expiresAt: new Date(Date.parse(verified.at) + MESSAGE_LIFETIME_MS).toISOString(),
     by: verified.by, signed: request.signed, definitionVersion: verdict.definitionVersion, state: 'queued',
   }
-  keepDefinition(dir, request.definition, verdict.definitionVersion)
+  keepDefinition(dir, request.definition, verdict.definitionVersion, deps.now)
   // The id is in one set with the agent messages' (agent-store.ts): the check and the creation are one step under the store's lock, which the op `agentMessage` takes too.
   const locked = withStoreLock(dir, () => {
     if (readAgentMessage(dir, stored.id) === null) createMessage(dir, stored)
@@ -133,7 +133,7 @@ export function noteDefinition(request: RuntimeInput, deps: RuntimeDeps): void {
       return
     }
     clearDefinitionRefused(deps.p.talk)
-    keepDefinition(deps.p.talk, request.definition, definition.version)
+    keepDefinition(deps.p.talk, request.definition, definition.version, deps.now)
     raiseHighestVersion(deps.p.talk, definition.version)
   } catch {
     // The next view call brings it again.

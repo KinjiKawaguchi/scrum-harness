@@ -3,7 +3,7 @@ import { teamNamesOf } from '../config.ts'
 import { runtimeOf, talkOf } from '../agency-runtime/config.ts'
 import { makeFinding, type Finding } from '../findings/types.ts'
 import { verifiedDefinition, type Definition } from '../talk/definition.ts'
-import { readDefinitions, readLatestDefinition } from '../talk/store.ts'
+import { readDefinitionConfirmedAt, readDefinitions, readLatestDefinition } from '../talk/store.ts'
 
 /**
  * A team's members are written in two places: the configuration (who the harness runs) and the org definition (the agents of the team's unit, which the org chart,
@@ -11,14 +11,18 @@ import { readDefinitions, readLatestDefinition } from '../talk/store.ts'
  * on a `view` call and verified against the pinned root key (agency-runtime/talk.ts), and this reads that copy.
  */
 export type OrgReading =
-  | { readonly kind: 'read'; readonly unit: string; readonly definition: Definition }
+  | { readonly kind: 'read'; readonly unit: string; readonly definition: Definition; readonly confirmedAt: Date | null; readonly configChangedAt: Date | null }
   | { readonly kind: 'unread'; readonly why: string }
 
 /** The unit of the org definition this team is: `orgUnit` when the configuration says so, else the team's name in `runtime.talk`. */
 export const orgUnitOf = (config: Config): string | null => config.orgUnit ?? runtimeOf(config).talk?.team ?? null
 
-/** The newest verified definition the harness kept, with the unit this team is in it; why there is none when it cannot be read. */
-export function readOrg(talkDir: string, config: Config): OrgReading {
+/**
+ * The newest verified definition the harness kept, with the unit this team is in it; why there is none when it cannot be read. `confirmedAt` is when the node last
+ * handed it over: a unit-apply moves the node's version at once and the harness learns of it only with the next hand-over, so the definition speaks only for what
+ * happened before then. `configChangedAt` is when the configuration was last written (null when it is not known).
+ */
+export function readOrg(talkDir: string, config: Config, configChangedAt: Date | null = null): OrgReading {
   const talk = talkOf(config)
   const unit = orgUnitOf(config)
   if (talk === null) return { kind: 'unread', why: 'runtime.talk is not on, so the node passes no definition to keep' }
@@ -27,8 +31,12 @@ export function readOrg(talkDir: string, config: Config): OrgReading {
   if (kept === null) return { kind: 'unread', why: 'no definition is kept yet: the node passes it on its next `view` call' }
   const definition = verifiedDefinition(kept, talk.rootKey, 0, readDefinitions(talkDir))
   if (definition === null || definition.org !== talk.org) return { kind: 'unread', why: 'the definition that is kept is not signed by the pinned root key for this org' }
-  return { kind: 'read', unit, definition }
+  return { kind: 'read', unit, definition, confirmedAt: readDefinitionConfirmedAt(talkDir), configChangedAt }
 }
+
+/** Whether the definition was handed over at or after `at`, so that it can say a name is missing; false when no hand-over is noted. */
+export const isConfirmedSince = (reading: Extract<OrgReading, { kind: 'read' }>, at: Date | null): boolean =>
+  reading.confirmedAt !== null && (at === null || at.getTime() <= reading.confirmedAt.getTime())
 
 /**
  * M-ORG-UNIT-SPLIT: `orgUnit` names another unit than the team's name in `runtime.talk.team`. The members are compared with the agents of `orgUnit`, but the node
@@ -142,7 +150,8 @@ export function lintOrg(reading: OrgReading, config: Config): readonly Finding[]
   // The worker identity of the team's ticket sessions is run by the harness, though it is not a member: the sessions count as it.
   const members = [...teamNamesOf(config), ...(config.launch?.ticket === undefined ? [] : [config.launch.ticket.agent])]
   const agents = definition.agents.filter((agent) => isInReach(definition, unit, agent.unit))
-  const missing = members.filter((name) => !agents.some((agent) => isSameName(agent.id, name)))
+  // Members the configuration gained after the last hand-over may be in a newer version the harness has not been given yet: they are not called missing until it comes.
+  const missing = isConfirmedSince(reading, reading.configChangedAt) ? members.filter((name) => !agents.some((agent) => isSameName(agent.id, name))) : []
   const unrun = agents.filter((agent) => !members.some((name) => isSameName(agent.id, name)))
   return [
     ...missing.map((name) =>

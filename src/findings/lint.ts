@@ -1,10 +1,11 @@
+import { statSync } from 'node:fs'
 import { lintBoard } from '../board/rules.ts'
 import { lintDoingUntouched } from '../board/untouched.ts'
 import { readStateMarks, type StateMark } from '../team/state-log.ts'
 import { lintDecisionsWithoutRequest } from '../board/judge-requests.ts'
 import { loadSnapshot } from '../board/snapshot.ts'
 import type { Snapshot } from '../board/types.ts'
-import { teamNamesOf, type Config } from '../config.ts'
+import { configPath, teamNamesOf, type Config } from '../config.ts'
 import type { SessionDirectory, WatchHookTimeout } from '../ports/index.ts'
 import { readJson, readTeamUid, type Paths } from '../store.ts'
 import { readHeartbeats, recordSessionStates } from '../team/heartbeat.ts'
@@ -256,6 +257,15 @@ export function graphqlCountedBy(now: Date, directory: string | null = sharedDir
   return (resetAt) => summarizeUse(entries, now, new Date(Date.parse(resetAt) - 60 * 60_000)).points
 }
 
+/** When a file was last written; null when it cannot be read. */
+const modifiedAt = (path: string): Date | null => {
+  try {
+    return statSync(path).mtime
+  } catch {
+    return null
+  }
+}
+
 export function loadContext(p: Paths, config: Config, now: Date, sessions: SessionDirectory, snapshot?: Snapshot | null, dropOwnUid: number | undefined = process.getuid?.()): LintContext {
   const names = teamNamesOf(config)
   const signals = collectSignals(p, config, now, sessions)
@@ -299,7 +309,7 @@ export function loadContext(p: Paths, config: Config, now: Date, sessions: Sessi
     turnErrors: findTurnErrors(signals, sessions, names, now),
     stuck: readStuck(p.memberStuck),
     watchHooks: sessions.watchHookTimeouts?.() ?? [],
-    org: readOrg(p.talk, config),
+    org: readOrg(p.talk, config, modifiedAt(configPath(p.dir))),
     grants: readGrantRecord(p.agentGrants),
     mainChecks: readMainRecord(p.mainChecks),
     readerGate: readReaderRecord(p.readerGate),
