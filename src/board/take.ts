@@ -68,7 +68,11 @@ export function releaseItem(deps: TakeDeps, snapshot: Snapshot, item: BoardItem,
   const clear = config.scripts.clearValue
   if (!writer.canAssign || clear === undefined) return 'this board cannot be written from here (scripts.setAssignee, scripts.setStatus and scripts.clearValue are needed)'
   const isDoing = item.status === config.statuses.doing
-  writer.assign(item, clear)
+  try {
+    writer.assign(item, clear)
+  } catch (error) {
+    throw new Error(`the assignee was not cleared: scripts.clearValue is "${clear}", and the Assigned to field needs an option of that name for the script to write (${error instanceof Error ? error.message.slice(0, 300) : String(error)})`, { cause: error })
+  }
   if (isDoing) writer.setStatus(item, config.statuses.next)
   const commands = [
     { kind: 'set-assignee', label: name, assignee: null },
