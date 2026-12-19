@@ -20,6 +20,7 @@ import { isSubstituted, simpleCommands, type SimpleCommand } from './shell-words
  * path that exists, the file it really is after symlinks.
  */
 
+const PROJECT_REASON = "it writes a file of the worktree that runs code the next time a session starts there (the project's hooks, settings or MCP servers), which a ticket session leaves to a person"
 const FILE_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit'])
 /** The tools that only read: judged for a key folder, not for the harness's own store (which the team may read). */
 const READ_TOOLS = new Set(['Read', 'Grep', 'Glob'])
@@ -173,9 +174,30 @@ const signs = (words: readonly string[]): boolean => {
   return (name === 'agency' || isSubstituted(words[0] ?? '')) && SIGNING_COMMANDS.has(agencySubcommand(rest)) && !printsOnlyItsHelp(rest)
 }
 
-/** Whether a command writes the configuration or the message store: a redirect whose target is one, a command that changes a file it is given, an interpreter with a write call. */
-function writesStore(command: SimpleCommand, words: readonly string[], p: Paths, cwd: string | null): boolean {
-  const protectedWord = (word: string): boolean => isProtectedWord(word, p, cwd)
+/** What a write is judged against: whether a word of a command names it, and the spellings by which an interpreter's code would. */
+type Target = { readonly isWord: (word: string) => boolean; readonly spellings: readonly string[] }
+
+/** Whether a command writes the configuration or the message store. */
+const writesStore = (command: SimpleCommand, words: readonly string[], p: Paths, cwd: string | null): boolean =>
+  writesTo(command, words, { isWord: (word) => isProtectedWord(word, p, cwd), spellings: [...STORE_NAMES, configPath(p.dir), join(p.dir, 'talk'), '$SCRUM_STATE_DIR'] })
+
+/** What a ticket session's worktree has that runs code at its next start (`projectHookFilesOf`), and the worktree: a relative word is the worktree's until a `cd`. */
+export type ProjectFiles = { readonly root: string; readonly files: readonly string[] }
+
+function projectTarget(project: ProjectFiles, p: Paths, cwd: string | null): Target {
+  const isInside = (target: string): boolean => project.files.some((file) => [file, canonical(file)].some((one) => target === one || target.startsWith(`${one}${sep}`)))
+  const isWord = (word: string): boolean => {
+    const path = expanded(word.replace(/^of=/, ''), p)
+    if (path.includes('$') || path.startsWith('-')) return false
+    const absolute = resolve(cwd ?? project.root, path)
+    return isInside(absolute) || isInside(canonical(absolute))
+  }
+  return { isWord, spellings: project.files }
+}
+
+/** Whether a command writes what a command or file tool would: a redirect whose target is one, a command that changes a file it is given, an interpreter with a write call. */
+function writesTo(command: SimpleCommand, words: readonly string[], target: Target): boolean {
+  const protectedWord = target.isWord
   if (command.redirects.some(protectedWord)) return true
   const name = basename(words[0] ?? '')
   const rest = words.slice(1)
@@ -194,7 +216,7 @@ function writesStore(command: SimpleCommand, words: readonly string[], p: Paths,
   if (name === 'curl' || name === 'wget') return rest.some((word) => protectedWord(word)) && rest.some((word) => /^(-[a-zA-Z]*[oO]|--output)/.test(word))
   if (INTERPRETERS.has(name)) {
     const code = rest.filter((word) => !word.startsWith('-') || word.includes(' '))
-    return code.some((word) => (protectedWord(word) || [...STORE_NAMES, configPath(p.dir), join(p.dir, 'talk'), '$SCRUM_STATE_DIR'].some((spelling) => word.includes(spelling))) && WRITE_CALLS.test(word))
+    return code.some((word) => (protectedWord(word) || target.spellings.some((spelling) => word.includes(spelling))) && WRITE_CALLS.test(word))
   }
   return false
 }
@@ -227,7 +249,7 @@ function allCommands(source: string, depth = 0): readonly SimpleCommand[] {
 }
 
 /** What a session is kept from: the harness's own store while the owner's messages are on (`isStoreGuarded`), and the Workers' keys (`keys`, for a ticket session). */
-export type GuardScope = { readonly isStoreGuarded: boolean; readonly keys: KeyScope | null }
+export type GuardScope = { readonly isStoreGuarded: boolean; readonly keys: KeyScope | null; /** The files of a ticket session's worktree that it may not write */ readonly project?: ProjectFiles }
 
 function bashReason(source: string, p: Paths, scope: GuardScope): string | null {
   let cwd: string | null = null
@@ -238,6 +260,7 @@ function bashReason(source: string, p: Paths, scope: GuardScope): string | null 
     const name = basename(words[0] ?? '')
     const keyReason = scope.keys === null ? null : keysReason(command, words, scope.keys, cwd, tools)
     if (keyReason !== null) return keyReason
+    if (scope.project !== undefined && writesTo(command, words, projectTarget(scope.project, p, cwd))) return PROJECT_REASON
     if (!scope.isStoreGuarded) continue
     if (runsRuntime(words)) return "it calls the harness's runtime command, which the node alone uses"
     if (SOCKET_TOOLS.has(name) && words.some((word) => word.includes('.runtime.so'))) return "it talks to the harness's runtime socket, which the node alone uses"
@@ -265,6 +288,7 @@ export function selfGuardReason(input: Record<string, unknown>, p: Paths, scope:
   const tool = typeof input.tool_name === 'string' ? input.tool_name : ''
   if (FILE_TOOLS.has(tool)) {
     const files = filesOf(input)
+    if (scope.project !== undefined && files.some(projectTarget(scope.project, p, null).isWord)) return PROJECT_REASON
     if (scope.isStoreGuarded && files.some((path) => isProtected(path, p))) return "it writes the harness's configuration or its message store"
     return keysFileReason(files, scope)
   }

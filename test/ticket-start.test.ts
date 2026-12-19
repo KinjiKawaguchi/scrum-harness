@@ -403,6 +403,31 @@ describe('how far a ticket session is trusted when it takes the launch entry of 
     assert.equal(w.started.length, 0)
   })
 
+  it('does not take permissions or a sandbox from launch.defaults either, but still from an entry of the session\'s own name', () => {
+    const defaults = { model: 'model-a', permissions: 'skip', sandbox: 'danger-full-access' }
+    const own = parseConfig({ ...base, techlead: 'Lead', members: ['Alice'], launch: { ...launch, defaults, members: { ...launch.members, 'app-42': { dir, permissions: 'skip' } } } }) as Config
+    const plain = parseConfig({ ...base, techlead: 'Lead', members: ['Alice'], launch: { ...launch, defaults } }) as Config
+    const a = world()
+    startTicket(plain, a.ports, as('Alice')(state()), 'app#42', false)
+    assert.equal(argvOf(a.started[0]).includes('--dangerously-skip-permissions'), false)
+    assert.ok(argvOf(a.started[0]).includes('model-a'), 'the rest of the defaults are still taken')
+    const b = world()
+    startTicket(own, b.ports, as('Alice')(state()), 'app#42', false)
+    assert.ok(argvOf(b.started[0]).includes('--dangerously-skip-permissions'))
+  })
+
+  it('keeps the session from the worktree\'s project hooks, settings and MCP servers, in the Claude Code rules and the Codex profile', () => {
+    const claude = world()
+    startTicket(configWith(), claude.ports, as('Alice')(state()), 'app#42', false)
+    const rules = argvOf(claude.started[0]).join(' ')
+    assert.match(rules, /Edit\(\/[^ ]*app-42\/\.claude\/settings\.json\)/)
+    assert.match(rules, /Edit\(\/[^ ]*app-42\/\.mcp\.json\)/)
+    const codex = world()
+    startTicket(configWith(), codex.ports, as('TrustingCodex')(state()), 'app#42', false)
+    const profile = argvOf(codex.started[0]).find((word) => word.startsWith('permissions.scrum-ticket=')) ?? ''
+    for (const name of ['.claude/settings.json', '.claude/settings.local.json', '.codex', '.mcp.json']) assert.match(profile, new RegExp(`app-42/${name.replace(/[./]/g, '\\$&')}"="read"`), name)
+  })
+
   it('still takes the member\'s configuration folder, which is the login the session runs under', () => {
     const w = world()
     const config = configWith({ TrustingClaude: { ...trusting, configDir: join(tmpdir(), 'login-b') } })

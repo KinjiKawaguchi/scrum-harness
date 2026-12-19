@@ -15,6 +15,11 @@ export function specOf(config: Config, name: string): MemberSpec {
   return { ...config.launch?.defaults, ...config.launch?.members[name] }
 }
 
+/** How far a session is trusted (`permissions`, `sandbox`): a ticket session takes it from its own entry only, never from the defaults or a member. */
+function withoutTrust({ permissions: _permissions, sandbox: _sandbox, ...rest }: MemberSpec): MemberSpec {
+  return rest
+}
+
 /** What a ticket session takes from the launch entry of the member it works for: what it runs on and under which login, never how far it is trusted. */
 const INHERITED_FROM_MEMBER = ['product', 'model', 'warningModel', 'effort', 'configDir'] as const
 
@@ -26,11 +31,11 @@ function inheritedFrom(member: MemberSpec | undefined): MemberSpec {
 /**
  * What a ticket session's settings come to: the defaults, then what it takes of the launch entry of the member it works for (`--as`, or the member a record
  * kept), then an entry of the session's own name. From the member it takes only `product`, `model`, `warningModel`, `effort` and `configDir`, so that a Codex
- * member's ticket runs on Codex under the member's login; `permissions` and `sandbox` stay the member's own, since a member that runs without permission
- * prompts is not a reason for a session that works on a ticket's words to do so. A member with no entry, or none named, leaves the defaults.
+ * member's ticket runs on Codex under the member's login; `permissions` and `sandbox` stay the member's own, and the defaults' are not taken either, since a member or a team that runs without permission
+ * prompts is not a reason for a session that works on a ticket's words to do so; only an entry of the session's own name sets them. A member with no entry, or none named, leaves the defaults.
  */
 export function ticketSpecOf(config: Config, name: string, member: string | undefined): MemberSpec {
-  return { ...config.launch?.defaults, ...(member === undefined ? {} : inheritedFrom(config.launch?.members[member])), ...config.launch?.members[name] }
+  return { ...(config.launch?.defaults === undefined ? {} : withoutTrust(config.launch.defaults)), ...(member === undefined ? {} : inheritedFrom(config.launch?.members[member])), ...config.launch?.members[name] }
 }
 
 function isDirectory(path: string): boolean {

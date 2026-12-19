@@ -15,7 +15,7 @@ import { roleOf, type Identity } from '../team/identity.ts'
 import type { ActivityState } from '../team/types.ts'
 import { specOf } from '../members/plan.ts'
 import { askingSentence, chatAskReason } from './ask-owner.ts'
-import { keyScopeOf, noticeKeyScopeOf } from '../tickets/key-scope.ts'
+import { keyScopeOf, noticeKeyScopeOf, projectHookFilesOf } from '../tickets/key-scope.ts'
 import { readTicketSessions } from '../tickets/sessions.ts'
 import { selfGuardReason } from './self-guard.ts'
 import { takeNotices } from '../notices/mailbox.ts'
@@ -88,11 +88,13 @@ function deny(reason: string): HookResult {
 function selfGuard(input: HookInput, deps: HookDeps): HookResult | null {
   const { identity, config } = deps
   if (identity === null) return null
-  const isTicketSession = config.launch?.ticket !== undefined && readTicketSessions(deps.p.ticketSessions).some((one) => one.name === identity.name)
+  const ticketSession = config.launch?.ticket === undefined ? undefined : readTicketSessions(deps.p.ticketSessions).find((one) => one.name === identity.name)
+  const isTicketSession = ticketSession !== undefined
   const isStoreGuarded = (talkOf(config) !== null || config.mergeNotice !== undefined) && (roleOf(identity.name, config) !== null || isTicketSession)
   if (!isStoreGuarded && !isTicketSession) return null
   const keys = isTicketSession ? keyScopeOf(config) : isStoreGuarded ? noticeKeyScopeOf(config) : null
-  const reason = selfGuardReason(input, deps.p, { isStoreGuarded, keys })
+  const project = ticketSession === undefined ? undefined : { root: ticketSession.worktree, files: projectHookFilesOf(ticketSession.worktree) }
+  const reason = selfGuardReason(input, deps.p, { isStoreGuarded, keys, ...(project === undefined ? {} : { project }) })
   return reason === null ? null : deny(`this is refused to an agent of the team: ${reason}. The owner's messages and decisions reach the team through the node; if the owner wants this done, they do it at their terminal.`)
 }
 
