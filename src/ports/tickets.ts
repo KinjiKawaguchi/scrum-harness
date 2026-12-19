@@ -64,7 +64,15 @@ export type AgentGrants = {
 }
 
 /** What it takes to make the key of a team's ticket Worker on one machine. */
-export type WorkerKeyPlan = { readonly agency: string; readonly file: string; readonly org: string; readonly team: string; readonly worker: string }
+export type WorkerKeyPlan = {
+  readonly agency: string
+  readonly file: string
+  readonly org: string
+  readonly team: string
+  readonly worker: string
+  /** The operating-system user that makes and owns the key file (through `sudo`); none: the harness's own user */
+  readonly user?: string
+}
 
 /** The key of a Worker on this machine: the private half in a file, the public half given back. */
 export type WorkerKeys = {

@@ -1,7 +1,7 @@
 import { readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { makeFinding, type Finding } from '../findings/types.ts'
-import { isPidAlive, readJson, withLock, writeJson } from '../store.ts'
+import { isPidAlive, readDropJson, readJson, withLock, writeJson } from '../store.ts'
 import { printable } from '../talk/text-rule.ts'
 import type { Identity } from './identity.ts'
 
@@ -44,7 +44,7 @@ export function noteAuthRefusal(dir: string, identity: Identity, event: string, 
 }
 
 /** The refusals of sessions that are still there: the process is alive, or is not known and the refusal is not older than six hours. */
-export function readAuthRefusals(dir: string, now: Date): readonly AuthRefusal[] {
+export function readAuthRefusals(dir: string, now: Date, isDrop = false): readonly AuthRefusal[] {
   let names: readonly string[]
   try {
     names = readdirSync(dir).filter((name) => name.endsWith('.json'))
@@ -52,7 +52,7 @@ export function readAuthRefusals(dir: string, now: Date): readonly AuthRefusal[]
     return []
   }
   return names.flatMap((name) => {
-    const one = readJson<unknown>(join(dir, name), null)
+    const one = isDrop ? readDropJson<unknown>(join(dir, name), null) : readJson<unknown>(join(dir, name), null)
     if (!isRefusal(one)) return []
     const isThere = one.pid === null ? now.getTime() - Date.parse(one.at) < UNKNOWN_PROCESS_HOURS * 3_600_000 : isPidAlive(one.pid)
     return isThere ? [one] : []

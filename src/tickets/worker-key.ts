@@ -20,7 +20,8 @@ export function keyPlanOf(config: Config, machine: string): WorkerKeyPlan | { re
   const team = orgUnitOf(config)
   if (worker === undefined || keys === undefined) return { problem: `launch.ticket.machines.${machine}.keys is not set: it says where the key of the Worker is made on that machine` }
   if (org === undefined || team === null || ![org, team, worker].every((name) => NAME.test(name))) return { problem: 'the org of runtime.talk, the team and the Worker must each be a name of letters, digits and . _ -' }
-  return { agency: keys.agency, file: join(keys.dir, `${org}${KEY_NAME_SEPARATOR}${team}${KEY_NAME_SEPARATOR}${worker}.key`), org, team, worker }
+  const user = config.launch?.ticket?.machines?.[machine]?.user
+  return { agency: keys.agency, file: join(keys.dir, `${org}${KEY_NAME_SEPARATOR}${team}${KEY_NAME_SEPARATOR}${worker}.key`), org, team, worker, ...(user === undefined ? {} : { user }) }
 }
 
 /** How long a grant of a Worker's key lasts, in days: the node's own default is longer than a Worker needs between renewals. */

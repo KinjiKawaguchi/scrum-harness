@@ -1,8 +1,8 @@
-import { chmodSync, existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { makeFinding, type Finding } from '../findings/types.ts'
 import { programNameOf } from '../hooks/program-name.ts'
-import { isPidAlive, readJson, replaceFile, withLock } from '../store.ts'
+import { isPidAlive, readDropJson, readJson, replaceFile, withLock } from '../store.ts'
 import type { Identity } from './identity.ts'
 
 /**
@@ -40,7 +40,8 @@ export function noteShellRun(dir: string, identity: Identity, event: string, inp
   // The lock is made in the same folder, so the folder is made first, for the user only.
   if (isStart) {
     mkdirSync(dir, { recursive: true, mode: 0o700 })
-    chmodSync(dir, 0o700)
+    // A folder that another user made for these notes (a drop folder) is not this user's to close.
+    if (statSync(dir).uid === process.getuid?.()) chmodSync(dir, 0o700)
   }
   const write = () => {
     // The note of one session is another's to leave alone: a session id is not a secret, so the name that wrote the note is the one that may change or remove it.
@@ -59,7 +60,7 @@ const isStillThere = (file: ShellRunFile, since: string, now: Date): boolean =>
   file.pid === null ? now.getTime() - Date.parse(since) < UNKNOWN_PROCESS_HOURS * 3_600_000 : isPidAlive(file.pid)
 
 /** What the sessions that are still there wait for. The file of a session that is gone (or whose note is not one) is removed. */
-export function readShellRuns(dir: string, now: Date): readonly ShellRunFile[] {
+export function readShellRuns(dir: string, now: Date, isDrop = false): readonly ShellRunFile[] {
   let names: readonly string[]
   try {
     names = readdirSync(dir).filter((name) => name.endsWith('.json'))
@@ -68,7 +69,7 @@ export function readShellRuns(dir: string, now: Date): readonly ShellRunFile[] {
   }
   return names.flatMap((name) => {
     const path = join(dir, name)
-    const file = readJson<unknown>(path, null)
+    const file = isDrop ? readDropJson<unknown>(path, null) : readJson<unknown>(path, null)
     if (isFile(file) && isStillThere(file, file.run.since, now)) return [file]
     rmSync(path, { force: true })
     return []

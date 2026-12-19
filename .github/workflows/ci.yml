@@ -34,3 +34,27 @@ jobs:
       - run: pnpm run check:english
       - run: pnpm run typecheck
       - run: pnpm test
+
+  team-user:
+    # Two real accounts: the setup script makes the team's user and its folders (with `--apply`), and the test shows what that user can and cannot reach.
+    name: a team's user on a machine
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 12
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Make the team's user
+        run: |
+          sudo sh scripts/setup-team-user.sh --user team-app --lead-user "$(id -un)" --state-dir /srv/app-state --apply
+          sudo sh scripts/setup-team-user.sh --user team-app --lead-user "$(id -un)" --state-dir /srv/app-state --apply
+      - name: Show what the user can and cannot reach
+        env:
+          SCRUM_TWO_ACCOUNTS_STATE: /srv/app-state
+        run: |
+          SCRUM_TWO_ACCOUNTS="$(id -un):team-app" node --no-warnings --test --test-name-pattern="on a machine set up by the script" test/os-user.test.ts
