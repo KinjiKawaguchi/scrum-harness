@@ -19,6 +19,7 @@ import { keyScopeOf, noticeKeyScopeOf, projectHookFilesOf } from '../tickets/key
 import { readTicketSessions } from '../tickets/sessions.ts'
 import { productOf } from './product.ts'
 import { promptLineOf } from './prompt-line.ts'
+import { noteShellRun } from '../team/shell-wait.ts'
 import { selfGuardReason } from './self-guard.ts'
 import { takeNotices } from '../notices/mailbox.ts'
 import { prOwnerReason } from './pr-owner-guard.ts'
@@ -102,6 +103,14 @@ function selfGuard(input: HookInput, deps: HookDeps): HookResult | null {
   const project = ticketSession === undefined ? undefined : { root: ticketSession.worktree, files: projectHookFilesOf(ticketSession.worktree) }
   const reason = selfGuardReason(input, deps.p, { isStoreGuarded, keys, isRuntimeGuarded, ...(project === undefined ? {} : { project }) })
   return reason === null ? null : deny(`this is refused to an agent of the team: ${reason}. The owner's messages and decisions reach the team through the node; if the owner wants this done, they do it at their terminal.`)
+}
+
+/** Whether the session is the lead, a member or a ticket session of the team: the sessions whose shell waits are watched. */
+function isTeamSession(deps: HookDeps): boolean {
+  const { identity, config } = deps
+  if (identity === null) return false
+  if (roleOf(identity.name, config) !== null) return true
+  return config.launch?.ticket !== undefined && readTicketSessions(deps.p.ticketSessions).some((one) => one.name === identity.name)
 }
 
 function guard(input: HookInput, deps: HookDeps): HookResult {
@@ -275,6 +284,26 @@ function withReply(result: HookResult, input: HookInput, identity: Identity, dep
  * Injects findings only to the TechLead. The write guard applies regardless of role.
  */
 export function handleHook(event: string, input: HookInput, deps: HookDeps): HookResult {
+  const result = handleEvent(event, input, deps)
+  if (!isRefusal(result)) noteSessionSigns(event, input, deps)
+  return result
+}
+
+const isRefusal = (result: HookResult): boolean => (result.stdout as { hookSpecificOutput?: { permissionDecision?: unknown } } | undefined)?.hookSpecificOutput?.permissionDecision === 'deny'
+
+/**
+ * What the hooks note of a session for the findings (the shell call it waits for). It is done after the guard has spoken, and a failure of it (a full disk, a folder that
+ * is a file) is logged and goes no further: a note that cannot be made must never take the place of a refusal, nor stop the hook. A call the guard refused is not noted, since it does not run.
+ */
+function noteSessionSigns(event: string, input: HookInput, deps: HookDeps): void {
+  try {
+    if (deps.identity !== null && isTeamSession(deps)) noteShellRun(deps.p.shellRuns, deps.identity, event, input, deps.now)
+  } catch (error) {
+    logError(deps.p, 'hook note', error)
+  }
+}
+
+function handleEvent(event: string, input: HookInput, deps: HookDeps): HookResult {
   if (event === 'PreToolUse') return guard(input, deps)
   const identity = deps.identity
   const role = identity === null ? null : roleOf(identity.name, deps.config)
