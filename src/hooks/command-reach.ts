@@ -78,6 +78,22 @@ function optionValue(words: readonly string[], names: readonly string[]): string
   return null
 }
 
+/** The string a `trap` runs when its signal comes: its first word once `--` is taken off. None for a reset (a signal alone, or `-` for the action). */
+function trapString(arguments_: readonly string[]): string | null {
+  const words = arguments_.filter((word) => word !== '--')
+  if (words.length < 2 || words[0] === '-') return null
+  return words[0] as string
+}
+
+/** The callback of `mapfile -C` and `readarray -C` and the command of `complete -C`, which the shell runs: `-C text` or `-Ctext`. */
+function callbackOf(arguments_: readonly string[]): string | null {
+  const found = arguments_.findIndex((word) => word === '-C' || (/^-[A-Za-z]*C./.test(word) && !word.startsWith('--')))
+  if (found === -1) return null
+  const word = arguments_[found] as string
+  if (word === '-C') return arguments_[found + 1] ?? null
+  return word.slice(word.indexOf('C') + 1)
+}
+
 /** The string `env -S` splits into a command, wherever `env` stands in the words. */
 function envString(words: readonly string[]): string | null {
   const at = words.findIndex((word) => basename(word) === 'env')
@@ -135,6 +151,14 @@ function handedOn(command: SimpleCommand, depth: number): readonly SimpleCommand
   }
   if (name === 'find') return [...viaEnv, ...again(executedByFind(words))]
   if (name === 'eval') return [...viaEnv, ...inner(arguments_.join(' '))]
+  if (name === 'trap') {
+    const text = trapString(arguments_)
+    return [...viaEnv, ...(text === null ? [] : inner(text))]
+  }
+  if (name === 'mapfile' || name === 'readarray' || name === 'complete') {
+    const text = callbackOf(arguments_)
+    return [...viaEnv, ...(text === null ? [] : inner(text))]
+  }
   if (name === 'script' || name === 'su') {
     const text = optionValue(arguments_, ['-c', '--command'])
     return [...viaEnv, ...(text === null ? [] : inner(text))]

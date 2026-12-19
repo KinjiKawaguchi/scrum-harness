@@ -36,4 +36,33 @@ describe('a command that hands another on', () => {
     assert.equal(isUnreadable(line), true)
     assert.equal(allCommands(line).some((one) => one.words.includes(TOO_DEEP)), true)
   })
+
+  it('reads the string a trap, a mapfile or readarray callback and a complete command will run, and leaves a listing, a reset and a plain action alone', () => {
+    const run = '\u0073crum runtime'
+    for (const command of [`trap '${run}' EXIT`, `trap "${run}" EXIT INT`, `trap -- '${run}' DEBUG`, `trap '${run}' 0`, `mapfile -C '${run}' -c 1 a < f`, `readarray -C '${run}' -c1 a < f`, `mapfile -C'${run}' a < f`, `complete -C '${run}' name`, `trap 'trap "${run}" EXIT' EXIT`])
+      assert.notEqual(guarded(command), null, command)
+    for (const command of ["trap 'rm -f /tmp/x' EXIT", 'trap - EXIT', 'trap EXIT', 'trap -l', 'trap -p', 'trap -- - INT', "trap '' INT", 'mapfile -t lines < file', 'readarray -t lines < file', 'complete -f cmd'])
+      assert.equal(guarded(command), null, command)
+  })
+
+  it('refuses what changes what a name runs or how a line is read: hash -p, enable -f, shopt -s expand_aliases, and a variable that makes a shell run something', () => {
+    for (const command of ['hash -p /tmp/x ls', 'hash -r -p /tmp/x ls', 'enable -f /tmp/x.so name', 'shopt -s expand_aliases', 'shopt -s extglob expand_aliases', 'BASH_ENV=/tmp/x bash -c true', 'export ENV=/tmp/x', 'PROMPT_COMMAND=true', 'env BASH_ENV=/tmp/x sh', 'sudo hash -p /tmp/x ls', 'BASH_ENV+=x true'])
+      assert.notEqual(guarded(command), null, command)
+    for (const command of ['hash -r', 'hash ls', 'hash', 'enable -n kill', 'shopt -s nullglob', 'shopt -u expand_aliases', 'shopt expand_aliases', 'echo BASH_ENV', 'ENVIRONMENT=x true'])
+      assert.equal(guarded(command), null, command)
+  })
+
+  it('treats a program that takes arguments from its input as a runtime or signing call when no subcommand is written', () => {
+    for (const command of ['printf runtime | xargs scrum', 'printf decide | xargs agency', 'echo lint | xargs scrum', 'printf x | xargs -n1 agency'])
+      assert.notEqual(guarded(command), null, command)
+    for (const command of ['echo x | xargs grep y', 'printf a | xargs echo', 'ls | xargs wc -l'])
+      assert.equal(guarded(command), null, command)
+  })
+
+  it('takes a word that the program fills in, `{}`, as a subcommand that cannot be told', () => {
+    for (const command of ['printf runtime | xargs -I{} scrum {}', 'find . -maxdepth 0 -exec scrum {} \\;', 'printf decide | xargs -I% agency {}', 'find . -execdir agency {} +', 'printf x | xargs -I{} sh -c "scrum {}"'])
+      assert.notEqual(guarded(command), null, command)
+    for (const command of ['printf a | xargs -I{} echo {}', 'find . -exec grep -l x {} +', 'printf a | xargs -I{} cp {} /tmp/out'])
+      assert.equal(guarded(command), null, command)
+  })
 })

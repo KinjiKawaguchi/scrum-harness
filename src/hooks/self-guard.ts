@@ -5,7 +5,7 @@ import { configPath } from '../config.ts'
 import type { Paths } from '../store.ts'
 import type { KeyScope } from '../tickets/key-scope.ts'
 import { KEY_REASON, keysReason, type KeyTools } from './key-guard.ts'
-import { allCommands, effective, executedByFind, SHELLS } from './command-reach.ts'
+import { allCommands, effective, executedByFind, SHELLS, unwrap } from './command-reach.ts'
 import { isSubstituted, type SimpleCommand } from './shell-words.ts'
 
 /**
@@ -150,6 +150,29 @@ const namesStoreFile = (path: string): boolean => STORE_NAMES.some((name) => pat
 const FOLDER_MOVERS = new Set(['source', '.', 'eval', 'builtin', 'command', 'trap', 'exec', 'function', 'coproc'])
 const movesFolderUntraceably = (command: SimpleCommand): boolean => FOLDER_MOVERS.has(basename(effective(command.words)[0] ?? ''))
 
+/** The variables that make a shell run a file or a command line of its own accord, which a line that sets one is refused for: they are not used in ordinary work. */
+const PLANTED_VARIABLES = ['BASH_ENV', 'ENV', 'PROMPT_COMMAND']
+
+/** The programs whose subcommand is the runtime's or a signing call: handed an argument by `xargs` from its input, with none written, the subcommand cannot be told. */
+const SUBCOMMAND_PROGRAMS = new Set(['scrum', 'scrum.sh', 'cli.ts', 'agency'])
+
+/** Whether `xargs` runs a program with the subcommands that are refused and writes none, so that the words come from its input. */
+function takesSubcommandFromInput(all: readonly string[]): boolean {
+  const { rest, wrappers } = unwrap(all)
+  return wrappers.has('xargs') && SUBCOMMAND_PROGRAMS.has(basename(rest[0] ?? '')) && nonOptions(rest.slice(1)).length === 0
+}
+
+/** Whether a command changes what a name runs or how a command line is read, which ordinary work does not do: `hash -p`, `enable -f`, `shopt -s expand_aliases`, or a variable that makes a shell run something. */
+export function retargetsCommands(all: readonly string[]): boolean {
+  const words = effective(all)
+  const name = basename(words[0] ?? '')
+  const rest = words.slice(1)
+  if (name === 'hash') return rest.some((word) => /^-[A-Za-z]*p/.test(word))
+  if (name === 'enable') return rest.some((word) => /^-[A-Za-z]*f/.test(word))
+  if (name === 'shopt') return rest.includes('expand_aliases') && rest.some((word) => /^-[A-Za-z]*s/.test(word))
+  return all.some((word) => PLANTED_VARIABLES.some((variable) => word.startsWith(`${variable}=`) || word.startsWith(`${variable}+=`)))
+}
+
 /** Whether a `cd`, `pushd` or `popd` goes where the line does not say: back (`cd -`, `popd`), to a place of the stack (`pushd +1`), or by a search path the line sets. */
 function movesUntraceably(words: readonly string[], reassigned: ReadonlySet<string>): boolean {
   const name = basename(words[0] ?? '')
@@ -176,7 +199,9 @@ const nonOptions = (words: readonly string[]): readonly string[] => words.filter
 
 
 /** Whether a subcommand is one of the runtime's, or is a word the line does not show (a variable or a substitution can stand for any of them). */
-const isRuntimeSubcommand = (word: string): boolean => RUNTIME_COMMANDS.has(word) || isSubstituted(word)
+/** A word that a program fills in when it runs the command (`{}` of `find -exec` and `xargs -I{}`), so that what it is cannot be told from the text, like a substitution. */
+const isFilledIn = (word: string): boolean => isSubstituted(word) || word.includes('{}')
+const isRuntimeSubcommand = (word: string): boolean => RUNTIME_COMMANDS.has(word) || isFilledIn(word)
 
 /** Commands that only show their arguments or read what they are given, so that a protected program named among them is text and not run. */
 const TEXT_TOOLS = new Set(['echo', 'printf', 'grep', 'egrep', 'fgrep', 'rg', 'cat', 'head', 'tail', 'wc', 'ls', 'which', 'man', 'diff', 'sort'])
@@ -223,7 +248,7 @@ const signs = (words: readonly string[]): boolean => {
     if (basename(word) !== 'agency' && !(index === 0 && isSubstituted(word))) return false
     const rest = words.slice(index + 1)
     const subcommand = agencySubcommand(rest)
-    return (SIGNING_COMMANDS.has(subcommand) || isSubstituted(subcommand)) && !printsOnlyItsHelp(rest)
+    return (SIGNING_COMMANDS.has(subcommand) || isFilledIn(subcommand)) && !printsOnlyItsHelp(rest)
   })
 }
 
@@ -368,6 +393,8 @@ function bashReason(source: string, p: Paths, scope: GuardScope, startCwd: strin
     const keyReason = scope.keys === null ? null : keysReason(command, words, scope.keys, knownCwd, tools)
     if (keyReason !== null) return keyReason
     if (scope.project !== undefined && writesProject(command, words, scope.project, p, knownCwd)) return PROJECT_REASON
+    if ((isRuntimeGuarded || scope.isStoreGuarded) && retargetsCommands(command.words)) return 'it changes what a name runs or how a command line is read, which ordinary work does not'
+    if ((isRuntimeGuarded || scope.isStoreGuarded) && takesSubcommandFromInput(command.words)) return "its subcommand comes from its input, so it may be the runtime's or a signing call, which are refused"
     if (isRuntimeGuarded && runsRuntime(words)) return "it calls the harness's runtime command, which the node alone uses"
     if (isRuntimeGuarded && !isTextTool(words) && words.some((word) => SOCKET_TOOLS.has(basename(word))) && words.some((word) => word.includes('.runtime.so'))) return "it talks to the harness's runtime socket, which the node alone uses"
     if (!scope.isStoreGuarded) continue
