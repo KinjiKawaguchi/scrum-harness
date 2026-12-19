@@ -149,7 +149,8 @@ describe('the team\'s user on a machine set up by the script', { skip: accounts?
 
   it('finds the programs of the tools folder first, in sessions that run as it and in no other, cannot change them, and runs the checkout there with them', () => {
     const pathOf = (...as: string[]): string => spawnSync('sudo', ['-n', ...as, 'sh', '-c', 'printf %s "$PATH"'], { encoding: 'utf8' }).stdout
-    assert.ok(pathOf('-u', team, '--').startsWith(`${tools}/bin:`), pathOf('-u', team, '--'))
+    const diagnosis = (): string => ['sudo -n cat /etc/sudoers.d/scrum-team-' + team, 'sudo -V | head -1', 'sudo -n -V | grep -i secure', 'sudo -n grep -rn secure_path /etc/sudoers /etc/sudoers.d'].map((line) => spawnSync('sh', ['-c', line], { encoding: 'utf8' }).stdout).join('\n')
+    assert.ok(pathOf('-u', team, '--').startsWith(`${tools}/bin:`), pathOf('-u', team, '--') + '\n' + diagnosis())
     assert.ok(pathOf('-H', '-u', team, '--').includes(`/home/${team}/.local/bin`), 'the user\'s own programs follow')
     assert.equal(spawnSync('sh', ['-c', 'printf %s "$PATH"'], { encoding: 'utf8' }).stdout.includes(`${tools}/bin`), false, 'not the harness user\'s')
     const version = spawnSync('sudo', ['-n', '-H', '-u', team, '--', 'node', '--version'], { encoding: 'utf8' })
