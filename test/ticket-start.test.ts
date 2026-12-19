@@ -420,12 +420,12 @@ describe('how far a ticket session is trusted when it takes the launch entry of 
     const claude = world()
     startTicket(configWith(), claude.ports, as('Alice')(state()), 'app#42', false)
     const rules = argvOf(claude.started[0]).join(' ')
-    assert.match(rules, /Edit\(\/[^ ]*app-42\/\.claude\/settings\.json\)/)
+    assert.match(rules, /Edit\(\/[^ ]*app-42\/\.claude\/\*\*\)/)
     assert.match(rules, /Edit\(\/[^ ]*app-42\/\.mcp\.json\)/)
     const codex = world()
     startTicket(configWith(), codex.ports, as('TrustingCodex')(state()), 'app#42', false)
     const profile = argvOf(codex.started[0]).find((word) => word.startsWith('permissions.scrum-ticket=')) ?? ''
-    for (const name of ['.claude/settings.json', '.claude/settings.local.json', '.codex', '.mcp.json']) assert.match(profile, new RegExp(`app-42/${name.replace(/[./]/g, '\\$&')}"="read"`), name)
+    for (const name of ['.claude', '.codex', '.mcp.json']) assert.match(profile, new RegExp(`app-42/${name.replace(/[./]/g, '\\$&')}"="read"`), name)
   })
 
   it('still takes the member\'s configuration folder, which is the login the session runs under', () => {

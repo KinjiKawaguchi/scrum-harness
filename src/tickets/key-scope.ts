@@ -54,9 +54,10 @@ export const keptPathsOf = (scope: KeyScope, stateDir?: string, projectFiles: re
 })
 
 /**
- * The files of a worktree that make a session run code the next time it starts: the project's Claude Code settings (hooks, MCP servers), Codex's project
- * configuration and hooks (which a ticket session trusts, `--dangerously-bypass-hook-trust`), and the project's MCP servers. A session that writes one of them
- * runs its own code at its next start, outside the limits this session was given, so a ticket session is kept from changing them; a change to them is a
- * person's, made outside a ticket session.
+ * What of a worktree makes a session run code the next time it starts there: the project's Claude Code folder (settings with hooks and MCP servers, commands,
+ * agents), Codex's project folder (configuration and hooks, which a ticket session trusts, `--dangerously-bypass-hook-trust`), and the project's MCP servers.
+ * The folders are kept as folders, whether or not they exist yet: a session that cannot write the settings file could still make the folder elsewhere and move
+ * it into place. A session that changes one of them runs its own code at its next start, outside the limits this session was given, so a ticket session is
+ * kept from changing them; a change to them is a person's, made outside a ticket session.
  */
-export const projectHookFilesOf = (worktree: string): readonly string[] => ['.claude/settings.json', '.claude/settings.local.json', '.codex', '.mcp.json'].map((name) => join(worktree, name))
+export const projectHookFilesOf = (worktree: string): readonly string[] => ['.claude', '.codex', '.mcp.json'].map((name) => join(worktree, name))

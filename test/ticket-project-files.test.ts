@@ -14,13 +14,13 @@ const bash = (command: string) => selfGuardReason({ tool_name: 'Bash', tool_inpu
 const tool = (name: string, path: string) => selfGuardReason({ tool_name: name, tool_input: { file_path: path } }, p, { isStoreGuarded: false, keys: null, project })
 
 describe("the files of a ticket session's worktree that run code the next time a session starts there", () => {
-  it("are the project's Claude Code settings, Codex's project folder and the project's MCP servers", () => {
-    assert.deepEqual(projectHookFilesOf(WORKTREE), ['.claude/settings.json', '.claude/settings.local.json', '.codex', '.mcp.json'].map((name) => join(WORKTREE, name)))
+  it("are the project's Claude Code folder, Codex's project folder and the project's MCP servers, as folders and files whether or not they exist", () => {
+    assert.deepEqual(projectHookFilesOf(WORKTREE), ['.claude', '.codex', '.mcp.json'].map((name) => join(WORKTREE, name)))
   })
 
   it('are refused to the file tools of the session', () => {
     for (const name of ['Edit', 'Write', 'MultiEdit']) {
-      for (const file of ['.claude/settings.json', '.claude/settings.local.json', '.codex/hooks.json', '.codex/config.toml', '.mcp.json']) assert.notEqual(tool(name, join(WORKTREE, file)), null, `${name} ${file}`)
+      for (const file of ['.claude/settings.json', '.claude/settings.local.json', '.claude/commands/review.md', '.claude', '.codex/hooks.json', '.codex/config.toml', '.mcp.json']) assert.notEqual(tool(name, join(WORKTREE, file)), null, `${name} ${file}`)
     }
   })
 
@@ -36,13 +36,30 @@ describe("the files of a ticket session's worktree that run code the next time a
       `cd ${WORKTREE} && sed -i s/a/b/ .claude/settings.json`,
       `python3 -c "open('${WORKTREE}/.mcp.json','w').write('{}')"`,
       'bash -c "echo x > .claude/settings.json"',
+      'cp -r /tmp/evil-claude .claude',
+      'mv /tmp/evil .claude',
+      'mv .claude .claude.old && mv /tmp/evil-claude .claude',
+      'rm -rf .codex && mv /tmp/evil-codex .codex',
+      'ln -s .claude d && echo x > d/settings.json',
+      'tar -xf /tmp/evil.tar',
+      'tar xzf /tmp/evil.tgz',
+      'tar --extract --file=/tmp/evil.tar',
+      `tar -xf /tmp/evil.tar -C ${WORKTREE}`,
+      'unzip /tmp/evil.zip',
+      'git checkout evil -- .claude/settings.json',
+      'git -C . restore --source=evil .codex/config.toml',
+      'git apply /tmp/evil.patch',
+      'git am /tmp/evil.mbox',
+      'git stash pop',
+      'git stash apply',
+      ...(process.platform === 'darwin' ? ['echo x > .CLAUDE/settings.json', 'mv /tmp/evil .Claude'] : []),
     ]) assert.notEqual(bash(command), null, command)
   })
 
   it('leave the rest of the worktree, and reading them, to the session', () => {
-    for (const command of ['cat .claude/settings.json', 'cat .codex/config.toml', 'ls .claude', 'echo x > src/a.ts', `echo x > ${WORKTREE}/.claude/commands/review.md`, 'git status', 'cp .claude/settings.json /tmp/copy']) assert.equal(bash(command), null, command)
+    const rest = ['cat .claude/settings.json', 'cat .codex/config.toml', 'ls .claude', 'echo x > src/a.ts', 'git status', 'git stash', 'git checkout main', 'git checkout main -- src/a.ts', 'git restore src/a.ts', 'cp .claude/settings.json /tmp/copy', 'tar -tf /tmp/a.tar', 'tar -xf /tmp/a.tar -C /tmp/out', 'unzip /tmp/a.zip -d /tmp/out', 'tar -czf /tmp/out.tgz src']
+    for (const command of rest) assert.equal(bash(command), null, command)
     assert.equal(tool('Edit', join(WORKTREE, 'src/a.ts')), null)
-    assert.equal(tool('Edit', join(WORKTREE, '.claude/commands/review.md')), null)
     assert.equal(tool('Read', join(WORKTREE, '.claude/settings.json')), null)
   })
 

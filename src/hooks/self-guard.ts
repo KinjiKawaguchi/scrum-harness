@@ -185,7 +185,9 @@ const writesStore = (command: SimpleCommand, words: readonly string[], p: Paths,
 export type ProjectFiles = { readonly root: string; readonly files: readonly string[] }
 
 function projectTarget(project: ProjectFiles, p: Paths, cwd: string | null): Target {
-  const isInside = (target: string): boolean => project.files.some((file) => [file, canonical(file)].some((one) => target === one || target.startsWith(`${one}${sep}`)))
+  // macOS compares names without regard to case, so `.CLAUDE` is `.claude` there.
+  const fold = (path: string): string => (process.platform === 'darwin' ? path.toLowerCase() : path)
+  const isInside = (target: string): boolean => project.files.some((file) => [file, canonical(file)].some((one) => fold(target) === fold(one) || fold(target).startsWith(`${fold(one)}${sep}`)))
   const isWord = (word: string): boolean => {
     const path = expanded(word.replace(/^of=/, ''), p)
     if (path.includes('$') || path.startsWith('-')) return false
@@ -193,6 +195,50 @@ function projectTarget(project: ProjectFiles, p: Paths, cwd: string | null): Tar
     return isInside(absolute) || isInside(canonical(absolute))
   }
   return { isWord, spellings: project.files }
+}
+
+/** The `git` subcommand of a command line, after the options that take a directory or a setting. */
+function gitSubcommand(rest: readonly string[]): { readonly name: string; readonly after: readonly string[] } | null {
+  for (let index = 0; index < rest.length; index += 1) {
+    const word = rest[index] as string
+    if (word === '-C' || word === '-c') index += 1
+    else if (!word.startsWith('-')) return { name: word, after: rest.slice(index + 1) }
+  }
+  return null
+}
+
+/** Whether a word is the option of `tar` that extracts: `-x…`, `--extract`, or the old form `xzf` with no dash. */
+const extracts = (rest: readonly string[]): boolean => rest.some((word, index) => word === '--extract' || /^-[a-zA-Z]*x/.test(word) || (index === 0 && /^[a-zA-Z]*x[a-zA-Z]*$/.test(word)))
+
+/** Where `tar -x` or `unzip` puts what it unpacks: the folder its `-C`, `--directory` or `-d` names, else where it runs. */
+function unpackedInto(rest: readonly string[], cwd: string | null, root: string): string {
+  const at = rest.findIndex((word) => word === '-C' || word === '-d' || word.startsWith('--directory='))
+  const word = at === -1 ? undefined : rest[at]?.startsWith('--directory=') ? rest[at]?.slice('--directory='.length) : rest[at + 1]
+  return resolve(cwd ?? root, word ?? '.')
+}
+
+/**
+ * Commands that put files in the worktree without naming where: `git checkout` and `git restore` of a protected path (a word names it), `git apply`, `git am`
+ * and `git stash pop` or `apply` (what they write is in a patch or a stash that the line does not show), and `tar -x` or `unzip` into the worktree.
+ */
+function writesProjectByTool(words: readonly string[], project: ProjectFiles, target: Target, cwd: string | null): boolean {
+  const name = basename(words[0] ?? '')
+  const rest = words.slice(1)
+  if (name === 'git') {
+    const sub = gitSubcommand(rest)
+    if (sub === null) return false
+    if (['checkout', 'restore', 'switch'].includes(sub.name)) return sub.after.some(target.isWord)
+    return sub.name === 'apply' || sub.name === 'am' || (sub.name === 'stash' && ['pop', 'apply'].includes(sub.after[0] ?? ''))
+  }
+  if (name !== 'unzip' && !(name === 'tar' && extracts(rest))) return false
+  const into = unpackedInto(rest, cwd, project.root)
+  return into === resolve(project.root) || into.startsWith(`${resolve(project.root)}${sep}`)
+}
+
+/** Whether a command writes the worktree's project files, directly or by a tool that unpacks or restores files. */
+const writesProject = (command: SimpleCommand, words: readonly string[], project: ProjectFiles, p: Paths, cwd: string | null): boolean => {
+  const target = projectTarget(project, p, cwd)
+  return writesTo(command, words, target) || writesProjectByTool(words, project, target, cwd)
 }
 
 /** Whether a command writes what a command or file tool would: a redirect whose target is one, a command that changes a file it is given, an interpreter with a write call. */
@@ -260,7 +306,7 @@ function bashReason(source: string, p: Paths, scope: GuardScope): string | null 
     const name = basename(words[0] ?? '')
     const keyReason = scope.keys === null ? null : keysReason(command, words, scope.keys, cwd, tools)
     if (keyReason !== null) return keyReason
-    if (scope.project !== undefined && writesTo(command, words, projectTarget(scope.project, p, cwd))) return PROJECT_REASON
+    if (scope.project !== undefined && writesProject(command, words, scope.project, p, cwd)) return PROJECT_REASON
     if (!scope.isStoreGuarded) continue
     if (runsRuntime(words)) return "it calls the harness's runtime command, which the node alone uses"
     if (SOCKET_TOOLS.has(name) && words.some((word) => word.includes('.runtime.so'))) return "it talks to the harness's runtime socket, which the node alone uses"
