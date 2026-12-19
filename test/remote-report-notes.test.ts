@@ -126,6 +126,32 @@ describe('the notes of this machine\'s own team user', () => {
     assert.deepEqual(readAuthRefusals(p.dropAuthRefusals, NOW, true, null, undefined, -2), [])
   })
 
+  it('count only when the account the setup wrote wrote them, in the report of this machine and in the findings', () => {
+    const p = paths(mkdtempSync(join(tmpdir(), 'scrum-drop-uid-')))
+    saveTicketSessions(p.ticketSessions, [asUser(42), session(50)])
+    mkdirSync(p.dropShellRuns, { recursive: true })
+    mkdirSync(p.dropAuthRefusals, { recursive: true })
+    writeFileSync(join(p.dropShellRuns, 'a.json'), JSON.stringify(shellNote('app-42', 'cargo')))
+    writeFileSync(join(p.dropAuthRefusals, 'a.json'), JSON.stringify(refusalNote('app-42', '/home/acme/.claude')))
+    const mine = process.getuid?.() as number
+    const count = (): number => noteOfThisMachine(p, NOW, -2).shellRuns.length + noteOfThisMachine(p, NOW, -2).authRefusals.length
+    assert.equal(count(), 2, 'no user written: as before')
+    writeFileSync(p.dropTeamUid, `${mine}\n`)
+    assert.equal(count(), 2, 'the user that wrote the files')
+    writeFileSync(p.dropTeamUid, `${mine + 1}\n`)
+    assert.equal(count(), 0, 'a user that did not')
+    const leave = (): void => {
+      writeFileSync(join(p.dropShellRuns, 'a.json'), JSON.stringify(shellNote('app-42', 'cargo')))
+      writeFileSync(join(p.dropAuthRefusals, 'a.json'), JSON.stringify(refusalNote('app-42', '/home/acme/.claude')))
+    }
+    leave()
+    const findings = (): string[] => lintAll(loadContext(p, base, NOW, fakePorts().sessions, undefined, -2)).active.filter((one) => /^M-(SHELL-WAIT|AUTH-REFUSED)/.test(one.rule)).map((one) => `${one.rule} ${one.subject}`).sort()
+    assert.deepEqual(findings(), [], 'nor in the findings')
+    leave()
+    writeFileSync(p.dropTeamUid, `${mine}\n`)
+    assert.deepEqual(findings(), ['M-AUTH-REFUSED app-42', 'M-SHELL-WAIT app-42'])
+  })
+
   it('count for the ticket sessions that run as the user only (never one of the harness\'s own user), in the harness\'s shape, and are thrown away otherwise', () => {
     const p = paths(mkdtempSync(join(tmpdir(), 'scrum-drop-notes-')))
     saveTicketSessions(p.ticketSessions, [asUser(42), session(50)])

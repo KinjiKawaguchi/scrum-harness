@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { readDropJson } from '../src/store.ts'
+import { readDropJson, readTeamUid } from '../src/store.ts'
 import { readShellRuns } from '../src/team/shell-wait.ts'
 
 // Two real accounts are needed to show that the user cannot reach the harness user's files: set SCRUM_TWO_ACCOUNTS=<harness user>:<team user> and
@@ -65,7 +65,15 @@ describe('the team\'s user on a machine set up by the script', { skip: accounts?
     assert.notEqual(asTeam('sh', '-c', `echo x > '${ours}'`), 0)
     const note = join(root, 'drop', 'shell-runs', 'u1.json')
     assert.equal(asTeam('sh', '-c', `printf '%s' '${report('u1')}' > '${note}'`), 0)
-    assert.deepEqual(readShellRuns(join(root, 'drop', 'shell-runs'), new Date(), true, new Set(['app-42'])).map((one) => one.name), ['app-42'])
+    const marker = join(root, 'drop', 'team-uid')
+    const teamUid = Number(spawnSync('id', ['-u', team], { encoding: 'utf8' }).stdout.trim())
+    assert.equal(readTeamUid(marker), teamUid, 'the setup wrote the id of the team\'s user')
+    assert.notEqual(asTeam('sh', '-c', `echo 0 > '${marker}'`), 0, 'and the user cannot change it')
+    assert.deepEqual(readShellRuns(join(root, 'drop', 'shell-runs'), new Date(), true, new Set(['app-42']), process.getuid?.(), teamUid).map((one) => one.name), ['app-42'])
+    // A note of another account than the one written is not counted, and is taken away.
+    assert.deepEqual(readShellRuns(join(root, 'drop', 'shell-runs'), new Date(), true, new Set(['app-42']), process.getuid?.(), teamUid + 1), [])
+    assert.equal(existsSync(note), false)
+    assert.equal(asTeam('sh', '-c', `printf '%s' '${report('u1')}' > '${note}'`), 0)
     assert.equal(asTeam('rm', note), 0)
     assert.equal(asTeam('sh', '-c', `echo x >> '${join(root, 'log', 'errors.log')}'`), 0)
     assert.notEqual(asTeam('rm', join(root, 'log', 'errors.log')), 0)

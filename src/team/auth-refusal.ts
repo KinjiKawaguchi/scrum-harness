@@ -53,7 +53,7 @@ export function noteAuthRefusal(dir: string, identity: Identity, event: string, 
 }
 
 /** The refusals of sessions that are still there: the process is alive, or is not known and the refusal is not older than six hours. */
-export function readAuthRefusals(dir: string, now: Date, isDrop = false, sessions: NoteNames = null, userOf: (name: string) => string | undefined = () => undefined, ownUid: number | undefined = process.getuid?.()): readonly AuthRefusal[] {
+export function readAuthRefusals(dir: string, now: Date, isDrop = false, sessions: NoteNames = null, userOf: (name: string) => string | undefined = () => undefined, ownUid: number | undefined = process.getuid?.(), teamUid?: number): readonly AuthRefusal[] {
   let names: readonly string[]
   try {
     names = readdirSync(dir).filter((name) => name.endsWith('.json'))
@@ -61,7 +61,7 @@ export function readAuthRefusals(dir: string, now: Date, isDrop = false, session
     return []
   }
   return names.flatMap((name) => {
-    const one = isDrop ? readDropJson<unknown>(join(dir, name), null, ownUid) : readJson<unknown>(join(dir, name), null)
+    const one = isDrop ? readDropJson<unknown>(join(dir, name), null, ownUid, undefined, teamUid) : readJson<unknown>(join(dir, name), null)
     if (!isRefusal(one) || (isDrop && (sessions === null || !isSoundRefusalNote(one, sessions)))) return []
     const isThere = one.pid === null ? now.getTime() - Date.parse(one.at) < UNKNOWN_PROCESS_HOURS * 3_600_000 : isPidAlive(one.pid)
     // The note's own words about the user are not kept: the configuration says who the user is.

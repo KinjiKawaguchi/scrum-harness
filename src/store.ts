@@ -17,6 +17,8 @@ export function paths(dir: string = stateDir(), drop: string | undefined = proce
     isDropUser: drop !== undefined,
     dropShellRuns: join(dir, 'drop', 'shell-runs'),
     dropAuthRefusals: join(dir, 'drop', 'auth-refusals'),
+    /** The user id of the team's operating-system user, written by the setup script: a note in a drop folder counts only when that user's account wrote it */
+    dropTeamUid: join(dir, 'drop', 'team-uid'),
     snapshot: join(dir, 'cache', 'board.json'),
     /** A copy of the board copy from the last successful re-fetch. Only the re-fetch writes it (it does not change even when a hook or dispatch corrects Status and rewrites board.json) */
     fetchedSnapshot: join(dir, 'cache', 'board-fetched.json'),
@@ -162,17 +164,18 @@ export function readBounded(descriptor: number, max: number): string | null {
  * Reads JSON that a session of another user left in a drop folder, as data and nothing else: the file is opened without following a link and without waiting
  * (a pipe that no one writes would hold the reader), and it must be a plain file with one name (a second name is a hard link, which can be to a file of the
  * harness user's), not the harness user's own, and no longer than `DROP_FILE_MAX` as read. `fallback` when it is none of that or is not JSON.
- * `ownUid` is the user whose files are not taken; a test gives one that no file has to set a check apart from the rest. `afterMeasured` is called between the
+ * `teamUid`, when it is known, is the only user whose files are taken: the account that the setup made for the team, so that what another account left in the folder (the team's
+ * state moved from one user to another, a file of a former user) is not taken for it. `ownUid` is the user whose files are not taken; a test gives one that no file has to set a check apart from the rest. `afterMeasured` is called between the
  * measuring of the file and its reading, which is where the user can make the file longer; a test does that there.
  * The checks of the kind and of the size at the measuring give the same result as the bounded read for a folder, a pipe and a long file, and are kept as the plain
  * statement of what is taken.
  */
-export function readDropJson<T>(path: string, fallback: T, ownUid: number | undefined = process.getuid?.(), afterMeasured: (descriptor: number) => void = () => undefined): T {
+export function readDropJson<T>(path: string, fallback: T, ownUid: number | undefined = process.getuid?.(), afterMeasured: (descriptor: number) => void = () => undefined, teamUid?: number): T {
   let descriptor: number | null = null
   try {
     descriptor = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
     const stat = fstatSync(descriptor)
-    if (!stat.isFile() || stat.nlink !== 1 || stat.size > DROP_FILE_MAX || stat.uid === ownUid) return fallback
+    if (!stat.isFile() || stat.nlink !== 1 || stat.size > DROP_FILE_MAX || stat.uid === ownUid || (teamUid !== undefined && stat.uid !== teamUid)) return fallback
     afterMeasured(descriptor)
     const text = readBounded(descriptor, DROP_FILE_MAX)
     return text === null ? fallback : (JSON.parse(text) as T)
@@ -181,6 +184,12 @@ export function readDropJson<T>(path: string, fallback: T, ownUid: number | unde
   } finally {
     if (descriptor !== null) closeSync(descriptor)
   }
+}
+
+/** The user id the setup script wrote for the team's user, or undefined when there is none (a state folder set up before it was written) or it is not a number. */
+export function readTeamUid(path: string): number | undefined {
+  const text = readText(path).trim()
+  return /^[0-9]{1,10}$/.test(text) ? Number(text) : undefined
 }
 
 /** Removes a name from a drop folder, a plain file or a link and nothing below it (a folder put there stays), and never fails: a session can put anything there. */

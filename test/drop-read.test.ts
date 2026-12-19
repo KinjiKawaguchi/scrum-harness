@@ -7,7 +7,8 @@ import { join } from 'node:path'
 import { gitWorktrees } from '../src/adapters/git/worktrees.ts'
 import { removeScratch } from '../src/adapters/git/scratch.ts'
 import { handleHook, type HookDeps } from '../src/hooks/handlers.ts'
-import { appendLine, DROP_FILE_MAX, paths, readBounded, readDropJson, removeDropEntry, writeJson } from '../src/store.ts'
+import { appendLine, DROP_FILE_MAX, paths, readBounded, readDropJson, readTeamUid, removeDropEntry, writeJson } from '../src/store.ts'
+import { readAuthRefusals } from '../src/team/auth-refusal.ts'
 import { readShellRuns } from '../src/team/shell-wait.ts'
 import { bashActionReader } from '../src/adapters/github/action-reader.ts'
 import { fakePorts } from './fake-ports.ts'
@@ -44,6 +45,27 @@ describe('a report read from a drop folder, one check at a time', () => {
     const file = join(folder(), 'a.json')
     writeFileSync(file, GOOD)
     assert.equal(readDropJson(file, null, process.getuid?.()), null)
+  })
+
+  it('is read only from a file of the team\'s user, when the setup wrote who that is, and from any other file when it did not', () => {
+    const file = join(folder(), 'a.json')
+    writeFileSync(file, GOOD)
+    const mine = process.getuid?.() as number
+    assert.deepEqual(readDropJson(file, null, NOBODY, undefined, mine), { name: 'app-42' })
+    assert.equal(readDropJson(file, null, NOBODY, undefined, mine + 1), null, 'a file of another account')
+    assert.deepEqual(readDropJson(file, null, NOBODY, undefined, undefined), { name: 'app-42' }, 'no user written, no check of it')
+    assert.equal(readDropJson(file, null, mine, undefined, mine), null, 'the harness user\'s own file stays refused')
+  })
+
+  it('reads the user id the setup wrote, and nothing else for one that is not a plain number', () => {
+    const dir = folder()
+    const read = (text: string): number | undefined => {
+      writeFileSync(join(dir, 'team-uid'), text)
+      return readTeamUid(join(dir, 'team-uid'))
+    }
+    assert.equal(read('1103\n'), 1103)
+    for (const odd of ['', 'abc\n', '-1\n', '12 13\n', '99999999999\n', '1e3\n']) assert.equal(read(odd), undefined, JSON.stringify(odd))
+    assert.equal(readTeamUid(join(dir, 'missing')), undefined)
   })
 
   it('is not read from a file that is too long, nor from one that holds too much as it is read', () => {
@@ -89,6 +111,22 @@ describe('a report read from a drop folder, one check at a time', () => {
 })
 
 describe('the reading of a drop folder that holds what a session can put there', () => {
+  it('counts the notes of the user the setup wrote and no others, in the reading of both kinds of note', () => {
+    const dir = folder()
+    const note = { sessionId: 'id', name: 'app-42', pid: null, run: { since: NOW.toISOString(), command: 'pnpm' } }
+    writeFileSync(join(dir, 'a.json'), JSON.stringify(note))
+    const names = new Set(['app-42'])
+    const mine = process.getuid?.() as number
+    assert.equal(readShellRuns(dir, NOW, true, names, NOBODY, mine).length, 1)
+    writeFileSync(join(dir, 'a.json'), JSON.stringify(note))
+    assert.equal(readShellRuns(dir, NOW, true, names, NOBODY, mine + 1).length, 0, 'the file of another account is not counted, and is taken away')
+    assert.deepEqual(readdirSync(dir), [])
+    const refusals = folder()
+    writeFileSync(join(refusals, 'a.json'), JSON.stringify({ sessionId: 'id', name: 'app-42', pid: null, at: NOW.toISOString(), login: '/home/acme/.claude' }))
+    assert.equal(readAuthRefusals(refusals, NOW, true, names, undefined, NOBODY, mine).length, 1)
+    assert.equal(readAuthRefusals(refusals, NOW, true, names, undefined, NOBODY, mine + 1).length, 0)
+  })
+
   it('goes on past a folder and a link named like a report, and removes only the names that are not a folder', () => {
     const dir = folder()
     mkdirSync(join(dir, 'x.json'))

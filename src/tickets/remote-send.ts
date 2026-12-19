@@ -7,7 +7,7 @@ import { aggregateMembers } from '../team/state.ts'
 import type { SessionSignal } from '../team/types.ts'
 import { isHere, placementOf } from './machines.ts'
 import { MOST_NOTES, MOST_SESSIONS, type RemoteReport, type RemoteSession } from './remote-report.ts'
-import type { Paths } from '../store.ts'
+import { readTeamUid, type Paths } from '../store.ts'
 import { readAuthRefusals } from '../team/auth-refusal.ts'
 import { readShellRuns } from '../team/shell-wait.ts'
 import { readTicketSessions, type TicketSession } from './sessions.ts'
@@ -28,10 +28,11 @@ export type Noted = NonNullable<ReportDeps['noted']> extends () => infer T ? T :
 export function noteOfThisMachine(p: Paths, now: Date = new Date(), ownUid: number | undefined = process.getuid?.()): Noted {
   const users = userSessionsOf(readTicketSessions(p.ticketSessions))
   const names = new Set(users.keys())
+  const teamUid = readTeamUid(p.dropTeamUid)
   // The user's notes are of the sessions that run as it, and the harness's own of the others, so the one never stands in for the other.
   return {
-    shellRuns: [...readShellRuns(p.shellRuns, now), ...readShellRuns(p.dropShellRuns, now, true, names, ownUid)],
-    authRefusals: [...readAuthRefusals(p.authRefusals, now), ...readAuthRefusals(p.dropAuthRefusals, now, true, names, undefined, ownUid)],
+    shellRuns: [...readShellRuns(p.shellRuns, now), ...readShellRuns(p.dropShellRuns, now, true, names, ownUid, teamUid)],
+    authRefusals: [...readAuthRefusals(p.authRefusals, now), ...readAuthRefusals(p.dropAuthRefusals, now, true, names, undefined, ownUid, teamUid)],
   }
 }
 
