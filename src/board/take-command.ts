@@ -49,6 +49,16 @@ function addedRow(config: Config, ports: Ports, ref: { readonly repo: string; re
   }
 }
 
+/** What the board holds as the assignee of `item` right now, read from the board itself. Undefined when it cannot be read or the item is not in what was read. */
+function assigneeOnBoard(ports: Ports, item: BoardItem, now: Date): string | null | undefined {
+  try {
+    const held = ports.board.fetchSnapshot(now).items.find((one) => one.repo === item.repo && one.number === item.number)
+    return held === undefined ? undefined : held.assignee === '' ? null : held.assignee
+  } catch {
+    return undefined
+  }
+}
+
 /** `scrum board take|release <ref>`: writes the member's start of an item, or gives it back, by the rule that dispatch and `ticket start` follow. Returns the text to print. */
 export function takeCommand(p: Paths, config: Config, ports: Ports, positional: readonly string[], flags: Flags, now: Date): string {
   const member = memberOf(flags)
@@ -77,7 +87,7 @@ export function takeCommand(p: Paths, config: Config, ports: Ports, positional: 
   }
   if (item === undefined) return notThere
   try {
-    const problem = (isTake ? takeItem : releaseItem)({ p, config, writer: ports.writer, board: ports.board, now }, board, item, member)
+    const problem = (isTake ? takeItem : releaseItem)({ p, config, writer: ports.writer, board: ports.board, now, assigneeNow: (one) => assigneeOnBoard(ports, one, now) }, board, item, member)
     if (problem !== null) return `not ${isTake ? 'taken' : 'released'}: ${problem}`
   } catch (error) {
     return `could not write ${label(item)}: ${(error instanceof Error ? error.message : String(error)).slice(0, 200)}`
