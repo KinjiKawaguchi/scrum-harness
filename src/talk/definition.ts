@@ -1,5 +1,6 @@
 import { canonicalJson } from './canonical.ts'
 import { isDelegatedSuccessor, isDelegatedVersion } from './delegated.ts'
+import { aimsOf, kpisOf, targetsOf, teamAimsOf, type AimEntry, type KpiEntry, type TargetEntry } from './definition-aims.ts'
 import { agentSettingsOf, teamEntryOf, type AgentSettingsEntry, type TeamEntry } from './definition-settings.ts'
 import { isSignedBy, parsePublicKey } from './keys.ts'
 
@@ -22,6 +23,9 @@ export type UnitEntry = {
   readonly talkCustody: readonly string[] | null
   /** The team's owner, participants and practices (`team`); null for a unit with no team */
   readonly team: TeamEntry | null
+  /** The unit's own targets (`targets`), and what its plan aims at (`plan.aims`); none when the definition says none */
+  readonly targets: readonly TargetEntry[]
+  readonly aims: readonly AimEntry[]
 }
 export type AgentEntry = { readonly id: string; readonly unit: string | null; readonly settings: AgentSettingsEntry }
 export type Definition = {
@@ -31,6 +35,9 @@ export type Definition = {
   readonly revoked: ReadonlySet<string>
   readonly units: readonly UnitEntry[]
   readonly agents: readonly AgentEntry[]
+  /** The KPIs the org states (`kpis`), and the aims of each team of a definition written in departments and teams (`teams[].plan.aims`), by the team's id */
+  readonly kpis: readonly KpiEntry[]
+  readonly teamAims: Readonly<Record<string, readonly AimEntry[]>>
 }
 
 /** The largest definition the harness reads, in characters of its JSON. */
@@ -76,8 +83,10 @@ function definitionOf(body: Record<string, unknown>): Definition | null {
     people: people.filter((person): person is PersonEntry => person !== null),
     revoked: new Set(body.revoked),
     units: entriesOf(body.units, (entry) =>
-      isText(entry.id) ? { id: entry.id, parent: isText(entry.parent) ? entry.parent : null, hasTeam: isRecord(entry.team), talkCustody: talkCustodyOf(entry), team: teamEntryOf(entry) } : null,
+      isText(entry.id) ? { id: entry.id, parent: isText(entry.parent) ? entry.parent : null, hasTeam: isRecord(entry.team), talkCustody: talkCustodyOf(entry), team: teamEntryOf(entry), targets: targetsOf(entry), aims: aimsOf(entry) } : null,
     ),
+    kpis: kpisOf(body),
+    teamAims: teamAimsOf(body),
     agents: entriesOf(body.agents, (entry) => (isText(entry.id) ? { id: entry.id, unit: isText(entry.unit) ? entry.unit : null, settings: agentSettingsOf(entry) } : null)),
   }
 }
