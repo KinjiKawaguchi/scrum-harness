@@ -101,6 +101,32 @@ describe('a command line the reader gave up on, at PreToolUse', () => {
     }
   })
 
+  const quoted = (text: string): string => `'${text.replaceAll("'", "'\\''")}'`
+  const inShell = (text: string): string => `bash -c ${quoted(text)}`
+  const inEval = (text: string): string => `eval ${quoted(text)}`
+  const wrapped = (wrap: (text: string) => string, times: number, text: string): string => (times === 0 ? text : wrapped(wrap, times - 1, wrap(text)))
+  const REFUSED_FOR_ITS_WORDS = /runtime command/
+
+  it('is refused when it is only inside a shell\'s string or an eval, whoever follows it', () => {
+    for (const line of [inShell(deep), inEval(deep), `ls; ${inShell(deep)}`, inShell(inEval(deep))]) {
+      for (const name of ['SWE1', 'TechLead']) assert.equal(decision(handleHook('PreToolUse', call(line), deps(name, owned)).stdout), 'deny', `${name}: ${line.slice(0, 30)}`)
+    }
+  })
+
+  it('is refused when shells or evals stand in one another past the depth that is read, and below it the guards decide on the words', () => {
+    for (const wrap of [inShell, inEval]) {
+      for (const times of [4, 5]) {
+        const result = handleHook('PreToolUse', call(wrapped(wrap, times, 'scrum runtime < in.json')), deps('SWE1', owned))
+        assert.equal(decision(result.stdout), 'deny', `${times} times`)
+        assert.match(JSON.stringify(result.stdout), /cannot read/)
+      }
+      const read = handleHook('PreToolUse', call(wrapped(wrap, 3, 'scrum runtime < in.json')), deps('SWE1', owned))
+      assert.equal(decision(read.stdout), 'deny', 'three times')
+      assert.match(JSON.stringify(read.stdout), REFUSED_FOR_ITS_WORDS)
+      assert.equal(handleHook('PreToolUse', call(wrapped(wrap, 5, 'ls')), deps('SWE1', owned)).stdout === undefined, false, 'five times with nothing to read in it is refused too')
+    }
+  })
+
   it('is let through to a session that is not of the team, and an ordinary line is not touched', () => {
     assert.equal(handleHook('PreToolUse', call(deep), deps(null, owned)).stdout, undefined)
     assert.equal(handleHook('PreToolUse', call('echo $(echo hi); ls'), deps('TechLead', owned)).stdout, undefined)

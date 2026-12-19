@@ -20,8 +20,7 @@ import { readTicketSessions } from '../tickets/sessions.ts'
 import { productOf } from './product.ts'
 import { promptLineOf } from './prompt-line.ts'
 import { noteShellRun } from '../team/shell-wait.ts'
-import { selfGuardReason } from './self-guard.ts'
-import { simpleCommands, TOO_DEEP } from './shell-words.ts'
+import { isUnreadable, selfGuardReason } from './self-guard.ts'
 import { takeNotices } from '../notices/mailbox.ts'
 import { prOwnerReason } from './pr-owner-guard.ts'
 import { hasStopMeasure, noteStopMeasure } from './stop-measure.ts'
@@ -113,7 +112,7 @@ function selfGuard(input: HookInput, deps: HookDeps): HookResult | null {
 function unreadableLine(input: HookInput, deps: HookDeps): HookResult | null {
   const command = bashCommand(input)
   if (deps.identity === null || command === null) return null
-  return simpleCommands(command).some((one) => one.words.includes(TOO_DEEP)) ? deny('it is a command line that the guard cannot read') : null
+  return isUnreadable(command) ? deny('it is a command line that the guard cannot read') : null
 }
 
 /** Whether the session is the lead, a member or a ticket session of the team: the sessions whose shell waits are watched. */
