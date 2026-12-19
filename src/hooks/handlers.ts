@@ -19,6 +19,7 @@ import { keyScopeOf, noticeKeyScopeOf, projectHookFilesOf } from '../tickets/key
 import { readTicketSessions } from '../tickets/sessions.ts'
 import { productOf } from './product.ts'
 import { promptLineOf } from './prompt-line.ts'
+import { isAuthRefusal, noteAuthRefusal } from '../team/auth-refusal.ts'
 import { noteShellRun } from '../team/shell-wait.ts'
 import { selfGuardReason } from './self-guard.ts'
 import { takeNotices } from '../notices/mailbox.ts'
@@ -39,6 +40,8 @@ export type HookDeps = {
   readonly spawnCheckpoint: () => void
   /** Moves a member that its source refused to another login, in a process of its own */
   readonly spawnMoveRefused: (name: string) => void
+  /** The configuration directory of the login this session runs under (`CLAUDE_CONFIG_DIR`), when it names one */
+  readonly login?: string
 }
 
 export type HookInput = Record<string, unknown>
@@ -105,7 +108,7 @@ function selfGuard(input: HookInput, deps: HookDeps): HookResult | null {
   return reason === null ? null : deny(`this is refused to an agent of the team: ${reason}. The owner's messages and decisions reach the team through the node; if the owner wants this done, they do it at their terminal.`)
 }
 
-/** Whether the session is the lead, a member or a ticket session of the team: the sessions whose shell waits are watched. */
+/** Whether the session is the lead, a member or a ticket session of the team: the sessions whose waits are watched. */
 function isTeamSession(deps: HookDeps): boolean {
   const { identity, config } = deps
   if (identity === null) return false
@@ -292,14 +295,23 @@ export function handleHook(event: string, input: HookInput, deps: HookDeps): Hoo
 const isRefusal = (result: HookResult): boolean => (result.stdout as { hookSpecificOutput?: { permissionDecision?: unknown } } | undefined)?.hookSpecificOutput?.permissionDecision === 'deny'
 
 /**
- * What the hooks note of a session for the findings (the shell call it waits for). It is done after the guard has spoken, and a failure of it (a full disk, a folder that
+ * What the hooks note of a session for the findings (a refused login, the shell call it waits for). It is done after the guard has spoken, and a failure of it (a full disk, a folder that
  * is a file) is logged and goes no further: a note that cannot be made must never take the place of a refusal, nor stop the hook. A call the guard refused is not noted, since it does not run.
  */
 function noteSessionSigns(event: string, input: HookInput, deps: HookDeps): void {
-  try {
-    if (deps.identity !== null && isTeamSession(deps)) noteShellRun(deps.p.shellRuns, deps.identity, event, input, deps.now)
-  } catch (error) {
-    logError(deps.p, 'hook note', error)
+  const { identity } = deps
+  if (identity === null || !isTeamSession(deps)) return
+  const notes = [
+    () => noteAuthRefusal(deps.p.authRefusals, identity, event, input, deps.login ?? '~/.claude', deps.now),
+    () => noteShellRun(deps.p.shellRuns, identity, event, input, deps.now),
+  ]
+  // Each note stands on its own: one that cannot be made does not keep the others from being made.
+  for (const note of notes) {
+    try {
+      note()
+    } catch (error) {
+      logError(deps.p, 'hook note', error)
+    }
   }
 }
 
@@ -311,7 +323,7 @@ function handleEvent(event: string, input: HookInput, deps: HookDeps): HookResul
   const state = heartbeatState(event, input)
   if (state !== null) writeHeartbeat(deps.p, identity, state, deps.now, deps.now, false, event === 'Notification' ? (promptLineOf(input) ?? undefined) : undefined)
   if (event === 'PostToolUse') notePullRequest(identity, input, deps)
-  if (event === 'StopFailure' && isUsageRefusal(input) && deps.config.launch?.funding?.autoMove === true) deps.spawnMoveRefused(baseName(identity.name))
+  if ((isUsageRefusal(input) || isAuthRefusal(event, input)) && deps.config.launch?.funding?.autoMove === true) deps.spawnMoveRefused(baseName(identity.name))
   if (dueCheckpoint(loadRecords(deps.p), deps.config, deps.now) !== null) deps.spawnCheckpoint()
   const result = withNotices(withMessages(role === 'techlead' ? techlead(event, input, deps) : NOTHING, event, identity, deps), event, identity, deps)
   if (event === 'Stop') withReply(result, input, identity, deps)
