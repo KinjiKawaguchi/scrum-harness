@@ -96,13 +96,18 @@ export function nodeProofRefusal(input: string, op: string, deps: { readonly p: 
   if (setting === undefined || setting.mode === 'off' || !WORK_OPS.includes(op)) return null
   const raw = JSON.parse(input) as Record<string, unknown>
   const { proof: given, ...body } = raw
-  const team = runtimeOf(deps.config).talk
   if (given === undefined) {
     if (setting.mode === 'require') return refuse(403, 'this call changes work and carries no proof from the node')
     noteUnsigned(deps.p, deps.now)
     return null
   }
+  return proofRefusal(body, given, setting, deps)
+}
+
+/** The refusal of a proof that is there: null when it is the node's, for this team, in its time, for exactly this body, and not used before. */
+function proofRefusal(body: Record<string, unknown>, given: unknown, setting: NodeProofSetting, deps: { readonly p: Paths; readonly config: Config; readonly now: Date }): RuntimeError | null {
   if (!isNodeProofReadable(setting)) return refuse(403, 'runtime.nodeProof does not hold a usable key of the node')
+  const team = runtimeOf(deps.config).talk
   // The proof names the body, org and team included: a call made for another team's harness is not this one's, though the same node key signed it.
   if (team !== undefined && (body.org !== team.org || body.team !== team.team)) return refuse(403, 'the proof of the node is for another team')
   const keys = setting.keys.flatMap((key) => parsePublicKey(key) ?? [])
@@ -123,6 +128,24 @@ export function nodeProofRefusal(input: string, op: string, deps: { readonly p: 
   const taken = takeId(deps.p.nodeProofIds, proof.id, at, deps.now)
   if (taken === 'seen') return refuse(403, 'the proof of the node was used before')
   return taken === 'full' ? refuse(503, 'too many calls with a proof in the time it is taken in; ask again') : null
+}
+
+/**
+ * Whether the figures a `view` call carries may be kept. With `runtime.nodeProof` at `warn` or `require` they may only when the call carries the node's proof, which names
+ * the whole body, the figures included: a process of the same account that writes to the harness's input cannot make a figure the node did not hand. The call itself is
+ * never refused (a node that does not sign its views is served as before, and its figures are left out). With the setting `off` or absent nothing can be checked, so the
+ * figures are kept and said not to be authenticated.
+ */
+export type FiguresTrust = 'proven' | 'unauthenticated' | 'refused'
+export function figuresTrust(input: string, deps: { readonly p: Paths; readonly config: Config; readonly now: Date }): FiguresTrust {
+  const setting = runtimeOf(deps.config).nodeProof
+  if (setting === undefined || setting.mode === 'off') return 'unauthenticated'
+  try {
+    const { proof: given, ...body } = JSON.parse(input) as Record<string, unknown>
+    return given !== undefined && proofRefusal(body, given, setting, deps) === null ? 'proven' : 'refused'
+  } catch {
+    return 'refused'
+  }
 }
 
 /** The harness's `describe` lists `nodeProof` when it takes the proof and can check it, so that the node signs only for a harness that reads it. */

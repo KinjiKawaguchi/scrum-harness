@@ -1,5 +1,6 @@
 import { logError, readJson, writeJson, type Paths } from '../store.ts'
 import { VALUE } from '../talk/definition-aims.ts'
+import type { FiguresTrust } from './node-proof.ts'
 
 /**
  * The latest figure of each KPI that a team's plan aims at, as the node hands it on a `view` call (`figures`, beside `asOf`, the time of the node's view). An entry
@@ -11,8 +12,8 @@ export type FigureEntry =
   | { readonly kpi: string; readonly kind: 'withheld' }
   | { readonly kpi: string; readonly kind: 'none' }
 
-/** What the harness kept of the last `view` call that carried figures: the node's time, the harness's time, and the entries. */
-export type KeptFigures = { readonly asOf: string; readonly receivedAt: string; readonly entries: readonly FigureEntry[] }
+/** What the harness kept of the last `view` call that carried figures: the node's time, the harness's time, the entries, and whether the node's proof stood for the call (it cannot when `runtime.nodeProof` is off). */
+export type KeptFigures = { readonly asOf: string; readonly receivedAt: string; readonly entries: readonly FigureEntry[]; readonly isAuthenticated: boolean }
 
 export const MAX_FIGURE_ENTRIES = 200
 const TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/
@@ -46,17 +47,18 @@ export function entriesOf(raw: unknown): readonly FigureEntry[] | null {
 }
 
 /** Keeps what a `view` call carried: its figures replace what was kept (a list with none says that nothing is shown now). A call with no list leaves what was kept. */
-export function keepFigures(p: Paths, call: { readonly figures?: unknown; readonly asOf?: unknown }, now: Date): void {
+export function keepFigures(p: Paths, call: { readonly figures?: unknown; readonly asOf?: unknown }, now: Date, isAuthenticated = true): void {
   const entries = entriesOf(call.figures)
   if (entries === null) return
   const asOf = isFigureTime(call.asOf) ? call.asOf : `${now.toISOString().slice(0, 19)}Z`
-  writeJson(p.kpiFigures, { asOf, receivedAt: now.toISOString(), entries: entries.map(wireOf) })
+  writeJson(p.kpiFigures, { asOf, receivedAt: now.toISOString(), entries: entries.map(wireOf), ...(isAuthenticated ? {} : { unauthenticated: true }) })
 }
 
-/** After a `view` call: keeps its figures. It never fails the call it rides on. */
-export function noteFigures(call: object, deps: { readonly p: Paths; readonly now: Date }): void {
+/** After a `view` call: keeps its figures unless the node's proof was asked for and did not stand for the call. It never fails the call it rides on. */
+export function noteFigures(call: object, deps: { readonly p: Paths; readonly now: Date }, trust: FiguresTrust): void {
+  if (trust === 'refused') return
   try {
-    keepFigures(deps.p, call as { readonly figures?: unknown; readonly asOf?: unknown }, deps.now)
+    keepFigures(deps.p, call as { readonly figures?: unknown; readonly asOf?: unknown }, deps.now, trust === 'proven')
   } catch (error) {
     logError(deps.p, 'kpi figures', error)
   }
@@ -67,7 +69,7 @@ export function readFigures(p: Paths): KeptFigures | null {
   const raw = readJson<unknown>(p.kpiFigures, null)
   if (!isRecord(raw) || !isFigureTime(raw.asOf) || typeof raw.receivedAt !== 'string') return null
   const entries = entriesOf(raw.entries)
-  return entries === null ? null : { asOf: raw.asOf, receivedAt: raw.receivedAt, entries }
+  return entries === null ? null : { asOf: raw.asOf, receivedAt: raw.receivedAt, entries, isAuthenticated: raw.unauthenticated !== true }
 }
 
 /** An entry in the form of the wire, so that the file is read by the same rules as a call. */
