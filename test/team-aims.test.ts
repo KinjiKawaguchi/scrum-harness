@@ -123,4 +123,17 @@ describe('scrum aims', () => {
   it('lists as epics the open issues that another item names as its parent, with their titles', () => {
     assert.deepEqual([...epicsOf(BOARD)], [[REF(10), 'Activation work'], [REF(11), 'Search']])
   })
+  it('says how many entries of the plan are not shaped as an aim, in a unit and in a team of a definition written in teams, and nothing when all are', () => {
+    const good = { epic: REF(10), kpi: 'activation' }
+    const sentence = (count: number): RegExp => new RegExp(`\\n${count} ${count === 1 ? 'entry of the team\'s plan is' : 'entries of the team\'s plan are'} not shaped as an aim`)
+    assert.match(report(kept(unitsBody({ plan: { aims: [good, { epic: '', kpi: 'activation' }] } }))), sentence(1))
+    assert.match(report(kept(unitsBody({ plan: { aims: [good, { epic: REF(11) }, { kpi: 'revenue' }, 'x', null] } }))), sentence(4))
+    assert.match(report(kept(unitsBody({ plan: { aims: [{ kpi: 'revenue' }] } }))), /The definition states no aim for this team\.\n1 entry of the team's plan is not shaped/)
+    const inTeams = report(kept({ units: [{ id: 'app', label: 'App', team: { node: 'https://app.example.com' } }], kpis: KPIS, teams: [{ id: 'app', plan: { aims: [good, { epic: REF(11), kpi: '' }] } }] }))
+    assert.match(inTeams, sentence(1))
+    assert.ok(inTeams.includes(`\n${REF(10)} Activation work\n`), inTeams)
+    assert.match(report(kept({ ...unitsBody({ plan: { aims: [good, 'x'] } }), teams: [{ id: 'app', plan: { aims: ['y', 'z'] } }] })), sentence(1), 'the aims are read from the unit, so the skipped ones are the unit\'s')
+    assert.doesNotMatch(report(kept(unitsBody({ plan: { aims: [good] } }))), /not shaped as an aim/)
+    assert.doesNotMatch(report(kept(unitsBody({}))), /not shaped as an aim/)
+  })
 })

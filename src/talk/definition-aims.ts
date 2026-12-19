@@ -46,6 +46,14 @@ export const targetsOf = (unit: Record<string, unknown>): readonly TargetEntry[]
 export const aimsOf = (holder: Record<string, unknown>): readonly AimEntry[] =>
   isRecord(holder.plan) ? listOf(holder.plan.aims, (entry) => (isText(entry.epic) && isText(entry.kpi) ? { epic: entry.epic, kpi: entry.kpi } : null)) : []
 
+/** How many entries of the `plan.aims` of a unit or a team are not shaped as an aim (no epic or no KPI, or not an object): left out of `aimsOf`, and counted here so that the report can say so. */
+export const skippedAimsOf = (holder: Record<string, unknown>): number =>
+  isRecord(holder.plan) && Array.isArray(holder.plan.aims) ? holder.plan.aims.length - aimsOf(holder).length : 0
+
+/** The number of skipped aims of each team of a definition written in departments and teams, by the team's id. */
+export const teamSkippedAimsOf = (body: Record<string, unknown>): Readonly<Record<string, number>> =>
+  Object.fromEntries(listOf(body.teams, (entry) => (isText(entry.id) ? { id: entry.id, skipped: skippedAimsOf(entry) } : null)).map((team) => [team.id, team.skipped]))
+
 /** The aims of each team of a definition written in departments and teams (`teams[]`), by the team's id. */
 export const teamAimsOf = (body: Record<string, unknown>): Readonly<Record<string, readonly AimEntry[]>> =>
   Object.fromEntries(listOf(body.teams, (entry) => (isText(entry.id) ? { id: entry.id, aims: aimsOf(entry) } : null)).map((team) => [team.id, team.aims]))
