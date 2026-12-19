@@ -4,7 +4,7 @@ import { homedir, hostname } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describeCost, describeUse } from './board/allowance.ts'
-import { isRefreshDue, refreshSnapshot } from './board/snapshot.ts'
+import { isRefreshDue, loadSnapshot, refreshSnapshot } from './board/snapshot.ts'
 import { readCostRecord } from './board/shared.ts'
 import {
   ackCommand,
@@ -36,6 +36,7 @@ import { jobsOf, scheduleCommand } from './schedule/command.ts'
 import { scheduleSetup } from './schedule/setup.ts'
 import { SCRUM_CLI } from './cli-path.ts'
 import { appendLine, logError, paths, type Paths } from './store.ts'
+import { aimsCommand } from './team/aims.ts'
 import { resolveIdentity } from './team/identity.ts'
 import type { Ports } from './ports/index.ts'
 import { watchFor } from './watch-role.ts'
@@ -85,6 +86,7 @@ const USAGE = `scrum: check the GitHub Project board and member activity
                                     (lead only) Stop new work for the team: idle members are not flagged (T-IDLE) and nothing new is handed out; no argument shows it
   scrum acks                        acknowledged exceptions
   scrum report [--since YYYY-MM-DD] summary for the sprint review
+  scrum aims                        the epics the team's plan aims at a KPI, the unit's target and deadline for it, and that no reading of it is held; the open epics that aim at none (from the org definition the node last passed)
   scrum points                      points, budget, effort, and overrun of In Progress issues
   scrum link-prs [--dry-run]        list open PRs between the markers in the body of the issue each one points to (the watch runs it too when links.enabled; --dry-run only shows the plan)
   scrum alerts                      advance the stall detection (E-STALL, Q-EMPTY) once; the scheduler (scrum schedule) runs it every 5 minutes
@@ -373,6 +375,8 @@ async function main(argv: readonly string[]): Promise<number> {
       return needConfig((c, ports) => lintCommand(p, c, flags, ports))
     case 'team':
       return needConfig((c, ports) => teamCommand(p, c, ports.sessions))
+    case 'aims':
+      return needConfig((c) => aimsCommand(p.talk, c, loadSnapshot(p)?.items ?? [], new Date()))
     case 'graphql':
       return needConfig((_c, ports) => graphqlCommand(ports.board, new Date()))
     case 'freeze':
