@@ -26,7 +26,7 @@ export function watchOrphans(config: Config, snapshot: Snapshot, sessions: reado
   const next: Record<string, string> = {}
   for (const item of snapshot.items) {
     if (!isOpenIssue(item, config) || item.status !== config.statuses.doing || !members.has(item.assignee ?? '')) continue
-    const found = resolveTicket(config, ticket, `${item.repo}#${item.number}`)
+    const found = resolveTicket(config, ticket, `${item.repo}#${item.number}`, sessions)
     if ('problem' in found || sessions.some((one) => one.name === found.name) || windows.includes(found.name)) continue
     const ref = `${found.ref.repo}#${found.ref.number}`
     next[ref] = previous[ref] ?? now.toISOString()

@@ -33,7 +33,8 @@ export function startTicket(config: Config, ports: Ports, deps: TicketDeps, text
   const ticket = config.launch?.ticket
   const launch = config.launch
   if (launch === undefined || ticket === undefined || deps.paths === undefined) return 'the team has no launch.ticket in its configuration, so it makes no ticket sessions'
-  const found = resolveTicket(config, ticket, text)
+  const sessions = readTicketSessions(deps.paths.ticketSessions)
+  const found = resolveTicket(config, ticket, text, sessions)
   if ('problem' in found) return found.problem
   const { ref, name, repo, repoPath } = found
   const read = ports.tickets.read(repo, ref.number)
@@ -46,7 +47,6 @@ export function startTicket(config: Config, ports: Ports, deps: TicketDeps, text
   const placement = where === null ? undefined : placementOf(where, ticket.machines ?? {})
   // Another machine keeps its own sessions: whether one exists there, and how many run there, is for it to say.
   if (placement !== undefined && !isHere(placement, deps.machine)) return startElsewhere(ports, deps, { name, text, ref: labelOf(ref), placement, isDryRun })
-  const sessions = readTicketSessions(deps.paths.ticketSessions)
   if (sessions.some((one) => one.name === name) || ports.members.windows(launch.tmuxSession)?.includes(name) === true) return `${name}: not started: a session for ${labelOf(ref)} exists already`
   const running = sessions.filter((one) => one.isHandedOver !== true).length
   if (running >= ticket.maxSessions) return `${name}: not started: ${running} ticket sessions run already (launch.ticket.maxSessions is ${ticket.maxSessions})`

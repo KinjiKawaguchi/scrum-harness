@@ -61,6 +61,7 @@ import { missingImportFolders } from '../tickets/import-trust.ts'
 import { readCapacity, type Capacity } from '../tickets/capacity.ts'
 import { readOrphans, type Orphans } from '../tickets/orphans.ts'
 import { lintImportFolders, lintTicketDead, lintTicketOrphans, lintTicketPrompt, lintTicketState, lintTicketWorktrees } from '../tickets/rules.ts'
+import { lintTicketRepoUnknown } from '../tickets/repo-names.ts'
 import { readTicketSessions, type TicketSession } from '../tickets/sessions.ts'
 import { lintTalkUnclaimed, readWaitingMessages, type WaitingMessage } from '../talk/unclaimed.ts'
 import { lintTalkDefinition, readDefinitionRefusal, type DefinitionRefusal } from '../talk/definition-refusal.ts'
@@ -171,6 +172,7 @@ export function lintAll(ctx: LintContext): LintResult {
     ...lintRefusedStarts(ctx.memberSources ?? [], ctx.members),
     ...lintTicketWorktrees(ctx.ticketSessions ?? []),
     ...lintTicketDead(ctx.ticketSessions ?? []),
+    ...lintTicketRepoUnknown(ctx.ticketSessions ?? [], ctx.config),
     ...lintTicketPrompt(ctx.ticketSessions ?? []),
     ...lintTicketState(ctx.ticketSessions ?? [], ctx.snapshot, ctx.config),
     ...lintTicketOrphans(ctx.ticketOrphans ?? {}, ctx.now),
