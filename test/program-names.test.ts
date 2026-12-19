@@ -52,7 +52,39 @@ describe('a word that names a shell', () => {
   it('is read as a shell where a program of another is run, and not where it is an argument', () => {
     for (const command of [`mystery sh -c '${RUN}'`, `mystery --flag bash -c '${RUN}'`, `mystery /bin/zsh -c '${RUN}'`, 'mystery -x dash', 'mystery bash'])
       assert.equal(isRefused(command), true, command)
-    for (const command of ['chmod +x sh', 'cp x sh', 'mv a zsh', 'mytool build/bash', 'mytool ./sh', 'rm -f dash', 'mytool x bash', 'install -m 755 tool bash'])
+    for (const command of [`mytool -n 5 sh -c '${RUN}'`, `mytool build/bash -c '${RUN}'`, `mytool x y bash -lc '${RUN}'`, `mytool 5 zsh -ec '${RUN}'`]) assert.equal(isRefused(command), true, command)
+    for (const command of ['chmod +x sh', 'cp x sh', 'mv a zsh', 'mytool build/bash', 'mytool ./sh', 'rm -f dash', 'mytool x bash', 'install -m 755 tool bash', 'mytool -n 5 build/bash', 'mytool x bash -x', 'mytool 5 sh script.sh'])
+      assert.equal(isRefused(command), false, command)
+  })
+})
+
+/** Programs that put another in front of a command, with what they take before it: each has the shell string run behind them judged as the command itself. */
+const RUNNERS = [
+  'chroot /jail', 'chroot --userspec=u:g /jail', 'chroot --userspec u:g /jail', 'nsenter -t 1 -m', 'nsenter --target 1 -m -u', 'nsenter -S 0 -G 0', 'unshare -R /r', 'unshare --propagation private -m', 'unshare -w /w -S 0',
+  'setpriv --reuid 1000', 'setpriv --reuid 1000 --regid 1000 --clear-groups', 'setarch x86_64', 'setarch -R', 'runcon system_u:system_r:t', 'runcon -t unconfined_t', 'runcon -u u -r r -t t',
+  'cpulimit -l 50 --', 'cpulimit -l 50', 'cpulimit -p 7 -l 10 --', 'chpst -u user', 'chpst -u user:group -e /env -n 5', 'chpst -/ /root -o 10', 'eatmydata', 'catchsegv', 'proot -r /root', 'proot -R /root -b /a:/b -w /',
+  'bwrap --bind / /', 'bwrap --ro-bind /a /b --tmpfs /t --setenv K V', 'bwrap --unshare-all --chdir / --uid 0',
+]
+
+describe('a program that puts another in front of a command', () => {
+  for (const runner of RUNNERS) {
+    it(`is read through: ${runner}`, () => {
+      assert.equal(isRefused(`${runner} sh -c '${RUN}'`), true, `${runner} sh -c`)
+      assert.equal(isRefused(`${runner} ${RUN}`), true, `${runner} scrum runtime`)
+      assert.equal(isRefused(`${runner} ls -l`), false, `${runner} ls -l`)
+    })
+  }
+})
+
+describe('the words a program that puts another in front of a command takes for itself', () => {
+  it('are not the command, even when one names a program the guard keeps an agent from', () => {
+    for (const command of [
+      'chpst -u scrum runtime', 'chpst -U scrum runtime', 'chpst -/ scrum runtime', 'chpst -e scrum runtime', 'chroot scrum runtime', 'chroot --userspec scrum scrum runtime', 'chroot --groups scrum scrum runtime',
+      'nsenter -t scrum runtime', 'nsenter --target scrum runtime', 'nsenter -S scrum -G scrum runtime', 'unshare --propagation scrum runtime', 'unshare -R scrum runtime', 'setpriv --reuid scrum runtime',
+      'setpriv --groups scrum runtime', 'cpulimit -e scrum runtime', 'cpulimit --exe scrum runtime', 'cpulimit -l scrum runtime', 'proot -r scrum runtime', 'proot -b scrum runtime', 'proot -w scrum runtime',
+      'bwrap --setenv K scrum runtime', 'bwrap --bind x scrum runtime', 'bwrap --ro-bind x scrum runtime', 'bwrap --symlink x scrum runtime', 'bwrap --tmpfs scrum runtime', 'runcon -u scrum runtime',
+      'runcon scrum runtime', 'runcon -t scrum runtime',
+    ])
       assert.equal(isRefused(command), false, command)
   })
 })
