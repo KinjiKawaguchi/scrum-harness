@@ -17,6 +17,8 @@
 #   /home/U/repos, /home/U/worktrees         U's clones and worktrees (the group reads)
 #   --checkout DIR                           the harness's checkout that U's hooks run (default: the checkout this script is in); it, like the state folder, must be
 #                                            outside L's home folder, which U cannot enter
+#   --needs PATH, --reads PATH               a program or folder U's session runs or enters (--needs), or a file it reads (--reads), that the machine's entry names (the product's
+#                                            program, the data it reads); each is checked as U, and each may be given more than once
 #   --state-dir DIR                          the team's harness state: L owns it and U's group only reads it (mode 2750: the group bit is set, so a file L makes in
 #                                            it has U's group, mode 640, and config.json is given that group and mode); what U's hooks write goes to DIR/drop, below,
 #                                            and L writes nothing there (it reads the files as data, opened without following a link)
@@ -31,6 +33,8 @@ user=''
 lead=''
 state_dir=''
 checkout=''
+needs=''
+reads=''
 apply=0
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -38,6 +42,10 @@ while [ $# -gt 0 ]; do
     --lead-user) lead="${2:-}"; shift 2 ;;
     --state-dir) state_dir="${2:-}"; shift 2 ;;
     --checkout) checkout="${2:-}"; shift 2 ;;
+    --needs) [ -n "${2:-}" ] || { echo "--needs takes a path" >&2; exit 2; }; needs="$needs$2
+"; shift 2 ;;
+    --reads) [ -n "${2:-}" ] || { echo "--reads takes a path" >&2; exit 2; }; reads="$reads$2
+"; shift 2 ;;
     --apply) apply=1; shift ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
@@ -55,6 +63,12 @@ case "$state_dir" in *..*) die "--state-dir may not hold .." ;; esac
 [ -n "$checkout" ] || checkout="$(cd "$(dirname "$0")/.." && pwd -P)"
 case "$checkout" in /*) ;; *) die "--checkout must be an absolute path" ;; esac
 case "$checkout" in *[!A-Za-z0-9_./-]*) die "--checkout may hold only letters, digits and _ . / -" ;; esac
+# Every other path that the entry of the machine names and that U's session runs or reads (the product's program, the data it reads) is named here.
+for path in $needs $reads; do
+  case "$path" in /*) ;; *) die "--needs and --reads take absolute paths ($path)" ;; esac
+  case "$path" in *[!A-Za-z0-9_./-]*) die "--needs and --reads may hold only letters, digits and _ . / - ($path)" ;; esac
+  case "$path" in *..*) die "--needs and --reads may not hold .. ($path)" ;; esac
+done
 
 mark="scrum-team-user=$lead"
 exists=0
@@ -126,6 +140,21 @@ step passwd -l "$user"
 step usermod -aG "$user" "$lead"
 step chmod 750 "$home"
 # The folders of the user's own home are made as the user, so that nothing the user put there (a link) can make root change another file.
+# What U's hooks run and read must be reachable by U: a folder above them that is closed to U (L's home folder, which is mode 750 or 700) makes every call of the session fail.
+# The first argument is the test: -x for what is run or entered, -r for what is read.
+reach() {
+  if [ "$apply" = 1 ]; then
+    runuser -u "$user" -- test "$1" "$2" || die "$user cannot reach $2: a folder above it is closed to $user (the home folder of $lead, say); put it outside the home folder"
+  else
+    printf '%s\n' "runuser -u $user -- test $1 $2"
+  fi
+}
+# The state folder is made only where U reaches: the nearest folder that is there already is looked at as U first, and nothing is made when it is closed to U.
+if [ -n "$state_dir" ]; then
+  nearest="$state_dir"
+  while [ ! -e "$nearest" ]; do nearest="$(dirname "$nearest")"; done
+  reach -x "$nearest"
+fi
 step runuser -u "$user" -- sh -c "cd / && umask 027 && mkdir -p '$home/.local/share/agency' '$home/repos' '$home/worktrees' && mkdir -p -m 700 '$keys'"
 if [ -n "$state_dir" ]; then
   # The folders have the group bit set, so that a file the harness makes in them has the group of the team's user, which reads it (mode 640).
@@ -149,16 +178,20 @@ fi
 owned_dir 755 root root /var/lib/scrum-start
 owned_dir 2770 "$lead" "$user" "$start"
 
-# What U's hooks run and read must be reachable by U: a folder above them that is closed to U (L's home folder, which is mode 750 or 700) makes every call of the session fail.
-reach() {
+reach_all() {
+  [ -z "$state_dir" ] || reach -x "$state_dir"
+  reach -x "$checkout/bin/scrum"
   if [ "$apply" = 1 ]; then
-    runuser -u "$user" -- test -x "$1" || die "$user cannot reach $1: a folder above it is closed to $user (the home folder of $lead, say); put it outside the home folder"
+    # The program, not only the file: the checkout's own code is read, and node is found, by the user.
+    runuser -u "$user" -- "$checkout/bin/scrum" help >/dev/null 2>&1 || die "$user cannot run $checkout/bin/scrum (it needs to read the checkout, and node on its path)"
   else
-    printf '%s\n' "runuser -u $user -- test -x $1"
+    printf '%s\n' "runuser -u $user -- $checkout/bin/scrum help"
   fi
+  for path in $needs; do reach -x "$path"; done
+  for path in $reads; do reach -r "$path"; done
 }
-[ -z "$state_dir" ] || reach "$state_dir"
-reach "$checkout/bin/scrum"
+
+reach_all
 
 if [ "$apply" = 1 ]; then
   scratch="$(mktemp)"
