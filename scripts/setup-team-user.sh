@@ -15,9 +15,10 @@
 #   /home/U                                  U's home; the group of U may enter and read it (L is added to that group), no other account may
 #   /home/U/.local/share/agency/agent-keys   the folder of U's agent keys: U only (mode 700), not even the group
 #   /home/U/repos, /home/U/worktrees         U's clones and worktrees (the group reads)
-#   --state-dir DIR                          the team's harness state: L owns it and U's group only reads it; what U's hooks write goes to DIR/drop, below,
+#   --state-dir DIR                          the team's harness state: L owns it and U's group only reads it (mode 2750: the group bit is set, so a file L makes in
+#                                            it has U's group, mode 640, and config.json is given that group and mode); what U's hooks write goes to DIR/drop, below,
 #                                            and L writes nothing there (it reads the files as data, opened without following a link)
-#   DIR/drop, DIR/drop/shell-runs, DIR/drop/auth-refusals, DIR/drop/identity   those folders: DIR/drop is mode 750; the others are sticky (mode 3770,
+#   DIR/drop, DIR/drop/shell-runs, DIR/drop/auth-refusals, DIR/drop/identity   those folders: DIR/drop is mode 2750; the others are sticky (mode 3770,
 #                                            L's, U's group): U can add files and change its own, and cannot rename, remove or link L's
 #   DIR/log/errors.log                       one file L made and U's group may write; U cannot replace it
 #   /var/lib/scrum-start/U                   where L leaves the start scripts of long first messages for U to read and remove (L and the group of U only)
@@ -113,9 +114,10 @@ step chmod 750 "$home"
 # The folders of the user's own home are made as the user, so that nothing the user put there (a link) can make root change another file.
 step runuser -u "$user" -- sh -c "cd / && umask 027 && mkdir -p '$home/.local/share/agency' '$home/repos' '$home/worktrees' && mkdir -p -m 700 '$keys'"
 if [ -n "$state_dir" ]; then
-  owned_dir 750 "$lead" "$user" "$state_dir"
-  owned_dir 750 "$lead" "$user" "$state_dir/cache"
-  owned_dir 750 "$lead" "$user" "$state_dir/log"
+  # The folders have the group bit set, so that a file the harness makes in them has the group of the team's user, which reads it (mode 640).
+  owned_dir 2750 "$lead" "$user" "$state_dir"
+  owned_dir 2750 "$lead" "$user" "$state_dir/cache"
+  owned_dir 2750 "$lead" "$user" "$state_dir/log"
   step runuser -u "$lead" -- sh -c "cd / && umask 027 && printf '%s\n' '$user' > '$state_dir/.scrum-team-state'"
   # What U put in the drop folders is data, and nothing of L's follows or opens it as anything else: anything there that is not a plain file with one name (a link, a
   # folder, a pipe, a second name of a file) is refused here, before the folders are made again, so that it is looked at.
@@ -124,8 +126,10 @@ if [ -n "$state_dir" ]; then
     odd="$(find "$drop" -mindepth 1 \( \( ! -type f ! -type d \) -o \( -type d ! -path "$drop/shell-runs" ! -path "$drop/auth-refusals" ! -path "$drop/identity" \) -o \( -type f -links +1 \) \) 2>/dev/null | head -n 1)"
     [ -z "$odd" ] || die "$odd in $drop is not a plain file with one name; remove it (as $lead) and run again"
   fi
-  owned_dir 750 "$lead" "$user" "$state_dir/drop"
+  owned_dir 2750 "$lead" "$user" "$state_dir/drop"
   for folder in shell-runs auth-refusals identity; do owned_dir 3770 "$lead" "$user" "$state_dir/drop/$folder"; done
+  # The configuration, when it is there already, is the harness user's file that the group reads: done as the harness user, so no link is followed as root.
+  step runuser -u "$lead" -- sh -c "cd / && if [ -f '$state_dir/config.json' ] && [ ! -L '$state_dir/config.json' ]; then chgrp '$user' '$state_dir/config.json' && chmod 640 '$state_dir/config.json'; fi"
   step runuser -u "$lead" -- sh -c "cd / && touch '$state_dir/log/errors.log' && chgrp '$user' '$state_dir/log/errors.log' && chmod 660 '$state_dir/log/errors.log'"
 fi
 owned_dir 755 root root /var/lib/scrum-start

@@ -19,7 +19,7 @@ describe('the team\'s user on a machine set up by the script', { skip: accounts?
   const lay = (relative: string, text: string): string => {
     const path = join(root, relative)
     mkdirSync(join(path, '..'), { recursive: true })
-    writeFileSync(path, text, { mode: 0o644 })
+    writeFileSync(path, text, { mode: 0o640 })
     return path
   }
   const setUp = () => spawnSync('sudo', ['-n', 'sh', script, '--user', team, '--lead-user', lead, '--state-dir', root, '--apply'], { encoding: 'utf8' })
@@ -113,7 +113,16 @@ describe('the team\'s user on a machine set up by the script', { skip: accounts?
   })
 
   it('runs its hooks for every event with what they report in the drop folders, and writes nothing else of the harness\'s', () => {
-    writeFileSync(join(root, 'config.json'), readFileSync(join(import.meta.dirname, '..', 'config.example.json'), 'utf8'), { mode: 0o644 })
+    // The owner's file, as an editor makes it: closed, and of the owner's own group. The setup gives it the group of the team's user and the mode that group reads.
+    const config = join(root, 'config.json')
+    rmSync(config, { force: true })
+    writeFileSync(config, readFileSync(join(import.meta.dirname, '..', 'config.example.json'), 'utf8'), { mode: 0o600 })
+    assert.equal(spawnSync('chgrp', [lead, config]).status, 0)
+    assert.notEqual(asTeam('cat', config), 0, 'the user cannot read it before')
+    const set = setUp()
+    assert.equal(set.status, 0, set.stderr)
+    assert.equal(spawnSync('stat', ['-c', '%G:%a', config], { encoding: 'utf8' }).stdout.trim(), `${team}:640`)
+    assert.equal(asTeam('cat', config), 0, 'and can read it after')
     // The checkout is the harness user's and may be closed to the team's user: the program is copied where every account can read it.
     const code = mkdtempSync('/var/tmp/scrum-code-')
     cpSync(join(import.meta.dirname, '..', 'src'), join(code, 'src'), { recursive: true })

@@ -66,6 +66,14 @@ describe('a report read from a drop folder, one check at a time', () => {
     closeSync(descriptor)
   })
 
+  it('is not read when the file is made longer after it was measured: the read is bounded, not whole', () => {
+    const file = join(folder(), 'a.json')
+    writeFileSync(file, '{"name":"short"}')
+    assert.deepEqual(readDropJson(file, null, NOBODY), { name: 'short' }, 'the same file, left as it is, is read')
+    const longer = (): void => writeFileSync(file, `{"name":"${'x'.repeat(DROP_FILE_MAX * 2)}"}`)
+    assert.equal(readDropJson(file, null, NOBODY, longer), null)
+  })
+
   it('is not read from a folder, and does not hold the reader when it is a pipe that no one writes', () => {
     const dir = folder()
     mkdirSync(join(dir, 'x.json'))
@@ -129,7 +137,7 @@ describe('the hook of a session of the team\'s user', () => {
 })
 
 describe('the files the harness makes in its state folder', () => {
-  it('are read by every account that opens the folder, whatever the umask of the process', () => {
+  it('are written by the owner and read by the group, whatever the umask of the process', () => {
     const dir = folder()
     const before = process.umask(0o077)
     try {
@@ -138,8 +146,8 @@ describe('the files the harness makes in its state folder', () => {
     } finally {
       process.umask(before)
     }
-    assert.equal(statSync(join(dir, 'a.json')).mode & 0o777, 0o644)
-    assert.equal(statSync(join(dir, 'b.log')).mode & 0o777, 0o644)
+    assert.equal(statSync(join(dir, 'a.json')).mode & 0o777, 0o640)
+    assert.equal(statSync(join(dir, 'b.log')).mode & 0o777, 0o640)
   })
 })
 

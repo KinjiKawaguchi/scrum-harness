@@ -162,14 +162,18 @@ export function readBounded(descriptor: number, max: number): string | null {
  * Reads JSON that a session of another user left in a drop folder, as data and nothing else: the file is opened without following a link and without waiting
  * (a pipe that no one writes would hold the reader), and it must be a plain file with one name (a second name is a hard link, which can be to a file of the
  * harness user's), not the harness user's own, and no longer than `DROP_FILE_MAX` as read. `fallback` when it is none of that or is not JSON.
- * `ownUid` is the user whose files are not taken; a test gives one that no file has to set a check apart from the rest.
+ * `ownUid` is the user whose files are not taken; a test gives one that no file has to set a check apart from the rest. `afterMeasured` is called between the
+ * measuring of the file and its reading, which is where the user can make the file longer; a test does that there.
+ * The checks of the kind and of the size at the measuring give the same result as the bounded read for a folder, a pipe and a long file, and are kept as the plain
+ * statement of what is taken.
  */
-export function readDropJson<T>(path: string, fallback: T, ownUid: number | undefined = process.getuid?.()): T {
+export function readDropJson<T>(path: string, fallback: T, ownUid: number | undefined = process.getuid?.(), afterMeasured: (descriptor: number) => void = () => undefined): T {
   let descriptor: number | null = null
   try {
     descriptor = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
     const stat = fstatSync(descriptor)
     if (!stat.isFile() || stat.nlink !== 1 || stat.size > DROP_FILE_MAX || stat.uid === ownUid) return fallback
+    afterMeasured(descriptor)
     const text = readBounded(descriptor, DROP_FILE_MAX)
     return text === null ? fallback : (JSON.parse(text) as T)
   } catch {
@@ -198,10 +202,11 @@ export function readText(path: string): string {
 
 /** Writes to a temporary file and then replaces, so that a reader does not see a half-written file. */
 /**
- * The mode of a file the harness makes in its state folder, whatever the umask of the process says: the owner writes it and every account that can open the folder
- * reads it. The folder is what closes it to others, and a team's operating-system user, which is not the owner's, reads the records its hook needs this way.
+ * The mode of a file the harness makes in its state folder, whatever the umask of the process says: the owner writes it and the group of the folder reads it. The
+ * setup script makes the state folder's group the team's operating-system user's (with the group bit set on the folder, so a file made in it has that group),
+ * which is how that user reads the records its hook needs. The folder closes it to everyone else.
  */
-const STATE_FILE_MODE = 0o644
+const STATE_FILE_MODE = 0o640
 
 export function writeJson(path: string, value: unknown): void {
   mkdirSync(dirname(path), { recursive: true })
