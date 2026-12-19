@@ -48,8 +48,6 @@ export type RuntimeDeps = {
   readonly writeWaitMs?: number
 }
 
-/** The feature a harness lists to be handed a team's practices and its agents' job, brief and what they run on; it checks them against the definition (settings/check.ts). */
-const AGENT_SETTINGS_FEATURE = 'agentSettings'
 const OPS = ['describe', 'view', 'decide', 'tokenUsage', 'activity', 'participantMetrics', 'members', 'tickets', 'talkSettings', 'ask', 'reply', 'close']
 /**
  * The ops this harness offers: `prioritize` only when the board can take a priority, `message`, `conversation` and `talkReply` only when messages are on and
@@ -59,7 +57,7 @@ const OPS = ['describe', 'view', 'decide', 'tokenUsage', 'activity', 'participan
 const opsOf = (deps: RuntimeDeps): string[] => [
   ...OPS,
   ...(deps.ports.writer.setPriority === undefined ? [] : ['prioritize']),
-  ...(talkOf(deps.config) === null ? [] : ['message', 'conversation', 'talkReply', 'applySettings']),
+  ...(talkOf(deps.config) === null ? [] : ['message', 'conversation', 'talkReply']),
   ...(agentCheckOf(deps.config) === null ? [] : ['agentMessage']),
   // `createTicket` only where the runtime can keep its promises: it is set to make tickets in one of the team's repositories, and the tracker can make one.
   ...(createTicketOf(deps.config) === null || deps.ports.ticketMaker === null ? [] : ['createTicket']),
@@ -88,7 +86,7 @@ function view(request: RuntimeInput, deps: RuntimeDeps): RuntimeResponse<unknown
 function handle(request: RuntimeInput, deps: RuntimeDeps): RuntimeResponse<unknown> {
   if (request.op === 'describe') {
     const version = harnessRelease()
-    const description: Describe & { readonly features: readonly string[] } = { features: ['writeId', ...(talkOf(deps.config) === null ? [] : [AGENT_SETTINGS_FEATURE])], runtimes: [RUNTIME_VERSION], ops: opsOf(deps), label: labelOf(request, deps.config), ...(version === null ? {} : { version }) }
+    const description: Describe & { readonly features: readonly string[] } = { features: ['writeId'], runtimes: [RUNTIME_VERSION], ops: opsOf(deps), label: labelOf(request, deps.config), ...(version === null ? {} : { version }) }
     return { result: description }
   }
   if (request.op === 'view') {

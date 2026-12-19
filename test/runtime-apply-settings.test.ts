@@ -61,12 +61,10 @@ describe('the applySettings op', () => {
     config = talkConfig(baseConfig, w)
   })
 
-  it('is listed with the feature agentSettings only while messages are pinned, since the root key it checks under is the pin', () => {
+  it('is not listed in describe yet, neither as an op nor as the feature agentSettings, since nothing starts an agent from the settings it keeps', () => {
     const described = call({ op: 'describe' }) as { result?: { ops: string[]; features: string[] } }
-    assert.ok(described.result?.ops.includes('applySettings') && described.result.features.includes('agentSettings'))
-    const off = call({ op: 'describe' }, { ...baseConfig, runtime: parseRuntime({}) } as Config) as { result?: { ops: string[]; features: string[] } }
-    assert.equal(off.result?.ops.includes('applySettings'), false)
-    assert.equal(off.result?.features.includes('agentSettings'), false)
+    assert.equal(described.result?.ops.includes('applySettings'), false)
+    assert.equal(described.result?.features.includes('agentSettings'), false)
   })
 
   it('applies settings equal to the definition, answers the version, and keeps the definition\'s own values', () => {

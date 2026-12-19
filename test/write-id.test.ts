@@ -67,8 +67,8 @@ describe('writeId: a write sent again is answered the same and written once', ()
     waitMs = 50
   })
 
-  it('is listed in describe\'s features, with agentSettings while messages are pinned', () => {
-    assert.deepEqual(run({ ...envelope, op: 'describe' }).result?.features, ['writeId', 'agentSettings'])
+  it('is listed in describe\'s features', () => {
+    assert.deepEqual(run({ ...envelope, op: 'describe' }).result?.features, ['writeId'])
   })
 
   describe('the form', () => {
