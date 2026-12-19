@@ -12,6 +12,7 @@ import { paths } from '../src/store.ts'
 import { parseTicket } from '../src/tickets/config.ts'
 import type { TicketDeps } from '../src/tickets/launch.ts'
 import { isHere, parseMachines, placementOf } from '../src/tickets/machines.ts'
+import { readTicketSessions } from '../src/tickets/sessions.ts'
 import { startTicket } from '../src/tickets/start.ts'
 import { fakePorts, fakeWorktrees } from './fake-ports.ts'
 import { config as base, NOW } from './helpers.ts'
@@ -178,6 +179,15 @@ describe('a ticket that starts on a machine with a user for the team', () => {
     assert.equal(w.started[0]?.asUser, 'team-app')
     assert.equal(w.started[0]?.env.PATH, undefined)
     assert.equal(w.started[0]?.env.CLAUDE_CONFIG_DIR, undefined)
+  })
+
+  it('records the user in the session, so that the notes of that user are believed only for that session, and records none for a machine that names none', () => {
+    const own = state()
+    assert.match(startTicket(asUser, world('').ports, depsOf(own), 'app#42', false), /^app-42: started/)
+    assert.equal(readTicketSessions(own.ticketSessions).find((one) => one.name === 'app-42')?.user, 'team-app')
+    const plain = state()
+    assert.match(startTicket(config, world('').ports, depsOf(plain), 'app#42', false), /^app-42: started/)
+    assert.equal('user' in (readTicketSessions(plain.ticketSessions).find((one) => one.name === 'app-42') ?? {}), false)
   })
 
   it('starts it as the harness\'s own user on a machine that names none', () => {

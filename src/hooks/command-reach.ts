@@ -1,4 +1,6 @@
 import { basename } from 'node:path'
+import { gitCommandLines } from './git-commands.ts'
+import { optionCommandLines } from './option-programs.ts'
 import { simpleCommands, TOO_DEEP, type SimpleCommand } from './shell-words.ts'
 
 /**
@@ -223,7 +225,7 @@ function handedOn(command: SimpleCommand, depth: number): readonly SimpleCommand
     const text = optionValue(arguments_, ['-P', '--pager'])
     return [...viaEnv, ...(text === null ? [] : inner(text))]
   }
-  if (name === 'git') return [...viaEnv, ...gitConfigCommands(arguments_).flatMap(inner)]
+  if (name === 'git') return [...viaEnv, ...gitCommandLines(arguments_).flatMap(inner)]
   const programOptions = PROGRAM_OPTIONS.get(name)
   if (programOptions !== undefined) {
     const program = optionValue(arguments_, programOptions)
@@ -238,30 +240,9 @@ function handedOn(command: SimpleCommand, depth: number): readonly SimpleCommand
   if (wrappers.has('xargs') && GUARDED_PROGRAMS.has(name) && nonOptions(arguments_).length === 0) return [...viaEnv, UNREAD]
   // A shell that takes its commands from a process substitution leaves `source` and `.` with nothing to read.
   if ((name === 'source' || name === '.') && nonOptions(arguments_).length === 0) return [...viaEnv, UNREAD]
+  const lines = optionCommandLines(name, arguments_, GUARDED_PROGRAMS).flatMap(inner)
   const behind = behindUnknown(command, words)
-  return [...viaEnv, ...(behind === null ? [] : again([behind]))]
-}
-
-/** The configuration keys of git whose value is a command line that git runs (an alias counts when it starts with `!`). */
-const GIT_COMMAND_KEYS = /^(core\.(pager|editor|sshcommand|fsmonitor|askpass|gitproxy)|diff\.external|sequence\.editor|gpg\.(.+\.)?program|pager\..+|(difftool|mergetool)\..+\.cmd|diff\..+\.(textconv|command)|filter\..+\.(clean|smudge|process)|merge\..+\.driver|trailer\..+\.command|interactive\.difffilter|uploadpack\.packobjectshook)$/i
-
-/** The command lines that `git -c key=value` makes git run: the values of the keys above, and an alias or a credential helper that starts with `!`. */
-function gitConfigCommands(arguments_: readonly string[]): readonly string[] {
-  const found: string[] = []
-  for (let index = 0; index < arguments_.length; index += 1) {
-    const word = arguments_[index] as string
-    if (!word.startsWith('-')) break
-    if (word === '-C' || word === '--git-dir' || word === '--work-tree' || word === '--namespace') index += 1
-    else if (word === '-c') {
-      const setting = arguments_[index + 1] ?? ''
-      index += 1
-      const at = setting.indexOf('=')
-      const key = at === -1 ? setting : setting.slice(0, at)
-      const value = at === -1 ? '' : setting.slice(at + 1)
-      if (GIT_COMMAND_KEYS.test(key) || (/^(alias\..+|credential\..*helper)$/i.test(key) && value.startsWith('!'))) found.push(value.startsWith('!') ? value.slice(1) : value)
-    }
-  }
-  return found
+  return [...viaEnv, ...lines, ...(behind === null ? [] : again([behind]))]
 }
 
 /** The program a tool is told to run in an option's value (`rg --pre`, `sort --compress-program`), when it is a guarded program or a shell: its arguments cannot be told. */
