@@ -55,6 +55,7 @@ import { continueIdle } from './members/continue.ts'
 import { checkStuck } from './members/stuck.ts'
 import { turnOverTickets } from './tickets/turnover.ts'
 import { refreshMainWatch } from './mainwatch/refresh.ts'
+import { refreshReaderGate } from './readergate/record.ts'
 import { receiveRemoteReport } from './tickets/remote-report.ts'
 import { sendRemoteReport } from './tickets/remote-send.ts'
 import { refreshGrants } from './tickets/grants.ts'
@@ -341,12 +342,13 @@ async function main(argv: readonly string[]): Promise<number> {
         const budgetProblem = refreshBudget(ports, p.budget, new Date())
         const grantsProblem = refreshGrants(ports, p.agentGrants, new Date())
         const mainProblem = refreshMainWatch(c, ports, p.mainChecks, new Date())
+        const readerProblem = refreshReaderGate(c, ports, p.readerGate, new Date())
         noticeStep(p, c, new Date(), ports)
         const asked = askOwnerWhenOver(p, currentBudget(readBudgetRecord(p.budget), new Date()), new Date())
         const moved = snapshot === null ? null : autoMove(c, ports, { startFailuresPath: p.startFailures, memberSourcesPath: p.memberSources, memberMovesPath: p.memberMoves, memberOverPath: p.memberOver, paths: p, now: () => new Date(), sleep: sleepSync, signals: () => collectSignals(p, c, new Date(), ports.sessions) })
         const watchdog = { startFailuresPath: p.startFailures, paths: p, now: () => new Date(), sleep: sleepSync, signals: () => collectSignals(p, c, new Date(), ports.sessions) }
         const told = [...dropFinishedCiAcks(p, ports, snapshot, new Date()), ...continueIdle(c, ports, watchdog), ...checkStuck(c, ports, watchdog), ...turnOverTickets(c, ports, { ...watchdog, machine: localMachine() }, snapshot, existsSync), ...[sendRemoteReport(c, ports, { machine: localMachine(), now: () => new Date(), signals: watchdog.signals, ticketSessionsPath: p.ticketSessions }), tellUpperLead(c, ports, p.leadWait, aggregateMembers(watchdog.signals(), teamNamesOf(c)), new Date(), localMachine())].filter((line) => line !== null)]
-        const note = `${told.map((line) => `\n${line}`).join('')}${fundingProblem === null ? '' : ` (the funding sources could not be read: ${fundingProblem})`}${budgetProblem === null ? '' : ` (the weekly budget could not be read: ${budgetProblem})`}${grantsProblem === null ? '' : ` (the grants of agent keys could not be read: ${grantsProblem})`}${mainProblem === null ? '' : ` (${mainProblem})`}${moved === null ? '' : `\n${moved}`}${asked === null ? '' : `\n${asked}`}`
+        const note = `${told.map((line) => `\n${line}`).join('')}${fundingProblem === null ? '' : ` (the funding sources could not be read: ${fundingProblem})`}${budgetProblem === null ? '' : ` (the weekly budget could not be read: ${budgetProblem})`}${grantsProblem === null ? '' : ` (the grants of agent keys could not be read: ${grantsProblem})`}${mainProblem === null ? '' : ` (${mainProblem})`}${readerProblem === null ? '' : ` (${readerProblem})`}${moved === null ? '' : `\n${moved}`}${asked === null ? '' : `\n${asked}`}`
         const cost = snapshot === null ? '' : [describeCost(readCostRecord(p.graphqlCost), new Date()), describeUse(graphqlUseOf(new Date()))].filter((part) => part !== '').join('; ')
         return snapshot === null ? `Could not refresh (another process is refreshing, or an error; see ${p.errors})${note}` : `Refreshed ${snapshot.items.length} items${cost === '' ? '' : ` (${cost})`}${note}`
       })

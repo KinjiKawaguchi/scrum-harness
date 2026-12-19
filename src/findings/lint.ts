@@ -47,6 +47,8 @@ import { readRefreshFailure, type RefreshFailure } from '../board/refresh-failur
 import { lintOrg, lintUnitSplit, readOrg, type OrgReading } from '../members/org-check.ts'
 import { readGrantFile, type MadeKey } from '../tickets/grant-file.ts'
 import { readMainRecord, type MainRecord } from '../mainwatch/record.ts'
+import { readReaderRecord, type ReaderRecord } from '../readergate/record.ts'
+import { lintReaderWaits } from '../readergate/rules.ts'
 import { lintOrphanGrants, lintWorkerKeys, readGrantRecord, type GrantRecord } from '../tickets/grants.ts'
 import { epicTeamNames } from '../tickets/epics.ts'
 import { lintRemovedAgents } from '../requests/removed-agents.ts'
@@ -129,6 +131,8 @@ export type LintContext = {
   /** The keys granted to agents on the node, as it last listed them (M-WORKER-KEY-EXPIRES) */
   readonly grants?: GrantRecord | null
   readonly mainChecks?: MainRecord | null
+  /** The pull requests that wait for the reader's PASS, as the last refresh found them (M-READER-WAITS) */
+  readonly readerGate?: ReaderRecord | null
   /** The keys `epic-team create` made for this team, with the machine of each (the file beside the state directory) */
   readonly madeKeys?: readonly MadeKey[]
   /** The names of the Epic teams whose state directory is there, for M-WORKER-KEY-ORPHAN */
@@ -159,6 +163,7 @@ export function lintAll(ctx: LintContext): LintResult {
     ...lintDoingUntouched(ctx.snapshot, ctx.stateMarks ?? [], ctx.config, ctx.now),
     ...lintTeam(subordinates, snapshot, ctx.config, ctx.now),
     ...lintLeadAbove(ctx.members, ctx.config, ctx.now),
+    ...lintReaderWaits(ctx.readerGate ?? null, ctx.config, ctx.now),
     ...lintSprint(snapshot, ctx.history ?? EMPTY_HISTORY, ctx.config, ctx.now),
     ...lintDispatch(ctx.dispatches ?? [], ctx.config, ctx.now, subordinates, ctx.snapshot, ctx.seen ?? {}),
     ...evaluateAlerts({ ...ctx, dispatches: ctx.dispatches ?? [], alerts: ctx.alerts ?? EMPTY_ALERT_STATE }).findings,
@@ -264,6 +269,7 @@ export function loadContext(p: Paths, config: Config, now: Date, sessions: Sessi
     org: readOrg(p.talk, config),
     grants: readGrantRecord(p.agentGrants),
     mainChecks: readMainRecord(p.mainChecks),
+    readerGate: readReaderRecord(p.readerGate),
     madeKeys: readGrantFile(p.dir),
     epicTeams: epicTeamNames(config.launch?.ticket?.epics),
     missingImportFolders: missingImportFolders(config),

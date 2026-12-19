@@ -65,6 +65,8 @@ export function paths(dir: string = stateDir()) {
     agentGrants: join(dir, 'cache', 'agent-grants.json'),
     /** What the last refresh found of the watched main branches (see mainwatch/refresh.ts) */
     mainChecks: join(dir, 'cache', 'main-checks.json'),
+    /** The pull requests that wait for the reader's PASS, as the last refresh found them (see readergate/record.ts) */
+    readerGate: join(dir, 'cache', 'reader-gate.json'),
     /** When the team's lead began to wait at a permission prompt, and whether the lead above was told of it (see team/lead-wait.ts) */
     leadWait: join(dir, 'cache', 'lead-wait.json'),
     heartbeats: join(dir, 'team'),

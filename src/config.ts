@@ -1,3 +1,4 @@
+import { parseReaderGate, type ReaderGateConfig } from './readergate/config.ts'
 import { parseFreeze, type FreezeConfig } from './freeze/leads.ts'
 import { parseMergeNotice, type MergeNoticeConfig } from './notices/config.ts'
 import { readFileSync } from 'node:fs'
@@ -147,7 +148,7 @@ export const DEFAULT_DISPATCH: DispatchConfig = { enabled: false, baseBranch: 'm
 
 export type Config = ProjectConfig &
   Tuning &
-  Adapters & { readonly sprint?: SprintConfig; readonly dispatch?: DispatchConfig; readonly links?: LinksConfig; readonly alerts?: AlertsConfig; readonly runtime?: RuntimeConfig; readonly team?: TeamScope; /** Who may freeze this team besides its lead (see freeze/leads.ts) */ readonly freeze?: FreezeConfig; readonly mergeNotice?: MergeNoticeConfig; readonly host?: string; /** The lead of the unit above this team, told by agent message when this team's lead has stood at a permission prompt for `waitingMinutes` (see team/lead-wait.ts) */ readonly upperLead?: PromptLead; /** The unit of the org definition this team is (`orgUnit`), when the unit's id is not the team's name in `runtime.talk.team` */ readonly orgUnit?: string; readonly claudeConfigDirs?: readonly string[]; readonly offBoard?: OffBoardScope; readonly launch?: LaunchConfig; readonly launchProblems?: readonly LaunchProblem[]; readonly adapters?: AdaptersConfig; readonly hookTools?: readonly string[] }
+  Adapters & { readonly sprint?: SprintConfig; readonly dispatch?: DispatchConfig; readonly links?: LinksConfig; readonly alerts?: AlertsConfig; readonly runtime?: RuntimeConfig; readonly readerGate?: ReaderGateConfig; readonly team?: TeamScope; /** Who may freeze this team besides its lead (see freeze/leads.ts) */ readonly freeze?: FreezeConfig; readonly mergeNotice?: MergeNoticeConfig; readonly host?: string; /** The lead of the unit above this team, told by agent message when this team's lead has stood at a permission prompt for `waitingMinutes` (see team/lead-wait.ts) */ readonly upperLead?: PromptLead; /** The unit of the org definition this team is (`orgUnit`), when the unit's id is not the team's name in `runtime.talk.team` */ readonly orgUnit?: string; readonly claudeConfigDirs?: readonly string[]; readonly offBoard?: OffBoardScope; readonly launch?: LaunchConfig; readonly launchProblems?: readonly LaunchProblem[]; readonly adapters?: AdaptersConfig; readonly hookTools?: readonly string[] }
 
 /** The lead and the members, each name once (the lead may also be listed in `members`). */
 export const teamNamesOf = (config: Config): readonly string[] => [...new Set([config.techlead, ...config.members])]
@@ -268,7 +269,7 @@ export function parseConfig(raw: unknown): Config | null {
     REQUIRED_OBJECTS.every((key) => typeof record[key] === 'object' && record[key] !== null) &&
     isValidWorkTypeField(record.fields)
   if (!isValid || (record.host !== undefined && !isHostName(record.host)) || (record.orgUnit !== undefined && !isOrgUnitId(record.orgUnit)) || (record.upperLead !== undefined && !isPromptLead(record.upperLead)) || !isValidConfigDirs(record.claudeConfigDirs) || !isValidHookTools(record.hookTools)) return null
-  const { sprint: rawSprint, dispatch: rawDispatch, links: rawLinks, alerts: rawAlerts, runtime: rawRuntime, team: rawTeam, freeze: rawFreeze, mergeNotice: rawMergeNotice, launch: rawLaunch, offBoard: rawOffBoard, adapters: rawAdapters, ...rest } = record
+  const { sprint: rawSprint, dispatch: rawDispatch, links: rawLinks, alerts: rawAlerts, runtime: rawRuntime, team: rawTeam, freeze: rawFreeze, mergeNotice: rawMergeNotice, launch: rawLaunch, offBoard: rawOffBoard, readerGate: rawReaderGate, adapters: rawAdapters, ...rest } = record
   const sprint = parseSprint(rawSprint)
   const dispatch = parseDispatch(rawDispatch)
   const links = parseLinks(rawLinks)
@@ -281,6 +282,8 @@ export function parseConfig(raw: unknown): Config | null {
   if (team === null) return null
   const offBoard = parseOffBoardScope(rawOffBoard)
   if (offBoard === null) return null
+  const readerGate = rawReaderGate === undefined ? undefined : parseReaderGate(rawReaderGate)
+  if (readerGate === null) return null
   const adapters = parseAdapterModule(rawAdapters)
   if (adapters === null) return null
   return {
@@ -297,6 +300,7 @@ export function parseConfig(raw: unknown): Config | null {
     ...(freeze === undefined ? {} : { freeze }),
     ...(mergeNotice === undefined ? {} : { mergeNotice }),
     ...(offBoard === undefined ? {} : { offBoard }),
+    ...(readerGate === undefined ? {} : { readerGate }),
     ...(adapters === undefined ? {} : { adapters }),
     ...(launch === undefined ? {} : { launch }),
     ...(launchProblems.length === 0 ? {} : { launchProblems }),
