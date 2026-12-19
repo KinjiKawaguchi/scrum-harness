@@ -15,6 +15,8 @@
 #   /home/U                                  U's home; the group of U may enter and read it (L is added to that group), no other account may
 #   /home/U/.local/share/agency/agent-keys   the folder of U's agent keys: U only (mode 700), not even the group
 #   /home/U/repos, /home/U/worktrees         U's clones and worktrees (the group reads)
+#   --checkout DIR                           the harness's checkout that U's hooks run (default: the checkout this script is in); it, like the state folder, must be
+#                                            outside L's home folder, which U cannot enter
 #   --state-dir DIR                          the team's harness state: L owns it and U's group only reads it (mode 2750: the group bit is set, so a file L makes in
 #                                            it has U's group, mode 640, and config.json is given that group and mode); what U's hooks write goes to DIR/drop, below,
 #                                            and L writes nothing there (it reads the files as data, opened without following a link)
@@ -28,12 +30,14 @@ set -eu
 user=''
 lead=''
 state_dir=''
+checkout=''
 apply=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --user) user="${2:-}"; shift 2 ;;
     --lead-user) lead="${2:-}"; shift 2 ;;
     --state-dir) state_dir="${2:-}"; shift 2 ;;
+    --checkout) checkout="${2:-}"; shift 2 ;;
     --apply) apply=1; shift ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
@@ -48,6 +52,9 @@ is_name "$lead" || die "--lead-user must be an account name of lower-case letter
 case "$state_dir" in '' | /*) ;; *) die "--state-dir must be an absolute path" ;; esac
 case "$state_dir" in *[!A-Za-z0-9_./-]*) die "--state-dir may hold only letters, digits and _ . / -" ;; esac
 case "$state_dir" in *..*) die "--state-dir may not hold .." ;; esac
+[ -n "$checkout" ] || checkout="$(cd "$(dirname "$0")/.." && pwd -P)"
+case "$checkout" in /*) ;; *) die "--checkout must be an absolute path" ;; esac
+case "$checkout" in *[!A-Za-z0-9_./-]*) die "--checkout may hold only letters, digits and _ . / -" ;; esac
 
 mark="scrum-team-user=$lead"
 exists=0
@@ -141,6 +148,17 @@ if [ -n "$state_dir" ]; then
 fi
 owned_dir 755 root root /var/lib/scrum-start
 owned_dir 2770 "$lead" "$user" "$start"
+
+# What U's hooks run and read must be reachable by U: a folder above them that is closed to U (L's home folder, which is mode 750 or 700) makes every call of the session fail.
+reach() {
+  if [ "$apply" = 1 ]; then
+    runuser -u "$user" -- test -x "$1" || die "$user cannot reach $1: a folder above it is closed to $user (the home folder of $lead, say); put it outside the home folder"
+  else
+    printf '%s\n' "runuser -u $user -- test -x $1"
+  fi
+}
+[ -z "$state_dir" ] || reach "$state_dir"
+reach "$checkout/bin/scrum"
 
 if [ "$apply" = 1 ]; then
   scratch="$(mktemp)"

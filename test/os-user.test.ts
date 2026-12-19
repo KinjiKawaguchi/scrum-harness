@@ -288,6 +288,16 @@ describe('the setup script of a team\'s user', () => {
     assert.match(run().stderr, /warning: the home folder/)
   })
 
+  it('checks as the team\'s user that it reaches the state folder and the checkout it runs, and takes the checkout from the option or from where the script is', () => {
+    const named = printed('--user', 'team-app', '--lead-user', 'lead', '--state-dir', '/srv/app-state', '--checkout', '/opt/scrum-harness').lines
+    assert.ok(named.includes('runuser -u team-app -- test -x /srv/app-state'))
+    assert.ok(named.includes('runuser -u team-app -- test -x /opt/scrum-harness/bin/scrum'))
+    const own = printed('--user', 'team-app', '--lead-user', 'lead', '--state-dir', '/srv/app-state').lines
+    assert.ok(own.includes(`runuser -u team-app -- test -x ${join(import.meta.dirname, '..')}/bin/scrum`), 'the checkout the script is in')
+    assert.equal(printed('--user', 'team-app', '--lead-user', 'lead', '--checkout', 'opt/scrum-harness').status, 2)
+    assert.equal(printed('--user', 'team-app', '--lead-user', 'lead', '--checkout', '/opt/a b').status, 2)
+  })
+
   it('refuses an account that exists and was not made by the script, whatever it is, and the account of the harness itself', () => {
     const own = spawnSync('id', ['-un'], { encoding: 'utf8' }).stdout.trim()
     for (const existing of [own, 'nobody'].filter((name) => /^[a-z_][a-z0-9_-]{0,31}$/.test(name) && name !== 'lead')) {
