@@ -3,7 +3,7 @@ import { expandHome } from '../paths.ts'
 import type { Config } from '../config.ts'
 import type { Ports, PullRequestRead, StoppedProcess, TicketRead } from '../ports/index.ts'
 import { daemonWords } from './daemon-words.ts'
-import { endReason, type EndReason, type HandoffRule, type PullRequestState } from './end.ts'
+import { endReason, type EndReason, type HandoffRule, type PullRequestState, type TicketId } from './end.ts'
 import { launchSession, type TicketDeps } from './launch.ts'
 import { watchPrompt } from './prompt-wait.ts'
 import { scratchFolders } from './build-config.ts'
@@ -17,7 +17,7 @@ const message = (error: unknown): string => (error instanceof Error ? error.mess
 /** What an end looks at: the team's ticket section, and what the tracker says of the session's ticket and pull request. */
 type Reading = { readonly read: TicketRead; readonly pr: PullRequestRead | 'none' }
 
-const stateOf = (pr: PullRequestRead | 'none'): PullRequestState | null => (pr === 'none' ? null : { state: pr.state, labels: pr.labels, checks: pr.checks })
+const stateOf = (pr: PullRequestRead | 'none'): PullRequestState | null => (pr === 'none' ? null : { state: pr.state, labels: pr.labels, checks: pr.checks, ...(pr.body === undefined ? {} : { body: pr.body }) })
 
 /** What the tracker says of a session's ticket and pull request, or null when either cannot be read (which is not an end). */
 function readingOf(ports: Ports, found: Resolved, session: TicketSession): Reading | null {
@@ -26,8 +26,8 @@ function readingOf(ports: Ports, found: Resolved, session: TicketSession): Readi
   return read === null || pr === null ? null : { read, pr }
 }
 
-const reasonOf = (reading: Reading, rule: HandoffRule | null): EndReason | null =>
-  endReason({ isTicketOpen: reading.read.isOpen, pr: stateOf(reading.pr) }, rule ?? { handoffLabel: '', requiredChecks: [] })
+const reasonOf = (reading: Reading, ticket: TicketId, rule: HandoffRule | null): EndReason | null =>
+  endReason({ isTicketOpen: reading.read.isOpen, pr: stateOf(reading.pr), ticket }, rule ?? { handoffLabel: '', requiredChecks: [] })
 
 /**
  * A session that is going: ended when its ticket or pull request says so. It is asked to exit, and the record marks a hand-over, so that the pull request is
@@ -36,7 +36,7 @@ const reasonOf = (reading: Reading, rule: HandoffRule | null): EndReason | null 
 function endRunning(config: Config, ports: Ports, deps: TicketDeps, budget: ReviveBudget, session: TicketSession, found: Resolved, path: string, rule: HandoffRule | null): string | null {
   const reading = readingOf(ports, found, session)
   if (reading === null) return null
-  const reason = reasonOf(reading, rule)
+  const reason = reasonOf(reading, { repo: found.repo, number: session.ticket.number }, rule)
   if (reason === null) {
     if (session.isHandedOver === true) saveTicketSessions(path, withSession(readTicketSessions(path), { ...session, isHandedOver: false }))
     return watchRunning(config, ports, deps, budget, session, found, reading, path)
@@ -146,7 +146,7 @@ function dropMergedBranch(ports: Ports, found: Resolved, session: TicketSession,
 function followHandOver(config: Config, ports: Ports, deps: TicketDeps, session: TicketSession, found: Resolved, path: string, rule: HandoffRule | null): string | null {
   const reading = readingOf(ports, found, session)
   if (reading === null) return null
-  const reason = reasonOf(reading, rule)
+  const reason = reasonOf(reading, { repo: found.repo, number: session.ticket.number }, rule)
   if (reason === 'merged' || reason === 'closed' || reason === 'ticket closed') {
     const line = clearWorktree(ports, deps, found.repoPath, session, path, false, rootOf(config), config.launch?.ticket?.scratch)
     const branchLine = reason === 'merged' ? dropMergedBranch(ports, found, session, path, reading) : null
@@ -179,7 +179,7 @@ function endOne(config: Config, ports: Ports, deps: TicketDeps, budget: ReviveBu
   // The window is gone and nothing was handed over: the session is over when its ticket or pull request says so, and has stopped before it finished otherwise.
   const reading = readingOf(ports, found, session)
   if (reading === null) return null
-  return reasonOf(reading, rule) === null ? revive(config, ports, deps, session, found, reading.read, budget) : clearWorktree(ports, deps, found.repoPath, session, path, false, ticket.worktrees, ticket.scratch)
+  return reasonOf(reading, { repo: found.repo, number: session.ticket.number }, rule) === null ? revive(config, ports, deps, session, found, reading.read, budget) : clearWorktree(ports, deps, found.repoPath, session, path, false, ticket.worktrees, ticket.scratch)
 }
 
 /** The ticket sessions that are over, ended at a refresh, and the ones the daemon gave back, started again. The lines to tell; none when every session goes on. */

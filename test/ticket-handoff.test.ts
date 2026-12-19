@@ -9,6 +9,7 @@ import { parseConfig, type Config } from '../src/config.ts'
 import type { LaunchPlan, PullRequestRead, TicketRead } from '../src/ports/index.ts'
 import { paths } from '../src/store.ts'
 import type { TicketDeps } from '../src/tickets/launch.ts'
+import { isPartOfTicket } from '../src/tickets/end.ts'
 import { endTicketSessions } from '../src/tickets/refresh.ts'
 import { readTicketSessions, saveTicketSessions, type TicketSession } from '../src/tickets/sessions.ts'
 import { fakePorts, fakeWorktrees } from './fake-ports.ts'
@@ -158,5 +159,50 @@ describe('a pull request the merge daemon gave back', () => {
     const w = setup([session('app-1', 1, { isHandedOver: true })], given, [], { useConfig: plain })
     assert.deepEqual(w.lines(), [])
     assert.deepEqual(w.started, [])
+  })
+})
+
+describe('a pull request that is only part of its ticket', () => {
+  const words = (body: string): PullRequestRead => ({ ...handed, body })
+  const ticketOne = { repo: 'example-org/app', number: 1 }
+
+  it('keeps the session running when it is handed over and its words say Part of the ticket', () => {
+    const w = setup([session('app-1', 1)], words('Why: one file of many.\n\nPart of #1'), ['app-1'])
+    assert.deepEqual(w.lines(), [])
+    assert.deepEqual(w.stopped, [])
+    assert.notEqual(readTicketSessions(w.p.ticketSessions)[0]?.isHandedOver, true)
+  })
+
+  it('ends it as before when the pull request closes the ticket, or says nothing of it', () => {
+    for (const body of ['Closes #1', 'Part of #1\nCloses #1', 'Fixes #1', 'Resolves example-org/app#1', 'Part of #2', 'Part of other-org/app#1', '', 'Why: it is slow.']) {
+      const w = setup([session('app-1', 1)], words(body), ['app-1'])
+      assert.match(w.lines()[0] ?? '', /is over \(handed over\)/, body)
+    }
+    const unread = setup([session('app-1', 1)], handed, ['app-1'])
+    assert.match(unread.lines()[0] ?? '', /is over \(handed over\)/)
+  })
+
+  it('does not end it when that pull request is merged, but ends it when the ticket is closed', () => {
+    const merged: PullRequestRead = { ...words('Part of #1'), state: 'merged' }
+    const going = setup([session('app-1', 1)], merged, ['app-1'])
+    assert.deepEqual(going.lines(), [])
+    assert.deepEqual(going.stopped, [])
+    const closed = setup([session('app-1', 1)], merged, ['app-1'], { read: { ...open, isOpen: false } })
+    assert.match(closed.lines()[0] ?? '', /is over \(ticket closed\)/)
+  })
+
+  it('still ends a session whose pull request was closed without being merged', () => {
+    const w = setup([session('app-1', 1)], { ...words('Part of #1'), state: 'closed' }, ['app-1'])
+    assert.match(w.lines()[0] ?? '', /is over \(closed\)/)
+  })
+
+  it('reads the words as a reader does: any case, the ticket of this repository only, the number whole', () => {
+    assert.equal(isPartOfTicket('part of #1', ticketOne), true)
+    assert.equal(isPartOfTicket('Part  of  example-org/app#1.', ticketOne), true)
+    assert.equal(isPartOfTicket('Part of #12', ticketOne), false)
+    assert.equal(isPartOfTicket('Part of #1\n\nCloses: #1', ticketOne), false)
+    assert.equal(isPartOfTicket('Part of #1\n\nCloses #2', ticketOne), true)
+    assert.equal(isPartOfTicket('Part of other-org/app#1', ticketOne), false)
+    assert.equal(isPartOfTicket(undefined, ticketOne), false)
   })
 })

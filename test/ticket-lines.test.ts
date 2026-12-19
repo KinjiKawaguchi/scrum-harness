@@ -126,6 +126,7 @@ describe('how the session hands its pull request over', () => {
   it('is told, from the configuration, to wait for the checks, comment on the head, add the label, and that the session ends there', () => {
     const text = firstPrompt({ ...facts, handoff: { label: 'merge-ready', requiredChecks: ['pr-result', 'lint'] } })
     assert.match(text, /on the branch ticket\/app-1 \(made from main\)/)
+    assert.match(text, /If the pull request is only part of the ticket .* "Part of #<the ticket's number>" .* does not end this session, and the ticket's last pull request says "Closes #<the ticket's number>"/)
     assert.match(text, /when the checks pr-result, lint are green at the head of the branch, post a comment on the pull request that names the head commit and says those checks are green, and then add the label "merge-ready"\. The session ends there/)
   })
 

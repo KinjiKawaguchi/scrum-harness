@@ -39,7 +39,7 @@ function endingOf(handoff: PromptFacts['handoff']): string {
   const ends = 'When the pull request is merged or closed, or the ticket is closed, this session ends and its worktree is removed.'
   if (handoff === undefined) return ends
   const checks = handoff.requiredChecks.length === 0 ? 'the work is done and pushed' : `the checks ${handoff.requiredChecks.join(', ')} are green at the head of the branch`
-  return `${ends} To hand the pull request over to the merge daemon: when ${checks}, post a comment on the pull request that names the head commit${handoff.requiredChecks.length === 0 ? '' : ' and says those checks are green'}, and then add the label "${handoff.label}". The session ends there; if the daemon gives the pull request back, a new session takes it.`
+  return `${ends} If the pull request is only part of the ticket (the ticket is worked in many pull requests), write "Part of #<the ticket's number>" in its words and no closing word for the ticket: handing that pull request over, or its merge, does not end this session, and the ticket's last pull request says "Closes #<the ticket's number>". To hand the pull request over to the merge daemon: when ${checks}, post a comment on the pull request that names the head commit${handoff.requiredChecks.length === 0 ? '' : ' and says those checks are green'}, and then add the label "${handoff.label}". The session ends there; if the daemon gives the pull request back, a new session takes it.`
 }
 
 /** The team's brief for the ticket's area: the team's own words, which the session follows like the rest of this message (unlike the ticket's text). */
