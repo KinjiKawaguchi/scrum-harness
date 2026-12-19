@@ -1,6 +1,6 @@
 import { beforeEach, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, readdirSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { bashActionReader } from '../src/adapters/github/action-reader.ts'
@@ -122,6 +122,18 @@ describe('TechLead', () => {
   it('at PreToolUse, refuses a Status on a PR', () => {
     const result = handleHook('PreToolUse', { tool_name: 'Bash', tool_input: { command: 'set-status 102 "In Progress"' } }, deps('TechLead'))
     assert.deepEqual((result.stdout as { hookSpecificOutput: { permissionDecision: string } }).hookSpecificOutput.permissionDecision, 'deny')
+  })
+
+  it('at PreToolUse, a note that cannot be made does not take the place of the refusal, and a refused call is not noted', () => {
+    mkdirSync(join(p.dir, 'cache'), { recursive: true })
+    writeFileSync(p.shellRuns, 'a file where the folder of the notes should be')
+    const refused = handleHook('PreToolUse', { tool_name: 'Bash', tool_input: { command: 'set-status 102 "In Progress"' } }, deps('TechLead'))
+    assert.deepEqual((refused.stdout as { hookSpecificOutput: { permissionDecision: string } }).hookSpecificOutput.permissionDecision, 'deny')
+    const allowed = handleHook('PreToolUse', { tool_name: 'Bash', tool_input: { command: 'pnpm test' } }, deps('TechLead'))
+    assert.equal(allowed.stdout, undefined, 'the call is let through, and the hook does not throw')
+    rmSync(p.shellRuns)
+    handleHook('PreToolUse', { tool_name: 'Bash', tool_input: { command: 'set-status 102 "In Progress"' } }, deps('TechLead'))
+    assert.deepEqual(readShellRuns(p.shellRuns, NOW), [], 'a call that does not run is not waited for')
   })
 
   it('Stop blocks once, only when there is a high finding that has never been blocked', () => {

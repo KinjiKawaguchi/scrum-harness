@@ -30,6 +30,9 @@ function programIn(source: string, depth: number): string | null {
  * that the agent writes, and a password or a token can stand anywhere in it, so no check can tell which words are safe. The assignments (`NAME=value`) and the
  * wrappers (`env`, `sudo`, `timeout`, `nohup`, ...) are skipped, a shell given `-c` is read through, and the name is the basename of the program. It is kept only when
  * it is a plain name of at most 40 characters that does not look like a secret; else it is `a shell command`.
+ *
+ * A limit: a word that is written where the program's name goes and has the shape of a name (a password given as the program) is kept as the name, since nothing tells
+ * it from a program. Such a call fails at once, and the note goes with the call.
  */
 export function programNameOf(command: string): string {
   const name = programIn(command, 0)
