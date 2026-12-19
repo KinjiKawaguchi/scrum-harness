@@ -206,7 +206,7 @@ export const MAX_KEPT_VERSIONS = 100
 const definitionsDir = (dir: string): string => join(dir, 'definitions')
 
 /** Keeps a version; the caller holds the store's lock (`withStoreLock`). */
-export function writeDefinitionLocked(dir: string, version: number, signed: unknown): void {
+export function writeDefinitionLocked(dir: string, version: number, signed: unknown, now: Date = new Date()): void {
   const folder = definitionsDir(dir)
   ensure(folder)
   const path = join(folder, `${version}.json`)
@@ -216,6 +216,7 @@ export function writeDefinitionLocked(dir: string, version: number, signed: unkn
     writeFileSync(`${path}.tmp`, text, { mode: 0o600 })
     renameSync(`${path}.tmp`, path)
   }
+  writeConfirmedAt(folder, now)
   // Versions that a delegated key signed are checked against the ones before them, back to the newest one the root key signed: that one and everything after it stays.
   const kept = definitionFiles(folder)
   const anchor = kept.findLast((file) => file.version <= version && !isDelegatedVersion(file.signed))?.version ?? version
@@ -226,8 +227,27 @@ export function writeDefinitionLocked(dir: string, version: number, signed: unkn
 }
 
 /** The org definition versions the harness has verified, as the node passed them, kept so that delivery can check a message again. The newest is kept, and with it the versions it is checked from (see `writeDefinition`). */
-export function writeDefinition(dir: string, version: number, signed: unknown): void {
-  withStoreLock(dir, () => writeDefinitionLocked(dir, version, signed))
+export function writeDefinition(dir: string, version: number, signed: unknown, now: Date = new Date()): void {
+  withStoreLock(dir, () => writeDefinitionLocked(dir, version, signed, now))
+}
+
+const CONFIRMED_FILE = 'confirmed-at'
+
+/** Notes when the node last handed the harness the newest definition, whether or not it had changed: a definition speaks only for what happened before that time. */
+function writeConfirmedAt(folder: string, now: Date): void {
+  const path = join(folder, CONFIRMED_FILE)
+  writeFileSync(`${path}.tmp`, `${now.toISOString()}\n`, { mode: 0o600 })
+  renameSync(`${path}.tmp`, path)
+}
+
+/** When the node last handed the harness the newest definition kept; null when none is noted (nothing was kept, or it was kept before the time was noted). */
+export function readDefinitionConfirmedAt(dir: string): Date | null {
+  try {
+    const at = new Date(readFileSync(join(definitionsDir(dir), CONFIRMED_FILE), 'utf8').trim())
+    return Number.isNaN(at.getTime()) ? null : at
+  } catch {
+    return null
+  }
 }
 
 type DefinitionFile = { readonly version: number; readonly path: string; readonly signed: unknown }
