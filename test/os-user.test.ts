@@ -251,6 +251,13 @@ describe('the setup script of a team\'s user', () => {
     for (const line of lines) assert.doesNotMatch(line, /chpasswd|--password|useradd .* -p |passwd -[^l]/)
   })
 
+  it('reads the sudo configuration before it changes anything, so that a fault that was there already is not taken for the fault of its rule', () => {
+    const { lines } = forTeam('team-app')
+    const check = lines.indexOf('visudo -c')
+    assert.ok(check >= 0, 'the configuration is read')
+    for (const first of [(line: string) => line.startsWith('useradd '), (line: string) => line.startsWith('passwd -l'), (line: string) => line.startsWith('install '), (line: string) => line.startsWith('usermod ')]) assert.ok(lines.findIndex(first) > check)
+  })
+
   it('closes the folder of the agent keys to every account but the user, for each team, and opens no folder of one team to another', () => {
     for (const user of ['team-app', 'team-web']) {
       const lines = forTeam(user).lines
