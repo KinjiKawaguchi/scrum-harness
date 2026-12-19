@@ -2,7 +2,7 @@ import type { Explanation } from '../agency-runtime/bindings/Explanation.js'
 import type { Page } from '../agency-runtime/bindings/Page.js'
 import type { Part } from '../agency-runtime/bindings/Part.js'
 import { canonicalJson } from '../talk/canonical.ts'
-import { isHiddenChar } from '../talk/text-rule.ts'
+import { judged } from '../talk/text-rule.ts'
 
 /**
  * The typed explanation of a request (`Request.explanation`, "Rich requests" in Agency's protocol): a summary, the background a reader with no context needs,
@@ -30,7 +30,8 @@ function text(what: string, value: unknown, limit: number, isParagraph = false, 
   if (typeof value !== 'string') return { error: `${what} must be text` }
   if (!value.isWellFormed()) return { error: `${what} holds a control or hidden character` }
   if ([...value].length > limit) return { error: `${what} is longer than ${limit} characters` }
-  const isHidden = [...value].some((character) => isHiddenChar(character.codePointAt(0) ?? 0) && !allowed.includes(character))
+  // The characters are judged as the text rule judges them: a kept flag sequence is passed over whole, and every other character on its own.
+  const isHidden = judged(value).some(({ character, isHidden: isRefused }) => isRefused && !allowed.includes(character))
   return isHidden ? { error: `${what} holds a control or hidden character` } : value
 }
 
