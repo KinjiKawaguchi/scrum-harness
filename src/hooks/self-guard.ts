@@ -5,7 +5,8 @@ import { configPath } from '../config.ts'
 import type { Paths } from '../store.ts'
 import type { KeyScope } from '../tickets/key-scope.ts'
 import { KEY_REASON, keysReason, type KeyTools } from './key-guard.ts'
-import { isSubstituted, simpleCommands, TOO_DEEP, type SimpleCommand } from './shell-words.ts'
+import { allCommands, effective, executedByFind, SHELLS } from './command-reach.ts'
+import { isSubstituted, type SimpleCommand } from './shell-words.ts'
 
 /**
  * What the `PreToolUse` guard refuses an agent of the team while the owner's messages are on: the commands and file writes that would make the owner's
@@ -31,21 +32,6 @@ const RUNTIME_COMMANDS = new Set(['runtime', 'runtime-serve', 'runtime-stop'])
 const SIGNING_COMMANDS = new Set(['decide', 'device-add', 'device-remove', 'device-reset', 'root-rotate', 'root-recover', 'root-recovery', 'message'])
 /** Options of the `agency` CLI that take a value, which a subcommand is looked for after. */
 const AGENCY_VALUE_OPTIONS = new Set(['--dir', '--config', '--node', '--org', '--data-dir'])
-/** What may stand in front of a command and run it, with the options of each that take a value (which are not the command). */
-const WRAPPERS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
-  ['sudo', new Set(['-u', '-g', '-h', '-p', '-C', '-D', '-R', '-T'])],
-  ['env', new Set(['-u', '-C', '-S', '-P'])],
-  ['xargs', new Set(['-I', '-n', '-P', '-L', '-s', '-d', '-E', '-a'])],
-  ['nice', new Set(['-n'])],
-  ['timeout', new Set(['-s', '-k'])],
-  ['exec', new Set(['-a'])],
-  ['nohup', new Set()],
-  ['command', new Set()],
-  ['builtin', new Set()],
-  ['time', new Set()],
-  ['stdbuf', new Set(['-i', '-o', '-e'])],
-])
-export const SHELLS = new Set(['bash', 'sh', 'zsh', 'dash', 'ksh'])
 /** A tool that can talk to a socket, or run code that can. */
 const SOCKET_TOOLS = new Set(['nc', 'ncat', 'socat', 'curl', 'python', 'python3', 'node', 'ruby', 'perl', 'php'])
 const INTERPRETERS = new Set(['python', 'python3', 'node', 'ruby', 'perl', 'php', 'osascript'])
@@ -115,27 +101,6 @@ function movedTo(words: readonly string[], p: Paths, cwd: string | null): string
 
 const nonOptions = (words: readonly string[]): readonly string[] => words.filter((word) => !word.startsWith('-'))
 
-/** What a command is, once what runs it is taken off: the assignments in front of it, `sudo`, `env`, `nohup` and the like. */
-export function effective(words: readonly string[]): readonly string[] {
-  let rest = words
-  while (rest.length > 0) {
-    const first = rest[0] as string
-    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(first)) rest = rest.slice(1)
-    else if (WRAPPERS.has(basename(first))) {
-      const valued = WRAPPERS.get(basename(first)) as ReadonlySet<string>
-      const arguments_ = rest.slice(1)
-      let start = 0
-      while (start < arguments_.length) {
-        const word = arguments_[start] as string
-        if (word.startsWith('-')) start += valued.has(word) ? 2 : 1
-        else if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(word) || (basename(first) === 'timeout' && /^\d+[smhd]?$/.test(word))) start += 1
-        else break
-      }
-      rest = arguments_.slice(start)
-    } else break
-  }
-  return rest
-}
 
 function runsRuntime(words: readonly string[]): boolean {
   const name = basename(words[0] ?? '')
@@ -267,43 +232,6 @@ function writesTo(command: SimpleCommand, words: readonly string[], target: Targ
   return false
 }
 
-/** The commands `find` runs: what follows `-exec`, `-execdir`, `-ok` or `-okdir`, up to its `;` or `+`. */
-function executedByFind(words: readonly string[]): readonly SimpleCommand[] {
-  return words.flatMap((word, index): SimpleCommand[] => {
-    if (!['-exec', '-execdir', '-ok', '-okdir'].includes(word)) return []
-    const rest = words.slice(index + 1)
-    const end = rest.findIndex((one) => one === ';' || one === '+')
-    return [{ words: end === -1 ? rest : rest.slice(0, end), redirects: [] }]
-  })
-}
-
-/** The commands a line runs, with the ones inside `sh -c '...'` and `eval` read too. */
-/** How many shells or evals may stand in one another before the line is no longer read. */
-const MOST_SHELL_DEPTH = 3
-const UNREAD: SimpleCommand = { words: [TOO_DEEP], redirects: [] }
-
-function allCommands(source: string, depth = 0): readonly SimpleCommand[] {
-  const commands = simpleCommands(source)
-  const isTooDeep = depth >= MOST_SHELL_DEPTH
-  // A shell or eval that stands deeper than the reader goes is not read; it is said so, since a line that is not read cannot be cleared.
-  const inner = (text: string): readonly SimpleCommand[] => (isTooDeep ? [UNREAD] : allCommands(text, depth + 1))
-  const reached = commands.flatMap((command) => {
-    const words = effective(command.words)
-    const name = basename(words[0] ?? '')
-    if (SHELLS.has(name)) {
-      const flag = words.findIndex((word) => /^-[a-z]*c$/.test(word))
-      return flag === -1 || words[flag + 1] === undefined ? [] : inner(words[flag + 1] as string)
-    }
-    if (name === 'find') return executedByFind(words)
-    return name === 'eval' ? inner(words.slice(1).join(' ')) : []
-  })
-  return [...commands, ...reached]
-}
-
-/** Whether a command line holds something the guards cannot read: a line nested too deeply for the reader of words, or a shell or eval inside a shell or eval too many times. */
-export function isUnreadable(source: string): boolean {
-  return allCommands(source).some((command) => command.words.includes(TOO_DEEP))
-}
 
 /** What a session is kept from: the harness's own store while the owner's messages are on (`isStoreGuarded`), and the Workers' keys (`keys`, for a ticket session). */
 export type GuardScope = {

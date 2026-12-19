@@ -1,6 +1,6 @@
 import { basename } from 'node:path'
 import { looksSecret } from '../talk/secrets.ts'
-import { effective, SHELLS } from './self-guard.ts'
+import { effective, SHELLS } from './command-reach.ts'
 import { simpleCommands } from './shell-words.ts'
 
 /** What stands for a command that has no name worth keeping. */
