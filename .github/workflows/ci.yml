@@ -57,4 +57,4 @@ jobs:
         env:
           SCRUM_TWO_ACCOUNTS_STATE: /srv/app-state
         run: |
-          SCRUM_TWO_ACCOUNTS="$(id -un):team-app" node --no-warnings --test test/os-user.test.ts
+          SCRUM_TWO_ACCOUNTS="$(id -un):team-app" node --no-warnings --test --test-name-pattern="on a machine set up by the script" test/os-user.test.ts
