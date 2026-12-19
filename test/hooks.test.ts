@@ -8,8 +8,10 @@ import { referencedLabels } from '../src/adapters/github/pull-requests.ts'
 import { loadSnapshot, saveSnapshot } from '../src/board/snapshot.ts'
 import { handleHook, isUsageRefusal, type HookDeps } from '../src/hooks/handlers.ts'
 import { parseLaunch } from '../src/members/config.ts'
-import type { Config } from '../src/config.ts'
+import { parseConfig, type Config } from '../src/config.ts'
 import { paths, readJson, writeJson, type Paths } from '../src/store.ts'
+import { readShellRuns } from '../src/team/shell-wait.ts'
+import { saveTicketSessions } from '../src/tickets/sessions.ts'
 import { fakePorts } from './fake-ports.ts'
 import { config, issue, NOW, pr, snapshot } from './helpers.ts'
 
@@ -176,6 +178,18 @@ describe('members and other sessions', () => {
     assert.equal(readJson<{ prompt?: string } | null>(join(p.heartbeats, 'sid-SWE1.json'), null)?.prompt?.length, 200)
     handleHook('Notification', { notification_type: 'permission_prompt', message: 'use \u202eBash' }, deps('SWE2'))
     assert.equal(readJson<{ prompt?: string } | null>(join(p.heartbeats, 'sid-SWE2.json'), null)?.prompt, 'use ?Bash')
+  })
+
+  it('notes the shell call of a member, and of a ticket session, and of no one outside the team', () => {
+    const call = { tool_name: 'Bash', tool_use_id: 'c1', tool_input: { command: 'pnpm test' } }
+    handleHook('PreToolUse', call, deps('SWE1'))
+    saveTicketSessions(p.ticketSessions, [{ name: 'app-42', ticket: { repo: 'app', number: 42 }, branch: 'ticket/app-42', base: 'main', worktree: '/w/app-42', startedAt: NOW.toISOString() }])
+    const withTicket = parseConfig({ ...config, launch: { tmuxSession: 'team', defaults: { model: 'model-a' }, members: { TechLead: { dir: '/x' } }, ticket: { worktrees: '/w', repos: { 'example-org/app': '/r' }, agent: 'AppWorker', maxSessions: 4 } } }) as Config
+    handleHook('PreToolUse', call, deps('app-42', { config: withTicket }))
+    handleHook('PreToolUse', call, deps('stranger'))
+    assert.deepEqual(readShellRuns(p.shellRuns, NOW).map((one) => `${one.name}: ${one.run?.command}`).sort(), ['SWE1: pnpm test', 'app-42: pnpm test'])
+    handleHook('PostToolUse', { tool_name: 'Bash', tool_use_id: 'c1', tool_input: {}, tool_response: {} }, deps('SWE1'))
+    assert.deepEqual(readShellRuns(p.shellRuns, NOW).map((one) => one.name), ['app-42'])
   })
 
   it('does nothing in a session outside the team', () => {
