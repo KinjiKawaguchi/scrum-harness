@@ -1,3 +1,4 @@
+import { READER_RULE, readerAckRefusal } from './readergate/rules.ts'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { formatHour, hourOf } from './board/graphql-hour.ts'
@@ -113,6 +114,8 @@ export function ackCommand(
   if (work !== null) return work
   const slotAt = idle?.ok === true ? idle.slotAt : null
   const waitsOn = idle?.ok === true ? (idle.waitsOn ?? null) : null
+  const readerRefusal = rule === READER_RULE ? readerAckRefusal(subject, reason, until.getTime() - now.getTime()) : null
+  if (readerRefusal !== null) return readerRefusal
   const overrun = rule === OVERRUN_RULE ? checkOverrunAck(p, subject, config, now, issues) : null
   if (overrun !== null && !overrun.ok) return overrun.message
   const basis = overrun?.ok === true ? overrun.basis : null
