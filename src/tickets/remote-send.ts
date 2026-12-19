@@ -1,5 +1,7 @@
 import type { Config } from '../config.ts'
 import type { Ports } from '../ports/index.ts'
+import type { AuthRefusal } from '../team/auth-refusal.ts'
+import type { ShellRunFile } from '../team/shell-wait.ts'
 import { aggregateMembers } from '../team/state.ts'
 import type { SessionSignal } from '../team/types.ts'
 import { isHere, placementOf } from './machines.ts'
@@ -12,7 +14,11 @@ export type ReportDeps = {
   readonly now: () => Date
   readonly signals: () => readonly SessionSignal[]
   readonly ticketSessionsPath: string
+  /** What the hooks of this machine's sessions noted and that are still there (the shell calls waited on, the refused logins); none when not given */
+  readonly noted?: () => { readonly shellRuns: readonly ShellRunFile[]; readonly authRefusals: readonly AuthRefusal[] }
 }
+
+export type Noted = NonNullable<ReportDeps['noted']> extends () => infer T ? T : never
 
 const message = (text: string): string => text.replace(/\s+/g, ' ').trim().slice(0, 200)
 
@@ -20,13 +26,16 @@ const message = (text: string): string => text.replace(/\s+/g, ' ').trim().slice
  * What this machine says of its ticket sessions: for each live one its name, its ticket and its state, as the team view of this machine would count it. A session whose
  * state is unknown is left out, as the view leaves it out; the report is sent even with none, so that the node learns the sessions it was told of have ended.
  */
-export function reportOf(machine: string, sessions: readonly TicketSession[], signals: readonly SessionSignal[], now: Date): RemoteReport {
+export function reportOf(machine: string, sessions: readonly TicketSession[], signals: readonly SessionSignal[], now: Date, noted?: Noted): RemoteReport {
   const states = aggregateMembers(signals, sessions.map((one) => one.name))
   const live = sessions.flatMap((session): readonly RemoteSession[] => {
     const state = states.find((one) => one.name === session.name)
     return state === undefined || state.state === 'unknown' ? [] : [{ name: session.name, ticket: `${session.ticket.repo}#${session.ticket.number}`, state: state.state, since: state.since }]
   })
-  return { machine, sentAt: now.toISOString(), sessions: live.slice(0, MOST_SESSIONS) }
+  const names = new Set(sessions.map((one) => one.name))
+  const shellWaits = (noted?.shellRuns ?? []).filter((one) => names.has(one.name)).slice(0, MOST_SESSIONS).map((one) => ({ name: one.name, since: one.run.since, command: one.run.command }))
+  const authRefusals = (noted?.authRefusals ?? []).filter((one) => names.has(one.name)).slice(0, MOST_SESSIONS).map((one) => ({ name: one.name, at: one.at, login: one.login }))
+  return { machine, sentAt: now.toISOString(), sessions: live.slice(0, MOST_SESSIONS), ...(shellWaits.length === 0 ? {} : { shellWaits }), ...(authRefusals.length === 0 ? {} : { authRefusals }) }
 }
 
 /**
@@ -42,7 +51,7 @@ export function sendRemoteReport(config: Config, ports: Ports, deps: ReportDeps)
   const node = placementOf(nodeName, machines)
   const ssh = node.machine?.ssh
   if (isHere(node, deps.machine) || ssh === undefined) return null
-  const report = reportOf(placementOf(deps.machine, machines).name, readTicketSessions(deps.ticketSessionsPath), deps.signals(), deps.now())
+  const report = reportOf(placementOf(deps.machine, machines).name, readTicketSessions(deps.ticketSessionsPath), deps.signals(), deps.now(), deps.noted?.())
   const result = ports.remote.run(ssh, [...(node.machine?.command ?? ['scrum']), 'ticket', 'report'], JSON.stringify(report))
   return result.isOk ? null : `the ticket sessions of this machine could not be reported to ${node.name}, the machine of the team's node: ${message(result.output)}`
 }

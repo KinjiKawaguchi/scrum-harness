@@ -11,6 +11,8 @@ import { readHeartbeats, recordSessionStates } from '../team/heartbeat.ts'
 import { lintReadyWaits } from '../team/ready.ts'
 import { lintLeadAbove } from '../team/lead-wait.ts'
 import { lintTeam } from '../team/rules.ts'
+import { readRemoteReports, remoteNotes } from '../tickets/remote-report.ts'
+import { DEFAULT_REMOTE_REPORT_MINUTES } from '../tickets/config.ts'
 import { lintAuthRefusals, readAuthRefusals, type AuthRefusal } from '../team/auth-refusal.ts'
 import { lintShellWaits, readShellRuns, type ShellRunFile } from '../team/shell-wait.ts'
 import { aggregateMembers } from '../team/state.ts'
@@ -245,6 +247,7 @@ export function graphqlCountedBy(now: Date, directory: string | null = sharedDir
 export function loadContext(p: Paths, config: Config, now: Date, sessions: SessionDirectory, snapshot?: Snapshot | null): LintContext {
   const names = teamNamesOf(config)
   const signals = collectSignals(p, config, now, sessions)
+  const remote = remoteNotes(readRemoteReports(p.remoteTicketSessions), now, (config.launch?.ticket?.remoteReportMinutes ?? DEFAULT_REMOTE_REPORT_MINUTES) * 60_000)
   return {
     snapshot: snapshot === undefined ? loadSnapshot(p) : snapshot,
     members: aggregateMembers(signals, names),
@@ -269,8 +272,8 @@ export function loadContext(p: Paths, config: Config, now: Date, sessions: Sessi
     ticketSessions: readTicketSessions(p.ticketSessions),
     stateMarks: readStateMarks(p.memberStates),
     ticketOrphans: readOrphans(p.ticketOrphans),
-    authRefusals: [...readAuthRefusals(p.authRefusals, now), ...readAuthRefusals(p.dropAuthRefusals, now, true)],
-    shellRuns: [...readShellRuns(p.shellRuns, now), ...readShellRuns(p.dropShellRuns, now, true)],
+    authRefusals: [...readAuthRefusals(p.authRefusals, now), ...readAuthRefusals(p.dropAuthRefusals, now, true), ...remote.authRefusals],
+    shellRuns: [...readShellRuns(p.shellRuns, now), ...readShellRuns(p.dropShellRuns, now, true), ...remote.shellRuns],
     ticketCapacity: readCapacity(p.ticketCapacity),
     budget: currentBudget(readBudgetRecord(p.budget), now),
     turnErrors: findTurnErrors(signals, sessions, names, now),
