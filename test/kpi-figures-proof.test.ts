@@ -81,6 +81,31 @@ describe('the figures of a view call, and the proof of the node', () => {
     assert.equal(figuresTrust(input, { p, config, now: new Date('2026-12-19T18:00:30Z') }), 'refused', 'the same proof is taken once')
   })
 
+  it('keeps the figures of a view that carries the org\'s definition too: the shared example with non-ASCII letters and a null member', () => {
+    const key = '6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw='
+    const sig = 'CoIDn/I+GctT4bIYYn/Kgnb2bWW+3153A8OSme3xkHg6F13iBov5RlH/cKMJfWuWdhSRgHKANblmyRXJ0M3rBA=='
+    const hash = 'fe60975eadade4944516fea60c0ce0e4947273f11b07df42a33ccbc855e98c3c'
+    const definition = {
+      body: { org: 'acme', label: 'Caf\u00e9 \u65e5\u672c', version: 1, prev: null, root: { account: 'alice', publicKey: '/RckOFqgx1tk+3jNYC+h2ZH96/drE8WO1wLqyDXp9hg=' }, departments: [], people: [], teams: [], revoked: [], at: '2026-11-24T12:00:00Z' },
+      signer: 'alice',
+      signature: 'nKIFhw3lK5n5XqATw1/vECCfO+7jD49IheFHS9LLyaIDMRsELhWFzuRJEY4qlYjabYOUwsGh189tiGq9XRBHDg==',
+    }
+    const body = {
+      runtime: 'agency-runtime/1', org: 'acme', team: 'app', op: 'view', teamTurn: true, asOf: '2026-12-19T12:00:00Z', definition,
+      figures: [{ kpi: 'activation', value: '41.5', at: '2026-12-18T00:00:00Z', source: 'manual' }, { kpi: 'revenue', withheld: true }, { kpi: 'latency' }],
+    }
+    assert.equal(createHash('sha256').update(canonicalJson(body), 'utf8').digest('hex'), hash)
+    assert.ok(!canonicalJson(body).includes('"prev"'), 'a null member is left out')
+    const docs = readFileSync(new URL('../docs/agency-runtime.md', import.meta.url), 'utf8')
+    for (const literal of [hash, sig, '"prev":null', 'nKIFhw3lK5n5XqATw1/vECCfO+7jD49IheFHS9LLyaIDMRsELhWFzuRJEY4qlYjabYOUwsGh189tiGq9XRBHDg==']) assert.ok(docs.includes(literal), literal)
+    const config = { ...base, runtime: parseRuntime({ nodeProof: { mode: 'require', key } }) } as Config
+    const proof = { at: '2026-12-19T18:00:00Z', id: '00112233445566778899aabbccddeeff', sig }
+    const deps = { p, config, now: new Date('2026-12-19T18:00:30Z'), ports: fakePorts(), spawnRefresh: () => undefined, spawnUsageIndex: () => undefined }
+    runRuntime(JSON.stringify({ ...body, proof }), deps)
+    assert.equal(readFigures(p)?.isAuthenticated, true)
+    assert.equal(readFigures(p)?.entries.length, 3)
+  })
+
   it('takes a call that cannot be read as unproven', () => {
     assert.equal(trust('not json', configOf('require')), 'refused')
   })
