@@ -21,7 +21,7 @@ import { productOf } from './product.ts'
 import { promptLineOf } from './prompt-line.ts'
 import { isAuthRefusal, noteAuthRefusal } from '../team/auth-refusal.ts'
 import { noteShellRun } from '../team/shell-wait.ts'
-import { selfGuardReason } from './self-guard.ts'
+import { isUnreadable, selfGuardReason } from './self-guard.ts'
 import { takeNotices } from '../notices/mailbox.ts'
 import { prOwnerReason } from './pr-owner-guard.ts'
 import { hasStopMeasure, noteStopMeasure } from './stop-measure.ts'
@@ -108,6 +108,16 @@ function selfGuard(input: HookInput, deps: HookDeps): HookResult | null {
   return reason === null ? null : deny(`this is refused to an agent of the team: ${reason}. The owner's messages and decisions reach the team through the node; if the owner wants this done, they do it at their terminal.`)
 }
 
+/**
+ * A line the reader of command words gave up on (it goes deeper than the reader reads) is refused to every session of the team, before any guard reads words: a guard
+ * that sees only the part that was read would let the rest through, and so would every guard added later.
+ */
+function unreadableLine(input: HookInput, deps: HookDeps): HookResult | null {
+  const command = bashCommand(input)
+  if (deps.identity === null || command === null) return null
+  return isUnreadable(command) ? deny('it is a command line that the guard cannot read') : null
+}
+
 /** Whether the session is the lead, a member or a ticket session of the team: the sessions whose waits are watched. */
 function isTeamSession(deps: HookDeps): boolean {
   const { identity, config } = deps
@@ -117,6 +127,8 @@ function isTeamSession(deps: HookDeps): boolean {
 }
 
 function guard(input: HookInput, deps: HookDeps): HookResult {
+  const unreadable = unreadableLine(input, deps)
+  if (unreadable !== null) return unreadable
   const own = selfGuard(input, deps)
   if (own !== null) return own
   const ownerLine = prOwnerReason(input, deps.config, deps.identity?.name ?? null)

@@ -9,17 +9,39 @@ export type SimpleCommand = { readonly words: readonly string[]; readonly redire
 type Out = SimpleCommand[]
 const SUBSTITUTION = '$()'
 
+/** How deep substitutions may stand in one another before the line is no longer read. A line that goes deeper is not read at all and is one command, `TOO_DEEP`. */
+export const MOST_DEPTH = 64
+/** The word of the command that stands for a line nested deeper than `MOST_DEPTH`: no real word has a NUL in it. */
+export const TOO_DEEP = '\u0000too-deep'
+
 class Reader {
   readonly source: string
   index = 0
   readonly out: Out = []
-  constructor(source: string) {
+  depth: number
+  isTooDeep = false
+  constructor(source: string, depth = 0) {
     this.source = source
+    this.depth = depth
   }
 }
 
-/** Reads commands until the end, or until the `)` that closes a substitution when `nested`. */
+/** Reads commands until the end, or until the `)` that closes a substitution when `nested`. Past `MOST_DEPTH` levels of substitution it stops reading and says so. */
 function readCommands(reader: Reader, nested: boolean): void {
+  if (reader.depth >= MOST_DEPTH) {
+    reader.isTooDeep = true
+    reader.index = reader.source.length
+    return
+  }
+  reader.depth += 1
+  try {
+    readCommandsAt(reader, nested)
+  } finally {
+    reader.depth -= 1
+  }
+}
+
+function readCommandsAt(reader: Reader, nested: boolean): void {
   const { source } = reader
   let words: string[] = []
   let redirects: string[] = []
@@ -85,9 +107,10 @@ function readCommands(reader: Reader, nested: boolean): void {
   const readBacktick = (): void => {
     const close = source.indexOf('`', reader.index + 1)
     const inner = source.slice(reader.index + 1, close === -1 ? source.length : close)
-    const nestedReader = new Reader(inner)
+    const nestedReader = new Reader(inner, reader.depth)
     readCommands(nestedReader, false)
     reader.out.push(...nestedReader.out)
+    if (nestedReader.isTooDeep) reader.isTooDeep = true
     reader.index = close === -1 ? source.length : close + 1
     substitution()
   }
@@ -168,7 +191,7 @@ function readCommands(reader: Reader, nested: boolean): void {
 export function simpleCommands(source: string): readonly SimpleCommand[] {
   const reader = new Reader(source)
   readCommands(reader, false)
-  return reader.out
+  return reader.isTooDeep ? [...reader.out, { words: [TOO_DEEP], redirects: [] }] : reader.out
 }
 
 /** The placeholder a command substitution leaves in a word. */

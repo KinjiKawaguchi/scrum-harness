@@ -25,6 +25,7 @@ import {
 import { alertsCommand } from './alerts/command.ts'
 import { configPath, dispatchOf, loadConfig, stateDir, teamNamesOf, type Config } from './config.ts'
 import { dispatchOnce, formatOnce } from './dispatch/once.ts'
+import { guarded } from './hooks/fail-closed.ts'
 import { handleHook } from './hooks/handlers.ts'
 import { linkPullRequests, type LinkPlan } from './links/run.ts'
 import { hookDeps, parseInput, readStdin, runtimeSocketPath, sourceRoot, spawnRefresh, spawnUsageIndex } from './runtime.ts'
@@ -112,19 +113,32 @@ function identityOf(p: Paths, input: Record<string, unknown>, now: Date, config:
   return sessionId === '' ? null : resolveIdentity(p, sessionId, now, config, ports.sessions)
 }
 
-/** A hook does not stop the session even on failure. The error is only recorded, and it exits with 0. */
+/** The words the hook script of `bin/scrum` asks node about are kept up to date; a file that cannot be written is recorded, and does not change what the hook decides. */
+function keepShellPatterns(p: Paths, config: Config, ports: Ports): void {
+  try {
+    writeShellPatterns(p, config, ports.actions)
+  } catch (error) {
+    logError(p, 'shell patterns', error)
+  }
+}
+
+/**
+ * A hook does not stop the session even on failure: the error is recorded and it exits with 0 (see `guarded`), except that a `PreToolUse` that fails before it has decided
+ * refuses the call. That holds for a configuration that cannot be read as well, when its file is there; with no file there is no team and nothing is done.
+ */
 async function runHook(p: Paths, event: string): Promise<number> {
   const config = loadConfig()
-  if (config === null) return 0
-  try {
-    const input = parseInput(await readStdin())
+  if (config === null && !existsSync(configPath())) return 0
+  const raw = await readStdin().catch(() => '')
+  const result = guarded(event, p, () => {
+    if (config === null) throw new Error('the configuration cannot be read')
+    const input = parseInput(raw)
     const now = new Date()
     const ports = buildPorts(config)
-    const result = handleHook(event, input, hookDeps(p, config, identityOf(p, input, now, config, ports), now, ports))
-    if (result.stdout !== undefined) process.stdout.write(JSON.stringify(result.stdout))
-  } catch (error) {
-    logError(p, `hook ${event}`, error)
-  }
+    keepShellPatterns(p, config, ports)
+    return handleHook(event, input, hookDeps(p, config, identityOf(p, input, now, config, ports), now, ports))
+  })
+  if (result.stdout !== undefined) process.stdout.write(JSON.stringify(result.stdout))
   return 0
 }
 
@@ -273,6 +287,8 @@ async function main(argv: readonly string[]): Promise<number> {
   if (command === 'runtime-serve') return runRuntimeServe()
   if (command === 'runtime-stop') return runRuntimeStop()
   if (command === 'runtime-socket') return runRuntimeSocket()
+  // Before the configuration is read and the ports are built: a hook decides for itself what a failure of either means (see runHook).
+  if (command === 'hook') return runHook(p, positional[0] ?? '')
   const config = loadConfig()
   // Before the ports are built: the check is for a module that cannot be loaded, and it says why.
   if (command === 'adapter') return runAdapterCheck(positional, flags, config)
@@ -284,8 +300,6 @@ async function main(argv: readonly string[]): Promise<number> {
   const needConfig = (run: (config: Config, ports: Ports) => string) =>
     print(config === null || ports === null ? `There is no configuration, or a value is missing: ${configPath()} (copy config.example.json and edit it)` : run(config, ports))
   switch (command) {
-    case 'hook':
-      return runHook(p, positional[0] ?? '')
     case 'watch':
       return runWatchCommand(p)
     case 'board':
