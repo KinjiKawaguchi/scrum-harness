@@ -113,6 +113,10 @@ export function tmuxHost(run: Run = realRun, sleep: (milliseconds: number) => vo
       const pane = paneOf(id, name)
       return pane === undefined ? null : pane !== null
     },
+    clipboardAcceptsPrograms: () => {
+      const result = run('tmux', ['show-options', '-sv', 'set-clipboard'])
+      return result.status === 0 ? result.stdout.trim() === 'on' : null
+    },
     windows: (session) => {
       const result = run('tmux', ['list-windows', '-t', `=${session}`, '-F', '#{window_name}'])
       return result.status === 0 ? result.stdout.split('\n').map((line) => line.trim()).filter((line) => line !== '') : null

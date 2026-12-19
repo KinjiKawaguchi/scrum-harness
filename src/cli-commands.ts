@@ -14,6 +14,7 @@ import { loadCompletions } from './sprint/completion.ts'
 import { formatPoints } from './sprint/report.ts'
 import { loadCountingHistory } from './sprint/counting-history.ts'
 import type { Config } from './config.ts'
+import { specOf } from './members/plan.ts'
 import { recordAck } from './findings/record-ack.ts'
 import { OVERRUN_RULE, parseDuration, type Ack } from './findings/acks.ts'
 import { formatFinding, formatStatusline } from './findings/format.ts'
@@ -61,10 +62,13 @@ export function parseFlags(args: readonly string[]): { readonly positional: read
   return { positional, flags }
 }
 
-export function lintCommand(p: Paths, config: Config, flags: Flags, ports: Pick<Ports, 'board' | 'sessions'>): string {
+/** Whether a member runs as an operating-system user: only then is the tmux server asked about the clipboard. */
+const hasUserMember = (config: Config): boolean => Object.keys(config.launch?.members ?? {}).some((name) => specOf(config, name).user !== undefined)
+
+export function lintCommand(p: Paths, config: Config, flags: Flags, ports: Pick<Ports, 'board' | 'sessions' | 'members'>): string {
   const now = new Date()
   const snapshot = flags.refresh === true ? refreshSnapshot(p, config, now, ports.board) : undefined
-  const { active, acked } = lintAll(loadContext(p, config, now, ports.sessions, snapshot ?? undefined))
+  const { active, acked } = lintAll({ ...loadContext(p, config, now, ports.sessions, snapshot ?? undefined), isClipboardOpen: hasUserMember(config) && ports.members.clipboardAcceptsPrograms?.() === true })
   if (flags.json === true) return JSON.stringify({ active, acked }, null, 2)
   const fetchedAt = readJson<{ fetchedAt?: string }>(p.snapshot, {}).fetchedAt ?? 'not fetched'
   const lines = active.length === 0 ? ['No findings'] : active.map(formatFinding)

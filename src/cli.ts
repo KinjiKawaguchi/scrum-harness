@@ -307,7 +307,7 @@ async function main(argv: readonly string[]): Promise<number> {
     case 'board':
       return needConfig((cfg, prt) => boardCommand(p, cfg, prt, positional, flags))
     case 'member':
-      return needConfig((cfg, prt) => memberCommand(cfg, prt, positional, flags, { startFailuresPath: p.startFailures, memberSourcesPath: p.memberSources, fundingDirsPath: p.fundingDirs, budgetPath: p.budget, memberMovesPath: p.memberMoves, memberOverPath: p.memberOver, paths: p, now: () => new Date(), sleep: sleepSync, signals: () => collectSignals(p, cfg, new Date(), prt.sessions) }))
+      return needConfig((cfg, prt) => memberCommand(cfg, prt, positional, flags, { startFailuresPath: p.startFailures, memberSourcesPath: p.memberSources, memberUsersPath: p.memberUsers, fundingDirsPath: p.fundingDirs, budgetPath: p.budget, memberMovesPath: p.memberMoves, memberOverPath: p.memberOver, paths: p, now: () => new Date(), sleep: sleepSync, signals: () => collectSignals(p, cfg, new Date(), prt.sessions) }))
     case 'ticket':
       if (positional[0] === 'report') {
         const kept = receiveRemoteReport(p.remoteTicketSessions, await readStdin())
@@ -316,7 +316,7 @@ async function main(argv: readonly string[]): Promise<number> {
       }
       return needConfig((cfg, prt) =>
         positional[0] === 'start' && positional[1] !== undefined
-          ? startRouted(cfg, prt, { startFailuresPath: p.startFailures, memberSourcesPath: p.memberSources, fundingDirsPath: p.fundingDirs, budgetPath: p.budget, paths: p, now: () => new Date(), sleep: sleepSync, signals: () => collectSignals(p, cfg, new Date(), prt.sessions), machine: localMachine(), isForwarded: flags['no-forward'] === true, isRouted: flags['routed'] === true, ...starterFlag(flags) }, positional[1], flags['dry-run'] === true)
+          ? startRouted(cfg, prt, { startFailuresPath: p.startFailures, memberSourcesPath: p.memberSources, memberUsersPath: p.memberUsers, fundingDirsPath: p.fundingDirs, budgetPath: p.budget, paths: p, now: () => new Date(), sleep: sleepSync, signals: () => collectSignals(p, cfg, new Date(), prt.sessions), machine: localMachine(), isForwarded: flags['no-forward'] === true, isRouted: flags['routed'] === true, ...starterFlag(flags) }, positional[1], flags['dry-run'] === true)
           : 'usage: scrum ticket start <repo>#<n> [--dry-run] [--as <member>]',
       )
     case 'epic-team':
