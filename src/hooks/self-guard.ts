@@ -146,8 +146,11 @@ const namesStoreFile = (path: string): boolean => STORE_NAMES.some((name) => pat
 const FOLDER_MOVERS = new Set(['source', '.', 'eval', 'builtin', 'command', 'trap', 'exec', 'function', 'coproc'])
 const movesFolderUntraceably = (command: SimpleCommand): boolean => FOLDER_MOVERS.has(basename(effective(command.words)[0] ?? ''))
 
-/** The variables that make a shell run a file or a command line of its own accord, which a line that sets one is refused for: they are not used in ordinary work. */
-const PLANTED_VARIABLES = ['BASH_ENV', 'ENV', 'PROMPT_COMMAND']
+/**
+ * The variables that make a shell run a file or a command line of its own accord, or that name the command another program runs (its pager, its editor, its
+ * ssh program, its diff program, a program a pager reads through), which a line that sets one is refused for: they are not used in ordinary work.
+ */
+const PLANTED_VARIABLES = ['BASH_ENV', 'ENV', 'PROMPT_COMMAND', 'PAGER', 'MANPAGER', 'GIT_PAGER', 'EDITOR', 'VISUAL', 'GIT_EDITOR', 'GIT_SSH_COMMAND', 'GIT_EXTERNAL_DIFF', 'LESSOPEN', 'LESSCLOSE']
 
 /** The programs whose subcommand is the runtime's or a signing call: handed an argument by `xargs` from its input, with none written, the subcommand cannot be told. */
 const SUBCOMMAND_PROGRAMS = new Set(['scrum', 'scrum.sh', 'cli.ts', 'agency'])
