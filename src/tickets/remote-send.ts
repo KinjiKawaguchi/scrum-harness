@@ -1,11 +1,15 @@
 import type { Config } from '../config.ts'
 import type { Ports } from '../ports/index.ts'
 import type { AuthRefusal } from '../team/auth-refusal.ts'
+import { isSoundRefusalNote, isSoundShellNote, latestPerName } from '../team/drop-notes.ts'
 import type { ShellRunFile } from '../team/shell-wait.ts'
 import { aggregateMembers } from '../team/state.ts'
 import type { SessionSignal } from '../team/types.ts'
 import { isHere, placementOf } from './machines.ts'
-import { MOST_SESSIONS, type RemoteReport, type RemoteSession } from './remote-report.ts'
+import { MOST_NOTES, MOST_SESSIONS, type RemoteReport, type RemoteSession } from './remote-report.ts'
+import type { Paths } from '../store.ts'
+import { readAuthRefusals } from '../team/auth-refusal.ts'
+import { readShellRuns } from '../team/shell-wait.ts'
 import { readTicketSessions, type TicketSession } from './sessions.ts'
 
 /** What sending the report takes: this machine (the first label of its hostname), the clock, the sessions' activity, and the record of the sessions. */
@@ -20,6 +24,15 @@ export type ReportDeps = {
 
 export type Noted = NonNullable<ReportDeps['noted']> extends () => infer T ? T : never
 
+/** What the hooks of this machine's ticket sessions noted and that still stands: the harness's own notes, and the team's user's, which count for the ticket sessions only. */
+export function noteOfThisMachine(p: Paths, now: Date = new Date(), ownUid: number | undefined = process.getuid?.()): Noted {
+  const names = new Set(readTicketSessions(p.ticketSessions).map((one) => one.name))
+  return {
+    shellRuns: [...readShellRuns(p.shellRuns, now), ...readShellRuns(p.dropShellRuns, now, true, names, ownUid)],
+    authRefusals: [...readAuthRefusals(p.authRefusals, now), ...readAuthRefusals(p.dropAuthRefusals, now, true, names, undefined, ownUid)],
+  }
+}
+
 const message = (text: string): string => text.replace(/\s+/g, ' ').trim().slice(0, 200)
 
 /**
@@ -32,9 +45,10 @@ export function reportOf(machine: string, sessions: readonly TicketSession[], si
     const state = states.find((one) => one.name === session.name)
     return state === undefined || state.state === 'unknown' ? [] : [{ name: session.name, ticket: `${session.ticket.repo}#${session.ticket.number}`, state: state.state, since: state.since }]
   })
-  const names = new Set(sessions.map((one) => one.name))
-  const shellWaits = (noted?.shellRuns ?? []).filter((one) => names.has(one.name)).slice(0, MOST_SESSIONS).map((one) => ({ name: one.name, since: one.run.since, command: one.run.command }))
-  const authRefusals = (noted?.authRefusals ?? []).filter((one) => names.has(one.name)).slice(0, MOST_SESSIONS).map((one) => ({ name: one.name, at: one.at, login: one.login }))
+  // The notes were written by a user that may write anything: only the sound ones of a session this report names stay, one for each session, before any limit cuts them.
+  const names = new Set(live.map((one) => one.name))
+  const shellWaits = latestPerName((noted?.shellRuns ?? []).filter((one) => isSoundShellNote(one, names)), (one) => one.run.since).slice(0, MOST_NOTES).map((one) => ({ name: one.name, since: one.run.since, command: one.run.command }))
+  const authRefusals = latestPerName((noted?.authRefusals ?? []).filter((one) => isSoundRefusalNote(one, names)), (one) => one.at).slice(0, MOST_NOTES).map((one) => ({ name: one.name, at: one.at, login: one.login }))
   return { machine, sentAt: now.toISOString(), sessions: live.slice(0, MOST_SESSIONS), ...(shellWaits.length === 0 ? {} : { shellWaits }), ...(authRefusals.length === 0 ? {} : { authRefusals }) }
 }
 

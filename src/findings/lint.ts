@@ -11,7 +11,11 @@ import { readHeartbeats, recordSessionStates } from '../team/heartbeat.ts'
 import { lintReadyWaits } from '../team/ready.ts'
 import { lintLeadAbove } from '../team/lead-wait.ts'
 import { lintTeam } from '../team/rules.ts'
+import { readFundingDirs } from '../members/funding-dirs.ts'
+import { expandHome } from '../paths.ts'
+import { placementOf } from '../tickets/machines.ts'
 import { readRemoteReports, remoteNotes } from '../tickets/remote-report.ts'
+import { localMachine } from '../tickets/start.ts'
 import { DEFAULT_REMOTE_REPORT_MINUTES } from '../tickets/config.ts'
 import { lintAuthRefusals, readAuthRefusals, type AuthRefusal } from '../team/auth-refusal.ts'
 import { lintShellWaits, readShellRuns, type ShellRunFile } from '../team/shell-wait.ts'
@@ -118,6 +122,8 @@ export type LintContext = {
   readonly ticketOrphans?: Orphans
   /** The sessions whose login was refused and have not worked since (M-AUTH-REFUSED) */
   readonly authRefusals?: readonly AuthRefusal[]
+  /** The login directories the node knows (its funding sources'), which a finding may name: any other login came from a note */
+  readonly knownLogins?: ReadonlySet<string>
   /** The shell commands the sessions of the team are still waiting for (M-SHELL-WAIT) */
   readonly shellRuns?: readonly ShellRunFile[]
   /** What the last refresh of the dispatching machine found of its capacity (M-TICKET-STALLED, through the alerts) */
@@ -170,7 +176,7 @@ export function lintAll(ctx: LintContext): LintResult {
     ...lintBoard(snapshot, ctx.config, ctx.now),
     ...lintDoingUntouched(ctx.snapshot, ctx.stateMarks ?? [], ctx.config, ctx.now),
     ...lintTeam(subordinates, snapshot, ctx.config, ctx.now),
-    ...lintAuthRefusals(ctx.authRefusals ?? [], ctx.now),
+    ...lintAuthRefusals(ctx.authRefusals ?? [], ctx.now, ctx.knownLogins ?? null),
     ...lintShellWaits(ctx.shellRuns ?? [], ctx.now),
     ...lintLeadAbove(ctx.members, ctx.config, ctx.now),
     ...lintReaderWaits(ctx.readerGate ?? null, ctx.config, ctx.now),
@@ -244,10 +250,16 @@ export function graphqlCountedBy(now: Date, directory: string | null = sharedDir
   return (resetAt) => summarizeUse(entries, now, new Date(Date.parse(resetAt) - 60 * 60_000)).points
 }
 
-export function loadContext(p: Paths, config: Config, now: Date, sessions: SessionDirectory, snapshot?: Snapshot | null): LintContext {
+export function loadContext(p: Paths, config: Config, now: Date, sessions: SessionDirectory, snapshot?: Snapshot | null, dropOwnUid: number | undefined = process.getuid?.()): LintContext {
   const names = teamNamesOf(config)
   const signals = collectSignals(p, config, now, sessions)
-  const remote = remoteNotes(readRemoteReports(p.remoteTicketSessions), now, (config.launch?.ticket?.remoteReportMinutes ?? DEFAULT_REMOTE_REPORT_MINUTES) * 60_000)
+  const machines = config.launch?.ticket?.machines ?? {}
+  const remote = remoteNotes(readRemoteReports(p.remoteTicketSessions), now, (config.launch?.ticket?.remoteReportMinutes ?? DEFAULT_REMOTE_REPORT_MINUTES) * 60_000, (machine) => placementOf(machine, machines).machine?.user)
+  // What a team's user wrote in a drop folder counts only for a ticket session of this machine, and the finding names that user.
+  const ticketNames = new Set(readTicketSessions(p.ticketSessions).map((one) => one.name))
+  const localUser = placementOf(localMachine(), machines).machine?.user
+  const funding = [...readFundingDirs(p.fundingDirs).claude, '~/.claude']
+  const knownLogins = new Set([...funding, ...funding.map(expandHome)])
   return {
     snapshot: snapshot === undefined ? loadSnapshot(p) : snapshot,
     members: aggregateMembers(signals, names),
@@ -272,8 +284,9 @@ export function loadContext(p: Paths, config: Config, now: Date, sessions: Sessi
     ticketSessions: readTicketSessions(p.ticketSessions),
     stateMarks: readStateMarks(p.memberStates),
     ticketOrphans: readOrphans(p.ticketOrphans),
-    authRefusals: [...readAuthRefusals(p.authRefusals, now), ...readAuthRefusals(p.dropAuthRefusals, now, true), ...remote.authRefusals],
-    shellRuns: [...readShellRuns(p.shellRuns, now), ...readShellRuns(p.dropShellRuns, now, true), ...remote.shellRuns],
+    knownLogins,
+    authRefusals: [...readAuthRefusals(p.authRefusals, now), ...readAuthRefusals(p.dropAuthRefusals, now, true, ticketNames, localUser, dropOwnUid), ...remote.authRefusals],
+    shellRuns: [...readShellRuns(p.shellRuns, now), ...readShellRuns(p.dropShellRuns, now, true, ticketNames, dropOwnUid), ...remote.shellRuns],
     ticketCapacity: readCapacity(p.ticketCapacity),
     budget: currentBudget(readBudgetRecord(p.budget), now),
     turnErrors: findTurnErrors(signals, sessions, names, now),

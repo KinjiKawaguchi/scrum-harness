@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { makeFinding, type Finding } from '../findings/types.ts'
 import { isPidAlive, readDropJson, readJson, withLock, writeJson } from '../store.ts'
 import { printable } from '../talk/text-rule.ts'
+import { isSoundRefusalNote, type NoteNames } from './drop-notes.ts'
 import type { Identity } from './identity.ts'
 
 /**
@@ -15,7 +16,15 @@ import type { Identity } from './identity.ts'
 const UNKNOWN_PROCESS_HOURS = 6
 const LOGIN_MAX = 100
 
-export type AuthRefusal = { readonly sessionId: string; readonly name: string; readonly pid: number | null; readonly at: string; readonly login: string }
+export type AuthRefusal = {
+  readonly sessionId: string
+  readonly name: string
+  readonly pid: number | null
+  readonly at: string
+  readonly login: string
+  /** The operating-system user the session runs as, when it is not the harness's: the configuration names it, never the note */
+  readonly user?: string
+}
 
 const isRefusal = (value: unknown): value is AuthRefusal =>
   typeof value === 'object' && value !== null && typeof (value as AuthRefusal).sessionId === 'string' && typeof (value as AuthRefusal).name === 'string' && typeof (value as AuthRefusal).at === 'string' && typeof (value as AuthRefusal).login === 'string'
@@ -44,7 +53,7 @@ export function noteAuthRefusal(dir: string, identity: Identity, event: string, 
 }
 
 /** The refusals of sessions that are still there: the process is alive, or is not known and the refusal is not older than six hours. */
-export function readAuthRefusals(dir: string, now: Date, isDrop = false): readonly AuthRefusal[] {
+export function readAuthRefusals(dir: string, now: Date, isDrop = false, sessions: NoteNames = null, user?: string, ownUid: number | undefined = process.getuid?.()): readonly AuthRefusal[] {
   let names: readonly string[]
   try {
     names = readdirSync(dir).filter((name) => name.endsWith('.json'))
@@ -52,25 +61,38 @@ export function readAuthRefusals(dir: string, now: Date, isDrop = false): readon
     return []
   }
   return names.flatMap((name) => {
-    const one = isDrop ? readDropJson<unknown>(join(dir, name), null) : readJson<unknown>(join(dir, name), null)
-    if (!isRefusal(one)) return []
+    const one = isDrop ? readDropJson<unknown>(join(dir, name), null, ownUid) : readJson<unknown>(join(dir, name), null)
+    if (!isRefusal(one) || (isDrop && !isSoundRefusalNote(one, sessions))) return []
     const isThere = one.pid === null ? now.getTime() - Date.parse(one.at) < UNKNOWN_PROCESS_HOURS * 3_600_000 : isPidAlive(one.pid)
-    return isThere ? [one] : []
+    // The note's own words about the user are not kept: the configuration says who the user is.
+    return isThere ? [{ sessionId: one.sessionId, name: one.name, pid: one.pid, at: one.at, login: one.login, ...(isDrop && user !== undefined ? { user } : {}) }] : []
   })
 }
 
-/** M-AUTH-REFUSED: at once, high: a session cannot work until its login is renewed. The login is named, so that one login that failed for several sessions is seen as one. */
-export function lintAuthRefusals(refusals: readonly AuthRefusal[], now: Date): readonly Finding[] {
+/**
+ * M-AUTH-REFUSED: at once, high: a session cannot work until its login is renewed. The login is named when the node knows it (`knownLogins`: the login directories of its
+ * funding sources), so that one login that failed for several sessions is seen as one; a login that only a note names is not repeated, since the note's writer chose it, and the
+ * advice never sends anyone to a directory a note named. A session that runs as an operating-system user of its own is logged in again as that user.
+ */
+export function lintAuthRefusals(refusals: readonly AuthRefusal[], now: Date, knownLogins: ReadonlySet<string> | null = null): readonly Finding[] {
   return refusals.map((one) => {
     const minutes = Math.max(0, Math.floor((now.getTime() - Date.parse(one.at)) / 60_000))
+    const isKnown = one.user === undefined && (knownLogins === null || knownLogins.has(one.login))
+    const moved = `a member is moved to another login at once when \`launch.funding.autoMove\` is on (or by \`scrum member move ${one.name} --refused\`); a ticket session is not moved, so log in again, or end it`
+    const how =
+      one.user !== undefined
+        ? `Log in again as ${one.user} (\`sudo -u ${one.user} -H claude\`, then /login)`
+        : isKnown
+          ? `Log in again for ${printable(one.login, 100)} (\`claude\` with CLAUDE_CONFIG_DIR set to it, then /login)`
+          : 'Log in again for the login of that session'
     return makeFinding({
       rule: 'M-AUTH-REFUSED',
       subject: one.name,
       keySuffix: one.at,
       severity: 'high',
       minutes,
-      message: `${one.name} was refused its login (${one.login}) ${minutes} minutes ago and waits at its prompt: the login has expired and the session cannot renew it`,
-      fix: `Log in again for ${one.login} (\`claude\` with CLAUDE_CONFIG_DIR set to it, then /login); a member is moved to another login at once when \`launch.funding.autoMove\` is on (or by \`scrum member move ${one.name} --refused\`); a ticket session is not moved, so log in again, or end it`,
+      message: `${one.name} was refused its login${isKnown ? ` (${printable(one.login, 100)})` : one.user === undefined ? '' : ` (the login of ${one.user})`} ${minutes} minutes ago and waits at its prompt: the login has expired and the session cannot renew it`,
+      fix: `${how}; ${moved}`,
     })
   })
 }

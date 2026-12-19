@@ -1,6 +1,7 @@
 import { mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { AuthRefusal } from '../team/auth-refusal.ts'
+import { isCleanLogin, isNoteTime, latestPerName, PROGRAM } from '../team/drop-notes.ts'
 import type { ShellRunFile } from '../team/shell-wait.ts'
 import type { MemberState } from '../team/types.ts'
 
@@ -42,10 +43,12 @@ const TICKET = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}#[1-9][0-9]{0,8}$/
 const STATES: readonly string[] = ['busy', 'idle', 'waiting', 'unknown']
 /** More than the team's most sessions at once (`launch.ticket.maxSessions` is at most 50) */
 export const MOST_SESSIONS = 50
+/** What a report may hold of each kind of note: one for each session, at most */
+export const MOST_NOTES = MOST_SESSIONS
 const MOST_BYTES = 64 * 1024
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
-const isTime = (value: unknown): value is string => typeof value === 'string' && value.length <= 40 && !Number.isNaN(Date.parse(value))
+const isTime = isNoteTime
 
 function parseSession(raw: unknown): RemoteSession | null {
   if (!isObject(raw) || Object.keys(raw).sort().join() !== 'name,since,state,ticket') return null
@@ -55,28 +58,30 @@ function parseSession(raw: unknown): RemoteSession | null {
   return { name, ticket, state: state as RemoteSession['state'], since }
 }
 
-const PROGRAM = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/
-const LOGIN = /^[^\u0000-\u001f\u007f]{1,100}$/
-
 function parseShellWait(raw: unknown): RemoteShellWait | null {
   if (!isObject(raw) || Object.keys(raw).sort().join() !== 'command,name,since') return null
   const { name, since, command } = raw
-  return typeof name === 'string' && NAME.test(name) && isTime(since) && typeof command === 'string' && PROGRAM.test(command) ? { name, since, command } : null
+  return typeof name === 'string' && NAME.test(name) && isNoteTime(since) && typeof command === 'string' && PROGRAM.test(command) ? { name, since, command } : null
 }
 
 function parseAuthRefusal(raw: unknown): RemoteAuthRefusal | null {
   if (!isObject(raw) || Object.keys(raw).sort().join() !== 'at,login,name') return null
   const { name, at, login } = raw
-  return typeof name === 'string' && NAME.test(name) && isTime(at) && typeof login === 'string' && LOGIN.test(login) ? { name, at, login } : null
+  return typeof name === 'string' && NAME.test(name) && isNoteTime(at) && isCleanLogin(login) ? { name, at, login } : null
 }
 
-/** The list under `key` of the report, parsed with `parse`; null when it is not a list of what it should hold, undefined when it is not there. */
+/**
+ * The list under `key` of the report, each entry parsed with `parse` and the ones that are not sound left out (what the notes hold was written by a user that may
+ * write anything, so one bad note must not cost the machine its report); null when it is not a list or is too long, undefined when it is not there.
+ */
 function listOf<T>(raw: Record<string, unknown>, key: string, parse: (one: unknown) => T | null): readonly T[] | null | undefined {
   if (!(key in raw)) return undefined
   const value = raw[key]
-  if (!Array.isArray(value) || value.length > MOST_SESSIONS) return null
-  const parsed = value.map(parse)
-  return parsed.some((one) => one === null) ? null : (parsed as readonly T[])
+  if (!Array.isArray(value) || value.length > MOST_NOTES) return null
+  return value.flatMap((one) => {
+    const parsed = parse(one)
+    return parsed === null ? [] : [parsed]
+  })
 }
 
 /** The report in `text`, or null when it is not JSON, has a key it does not know, or holds a value of the wrong shape. */
@@ -129,13 +134,21 @@ export function readRemoteReports(dir: string): readonly RemoteReport[] {
 
 /**
  * What the reports that are not too old (`staleMs`) say the hooks of other machines noted, in the shape of what this machine's own hooks note, so that the same findings
- * are made of it. The process is not known here, so the wait and the refusal count while the report is fresh and for the hours the notes of an unknown process last.
+ * are made of it. A note counts only for a session the same report names, one for each session; the process is not known here, so the notes carry none, and the
+ * freshness of the report is what bounds how long they count. `userOf` is the user the configuration names for a machine's sessions.
  */
-export function remoteNotes(reports: readonly RemoteReport[], now: Date, staleMs: number): { readonly shellRuns: readonly ShellRunFile[]; readonly authRefusals: readonly AuthRefusal[] } {
+export function remoteNotes(reports: readonly RemoteReport[], now: Date, staleMs: number, userOf: (machine: string) => string | undefined = () => undefined): { readonly shellRuns: readonly ShellRunFile[]; readonly authRefusals: readonly AuthRefusal[] } {
   const fresh = reports.filter((report) => now.getTime() - Date.parse(report.sentAt) <= staleMs)
   return {
-    shellRuns: fresh.flatMap((report) => (report.shellWaits ?? []).map((one) => ({ sessionId: `${report.machine}:${one.name}`, name: one.name, pid: null, run: { since: one.since, command: one.command } }))),
-    authRefusals: fresh.flatMap((report) => (report.authRefusals ?? []).map((one) => ({ sessionId: `${report.machine}:${one.name}`, name: one.name, pid: null, at: one.at, login: one.login }))),
+    shellRuns: fresh.flatMap((report) => {
+      const names = new Set(report.sessions.map((session) => session.name))
+      return latestPerName((report.shellWaits ?? []).filter((one) => names.has(one.name)), (one) => one.since).map((one) => ({ sessionId: `${report.machine}:${one.name}`, name: one.name, pid: null, run: { since: one.since, command: one.command } }))
+    }),
+    authRefusals: fresh.flatMap((report) => {
+      const names = new Set(report.sessions.map((session) => session.name))
+      const user = userOf(report.machine)
+      return latestPerName((report.authRefusals ?? []).filter((one) => names.has(one.name)), (one) => one.at).map((one) => ({ sessionId: `${report.machine}:${one.name}`, name: one.name, pid: null, at: one.at, login: one.login, ...(user === undefined ? {} : { user }) }))
+    }),
   }
 }
 
