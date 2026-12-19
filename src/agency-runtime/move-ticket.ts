@@ -29,7 +29,7 @@ const withStatus = (target: BoardItem, status: string) => (item: BoardItem): Boa
 /**
  * The moveTicket op: sets the board's Status of the ticket `target` names (a ticket's `moveWith` in the `tickets` answer) to `status`, with the harness's own
  * login. Only a ticket the team lists is a target, so a team cannot move another team's items by a reference it made up; anything else is a 404. The node has
- * checked that the root delegated the team's unit, or a unit above it, to `from`, so the harness does not check that again. The shared copy of the board and the
+ * checked `from` against `root.agentDelegations` of the signed definition and its reach, so the harness does not check that again (the op trusts its caller as the node, as `prioritize` does). The shared copy of the board and the
  * team's own copy take the new Status at once, so the next `tickets` answer and the dispatch see it.
  */
 export function moveTicket(request: MoveTicketRequest, deps: RuntimeDeps): { readonly result: Record<string, never> } | { readonly error: RuntimeError } {

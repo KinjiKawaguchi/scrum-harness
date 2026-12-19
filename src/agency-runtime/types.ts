@@ -247,7 +247,7 @@ export type ApplySettingsRequest = { readonly runtime: string; readonly org: str
 export const MOVE_STATUSES = ['backlog', 'next', 'inProgress', 'release', 'done'] as const satisfies readonly WorkStatus[]
 
 /**
- * The optional op `moveTicket` (agency#4632): an agent the root delegated the team's unit to moves a ticket. `target` is a `moveWith` the runtime gave in
+ * The optional op `moveTicket` (agency#4632): an agent that `root.agentDelegations` of the signed definition gives the team's unit (by its reach) moves a ticket. `target` is a `moveWith` the runtime gave in
  * `tickets`, `status` is one of the five work statuses, `from` is the participant the node has checked; answers `{}`. The generated types do not have it yet.
  */
 export type MoveTicketRequest = { readonly runtime: string; readonly org: string; readonly team: string; readonly op: 'moveTicket'; readonly target: string; readonly status: WorkStatus; readonly from: string }
