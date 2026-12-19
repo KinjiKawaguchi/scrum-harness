@@ -9,6 +9,7 @@ import type { Config } from '../src/config.ts'
 import { memberCommand, type WatchdogDeps } from '../src/members/command.ts'
 import { parseLaunch } from '../src/members/config.ts'
 import { planMember } from '../src/members/plan.ts'
+import { readMemberUsers } from '../src/members/user-members.ts'
 import type { LaunchPlan } from '../src/ports/index.ts'
 import { fakePorts } from './fake-ports.ts'
 import { config as base, NOW } from './helpers.ts'
@@ -87,6 +88,17 @@ describe('scrum member start for a member that runs as a user', () => {
     started.length = 0
     assert.match(memberCommand(configWith(), ports(), ['start', 'SWE1'], { resume: true }), /--resume does not apply to a member that runs as the user team-app/)
     assert.equal(started.length, 0)
+  })
+
+  it('is recorded as started as that user before the window is made, and the record is taken back when it is started as the harness user, and a dry run writes none', () => {
+    const memberUsersPath = join(dir, 'member-users.json')
+    const clock = { now: () => NOW, sleep: () => undefined, signals: () => [], startFailuresPath: join(dir, 'failures.json'), memberUsersPath } satisfies WatchdogDeps
+    memberCommand(configWith(), ports(), ['start', 'SWE1'], { 'dry-run': true }, clock)
+    assert.deepEqual(readMemberUsers(memberUsersPath), [])
+    memberCommand(configWith(), ports(), ['start', 'SWE1'], {}, clock)
+    assert.deepEqual(readMemberUsers(memberUsersPath), [{ name: 'SWE1', user: 'team-app', at: NOW.toISOString() }])
+    memberCommand(configWith({}), ports(), ['start', 'SWE1'], {}, clock)
+    assert.deepEqual(readMemberUsers(memberUsersPath), [])
   })
 
   it('is not watched for a sign of life, which the harness user\'s records do not hold for it', () => {
