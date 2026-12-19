@@ -104,7 +104,7 @@ function selfGuard(input: HookInput, deps: HookDeps): HookResult | null {
   if (!isRuntimeGuarded && !isTicketSession) return null
   const keys = isTicketSession ? keyScopeOf(config) : isStoreGuarded ? noticeKeyScopeOf(config) : null
   const project = ticketSession === undefined ? undefined : { root: ticketSession.worktree, files: projectHookFilesOf(ticketSession.worktree) }
-  const reason = selfGuardReason(input, deps.p, { isStoreGuarded, keys, isRuntimeGuarded, ...(project === undefined ? {} : { project }) })
+  const reason = selfGuardReason(input, deps.p, { isStoreGuarded, keys, isRuntimeGuarded, refusesUnknownTargets: (talkOf(config) !== null && isTeamAgent) || isTicketSession, ...(project === undefined ? {} : { project }) })
   return reason === null ? null : deny(`this is refused to an agent of the team: ${reason}. The owner's messages and decisions reach the team through the node; if the owner wants this done, they do it at their terminal.`)
 }
 
