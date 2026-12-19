@@ -294,8 +294,22 @@ describe('the setup script of a team\'s user', () => {
     assert.ok(named.includes('runuser -u team-app -- test -x /opt/scrum-harness/bin/scrum'))
     const own = printed('--user', 'team-app', '--lead-user', 'lead', '--state-dir', '/srv/app-state').lines
     assert.ok(own.includes(`runuser -u team-app -- test -x ${join(import.meta.dirname, '..')}/bin/scrum`), 'the checkout the script is in')
+    assert.ok(named.includes('runuser -u team-app -- /opt/scrum-harness/bin/scrum help'), 'the program is run as the user, so that what it reads is checked too')
     assert.equal(printed('--user', 'team-app', '--lead-user', 'lead', '--checkout', 'opt/scrum-harness').status, 2)
     assert.equal(printed('--user', 'team-app', '--lead-user', 'lead', '--checkout', '/opt/a b').status, 2)
+  })
+
+  it('checks as the team\'s user every path of the machine\'s entry it is given, to be run or entered (--needs) or read (--reads), and takes only plain absolute ones', () => {
+    const lines = printed('--user', 'team-app', '--lead-user', 'lead', '--state-dir', '/srv/app-state', '--needs', '/opt/agency/bin/agency', '--needs', '/opt/tools', '--reads', '/opt/agency/data').lines
+    for (const expected of ['runuser -u team-app -- test -x /opt/agency/bin/agency', 'runuser -u team-app -- test -x /opt/tools', 'runuser -u team-app -- test -r /opt/agency/data']) assert.ok(lines.includes(expected), expected)
+    for (const bad of [['--needs', 'agency'], ['--needs', '/opt/../etc'], ['--reads', '/opt/a b'], ['--reads', "/opt/a'b"], ['--needs', '']]) assert.equal(printed('--user', 'team-app', '--lead-user', 'lead', ...bad).status, 2, bad.join(' '))
+  })
+
+  it('looks at the nearest folder of the state folder that is there before it makes anything, so that nothing is made under a folder that is closed to the user', () => {
+    const lines = printed('--user', 'team-app', '--lead-user', 'lead', '--state-dir', '/srv/app-state').lines
+    const looked = lines.findIndex((line) => line.startsWith('runuser -u team-app -- test -x /') && line.split(' ').length === 7)
+    const made = lines.findIndex((line) => line.includes('mkdir -p'))
+    assert.ok(looked >= 0 && made > looked, lines.join('\n'))
   })
 
   it('refuses an account that exists and was not made by the script, whatever it is, and the account of the harness itself', () => {
