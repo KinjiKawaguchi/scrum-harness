@@ -15,6 +15,8 @@ export type TicketSession = {
   readonly worktree: string
   /** The member it works for (who started it: `--as`, the dispatch's `as`), when one was named; the org chart shows the session under it */
   readonly member?: string
+  /** The operating-system user it runs as, when it is not the harness's own: what that user wrote in the drop folders counts for this session and no other */
+  readonly user?: string
   /** The funding source it runs on, when the node named one */
   readonly source?: string
   readonly startedAt: string
