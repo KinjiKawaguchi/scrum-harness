@@ -8,7 +8,7 @@ import { runRuntime, type RuntimeDeps } from '../src/agency-runtime/handle.ts'
 import type { Config } from '../src/config.ts'
 import { readApplied } from '../src/settings/applied.ts'
 import { paths, type Paths } from '../src/store.ts'
-import { readDefinitions, readHighestVersion } from '../src/talk/store.ts'
+import { raiseHighestVersion, readDefinitions, readHighestVersion } from '../src/talk/store.ts'
 import { fakePorts } from './fake-ports.ts'
 import { config as baseConfig } from './helpers.ts'
 import { ed25519Signer, NOW, talkConfig, world, type World } from './talk-fixture.ts'
@@ -199,6 +199,24 @@ describe('the applySettings op', () => {
     assert.equal(((readDefinitions(talkDir()).at(-1) as { body: { version: number } }).body.version), 6)
     assert.equal(apply(GOOD, definitionBody(w, 5)).error?.status, 400, 'a replay of the older version is not answered applied')
     assert.equal(readApplied(talkDir())?.version, 6)
+  })
+
+  it('refuses a version older than the highest the harness verified, even when no settings were applied yet (the floor alone decides)', () => {
+    raiseHighestVersion(talkDir(), 6)
+    const older = apply(GOOD, definitionBody(w, 5))
+    assert.equal(older.error?.status, 400, JSON.stringify(older))
+    assert.equal(readApplied(talkDir()), null)
+    assert.deepEqual(apply(GOOD, definitionBody(w, 6)), { result: { applied: 6 } })
+  })
+
+  it('does not take applied settings back, or answer applied for a version it did not keep, when the highest version lags the applied one', () => {
+    assert.deepEqual(apply(GOOD, definitionBody(w, 6)), { result: { applied: 6 } })
+    writeFileSync(join(talkDir(), 'definition-version'), '4\n')
+    const older = apply(GOOD, definitionBody(w, 5))
+    assert.equal(older.error?.status, 400, JSON.stringify(older))
+    assert.equal(readApplied(talkDir())?.version, 6)
+    assert.equal(readHighestVersion(talkDir()), 4, 'a refused call raises no version')
+    assert.ok(!readDefinitions(talkDir()).some((one) => (one as { body?: { version?: number } }).body?.version === 5), 'a refused call keeps no definition')
   })
 
   it('answers 404 for another org or team, and for a runtime with no pin; and 400 for settings that are no object', () => {

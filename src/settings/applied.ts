@@ -18,10 +18,8 @@ export function readApplied(dir: string): AppliedRecord | null {
   }
 }
 
-/** Keeps `record`; the caller holds the store's lock (`withStoreLock`). False when the one kept is of a newer version: no version goes back. */
-export function writeAppliedLocked(dir: string, record: AppliedRecord): boolean {
-  if ((readApplied(dir)?.version ?? 0) > record.version) return false
+/** Keeps `record`; the caller holds the store's lock (`withStoreLock`) and has seen that no newer version is kept. */
+export function writeAppliedLocked(dir: string, record: AppliedRecord): void {
   writeFileSync(`${fileOf(dir)}.tmp`, `${JSON.stringify(record)}\n`, { mode: 0o600 })
   renameSync(`${fileOf(dir)}.tmp`, fileOf(dir))
-  return true
 }

@@ -53,6 +53,7 @@ const definedParticipants = (definition: Definition, named: Readonly<Record<stri
 
 function participantsProblem(handed: readonly Participant[], described: readonly Participant[]): SettingsRefusal | null {
   const names = new Set(handed.map((one) => one.name))
+  // The defined names leave out the reserved ones and must equal the handed ones, so the second test is a guard that decides nothing alone.
   if (names.size !== handed.length || handed.some((one) => RESERVED_NAMES.has(one.name))) return 'participants'
   if (described.length !== handed.length || described.some((one) => !names.has(one.name))) return 'participants'
   for (const one of handed) {

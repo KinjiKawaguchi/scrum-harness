@@ -1,7 +1,7 @@
 import { talkOf } from './config.ts'
 import type { RuntimeDeps } from './handle.ts'
 import type { ApplySettingsRequest, RuntimeError } from './types.ts'
-import { writeAppliedLocked } from '../settings/applied.ts'
+import { readApplied, writeAppliedLocked } from '../settings/applied.ts'
 import { checkSettings } from '../settings/check.ts'
 import { verifiedDefinition } from '../talk/definition.ts'
 import { raiseHighestVersionLocked, readDefinitions, readHighestVersion, withStoreLock, writeDefinitionLocked } from '../talk/store.ts'
@@ -37,11 +37,16 @@ export function applySettings(request: ApplySettingsRequest, deps: RuntimeDeps):
       answer = refusal(400, `settings refused: they differ from the definition (${checked.reason})`)
       return
     }
-    // The highest version is at least the one kept, so an older definition was refused above; a record of a newer version is refused here all the same.
+    // The highest version is normally at least the one applied, but a lost or rolled-back `definition-version` can leave it behind: no version goes back, and a
+    // refused call writes nothing, so this is judged before the first write.
+    if ((readApplied(dir)?.version ?? 0) > definition.version) {
+      answer = refusal(400, 'settings refused: the definition is older than the settings applied')
+      return
+    }
     writeDefinitionLocked(dir, definition.version, request.definition)
     raiseHighestVersionLocked(dir, definition.version)
-    const isKept = writeAppliedLocked(dir, { version: definition.version, settings: checked.settings })
-    answer = isKept ? { result: { applied: definition.version } } : refusal(400, 'settings refused: the definition is not one this harness takes')
+    writeAppliedLocked(dir, { version: definition.version, settings: checked.settings })
+    answer = { result: { applied: definition.version } }
   })
   return hasLock ? answer : refusal(503, 'the settings store is busy; ask again')
 }
