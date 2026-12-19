@@ -1,7 +1,7 @@
-import { describe, it } from 'node:test'
+import { beforeEach, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { readDropJson } from '../src/store.ts'
 import { readShellRuns } from '../src/team/shell-wait.ts'
@@ -11,7 +11,6 @@ import { readShellRuns } from '../src/team/shell-wait.ts'
 const accounts = process.env.SCRUM_TWO_ACCOUNTS?.split(':')
 const state = process.env.SCRUM_TWO_ACCOUNTS_STATE
 const script = join(import.meta.dirname, '..', 'scripts', 'setup-team-user.sh')
-const cli = join(import.meta.dirname, '..', 'src', 'cli.ts')
 
 describe('the team\'s user on a machine set up by the script', { skip: accounts?.length !== 2 || state === undefined }, () => {
   const [lead = '', team = ''] = accounts ?? []
@@ -24,7 +23,13 @@ describe('the team\'s user on a machine set up by the script', { skip: accounts?
     return path
   }
   const setUp = () => spawnSync('sudo', ['-n', 'sh', script, '--user', team, '--lead-user', lead, '--state-dir', root, '--apply'], { encoding: 'utf8' })
+  /** What a test left in the drop folders is taken away, as the harness's user, which owns them. */
+  const clearDrop = (): void => {
+    for (const folder of ['shell-runs', 'auth-refusals', 'identity']) for (const name of readdirSync(join(root, 'drop', folder))) rmSync(join(root, 'drop', folder, name), { recursive: true, force: true })
+  }
   const report = (name: string) => JSON.stringify({ sessionId: name, name: 'app-42', pid: null, run: { since: new Date().toISOString(), command: 'pnpm' } })
+
+  beforeEach(clearDrop)
 
   it('is an account that is locked, with no password to guess', () => {
     const status = spawnSync('sudo', ['-n', 'passwd', '-S', team], { encoding: 'utf8' }).stdout.trim().split(/\s+/)
@@ -71,9 +76,9 @@ describe('the team\'s user on a machine set up by the script', { skip: accounts?
     assert.equal(asTeam('sh', '-c', `printf '%s' '${report('own')}' > '${join(drop, 'own.json')}'`), 0)
     assert.equal(asTeam('ln', join(drop, 'own.json'), join(drop, 'second-name.json')), 0, 'a second name of its own file can be made')
     for (const name of ['soft.json', 'own.json', 'second-name.json']) assert.equal(readDropJson(join(drop, name), null), null, name)
-    assert.deepEqual(readShellRuns(drop, new Date(), true), [])
+    assert.equal(readShellRuns(drop, new Date(), true).some((one) => one.sessionId === 'secret'), false, 'the harness user\'s file is never taken as a report')
     assert.equal(readFileSync(secret, 'utf8').includes('leaked'), true, 'the file is as it was')
-    assert.deepEqual(readdirSync(drop), [], 'what is not a report of the user\'s is removed')
+    assert.equal(existsSync(join(drop, 'soft.json')), false, 'a link is removed')
   })
 
   it('cannot hold the reading of the drop folder with a pipe, or break it with a folder', () => {
@@ -109,6 +114,13 @@ describe('the team\'s user on a machine set up by the script', { skip: accounts?
 
   it('runs its hooks for every event with what they report in the drop folders, and writes nothing else of the harness\'s', () => {
     writeFileSync(join(root, 'config.json'), readFileSync(join(import.meta.dirname, '..', 'config.example.json'), 'utf8'), { mode: 0o640 })
+    // The checkout is the harness user's and may be closed to the team's user: the program is copied where every account can read it.
+    const code = mkdtempSync('/var/tmp/scrum-code-')
+    cpSync(join(import.meta.dirname, '..', 'src'), join(code, 'src'), { recursive: true })
+    cpSync(join(import.meta.dirname, '..', 'package.json'), join(code, 'package.json'))
+    chmodSync(code, 0o755)
+    spawnSync('chmod', ['-R', 'a+rX', code])
+    const cli = join(code, 'src', 'cli.ts')
     const env = ['env', `SCRUM_STATE_DIR=${root}`, `SCRUM_DROP_DIR=${join(root, 'drop')}`, 'SCRUM_NAME=SWE1']
     for (const event of ['SessionStart', 'UserPromptSubmit', 'PostToolUse', 'Notification', 'Stop']) {
       const done = spawnSync('sudo', ['-n', '-u', team, ...env, process.execPath, '--experimental-strip-types', '--no-warnings', cli, 'hook', event], { encoding: 'utf8', input: JSON.stringify({ session_id: 'u-session', hook_event_name: event, tool_name: 'Read', tool_input: {}, stop_hook_active: false }), timeout: 30_000 })

@@ -117,10 +117,15 @@ if [ -n "$state_dir" ]; then
   owned_dir 750 "$lead" "$user" "$state_dir/cache"
   owned_dir 750 "$lead" "$user" "$state_dir/log"
   step runuser -u "$lead" -- sh -c "cd / && umask 027 && printf '%s\n' '$user' > '$state_dir/.scrum-team-state'"
+  # What U put in the drop folders is data, and nothing of L's follows or opens it as anything else: anything there that is not a plain file with one name (a link, a
+  # folder, a pipe, a second name of a file) is refused here, before the folders are made again, so that it is looked at.
+  drop="$state_dir/drop"
+  if [ -d "$drop" ]; then
+    odd="$(find "$drop" -mindepth 1 \( \( ! -type f ! -type d \) -o \( -type d ! -path "$drop/shell-runs" ! -path "$drop/auth-refusals" ! -path "$drop/identity" \) -o \( -type f -links +1 \) \) 2>/dev/null | head -n 1)"
+    [ -z "$odd" ] || die "$odd in $drop is not a plain file with one name; remove it (as $lead) and run again"
+  fi
   owned_dir 750 "$lead" "$user" "$state_dir/drop"
   for folder in shell-runs auth-refusals identity; do owned_dir 3770 "$lead" "$user" "$state_dir/drop/$folder"; done
-  # What U put in the drop folders is data: a link there is never followed by anything of L's, and is refused here so that it is looked at.
-  [ ! -d "$state_dir/drop" ] || [ -z "$(find "$state_dir/drop" -type l 2>/dev/null)" ] || die "$state_dir/drop holds a link; remove it (as $lead) and run again"
   step runuser -u "$lead" -- sh -c "cd / && touch '$state_dir/log/errors.log' && chgrp '$user' '$state_dir/log/errors.log' && chmod 660 '$state_dir/log/errors.log'"
 fi
 owned_dir 755 root root /var/lib/scrum-start
