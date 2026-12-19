@@ -167,3 +167,32 @@ describe('the standard error of the other machine', () => {
     assert.deepEqual(failed.run('h', ['x']), { isOk: false, output: '/tmp/x has a configuration already' })
   })
 })
+
+describe('a ticket that starts on a machine with a user for the team', () => {
+  const asUser = parseConfig({ ...base, techlead: 'Lead', members: ['Alice'], launch: { ...launch, ticket: { ...ticket, machines: { ...MACHINES, desk: { hostname: 'box', user: 'team-app' } } } } }) as Config
+
+  it('starts the window as that user, with no account or PATH of the harness\'s own', () => {
+    const w = world('')
+    assert.match(startTicket(asUser, w.ports, depsOf(state()), 'app#42', false), /^app-42: started/)
+    assert.equal(w.started.length, 1)
+    assert.equal(w.started[0]?.asUser, 'team-app')
+    assert.equal(w.started[0]?.env.PATH, undefined)
+    assert.equal(w.started[0]?.env.CLAUDE_CONFIG_DIR, undefined)
+  })
+
+  it('starts it as the harness\'s own user on a machine that names none', () => {
+    const w = world('')
+    assert.match(startTicket(config, w.ports, depsOf(state()), 'app#42', false), /^app-42: started/)
+    assert.equal(w.started[0]?.asUser, undefined)
+  })
+
+  it('does not write the trust answers of the harness\'s own login for it, and does not read its own login\'s configuration folder for the session', () => {
+    const trusting = parseConfig({ ...base, techlead: 'Lead', members: ['Alice'], launch: { ...launch, members: { ...launch.members, Alice: { dir, configDir: '/lead/.claude-a' } }, ticket: { ...ticket, trustedImports: ['/rules'], machines: { desk: { hostname: 'box', user: 'team-app' } } } } }) as Config
+    const approvals: string[] = []
+    const w = world('')
+    const ports = { ...w.ports, projectTrust: { ...w.ports.projectTrust, outsideImports: () => ['/rules/x.md'], approveImports: (...args: unknown[]) => void approvals.push(String(args[1])) } }
+    assert.match(startTicket(trusting, ports, depsOf(state(), { starter: 'Alice' }), 'app#42', false), /^app-42: started/)
+    assert.deepEqual(approvals, [])
+    assert.equal(w.started[0]?.env.CLAUDE_CONFIG_DIR, undefined)
+  })
+})

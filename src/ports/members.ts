@@ -31,4 +31,6 @@ export type LaunchPlan = {
   readonly dir: string
   readonly env: Readonly<Record<string, string>>
   readonly argv: readonly string[]
+  /** The operating-system user the window's program runs as (through `sudo`, in that user's home, with nothing of the harness's own environment); none: the harness's own user */
+  readonly asUser?: string
 }

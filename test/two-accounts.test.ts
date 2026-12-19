@@ -1,0 +1,153 @@
+import { beforeEach, describe, it } from 'node:test'
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { readDropJson } from '../src/store.ts'
+import { readShellRuns } from '../src/team/shell-wait.ts'
+
+// Two real accounts are needed to show that the user cannot reach the harness user's files: set SCRUM_TWO_ACCOUNTS=<harness user>:<team user> and
+// SCRUM_TWO_ACCOUNTS_STATE=<the state folder the script made>. The `team-user` job of the workflow makes both with the script, with `--apply`, and runs this.
+const accounts = process.env.SCRUM_TWO_ACCOUNTS?.split(':')
+const state = process.env.SCRUM_TWO_ACCOUNTS_STATE
+const script = join(import.meta.dirname, '..', 'scripts', 'setup-team-user.sh')
+
+describe('the team\'s user on a machine set up by the script', { skip: accounts?.length !== 2 || state === undefined }, () => {
+  const [lead = '', team = ''] = accounts ?? []
+  const root = state ?? ''
+  const asTeam = (...command: string[]): number | null => spawnSync('sudo', ['-n', '-u', team, '--', ...command], { encoding: 'utf8' }).status
+  const lay = (relative: string, text: string): string => {
+    const path = join(root, relative)
+    mkdirSync(join(path, '..'), { recursive: true })
+    writeFileSync(path, text, { mode: 0o640 })
+    return path
+  }
+  const setUp = () => spawnSync('sudo', ['-n', 'sh', script, '--user', team, '--lead-user', lead, '--state-dir', root, '--apply'], { encoding: 'utf8' })
+  /** What a test left in the drop folders is taken away, as the harness's user, which owns them. */
+  const clearDrop = (): void => {
+    for (const folder of ['shell-runs', 'auth-refusals', 'identity']) for (const name of readdirSync(join(root, 'drop', folder))) rmSync(join(root, 'drop', folder, name), { recursive: true, force: true })
+  }
+  const report = (name: string) => JSON.stringify({ sessionId: name, name: 'app-42', pid: null, run: { since: new Date().toISOString(), command: 'pnpm' } })
+
+  beforeEach(clearDrop)
+
+  it('is an account that is locked, with no password to guess', () => {
+    const status = spawnSync('sudo', ['-n', 'passwd', '-S', team], { encoding: 'utf8' }).stdout.trim().split(/\s+/)
+    assert.equal(status[1], 'L', `passwd -S: ${status.join(' ')}`)
+    const shadow = spawnSync('sudo', ['-n', 'getent', 'shadow', team], { encoding: 'utf8' }).stdout.trim().split(':')[1] ?? ''
+    assert.ok(shadow.startsWith('!'), 'the field of the password is locked')
+    assert.ok(!shadow.includes('$'), 'and holds no hash')
+  })
+
+  it('cannot write, rename, remove or link over the harness user\'s files: the configuration, the records, the shell patterns, the messages, the mark of the script', () => {
+    const files = ['config.json', 'cache/ticket-sessions.json', 'cache/shell-patterns', 'talk/inbox.json'].map((name) => lay(name, 'original'))
+    files.push(join(root, '.scrum-team-state'))
+    for (const file of files) {
+      const before = readFileSync(file, 'utf8')
+      assert.notEqual(asTeam('sh', '-c', `echo x > '${file}'`), 0, `write ${file}`)
+      assert.notEqual(asTeam('mv', file, `${file}.moved`), 0, `mv ${file}`)
+      assert.notEqual(asTeam('rm', file), 0, `rm ${file}`)
+      assert.notEqual(asTeam('ln', '-sf', '/etc/passwd', file), 0, `ln -sf ${file}`)
+      assert.notEqual(asTeam('ln', file, `${file}.hard`), 0, `ln ${file}`)
+      assert.equal(readFileSync(file, 'utf8'), before, file)
+    }
+    for (const folder of ['', 'cache', 'log', 'drop']) assert.notEqual(asTeam('touch', join(root, folder, 'planted')), 0, `touch in ${folder}`)
+    assert.notEqual(asTeam('mv', join(root, 'cache'), join(root, 'cache2')), 0)
+  })
+
+  it('writes what it reports in the drop folders, and cannot rename or remove the harness user\'s file there', () => {
+    const ours = lay('drop/shell-runs/l-owned.json', '{}')
+    assert.notEqual(asTeam('mv', ours, `${ours}.moved`), 0)
+    assert.notEqual(asTeam('rm', ours), 0)
+    assert.notEqual(asTeam('sh', '-c', `echo x > '${ours}'`), 0)
+    const note = join(root, 'drop', 'shell-runs', 'u1.json')
+    assert.equal(asTeam('sh', '-c', `printf '%s' '${report('u1')}' > '${note}'`), 0)
+    assert.deepEqual(readShellRuns(join(root, 'drop', 'shell-runs'), new Date(), true).map((one) => one.name), ['app-42'])
+    assert.equal(asTeam('rm', note), 0)
+    assert.equal(asTeam('sh', '-c', `echo x >> '${join(root, 'log', 'errors.log')}'`), 0)
+    assert.notEqual(asTeam('rm', join(root, 'log', 'errors.log')), 0)
+  })
+
+  it('cannot make the harness user read a link, or a second name of a file, as a report, or write through one', () => {
+    const secret = lay('cache/secret.json', report('secret').replace('app-42', 'leaked'))
+    const drop = join(root, 'drop', 'shell-runs')
+    assert.equal(asTeam('ln', '-s', secret, join(drop, 'soft.json')), 0, 'a link to the harness user\'s file can be made')
+    assert.notEqual(asTeam('ln', secret, join(drop, 'hard-of-secret.json')), 0, 'a second name of that file cannot')
+    assert.equal(asTeam('sh', '-c', `printf '%s' '${report('own')}' > '${join(drop, 'own.json')}'`), 0)
+    assert.equal(asTeam('ln', join(drop, 'own.json'), join(drop, 'second-name.json')), 0, 'a second name of its own file can be made')
+    for (const name of ['soft.json', 'own.json', 'second-name.json']) assert.equal(readDropJson(join(drop, name), null), null, name)
+    assert.equal(readShellRuns(drop, new Date(), true).some((one) => one.sessionId === 'secret'), false, 'the harness user\'s file is never taken as a report')
+    assert.equal(readFileSync(secret, 'utf8').includes('leaked'), true, 'the file is as it was')
+    assert.equal(existsSync(join(drop, 'soft.json')), false, 'a link is removed')
+  })
+
+  it('cannot hold the reading of the drop folder with a pipe, or break it with a folder', () => {
+    const drop = join(root, 'drop', 'shell-runs')
+    assert.equal(asTeam('mkfifo', join(drop, 'pipe.json')), 0)
+    assert.equal(asTeam('mkdir', join(drop, 'dir.json')), 0)
+    const program = `import { readShellRuns } from ${JSON.stringify(new URL('../src/team/shell-wait.ts', import.meta.url).href)}; console.log(readShellRuns(${JSON.stringify(drop)}, new Date(), true).length)`
+    const read = spawnSync(process.execPath, ['--experimental-strip-types', '--no-warnings', '--input-type=module', '-e', program], { encoding: 'utf8', timeout: 10_000 })
+    assert.equal(read.stdout.trim(), '0', read.stderr)
+    assert.ok(existsSync(join(drop, 'dir.json')), 'a folder is left where it is')
+    assert.equal(asTeam('rm', '-rf', join(drop, 'pipe.json'), join(drop, 'dir.json')), 0)
+  })
+
+  it('is not set up again over a pipe, a folder, a link or a second name in a drop folder, and is once they are gone', () => {
+    const drop = join(root, 'drop', 'auth-refusals')
+    const own = join(drop, 'own.json')
+    const odd: ReadonlyArray<readonly [string, readonly string[]]> = [
+      ['pipe', ['mkfifo', join(drop, 'pipe.json')]],
+      ['folder', ['mkdir', join(drop, 'dir.json')]],
+      ['link', ['ln', '-s', '/etc', join(drop, 'link.json')]],
+      ['second name', ['sh', '-c', `printf x > '${own}' && ln '${own}' '${join(drop, 'second.json')}'`]],
+    ]
+    for (const [what, make] of odd) {
+      assert.equal(asTeam(...make), 0, `makes a ${what}`)
+      const again = setUp()
+      assert.notEqual(again.status, 0, `${what}: ${again.stderr}`)
+      assert.match(again.stderr, /not a plain file with one name/, what)
+      assert.equal(asTeam('sh', '-c', `rm -rf '${join(drop, 'pipe.json')}' '${join(drop, 'dir.json')}' '${join(drop, 'link.json')}' '${join(drop, 'second.json')}' '${own}'`), 0)
+    }
+    const done = setUp()
+    assert.equal(done.status, 0, done.stderr)
+  })
+
+  it('runs its hooks for every event with what they report in the drop folders, and writes nothing else of the harness\'s', () => {
+    // The owner's file, as an editor makes it: closed, and of the owner's own group. The setup gives it the group of the team's user and the mode that group reads.
+    const config = join(root, 'config.json')
+    rmSync(config, { force: true })
+    writeFileSync(config, readFileSync(join(import.meta.dirname, '..', 'config.example.json'), 'utf8'), { mode: 0o600 })
+    assert.equal(spawnSync('chgrp', [lead, config]).status, 0)
+    assert.notEqual(asTeam('cat', config), 0, 'the user cannot read it before')
+    const set = setUp()
+    assert.equal(set.status, 0, set.stderr)
+    assert.equal(spawnSync('stat', ['-c', '%G:%a', config], { encoding: 'utf8' }).stdout.trim(), `${team}:640`)
+    assert.equal(asTeam('cat', config), 0, 'and can read it after')
+    // The checkout is the harness user's and may be closed to the team's user: the program is copied where every account can read it.
+    const code = mkdtempSync('/var/tmp/scrum-code-')
+    cpSync(join(import.meta.dirname, '..', 'src'), join(code, 'src'), { recursive: true })
+    cpSync(join(import.meta.dirname, '..', 'package.json'), join(code, 'package.json'))
+    chmodSync(code, 0o755)
+    spawnSync('chmod', ['-R', 'a+rX', code])
+    const cli = join(code, 'src', 'cli.ts')
+    const env = ['env', `SCRUM_STATE_DIR=${root}`, `SCRUM_DROP_DIR=${join(root, 'drop')}`, 'SCRUM_NAME=SWE1']
+    for (const event of ['SessionStart', 'UserPromptSubmit', 'PostToolUse', 'Notification', 'Stop']) {
+      const done = spawnSync('sudo', ['-n', '-u', team, ...env, process.execPath, '--experimental-strip-types', '--no-warnings', cli, 'hook', event], { encoding: 'utf8', input: JSON.stringify({ session_id: 'u-session', hook_event_name: event, tool_name: 'Read', tool_input: {}, stop_hook_active: false }), timeout: 30_000 })
+      assert.equal(done.status, 0, `${event}: ${done.stderr}`)
+      assert.doesNotMatch(done.stderr, /EACCES|permission denied/i, event)
+    }
+    const errors = existsSync(join(root, 'log', 'errors.log')) ? readFileSync(join(root, 'log', 'errors.log'), 'utf8') : ''
+    assert.deepEqual(readdirSync(join(root, 'drop', 'identity')), ['u-session.json'], `its identity is kept where it can write; the log of errors: ${errors}`)
+    assert.equal(existsSync(join(root, 'cache', 'heartbeats')), false, 'no heartbeat is written in the harness\'s folders')
+  })
+
+  it('has a start folder it can write and empty, and a folder above it it cannot write; and its key folder is closed to the harness user as to any other account', () => {
+    const start = `/var/lib/scrum-start/${team}`
+    assert.equal(asTeam('sh', '-c', `echo x > '${start}/probe.sh' && rm '${start}/probe.sh'`), 0)
+    assert.notEqual(asTeam('touch', '/var/lib/scrum-start/planted'), 0)
+    const keys = `/home/${team}/.local/share/agency/agent-keys`
+    assert.equal(asTeam('sh', '-c', `echo key > '${keys}/probe.key'`), 0)
+    assert.throws(() => readdirSync(keys), /EACCES/)
+    assert.equal(asTeam('rm', `${keys}/probe.key`), 0)
+  })
+})

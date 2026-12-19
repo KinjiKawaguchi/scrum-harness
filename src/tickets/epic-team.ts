@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmdirSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Config } from '../config.ts'
 import { parseConfig } from '../config.ts'
@@ -81,12 +81,21 @@ const configText = (raw: unknown): string => `${JSON.stringify(raw, null, 2)}\n`
  * `scrum epic-team write`: puts the configuration read from standard input into the state directory that `SCRUM_STATE_DIR` names, which must not have one. It is what
  * `create` runs on the other machines. The directory must be named in the environment: a missing one would be the default state directory of a team that exists.
  */
+/**
+ * Writes a team's configuration so that the owner writes it and the folder's group reads it (the team's operating-system user, whose group the state folder has,
+ * reads the configuration its hook needs), whatever the umask is. The folder closes it to everyone else.
+ */
+function writeConfigFile(path: string, text: string): void {
+  writeFileSync(path, text, { mode: 0o640 })
+  chmodSync(path, 0o640)
+}
+
 export function writeTeamConfig(stateDir: string | undefined, text: string): EpicTeamResult {
   if (stateDir === undefined || stateDir === '') return { isOk: false, text: 'SCRUM_STATE_DIR is not set: it names the state directory of the new team' }
   if (parseConfig(safeJson(text)) === null) return { isOk: false, text: 'the configuration read is not valid' }
   if (existsSync(join(stateDir, 'config.json'))) return { isOk: false, text: `${stateDir} has a configuration already` }
   mkdirSync(stateDir, { recursive: true })
-  writeFileSync(join(stateDir, 'config.json'), text, { mode: 0o600 })
+  writeConfigFile(join(stateDir, 'config.json'), text)
   return { isOk: true, text: `wrote ${join(stateDir, 'config.json')}` }
 }
 
@@ -244,7 +253,7 @@ export function createEpicTeam(request: EpicTeamRequest, ref: string): EpicTeamR
   const names = Object.entries(machines).sort(([, left], [, right]) => Number(right.ssh !== undefined) - Number(left.ssh !== undefined)).map(([name]) => name)
   const text = textFor(names.find((name) => machines[name]?.ssh === undefined && isHere(placementOf(name, machines), request.localMachine)))
   const writeHere: Step = {
-    run: () => { mkdirSync(dir, { recursive: true }); writeFileSync(join(dir, 'config.json'), text, { mode: 0o600 }); return null },
+    run: () => { mkdirSync(dir, { recursive: true }); writeConfigFile(join(dir, 'config.json'), text); return null },
     undo: () => removeTeamConfig(dir, request.keys).isOk,
   }
   const why = runSteps([...names.flatMap((name) => machineSteps(request, made, textFor(name), name, publicKeys)), writeHere])
