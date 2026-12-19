@@ -50,10 +50,11 @@ describe('the programs that git, ssh and a pager are told to run', () => {
 
 describe('a word that names a shell', () => {
   it('is read as a shell where a program of another is run, and not where it is an argument', () => {
-    for (const command of [`mystery sh -c '${RUN}'`, `mystery --flag bash -c '${RUN}'`, `mystery /bin/zsh -c '${RUN}'`, 'mystery -x dash', 'mystery bash'])
+    for (const command of [`mystery sh -c '${RUN}'`, `mystery --flag bash -c '${RUN}'`, `mystery /bin/zsh -c '${RUN}'`, 'mystery -x dash', 'mystery bash', 'mytool x bash -x', 'mytool x bash', 'mytool x /bin/sh', 'mytool x /usr/bin/env bash',
+      'strace -o out.txt sh -s', 'strace -o out.txt sh', 'systemd-run -p MemoryMax=1G sh -s', 'mytool x sh -s', 'mytool x sh', `printf '${RUN}' | strace -o out.txt sh -s`, `printf '${RUN}' | mytool x sh`])
       assert.equal(isRefused(command), true, command)
     for (const command of [`mytool -n 5 sh -c '${RUN}'`, `mytool build/bash -c '${RUN}'`, `mytool x y bash -lc '${RUN}'`, `mytool 5 zsh -ec '${RUN}'`]) assert.equal(isRefused(command), true, command)
-    for (const command of ['chmod +x sh', 'cp x sh', 'mv a zsh', 'mytool build/bash', 'mytool ./sh', 'rm -f dash', 'mytool x bash', 'install -m 755 tool bash', 'mytool -n 5 build/bash', 'mytool x bash -x', 'mytool 5 sh script.sh'])
+    for (const command of ['chmod +x sh', 'cp x sh', 'mv a zsh', 'mytool build/bash', 'mytool ./sh', 'rm -f dash', 'install -m 755 tool bash', 'mytool -n 5 build/bash', 'mytool x ./bash -x', 'mytool 5 ../sh script.sh', 'mytool 5 sh script.sh'])
       assert.equal(isRefused(command), false, command)
   })
 })

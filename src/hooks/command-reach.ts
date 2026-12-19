@@ -123,12 +123,12 @@ function optionValue(words: readonly string[], names: readonly string[]): string
 const HIDDEN_BEHIND = new Set([...SHELLS, 'eval', 'trap', 'xargs', ...GUARDED_PROGRAMS, ...WRITES_ANY, ...WRITES_LAST, 'dd'])
 
 /**
- * Whether the word at `index` is where a program is run and not an argument of the program before it: a bare name or an absolute path (a file or folder named like
- * a shell, `build/bash`, is not one), and nothing but options before it (`cp x sh` and `chmod +x sh` name a file).
+ * Whether the word at `index` can be a program that is run and not a path: a bare name or an absolute path, wherever it stands in the line (a program that is not known
+ * may take any words before the one it runs, so a position cannot tell). A relative path (`build/bash`, `./sh`) names a file or a folder.
  */
 function isProgramPosition(words: readonly string[], index: number): boolean {
   const word = words[index] as string
-  return (!word.includes('/') || word.startsWith('/')) && words.slice(1, index).every((before) => before.startsWith('-'))
+  return !word.includes('/') || word.startsWith('/')
 }
 
 /** Whether the word after `index` hands a string to the shell at `index` (`-c`, `-lc`, `-ec`), wherever the shell stands. */
