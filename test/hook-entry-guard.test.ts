@@ -1,0 +1,173 @@
+import { afterEach, beforeEach, describe, it } from 'node:test'
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { parseRuntime } from '../src/agency-runtime/config.ts'
+import type { Config } from '../src/config.ts'
+import { handleHook, type HookDeps } from '../src/hooks/handlers.ts'
+import { paths } from '../src/store.ts'
+import { fakePorts } from './fake-ports.ts'
+import { config as baseConfig } from './helpers.ts'
+import { ed25519Signer } from './talk-fixture.ts'
+
+const BIN = fileURLToPath(new URL('../bin/scrum', import.meta.url))
+const WHOLE = '\nset-status\n0\n0\nLead\nSWE1\n1\n'
+
+/** bin/scrum with a `node` that only records that it was started: what the entry point asks of node for a PreToolUse call, whatever its words look like. */
+function entry(patterns: string | null = WHOLE) {
+  const home = mkdtempSync(join(tmpdir(), 'scrum-entry-'))
+  const state = join(home, '.claude', 'scrum')
+  mkdirSync(join(state, 'cache'), { recursive: true })
+  if (patterns !== null) writeFileSync(join(state, 'cache', 'shell-patterns'), patterns)
+  mkdirSync(join(home, 'bin'))
+  const started = join(home, 'started.log')
+  writeFileSync(join(home, 'bin', 'node'), `#!/bin/sh\necho started >>${started}\ncat >/dev/null\n`)
+  chmodSync(join(home, 'bin', 'node'), 0o755)
+  const ask = (raw: string, stateDir: string = state): boolean => {
+    rmSync(started, { force: true })
+    const env = { PATH: `${join(home, 'bin')}:/usr/bin:/bin`, HOME: home, SCRUM_STATE_DIR: stateDir }
+    const done = spawnSync('/bin/sh', [BIN, 'hook', 'PreToolUse'], { input: raw, env, encoding: 'utf8', timeout: 30_000 })
+    assert.equal(done.status, 0)
+    assert.equal(done.stdout, '')
+    return existsSync(started)
+  }
+  const call = (command: string): string => JSON.stringify({ session_id: 'sid-1', tool_name: 'Bash', tool_input: { command, description: 'x' }, tool_use_id: 't' })
+  return { home, state, ask, call, ran: (command: string, stateDir?: string) => ask(call(command), stateDir) }
+}
+
+describe('what bin/scrum asks of node for a PreToolUse call', () => {
+  it('asks node for the words the patterns name, however the shell is made to write them', () => {
+    const { ran } = entry()
+    for (const command of ['scrum runtime < in.json', 'scrum r""untime < in.json', "scrum r'u'ntime", 'scrum r\\untime', 'scrum ""runtime', 'a=runt;b=ime; scrum "$a$b"', 'scrum "$(printf runtime)"', 'scrum `printf runtime`', 'scrum ${x}', 'scrum run{time,}', 'scrum runti?e', 'scrum runtim[e]', 's""et-status 1'])
+      assert.equal(ran(command), true, command)
+  })
+
+  it('asks node for a command that can hide a word whatever the word is, each way on its own', () => {
+    const { ran, ask } = entry()
+    for (const command of ['echo $HOME', 'x=ls; $x', 'echo `date`', 'echo a\\ b', 'ls *.ts', 'ls ?', 'ls [ab]', 'echo {a,b}', 'echo a""b', "echo a'b'", 'echo ""a', 'echo a"b"c'])
+      assert.equal(ran(command), true, command)
+    assert.equal(ask('{"session_id":"s","tool_name":"Bash","tool_input":{"command":["not","a","string"]}}'), true, 'a command that is not read')
+  })
+
+  it('asks node when the words of the call are written as JSON escapes', () => {
+    const { ask } = entry()
+    assert.equal(ask('{"session_id":"s","tool_name":"Bash","tool_input":{"command":"scrum \\u0072untime"}}'), true)
+    assert.equal(ask('{"session_id":"s","tool_name":"Edit","tool_input":{"file_path":"/x/\\u0063onfig.json"}}'), true)
+  })
+
+  it('does not ask node for ordinary work, so that a call that has nothing to do with a guard costs nothing', () => {
+    const { ran, ask, call } = entry()
+    for (const command of ['ls -la', 'pnpm test', 'git commit -m "fix: a thing"', "echo 'a b' | cat", 'gh pr create --title "feat: x" --body "y"', 'echo "a"\n"b"', "cat <<'EOF'\nhi\nEOF", 'git status && git diff'])
+      assert.equal(ran(command), false, command)
+    assert.equal(ask('{"session_id":"s","tool_name":"Read","tool_input":{"file_path":"/x/y.ts"}}'), false)
+    assert.equal(ran(`echo ${'word '.repeat(40_000)}`), false, 'a long command is read whole, not skipped')
+    assert.equal(call('ls').includes('"command"'), true)
+  })
+
+  it('asks node when the file of patterns is not there, cannot be read, or is a link', () => {
+    const missing = entry(null)
+    assert.equal(missing.ran('ls'), true, 'missing')
+    const removed = entry()
+    rmSync(join(removed.state, 'cache'), { recursive: true })
+    assert.equal(removed.ran('ls'), true, 'the folder removed')
+    const unreadable = entry()
+    chmodSync(join(unreadable.state, 'cache', 'shell-patterns'), 0o000)
+    assert.equal(unreadable.ran('ls'), true, 'unreadable')
+    const linked = entry()
+    const real = join(linked.home, 'elsewhere')
+    writeFileSync(real, WHOLE)
+    rmSync(join(linked.state, 'cache', 'shell-patterns'))
+    symlinkSync(real, join(linked.state, 'cache', 'shell-patterns'))
+    assert.equal(linked.ran('ls'), true, 'a link')
+  })
+
+  it('asks node when the state directory, or a folder above it down from the home, is a link', () => {
+    const state = entry()
+    const link = join(state.home, 'state-link')
+    symlinkSync(state.state, link)
+    assert.equal(state.ran('ls', link), true, 'the state directory')
+    const above = entry()
+    const moved = join(above.home, 'claude-real')
+    rmSync(moved, { recursive: true, force: true })
+    mkdirSync(moved)
+    writeFileSync(join(above.home, 'unused'), '')
+    const inside = join(above.home, '.claude')
+    const target = mkdtempSync(join(tmpdir(), 'scrum-entry-target-'))
+    mkdirSync(join(target, 'scrum', 'cache'), { recursive: true })
+    writeFileSync(join(target, 'scrum', 'cache', 'shell-patterns'), WHOLE)
+    rmSync(inside, { recursive: true })
+    symlinkSync(target, inside)
+    assert.equal(above.ran('ls'), true, 'a folder above')
+  })
+
+  it('asks node for every call when the file is not whole: no line for the words, no line for the guard, or a line for the guard that is not 0 or 1', () => {
+    for (const patterns of ['\n\n0\n0\nLead\nSWE1\n1\n', '\nset-status\n0\n0\nLead\nSWE1\n', '\nset-status\n0\n0\nLead\nSWE1\n01\n', '\nset-status\n0\n0\nLead\nSWE1\nyes\n', '\nset-status\n0\n0\nLead\nSWE1\n\n', `\nset-status\n0\n0\nLead\nSWE1\n${'9'.repeat(5000)}\n`, ''])
+      assert.equal(entry(patterns).ran('ls'), true, JSON.stringify(patterns.slice(0, 40)))
+  })
+
+  it('reads the line for the guard with the blanks taken off, so that a 1 that looks like a 1 is one', () => {
+    for (const line of ['1 ', ' 1', '1\r', '1\t']) {
+      const { ran } = entry(`\nset-status\n0\n0\nLead\nSWE1\n${line}\n`)
+      assert.equal(ran('scrum runtime'), true, JSON.stringify(line))
+      assert.equal(ran('ls'), false, `${JSON.stringify(line)} for ordinary work`)
+    }
+    const off = entry('\nset-status\n0\n0\nLead\nSWE1\n0\n')
+    assert.equal(off.ran('scrum runtime'), false, 'with the guard off the words of the guard do not ask')
+    assert.equal(off.ran('s""et-status'), true, 'the words of the other guard still do')
+  })
+
+  it('asks node when the call of the file tools names the file of patterns, the state directory or a folder above it', () => {
+    const { ask } = entry()
+    for (const path of ['/h/.claude/scrum/cache/shell-patterns', '/h/.claude/scrum', '/h/.claude'])
+      assert.equal(ask(JSON.stringify({ session_id: 's', tool_name: 'Write', tool_input: { file_path: path, content: 'x' } })), true, path)
+  })
+})
+
+describe('the self-guard on the guard\'s own inputs and on the words that hide a subcommand', () => {
+  let home: string
+  let before: string | undefined
+  beforeEach(() => {
+    before = process.env.HOME
+    home = mkdtempSync(join(tmpdir(), 'scrum-entry-home-'))
+    process.env.HOME = home
+  })
+  afterEach(() => {
+    if (before === undefined) delete process.env.HOME
+    else process.env.HOME = before
+  })
+
+  const on = (): Config => ({ ...baseConfig, runtime: parseRuntime({ talk: { enabled: true, rootKey: ed25519Signer().publicKey, owner: 'owner', org: 'acme', team: 'app' } }) }) as Config
+  const decide = (command: string, name = 'SWE1', tool = 'Bash', input: object | null = null) => {
+    const p = paths(join(home, '.claude', 'scrum'))
+    const deps: HookDeps = {
+      p, config: on(), now: new Date(), identity: { sessionId: `sid-${name}`, name, pid: null },
+      ports: { actions: fakePorts().actions, code: fakePorts().code, sessions: fakePorts().sessions }, spawnRefresh: () => undefined, spawnMoveRefused: () => undefined, spawnCheckpoint: () => undefined,
+    }
+    const result = handleHook('PreToolUse', { session_id: 's', tool_name: tool, tool_input: input ?? { command } }, deps)
+    return (result.stdout as { hookSpecificOutput?: { permissionDecision?: string } } | undefined)?.hookSpecificOutput?.permissionDecision
+  }
+  const state = (): string => join(home, '.claude', 'scrum')
+
+  it('refuses a runtime or signing subcommand that a variable or a substitution writes', () => {
+    for (const command of ['a=runt;b=ime; scrum "$a$b" < in.json', 'scrum "$(printf runtime)"', 'scrum `printf runtime`', 'agency "$x" --org acme', 'agency "$(printf decide)"', 'x=decide; ~/bin/agency "$x"'])
+      assert.equal(decide(command), 'deny', command)
+    for (const command of ['scrum board take acme#1', 'scrum lint', 'agency --help', 'agency status', 'echo "$HOME"'])
+      assert.equal(decide(command), undefined, command)
+  })
+
+  it('refuses to remove, move or link away the file of patterns, the folder it is in, the state directory, and the folders above it', () => {
+    const cache = join(state(), 'cache')
+    for (const command of [`rm ${join(cache, 'shell-patterns')}`, `rm -rf ${cache}`, `mv ${state()} ${state()}-gone`, `mv ~/.claude/scrum ~/x`, `mv ~/.claude ~/x`, `rm -rf ~/.claude/scrum`, `ln -sf /dev/null ${join(cache, 'shell-patterns')}`, `cd ${cache} && rm shell-patterns`, `cd ~/.claude && mv scrum x`, `echo x > ${join(cache, 'shell-patterns')}`, `cd ${state()} && mv . ../x`])
+      assert.equal(decide(command), 'deny', command)
+    for (const tool of ['Write', 'Edit']) assert.equal(decide('', 'SWE1', tool, { file_path: join(cache, 'shell-patterns'), content: 'x', old_string: 'a', new_string: 'b' }), 'deny', tool)
+  })
+
+  it('does not refuse what is inside those folders, which the node writes as its own cache, or a read of them', () => {
+    const cache = join(state(), 'cache')
+    for (const command of [`ls ${cache}`, `cat ${join(cache, 'shell-patterns')}`, `touch ${join(cache, 'node-compile', 'x')}`, `ls ~/.claude`, `cp a ~/.claude/other`])
+      assert.equal(decide(command), undefined, command)
+  })
+})

@@ -57,7 +57,7 @@ const WRITES_LAST = new Set(['cp', 'install', 'rsync', 'ditto'])
 const WRITE_CALLS = /(?:writeFile|writeSync|appendFile|copyFile|rename|symlink|unlink|rmSync|\.write\(|shutil|\bopen\([^)]*['"][wax+]|>>?\s*['"]?\$?[~/\w])/
 
 /** The names under the state directory that only the message store has, which are written relative to it after a `cd`. */
-const STORE_NAMES = ['talk/messages', 'talk/inbox', 'talk/agent-messages', 'talk/agent-inbox', 'talk/definitions', 'talk/awaiting', 'talk/feed', 'talk/queued', 'talk/definition-version', 'cache/ticket-sessions.json']
+const STORE_NAMES = ['cache/shell-patterns', 'talk/messages', 'talk/inbox', 'talk/agent-messages', 'talk/agent-inbox', 'talk/definitions', 'talk/awaiting', 'talk/feed', 'talk/queued', 'talk/definition-version', 'cache/ticket-sessions.json']
 
 /** The path with every symlink of the parts that exist resolved, so a link into the store or over the configuration is the file it points at. */
 function canonical(path: string): string {
@@ -81,7 +81,19 @@ function canonical(path: string): string {
 function isProtected(path: string, p: Paths): boolean {
   const stores = [join(p.dir, 'talk'), p.notices, p.ticketSessions]
   const inStore = (target: string, store: string): boolean => target === store || target.startsWith(`${store}${sep}`)
-  return [resolve(path), canonical(path)].some((target) => target === resolve(configPath(p.dir)) || target === canonical(configPath(p.dir)) || stores.some((store) => inStore(target, store) || inStore(target, canonical(store))))
+  const isExact = (target: string): boolean => guardInputs(p).some((one) => target === one || target === canonical(one))
+  return [resolve(path), canonical(path)].some((target) => target === resolve(configPath(p.dir)) || target === canonical(configPath(p.dir)) || isExact(target) || stores.some((store) => inStore(target, store) || inStore(target, canonical(store))))
+}
+
+/**
+ * What the hook decides by, which a session must not move, remove or link away: the file of patterns and the folder it is in, the state directory, and the folders above
+ * it down from the home. Each is protected as itself (what is in a folder is not the folder), so that the node's own cache is still written.
+ */
+function guardInputs(p: Paths): readonly string[] {
+  const home = homedir()
+  const above: string[] = []
+  for (let folder = dirname(p.dir); folder.startsWith(`${home}${sep}`); folder = dirname(folder)) above.push(folder)
+  return [p.shellPatterns, dirname(p.shellPatterns), p.dir, ...above]
 }
 
 /** A word of a command as a path: `~`, `$HOME` and `$SCRUM_STATE_DIR` are what they stand for. A word with another variable in it is not read. */
@@ -137,12 +149,15 @@ export function effective(words: readonly string[]): readonly string[] {
   return rest
 }
 
+/** Whether a subcommand is one of the runtime's, or is a word the line does not show (a variable or a substitution can stand for any of them). */
+const isRuntimeSubcommand = (word: string): boolean => RUNTIME_COMMANDS.has(word) || isSubstituted(word)
+
 function runsRuntime(words: readonly string[]): boolean {
   const name = basename(words[0] ?? '')
   const rest = words.slice(1)
-  if (name === 'scrum' || name === 'scrum.sh' || isSubstituted(words[0] ?? '')) return RUNTIME_COMMANDS.has(nonOptions(rest)[0] ?? '')
+  if (name === 'scrum' || name === 'scrum.sh' || isSubstituted(words[0] ?? '')) return isRuntimeSubcommand(nonOptions(rest)[0] ?? '')
   const script = name === 'node' ? rest.findIndex((word) => basename(word) === 'cli.ts') : -1
-  return script !== -1 && RUNTIME_COMMANDS.has(nonOptions(rest.slice(script + 1))[0] ?? '')
+  return script !== -1 && isRuntimeSubcommand(nonOptions(rest.slice(script + 1))[0] ?? '')
 }
 
 /** Where the first non-option argument of the `agency` CLI is, skipping the options that take a value; -1 when there is none. */
@@ -171,7 +186,9 @@ function printsOnlyItsHelp(rest: readonly string[]): boolean {
 const signs = (words: readonly string[]): boolean => {
   const name = basename(words[0] ?? '')
   const rest = words.slice(1)
-  return (name === 'agency' || isSubstituted(words[0] ?? '')) && SIGNING_COMMANDS.has(agencySubcommand(rest)) && !printsOnlyItsHelp(rest)
+  if (name !== 'agency' && !isSubstituted(words[0] ?? '')) return false
+  const subcommand = agencySubcommand(rest)
+  return (SIGNING_COMMANDS.has(subcommand) || isSubstituted(subcommand)) && !printsOnlyItsHelp(rest)
 }
 
 /** What a write is judged against: whether a word of a command names it, and the spellings by which an interpreter's code would. */
@@ -277,11 +294,11 @@ function executedByFind(words: readonly string[]): readonly SimpleCommand[] {
   })
 }
 
-/** The commands a line runs, with the ones inside `sh -c '...'` and `eval` read too. */
 /** How many shells or evals may stand in one another before the line is no longer read. */
 const MOST_SHELL_DEPTH = 3
 const UNREAD: SimpleCommand = { words: [TOO_DEEP], redirects: [] }
 
+/** The commands a line runs, with the ones inside `sh -c '...'` and `eval` read too. */
 function allCommands(source: string, depth = 0): readonly SimpleCommand[] {
   const commands = simpleCommands(source)
   const isTooDeep = depth >= MOST_SHELL_DEPTH
