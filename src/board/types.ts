@@ -57,6 +57,8 @@ export type BoardItem = {
   readonly partOf?: string | null
   /** How many sub-issues an issue has (fetched from github.com, and elsewhere with a dispatch, alerts, or activity config). An issue with some is an epic: nobody works on it itself */
   readonly subIssues?: number
+  /** How many of its sub-issues are closed (read with their number) */
+  readonly subIssuesCompleted?: number
 }
 
 /** Open issues of the target repositories, including those outside the board. */
