@@ -17,6 +17,9 @@
 #   /home/U/repos, /home/U/worktrees         U's clones and worktrees (the group reads)
 #   --checkout DIR                           the harness's checkout that U's hooks run (default: the checkout this script is in); it, like the state folder, must be
 #                                            outside L's home folder, which U cannot enter
+#   --tools-dir DIR                          the folder of the programs U's session runs (node, gh, the product's programs) and of a copy of the harness's checkout, which the
+#                                            harness's user fills and renews with scripts/publish-team-tools.sh (no sudo); L's, mode 755; the sudo rule puts DIR/bin first on the
+#                                            PATH of U's sessions, and of U's sessions only
 #   --needs PATH, --reads PATH               a program or folder U's session runs or enters (--needs), or a file it reads (--reads), that the machine's entry names (the product's
 #                                            program, the data it reads); each is checked as U, and each may be given more than once
 #   --state-dir DIR                          the team's harness state: L owns it and U's group only reads it (mode 2750: the group bit is set, so a file L makes in
@@ -27,12 +30,14 @@
 #   DIR/log/errors.log                       one file L made and U's group may write; U cannot replace it
 #   /var/lib/scrum-start/U                   where L leaves the start scripts of long first messages for U to read and remove (L and the group of U only)
 #   /etc/sudoers.d/scrum-team-U              L may run commands as U without a password, and as no one else
-set -eu
+# No pattern in an argument is expanded (the paths named by --needs and --reads are looked at as they are written).
+set -euf
 
 user=''
 lead=''
 state_dir=''
 checkout=''
+tools_dir=''
 needs=''
 reads=''
 apply=0
@@ -42,6 +47,7 @@ while [ $# -gt 0 ]; do
     --lead-user) lead="${2:-}"; shift 2 ;;
     --state-dir) state_dir="${2:-}"; shift 2 ;;
     --checkout) checkout="${2:-}"; shift 2 ;;
+    --tools-dir) tools_dir="${2:-}"; shift 2 ;;
     --needs) [ -n "${2:-}" ] || { echo "--needs takes a path" >&2; exit 2; }; needs="$needs$2
 "; shift 2 ;;
     --reads) [ -n "${2:-}" ] || { echo "--reads takes a path" >&2; exit 2; }; reads="$reads$2
@@ -63,6 +69,9 @@ case "$state_dir" in *..*) die "--state-dir may not hold .." ;; esac
 [ -n "$checkout" ] || checkout="$(cd "$(dirname "$0")/.." && pwd -P)"
 case "$checkout" in /*) ;; *) die "--checkout must be an absolute path" ;; esac
 case "$checkout" in *[!A-Za-z0-9_./-]*) die "--checkout may hold only letters, digits and _ . / -" ;; esac
+case "$tools_dir" in '' | /*) ;; *) die "--tools-dir must be an absolute path" ;; esac
+case "$tools_dir" in *[!A-Za-z0-9_./-]*) die "--tools-dir may hold only letters, digits and _ . / -" ;; esac
+case "$tools_dir" in *..*) die "--tools-dir may not hold .." ;; esac
 # Every other path that the entry of the machine names and that U's session runs or reads (the product's program, the data it reads) is named here.
 for path in $needs $reads; do
   case "$path" in /*) ;; *) die "--needs and --reads take absolute paths ($path)" ;; esac
@@ -103,6 +112,9 @@ home="/home/$user"
 keys="$home/.local/share/agency/agent-keys"
 start="/var/lib/scrum-start/$user"
 rule="/etc/sudoers.d/scrum-team-$user"
+# What the sessions of U find by name: the tools folder first (when there is one), then U's own programs (the product it installs for itself, and what its toolchains put in `.cargo/bin`), then the system's.
+system_path="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+if [ -n "$tools_dir" ]; then session_path="$tools_dir/bin:$home/.local/bin:$home/.cargo/bin:$system_path"; else session_path="$system_path"; fi
 
 # The owner and the mode of a path (GNU stat, else BSD stat).
 owner_of() { stat -c %U "$1" 2>/dev/null || stat -f %Su "$1" 2>/dev/null || true; }
@@ -125,12 +137,15 @@ check_ancestors() {
 }
 # The harness user's home folder is the way to everything of its that is open to others, so others may not enter it: a mode that gives them anything is said, not changed.
 lead_home="$(getent passwd "$lead" 2>/dev/null | cut -d: -f6 || true)"
+# The home folder may be a link to the folder it is made in (a home on another disk): it is the folder that is looked at.
+[ -z "$lead_home" ] || [ ! -d "$lead_home" ] || lead_home="$(cd "$lead_home" && pwd -P)"
 if [ -n "$lead_home" ] && [ -d "$lead_home" ]; then
   case "$(mode_of "$lead_home")" in
     *[1-7]) echo "warning: the home folder of $lead ($lead_home) can be entered by other accounts; make it mode 750 or 700 (chmod 750 $lead_home)" >&2 ;;
   esac
 fi
 [ -z "$state_dir" ] || check_ancestors "$state_dir"
+[ -z "$tools_dir" ] || check_ancestors "$tools_dir"
 if [ "$state_dir" != '' ] && [ -e "$state_dir" ]; then
   [ "$(cat "$state_dir/.scrum-team-state" 2>/dev/null || true)" = "$user" ] || die "$state_dir exists and was not made by this script for $user, so it is refused: move it away, or let the script make it"
 fi
@@ -175,31 +190,61 @@ if [ -n "$state_dir" ]; then
   step runuser -u "$lead" -- sh -c "cd / && if [ -f '$state_dir/config.json' ] && [ ! -L '$state_dir/config.json' ]; then chgrp '$user' '$state_dir/config.json' && chmod 640 '$state_dir/config.json'; fi"
   step runuser -u "$lead" -- sh -c "cd / && touch '$state_dir/log/errors.log' && chgrp '$user' '$state_dir/log/errors.log' && chmod 660 '$state_dir/log/errors.log'"
 fi
+if [ -n "$tools_dir" ]; then
+  lead_group="$(id -gn "$lead" 2>/dev/null || echo "$lead")"
+  owned_dir 755 "$lead" "$lead_group" "$tools_dir"
+  owned_dir 755 "$lead" "$lead_group" "$tools_dir/bin"
+fi
 owned_dir 755 root root /var/lib/scrum-start
 owned_dir 2770 "$lead" "$user" "$start"
 
 reach_all() {
   [ -z "$state_dir" ] || reach -x "$state_dir"
-  reach -x "$checkout/bin/scrum"
-  if [ "$apply" = 1 ]; then
-    # The program, not only the file: the checkout's own code is read, and node is found, by the user.
-    runuser -u "$user" -- "$checkout/bin/scrum" help >/dev/null 2>&1 || die "$user cannot run $checkout/bin/scrum (it needs to read the checkout, and node on its path)"
-  else
-    printf '%s\n' "runuser -u $user -- $checkout/bin/scrum help"
+  [ -z "$tools_dir" ] || reach -x "$tools_dir/bin"
+  # A checkout inside the tools folder is put there by scripts/publish-team-tools.sh, after this script made the folder: on the first run it is not there yet, and the next run looks.
+  case "$tools_dir" in
+    '') ;;
+    *) case "$checkout" in "$tools_dir"/*) if [ "$apply" = 1 ] && [ ! -e "$checkout/bin/scrum" ]; then echo "note: $checkout is not there yet: fill $tools_dir with scripts/publish-team-tools.sh and run this script again to check" >&2; checkout_missing=1; fi ;; esac ;;
+  esac
+  if [ "${checkout_missing:-0}" = 0 ]; then
+    reach -x "$checkout/bin/scrum"
+    if [ "$apply" = 1 ]; then
+      # The program, not only the file: the checkout's own code is read, and node is found, by the user.
+      if ! runuser -u "$user" -- env "PATH=$session_path" "$checkout/bin/scrum" help >/dev/null 2>&1; then
+        # The tools folder is made here and filled by the harness's user afterwards, so on the first run it holds no node yet: that is said, and the next run looks again.
+        if [ -n "$tools_dir" ] && [ ! -e "$tools_dir/bin/node" ]; then
+          echo "note: $user cannot run $checkout/bin/scrum yet, since $tools_dir/bin has no node: fill it (scripts/publish-team-tools.sh) and run this script again to check" >&2
+        else
+          die "$user cannot run $checkout/bin/scrum (it needs to read the checkout, and node on its path: $session_path)"
+        fi
+      fi
+    else
+      printf '%s\n' "runuser -u $user -- env PATH=$session_path $checkout/bin/scrum help"
+    fi
   fi
-  for path in $needs; do reach -x "$path"; done
+  # A program that is run is read too (a script is read by its interpreter).
+  for path in $needs; do reach -x "$path"; reach -r "$path"; done
   for path in $reads; do reach -r "$path"; done
 }
-
 reach_all
+
+# The file of the rule, written and printed by this one function: the dry run shows the lines that apply writes. L may run commands as U; and, for U only (`Defaults>U`,
+# not a rule for every run-as user, which would give root's `sudo` this path too), the programs the sessions of U find by name.
+rule_text() {
+  printf '%s ALL=(%s) NOPASSWD: ALL\n' "$lead" "$user"
+  [ -z "$tools_dir" ] || printf 'Defaults>%s secure_path="%s"\n' "$user" "$session_path"
+}
 
 if [ "$apply" = 1 ]; then
   scratch="$(mktemp)"
   trap 'rm -f "$scratch"' EXIT
-  printf '%s ALL=(%s) NOPASSWD: ALL\n' "$lead" "$user" > "$scratch"
+  rule_text > "$scratch"
   visudo -cf "$scratch" >/dev/null
   install -m 440 -o root -g root "$scratch" "$rule"
+  # The whole of the sudo configuration is read again with the rule in it: one that does not parse together with the rest is taken away, not left to lock sudo.
+  visudo -c >/dev/null || { rm -f "$rule"; die "the sudo configuration does not parse with $rule: it was removed"; }
 else
-  printf '%s\n' "install -m 440 -o root -g root <the rule: $lead ALL=($user) NOPASSWD: ALL> $rule"
+  printf '%s\n' "install -m 440 -o root -g root <the lines below> $rule"
+  rule_text | sed 's/^/  rule: /'
 fi
 echo "done: set machines.<machine>.user to $user, and log in as $user once (claude, gh) as the notes at the top of this script say. $lead joins the group of $user at its next login."

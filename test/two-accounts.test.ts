@@ -1,7 +1,8 @@
 import { beforeEach, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { readDropJson } from '../src/store.ts'
 import { readShellRuns } from '../src/team/shell-wait.ts'
@@ -11,9 +12,10 @@ import { readShellRuns } from '../src/team/shell-wait.ts'
 const accounts = process.env.SCRUM_TWO_ACCOUNTS?.split(':')
 const state = process.env.SCRUM_TWO_ACCOUNTS_STATE
 const checkout = process.env.SCRUM_TWO_ACCOUNTS_CHECKOUT ?? ''
+const tools = process.env.SCRUM_TWO_ACCOUNTS_TOOLS ?? ''
 const script = join(import.meta.dirname, '..', 'scripts', 'setup-team-user.sh')
 
-describe('the team\'s user on a machine set up by the script', { skip: accounts?.length !== 2 || state === undefined || checkout === '' }, () => {
+describe('the team\'s user on a machine set up by the script', { skip: accounts?.length !== 2 || state === undefined || checkout === '' || tools === '' }, () => {
   const [lead = '', team = ''] = accounts ?? []
   const root = state ?? ''
   const asTeam = (...command: string[]): number | null => spawnSync('sudo', ['-n', '-u', team, '--', ...command], { encoding: 'utf8' }).status
@@ -23,7 +25,7 @@ describe('the team\'s user on a machine set up by the script', { skip: accounts?
     writeFileSync(path, text, { mode: 0o640 })
     return path
   }
-  const setUp = () => spawnSync('sudo', ['-n', 'sh', script, '--user', team, '--lead-user', lead, '--state-dir', root, '--checkout', checkout, '--apply'], { encoding: 'utf8' })
+  const setUp = () => spawnSync('sudo', ['-n', 'sh', script, '--user', team, '--lead-user', lead, '--state-dir', root, '--tools-dir', tools, '--checkout', checkout, '--apply'], { encoding: 'utf8' })
   /** What a test left in the drop folders is taken away, as the harness's user, which owns them. */
   const clearDrop = (): void => {
     for (const folder of ['shell-runs', 'auth-refusals', 'identity']) for (const name of readdirSync(join(root, 'drop', folder))) rmSync(join(root, 'drop', folder, name), { recursive: true, force: true })
@@ -144,6 +146,60 @@ describe('the team\'s user on a machine set up by the script', { skip: accounts?
       chmodSync(home, before)
       for (const folder of [closed, open, unreadable]) spawnSync('sudo', ['-n', 'rm', '-rf', folder])
     }
+  })
+
+  it('finds the programs of the tools folder first, in sessions that run as it and in no other, cannot change them, and runs the checkout there with them', () => {
+    // Earlier rows set the account up again with other options, and the rule is what the options of the last run say.
+    const reset = setUp()
+    assert.equal(reset.status, 0, reset.stderr)
+    const pathOf = (...as: string[]): string => spawnSync('sudo', ['-n', ...as, 'sh', '-c', 'printf %s "$PATH"'], { encoding: 'utf8' }).stdout
+    assert.ok(pathOf('-u', team, '--').startsWith(`${tools}/bin:`), pathOf('-u', team, '--'))
+    assert.ok(pathOf('-H', '-u', team, '--').includes(`/home/${team}/.local/bin`), 'the user\'s own programs follow')
+    // The path is the team's user's alone: sudo as root, and sudo as the harness's user, find the system's programs and not the user's or the tools folder.
+    for (const as of [[], ['-u', lead]]) {
+      const path = pathOf(...as, '--')
+      assert.equal(path.includes(tools), false, `sudo ${as.join(' ')}: ${path}`)
+      assert.equal(path.includes(`/home/${team}`), false, `sudo ${as.join(' ')}: ${path}`)
+    }
+    const systemPath = '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'
+    const rule = spawnSync('sudo', ['-n', 'cat', `/etc/sudoers.d/scrum-team-${team}`], { encoding: 'utf8' }).stdout
+    assert.equal(rule, `${lead} ALL=(${team}) NOPASSWD: ALL\nDefaults>${team} secure_path="${tools}/bin:/home/${team}/.local/bin:/home/${team}/.cargo/bin:${systemPath}"\n`, 'the file is the two lines and no others')
+    const version = spawnSync('sudo', ['-n', '-H', '-u', team, '--', 'node', '--version'], { encoding: 'utf8' })
+    assert.equal(version.stdout.trim(), process.version, version.stderr)
+    const help = spawnSync('sudo', ['-n', '-H', '-u', team, '--', join(checkout, 'bin', 'scrum'), 'help'], { encoding: 'utf8' })
+    assert.equal(help.status, 0, help.stderr)
+    assert.notEqual(asTeam('sh', '-c', `echo x > '${tools}/bin/node'`), 0, 'a program there is not the user\'s to change')
+    assert.notEqual(asTeam('sh', '-c', `echo x > '${tools}/bin/evil'`), 0, 'nor is the folder')
+    assert.equal(statSync(join(tools, 'bin', 'node')).uid, process.getuid?.(), 'the harness user\'s own file')
+    // The copy of the harness's checkout in the folder is run by the harness's user (the node's ssh command names it) as well as by the team's user: nothing in it, nor the link, nor the folder, is the team's to change.
+    const copy = readlinkSync(join(tools, 'scrum-harness'))
+    assert.match(copy, /^checkouts\//)
+    const attempts: ReadonlyArray<readonly [string, readonly string[]]> = [
+      ['write the program of the checkout', ['sh', '-c', `echo x >> '${tools}/scrum-harness/bin/scrum'`]],
+      ['write a source file of it', ['sh', '-c', `echo x >> '${tools}/scrum-harness/src/cli.ts'`]],
+      ['make a file in its source folder', ['touch', `${tools}/scrum-harness/src/planted.ts`]],
+      ['make a file in its folder', ['touch', `${tools}/${copy}/planted`]],
+      ['make a file among the checkouts', ['touch', `${tools}/checkouts/planted`]],
+      ['make a folder among the checkouts', ['mkdir', `${tools}/checkouts/planted`]],
+      ['point the link elsewhere', ['ln', '-sfn', '/tmp', `${tools}/scrum-harness`]],
+      ['remove the link', ['rm', '-f', `${tools}/scrum-harness`]],
+      ['make a file in the tools folder', ['touch', `${tools}/planted`]],
+    ]
+    for (const [what, command] of attempts) assert.notEqual(asTeam(...command), 0, `the team's user cannot ${what}`)
+    assert.equal(readlinkSync(join(tools, 'scrum-harness')), copy, 'the link is where it was')
+  })
+
+  it('does not publish as root, and refuses a tools folder under a folder that others can write', () => {
+    const publish = join(import.meta.dirname, '..', 'scripts', 'publish-team-tools.sh')
+    const asRoot = spawnSync('sudo', ['-n', 'sh', publish, '--tools-dir', tools, '--checkout', checkout, '--apply'], { encoding: 'utf8' })
+    assert.equal(asRoot.status, 2, asRoot.stderr)
+    const open = mkdtempSync(join(tmpdir(), 'scrum-tools-open-'))
+    chmodSync(open, 0o777)
+    const refused = spawnSync('sh', [script, '--user', 'team-ancestor', '--lead-user', lead, '--tools-dir', join(open, 'tools')], { encoding: 'utf8' })
+    assert.equal(refused.status, 2, refused.stderr)
+    assert.match(refused.stderr, /can be written by the group or others/)
+    chmodSync(open, 0o755)
+    assert.equal(spawnSync('sh', [script, '--user', 'team-ancestor', '--lead-user', lead, '--tools-dir', join(open, 'tools')], { encoding: 'utf8' }).status, 0)
   })
 
   it('is not set up again over a pipe, a folder, a link or a second name in a drop folder, and is once they are gone', () => {
