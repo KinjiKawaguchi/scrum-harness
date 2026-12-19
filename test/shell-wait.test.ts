@@ -1,10 +1,9 @@
 import { beforeEach, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, readdirSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { commandLineOf, COMMAND_MAX, lintShellWaits, noteShellRun, readShellRuns, SHELL_WAIT_MINUTES, type ShellRunFile } from '../src/team/shell-wait.ts'
-import { looksSecret } from '../src/talk/secrets.ts'
+import { lintShellWaits, noteShellRun, readShellRuns, SHELL_WAIT_MINUTES, type ShellRunFile } from '../src/team/shell-wait.ts'
 import { NOW } from './helpers.ts'
 
 let dir: string
@@ -18,9 +17,22 @@ beforeEach(() => {
 })
 
 describe('noting a shell call', () => {
-  it('keeps the first line of a Bash call, with when it began and who runs it', () => {
-    noteShellRun(dir, identity, 'PreToolUse', bash('\n  pnpm test --watch=false\nsecond line'), NOW)
-    assert.deepEqual(kept(), { sessionId: 'sid-1', name: 'app-42', pid: process.pid, run: { since: NOW.toISOString(), command: 'pnpm test --watch=false' } })
+  it('keeps the name of the program of a Bash call, with when it began and who runs it, and no argument', () => {
+    noteShellRun(dir, identity, 'PreToolUse', bash('\n  pnpm test --watch=false --token=abc123\nsecond line'), NOW)
+    assert.deepEqual(kept(), { sessionId: 'sid-1', name: 'app-42', pid: process.pid, run: { since: NOW.toISOString(), command: 'pnpm' } })
+    assert.equal(readFileSync(join(dir, 'sid-1.json'), 'utf8').includes('abc123'), false)
+  })
+
+  it('writes the note for the user only: the file 0600 and its folder 0700', () => {
+    const own = join(dir, 'runs')
+    noteShellRun(own, identity, 'PreToolUse', bash('sleep 3600'), NOW)
+    assert.equal(statSync(own).mode & 0o777, 0o700)
+    assert.equal(statSync(join(own, 'sid-1.json')).mode & 0o777, 0o600)
+    const older = join(dir, 'older')
+    mkdirSync(older, { mode: 0o755 })
+    chmodSync(older, 0o755)
+    noteShellRun(older, identity, 'PreToolUse', bash('sleep 3600'), NOW)
+    assert.equal(statSync(older).mode & 0o777, 0o700, 'a folder that was there is made private too')
   })
 
   it('keeps nothing for a call that runs in the background, another tool, or a command that is no text', () => {
@@ -36,11 +48,12 @@ describe('noting a shell call', () => {
       assert.notEqual(kept(), null, `${end}: noted`)
       noteShellRun(dir, identity, end, { tool_name: 'Read' }, at(1))
       assert.equal(kept(), null, `${end}: forgotten`)
+      assert.equal(existsSync(join(dir, 'sid-1.json')), false, `${end}: the file is removed, not emptied`)
     }
     noteShellRun(dir, identity, 'PreToolUse', bash('sleep 3600'), NOW)
     noteShellRun(dir, identity, 'PreToolUse', { tool_name: 'Read', tool_input: { file_path: '/x' } }, at(1))
     noteShellRun(dir, identity, 'Notification', { notification_type: 'idle_prompt' }, at(1))
-    assert.equal(kept()?.run?.command, 'sleep 3600')
+    assert.equal(kept()?.run.command, 'sleep')
   })
 
   it('makes no file for a session that waits for nothing', () => {
@@ -49,22 +62,13 @@ describe('noting a shell call', () => {
     assert.deepEqual(readdirSync(dir), [])
   })
 
-  it('keeps 100 characters of the line, and only the first word of a command that looks like a secret', () => {
-    assert.equal(commandLineOf('x'.repeat(300)).length, COMMAND_MAX)
-    const secret = `curl -H "Authorization: Bearer ghp_${'a1B2'.repeat(6)}" https://example.com`
-    assert.equal(looksSecret(secret), true)
-    assert.equal(commandLineOf(secret), 'curl (the rest is not shown)')
-    assert.equal(commandLineOf('echo \u202ehidden'), 'echo ?hidden')
-    noteShellRun(dir, identity, 'PreToolUse', bash(secret), NOW)
-    assert.equal(JSON.stringify(kept()).includes('ghp_'), false)
-  })
-
   it('lets a session whose process is gone drop out, and one whose process is not known stay for six hours', () => {
     noteShellRun(dir, { ...identity, pid: 2 ** 22 + 99999 }, 'PreToolUse', bash('sleep 1'), NOW)
     assert.deepEqual(readShellRuns(dir, NOW), [])
     noteShellRun(dir, { ...identity, sessionId: 'sid-2', pid: null }, 'PreToolUse', bash('sleep 2'), NOW)
-    assert.equal(readShellRuns(dir, at(5 * 60))[0]?.run?.command, 'sleep 2')
+    assert.equal(readShellRuns(dir, at(5 * 60))[0]?.run.command, 'sleep')
     assert.deepEqual(readShellRuns(dir, at(7 * 60)), [])
+    assert.deepEqual(readdirSync(dir), [], 'the files of sessions that are gone are removed')
     writeFileSync(join(dir, 'broken.json'), '{')
     assert.deepEqual(readShellRuns(dir, at(7 * 60)), [])
   })
@@ -80,8 +84,8 @@ describe('M-SHELL-WAIT', () => {
     assert.equal(findings[0]?.message, `app-42 has waited ${SHELL_WAIT_MINUTES + 5} minutes for its own shell command: pnpm test`)
   })
 
-  it('says nothing of a session that waits for nothing, or whose time is not a time', () => {
-    assert.deepEqual(lintShellWaits([{ ...file('x', NOW), run: null }, { ...file('x', NOW), run: { since: 'never', command: 'x' } }], at(600)), [])
+  it('says nothing of a session whose time is not a time', () => {
+    assert.deepEqual(lintShellWaits([{ ...file('x', NOW), run: { since: 'never', command: 'x' } }], at(600)), [])
   })
 
   it('is another finding for the next call, so that an acknowledgement of one does not silence the next', () => {

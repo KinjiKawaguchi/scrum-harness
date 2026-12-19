@@ -1,52 +1,51 @@
-import { readdirSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { makeFinding, type Finding } from '../findings/types.ts'
-import { isPidAlive, readJson, withLock, writeJson } from '../store.ts'
-import { looksSecret } from '../talk/secrets.ts'
-import { printable } from '../talk/text-rule.ts'
+import { programNameOf } from '../hooks/program-name.ts'
+import { isPidAlive, readJson, replaceFile, withLock } from '../store.ts'
 import type { Identity } from './identity.ts'
 
 /**
  * A session that waits for its own shell command (a Bash call that has not returned). The `PreToolUse` hook notes the call, and any later `PostToolUse` of the
- * session (the call's own, or another tool's), the next prompt, the end of the turn and the end of the session forget it, so what is left is a call that is still
- * running. A call that fails raises no `PostToolUse` of its own, and the next tool the session uses ends it. So a command that runs while another tool of the same turn
- * returns (several calls at once) is not followed any longer. A call that runs in the background returns at once and is not noted. Only the first line of the
- * command is kept, cut at `COMMAND_MAX` characters, and not at all when it looks like a secret.
+ * session (the call's own, or another tool's), the next prompt, the end of the turn and the end of the session remove the note, so what is left is a call that is
+ * still running. A call that fails raises no `PostToolUse` of its own, and the next tool the session uses ends it. So a command that runs while another tool of the same
+ * turn returns (several calls at once) is not followed any longer. A call that runs in the background returns at once and is not noted.
+ *
+ * Only the name of the program is kept (`cargo`, `npm`, `ssh`), never an argument: see `programNameOf`. The note is a file of its own for each session under the state
+ * directory, readable by the user only, and it is removed when the call ends, and when a reader finds its session gone.
  */
 
 /** How long a shell command may run before the session is reported as waiting for it. */
 export const SHELL_WAIT_MINUTES = 30
-export const COMMAND_MAX = 100
 
-/** What is kept for one session: who it is, and the shell call it is waiting for (none once it returned). */
-export type ShellRunFile = { readonly sessionId: string; readonly name: string; readonly pid: number | null; readonly run: { readonly since: string; readonly command: string } | null }
+/** What is kept for one session: who it is, and the shell call it is waiting for. */
+export type ShellRunFile = { readonly sessionId: string; readonly name: string; readonly pid: number | null; readonly run: { readonly since: string; readonly command: string } }
 
 const isFile = (value: unknown): value is ShellRunFile =>
-  typeof value === 'object' && value !== null && typeof (value as ShellRunFile).sessionId === 'string' && typeof (value as ShellRunFile).name === 'string' && 'run' in value
-
-/** The line of a command that is kept: its first line that holds something, cut; only its first word when the command looks like a secret. */
-export function commandLineOf(command: string): string {
-  const line = command.split(/\r?\n/).map((one) => one.trim()).find((one) => one !== '') ?? ''
-  if (looksSecret(command)) return `${printable(line.split(/\s+/)[0] ?? '', COMMAND_MAX)} (the rest is not shown)`
-  return printable(line, COMMAND_MAX)
-}
+  typeof value === 'object' && value !== null && typeof (value as ShellRunFile).sessionId === 'string' && typeof (value as ShellRunFile).name === 'string' && typeof (value as ShellRunFile).run === 'object' && (value as ShellRunFile).run !== null
 
 const fileOf = (dir: string, sessionId: string): string => join(dir, `${sessionId.replace(/[^A-Za-z0-9_-]/g, '_')}.json`)
 
 /** The events after which the session's shell call has returned or will not. */
 const ENDS: readonly string[] = ['PostToolUse', 'PostToolUseFailure', 'UserPromptSubmit', 'Stop', 'SessionEnd', 'StopFailure']
 
-/** Notes or forgets the session's shell call for a hook event. */
+/** Notes or removes the session's shell call for a hook event. */
 export function noteShellRun(dir: string, identity: Identity, event: string, input: Readonly<Record<string, unknown>>, now: Date): void {
   const path = fileOf(dir, identity.sessionId)
   const toolInput = (input.tool_input ?? {}) as { command?: unknown; run_in_background?: unknown }
   const isStart = event === 'PreToolUse' && input.tool_name === 'Bash' && typeof toolInput.command === 'string' && toolInput.run_in_background !== true
   if (!isStart && !ENDS.includes(event)) return
-  const run = isStart ? { since: now.toISOString(), command: commandLineOf(toolInput.command as string) } : null
+  // Most events end nothing: only a session with a note takes the lock.
+  if (!isStart && !existsSync(path)) return
+  // The lock is made in the same folder, so the folder is made first, for the user only.
+  if (isStart) {
+    mkdirSync(dir, { recursive: true, mode: 0o700 })
+    chmodSync(dir, 0o700)
+  }
   const write = () => {
-    // Nothing is made for a session that waits for nothing.
-    if (run === null && !isFile(readJson<unknown>(path, null))) return
-    writeJson(path, { sessionId: identity.sessionId, name: identity.name, pid: identity.pid, run } satisfies ShellRunFile)
+    if (!isStart) return rmSync(path, { force: true })
+    const file: ShellRunFile = { sessionId: identity.sessionId, name: identity.name, pid: identity.pid, run: { since: now.toISOString(), command: programNameOf(toolInput.command as string) } }
+    replaceFile(path, `${JSON.stringify(file)}\n`)
   }
   if (withLock(`${path}.lock`, 1000, write) === null) write()
 }
@@ -56,7 +55,7 @@ const UNKNOWN_PROCESS_HOURS = 6
 const isStillThere = (file: ShellRunFile, since: string, now: Date): boolean =>
   file.pid === null ? now.getTime() - Date.parse(since) < UNKNOWN_PROCESS_HOURS * 3_600_000 : isPidAlive(file.pid)
 
-/** What the sessions that are still there wait for: the files of sessions whose process is alive and that wait for a shell call. */
+/** What the sessions that are still there wait for. The file of a session that is gone (or whose note is not one) is removed. */
 export function readShellRuns(dir: string, now: Date): readonly ShellRunFile[] {
   let names: readonly string[]
   try {
@@ -65,8 +64,11 @@ export function readShellRuns(dir: string, now: Date): readonly ShellRunFile[] {
     return []
   }
   return names.flatMap((name) => {
-    const file = readJson<unknown>(join(dir, name), null)
-    return isFile(file) && file.run !== null && isStillThere(file, file.run.since, now) ? [file] : []
+    const path = join(dir, name)
+    const file = readJson<unknown>(path, null)
+    if (isFile(file) && isStillThere(file, file.run.since, now)) return [file]
+    rmSync(path, { force: true })
+    return []
   })
 }
 
@@ -76,7 +78,7 @@ const minutesSince = (from: string, now: Date): number => Math.max(0, Math.floor
 export function lintShellWaits(files: readonly ShellRunFile[], now: Date): readonly Finding[] {
   return files.flatMap((file) => {
     const { run } = file
-    if (run === null || Number.isNaN(Date.parse(run.since))) return []
+    if (Number.isNaN(Date.parse(run.since))) return []
     const minutes = minutesSince(run.since, now)
     if (minutes < SHELL_WAIT_MINUTES) return []
     return [

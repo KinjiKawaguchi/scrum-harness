@@ -187,7 +187,7 @@ describe('members and other sessions', () => {
     const withTicket = parseConfig({ ...config, launch: { tmuxSession: 'team', defaults: { model: 'model-a' }, members: { TechLead: { dir: '/x' } }, ticket: { worktrees: '/w', repos: { 'example-org/app': '/r' }, agent: 'AppWorker', maxSessions: 4 } } }) as Config
     handleHook('PreToolUse', call, deps('app-42', { config: withTicket }))
     handleHook('PreToolUse', call, deps('stranger'))
-    assert.deepEqual(readShellRuns(p.shellRuns, NOW).map((one) => `${one.name}: ${one.run?.command}`).sort(), ['SWE1: pnpm test', 'app-42: pnpm test'])
+    assert.deepEqual(readShellRuns(p.shellRuns, NOW).map((one) => `${one.name}: ${one.run?.command}`).sort(), ['SWE1: pnpm', 'app-42: pnpm'])
     handleHook('PostToolUse', { tool_name: 'Bash', tool_use_id: 'c1', tool_input: {}, tool_response: {} }, deps('SWE1'))
     assert.deepEqual(readShellRuns(p.shellRuns, NOW).map((one) => one.name), ['app-42'])
   })
