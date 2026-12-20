@@ -103,7 +103,7 @@ function serving<T>(answer: RuntimeResponse<T>, deps: RuntimeDeps): RuntimeRespo
 function handle(request: RuntimeInput, deps: RuntimeDeps, trust: FiguresTrust): RuntimeResponse<unknown> {
   if (request.op === 'describe') {
     const version = harnessRelease()
-    const description: Describe & { readonly features: readonly string[] } = { features: ['writeId', ...(offersNodeProof(deps.config) ? ['nodeProof'] : []), 'figures'], runtimes: [RUNTIME_VERSION], ops: opsOf(deps), label: labelOf(request, deps.config), ...(version === null ? {} : { version }) }
+    const description: Describe & { readonly features: readonly string[] } = { features: ['writeId', ...(offersNodeProof(deps) ? ['nodeProof'] : []), 'figures'], runtimes: [RUNTIME_VERSION], ops: opsOf(deps), label: labelOf(request, deps.config), ...(version === null ? {} : { version }) }
     return { result: description }
   }
   if (request.op === 'view') {

@@ -81,7 +81,7 @@ function figuresLine(figures: KeptFigures | null, today: string): readonly strin
   if (figures === null) return []
   const days = Math.max(0, Math.floor((Date.parse(today) - Date.parse(figures.asOf.slice(0, 10))) / DAY_MS))
   const handed = `The node last handed figures at ${figures.asOf} (${days} ${days === 1 ? 'day' : 'days'} before this report${days > FIGURE_STALE_DAYS ? `; stale: older than ${FIGURE_STALE_DAYS} days, so every figure below is old` : ''}).`
-  return [figures.isAuthenticated ? handed : `${handed} Unauthenticated: runtime.nodeProof is off, so nothing shows that the node handed them.`]
+  return [figures.isAuthenticated ? handed : `${handed} Unauthenticated: the node's proof is off, so nothing shows that the node handed them.`]
 }
 
 /**
