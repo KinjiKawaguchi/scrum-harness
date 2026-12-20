@@ -57,6 +57,7 @@ import { lintFreshness, lintTeamValue, lintTeamValues } from '../board/freshness
 import { readRefreshFailure, type RefreshFailure } from '../board/refresh-failure.ts'
 import { lintNodeProof } from '../agency-runtime/node-proof-check.ts'
 import { lintRuntimeUnread } from '../agency-runtime/unread-check.ts'
+import { lintChildNeedsMembers, readNeedsBelow, type KeptNeedsBelow } from '../agency-runtime/needs-members.ts'
 import type { UnsignedRecord } from '../agency-runtime/node-proof.ts'
 import { lintUserClipboard } from '../members/clipboard-check.ts'
 import { lintTalkWithoutMcp } from '../members/mcp-check.ts'
@@ -174,6 +175,8 @@ export type LintContext = {
   readonly nodeProofUnsigned?: UnsignedRecord | null
   /** When each ready issue that waits unassigned was first seen ready (T-NEEDS-MEMBERS) */
   readonly readySince?: ReadySince
+  /** The teams below this team's unit that the node last said need members (T-CHILD-NEEDS-MEMBERS) */
+  readonly needsBelow?: KeptNeedsBelow | null
   /** What the last refresh left unread of the blockers of open issues (B-BLOCKED-BY-UNREAD) */
   readonly blockedByUnread?: BlockedByUnread | null
 }
@@ -230,6 +233,7 @@ export function lintAll(ctx: LintContext): LintResult {
     ...lintRuntimeUnread(ctx.config),
     ...lintBlockedByUnread(ctx.blockedByUnread ?? null),
     ...lintStaffing(ctx.snapshot, ctx.members, ctx.config, ctx.readySince ?? {}, ctx.now),
+    ...lintChildNeedsMembers(ctx.needsBelow ?? null),
     ...lintNodeProof(ctx.config, ctx.nodeProofUnsigned ?? null, ctx.now),
     ...lintUserClipboard(ctx.config, ctx.isClipboardOpen === true),
     ...lintWorkerKeys(ctx.grants ?? null, ctx.config, ctx.now, ctx.madeKeys ?? []),
@@ -338,6 +342,7 @@ export function loadContext(p: Paths, config: Config, now: Date, sessions: Sessi
     missingImportFolders: missingImportFolders(config),
     nodeProofUnsigned: readJson<UnsignedRecord | null>(p.nodeProofUnsigned, null),
     readySince: readJson<ReadySince>(p.readySince, {}),
+    needsBelow: readNeedsBelow(p, now),
     blockedByUnread: readJson<BlockedByUnread | null>(p.blockedByUnread, null),
     talkWaiting: readWaitingMessages(p.talk),
     talkDefinitionRefusal: readDefinitionRefusal(p.talk),
