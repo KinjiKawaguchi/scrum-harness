@@ -4,8 +4,8 @@ import { readFileSync } from 'node:fs'
 export const SAMPLE_PATH = new URL('./fixtures/agency/teamview.sample.json', import.meta.url)
 export const sample = (): unknown => JSON.parse(readFileSync(SAMPLE_PATH, 'utf8'))
 
-/** The keys of the shared sample, and those the generated bindings give a work item that the sample does not show yet (`parents`, `priority`, `effectivePriority`). */
-export const sampleKeys = (): ReadonlySet<string> => new Set([...keysOf(sample()), 'parents', 'priority', 'effectivePriority'])
+/** The keys of the shared sample: every key a view of the harness may use is one the sample shows. */
+export const sampleKeys = (): ReadonlySet<string> => keysOf(sample())
 
 /** Every key that appears anywhere in a JSON value. */
 export function keysOf(value: unknown): ReadonlySet<string> {
