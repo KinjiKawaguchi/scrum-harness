@@ -80,7 +80,7 @@ import { missingImportFolders } from '../tickets/import-trust.ts'
 import { readCapacity, type Capacity } from '../tickets/capacity.ts'
 import { readOrphans, type Orphans } from '../tickets/orphans.ts'
 import { lintTicketEpicShared } from '../tickets/epic-sharing.ts'
-import { lintImportFolders, lintTicketDead, lintTicketOrphans, lintTicketPrompt, lintTicketState, lintTicketWorktrees } from '../tickets/rules.ts'
+import { itemsHeldBySession, lintImportFolders, lintTicketDead, lintTicketOrphans, lintTicketPrompt, lintTicketState, lintTicketWorktrees } from '../tickets/rules.ts'
 import { lintTicketRepoUnknown } from '../tickets/repo-names.ts'
 import { readTicketSessions, type TicketSession } from '../tickets/sessions.ts'
 import { lintTalkUnclaimed, readWaitingMessages, type WaitingMessage } from '../talk/unclaimed.ts'
@@ -186,6 +186,11 @@ export type LintResult = { readonly active: readonly Finding[]; readonly acked: 
 
 const EMPTY: Snapshot = { fetchedAt: new Date(0).toISOString(), items: [], openIssues: [] }
 
+/** The findings, without B-DOING-NO-ASSIGNEE for an item a running ticket session works on (M-TICKET-STATE says it, with the cause). */
+function withoutHeldBySession(findings: readonly Finding[], held: ReadonlySet<string>): readonly Finding[] {
+  return findings.filter((finding) => !(finding.rule === 'B-DOING-NO-ASSIGNEE' && held.has(finding.subject)))
+}
+
 export function lintAll(ctx: LintContext): LintResult {
   const snapshot = ctx.snapshot ?? EMPTY
   const subordinates = ctx.members.filter((member) => ctx.config.members.includes(member.name))
@@ -196,7 +201,7 @@ export function lintAll(ctx: LintContext): LintResult {
     ...lintFreshness(ctx.snapshot, ctx.refreshFailure ?? null, ctx.config, ctx.now),
     ...lintTeamValue(ctx.refreshFailure ?? null),
     ...lintTeamValues(ctx.snapshot ?? null, ctx.teamsInUse ?? [], ctx.config, ctx.now),
-    ...lintBoard(snapshot, ctx.config, ctx.now),
+    ...withoutHeldBySession(lintBoard(snapshot, ctx.config, ctx.now), itemsHeldBySession(ctx.ticketSessions ?? [], snapshot)),
     ...lintDoingUntouched(ctx.snapshot, ctx.stateMarks ?? [], ctx.config, ctx.now),
     ...lintTeam(subordinates, snapshot, ctx.config, ctx.now),
     ...lintAuthRefusals(ctx.authRefusals ?? [], ctx.now, ctx.knownLogins ?? null),

@@ -1,3 +1,4 @@
+import { label } from '../board/rules.ts'
 import type { BoardItem, Snapshot } from '../board/types.ts'
 import { SCRUM_CLI } from '../cli-path.ts'
 import { shortRepo, teamNamesOf, type Config } from '../config.ts'
@@ -117,9 +118,11 @@ export function lintTicketState(sessions: readonly TicketSession[], snapshot: Sn
     const problem =
       item.status !== config.statuses.doing
         ? `its item is ${item.status ?? 'without a Status'}, not ${config.statuses.doing}`
-        : item.assignee === null || !members.has(item.assignee)
-          ? `its item is assigned to ${item.assignee ?? 'nobody'}, who is no member of the team`
-          : null
+        : item.assignee === null
+          ? `its item has no assignee on the board${session.member === undefined ? '' : `: the Assigned to field probably has no option named ${session.member}`}`
+          : !members.has(item.assignee)
+            ? `its item is assigned to ${item.assignee}, who is no member of the team`
+            : null
     if (problem === null) return []
     return [
       makeFinding({
@@ -127,8 +130,17 @@ export function lintTicketState(sessions: readonly TicketSession[], snapshot: Sn
         subject: session.name,
         severity: 'medium',
         message: `The session ${session.name} is running for ${ref}, but ${problem}`,
-        fix: `${SCRUM_CLI} board take ${ref} --as <the member who works on it>: it sets In Progress and the assignee`,
+        fix: `${SCRUM_CLI} board take ${ref} --as <the member who works on it>: it sets In Progress and the assignee. If the board has no option for the member in its Assigned to field, add the option (and its id where the scripts keep one)`,
       }),
     ]
   })
+}
+
+/**
+ * The labels of the items a running ticket session works on. An item In Progress with no assignee that one of them holds is said by M-TICKET-STATE (with what to do about
+ * the board's field), so B-DOING-NO-ASSIGNEE does not say it a second time, at a higher severity.
+ */
+export function itemsHeldBySession(sessions: readonly TicketSession[], snapshot: Snapshot | null): ReadonlySet<string> {
+  const items = snapshot?.items ?? []
+  return new Set(sessions.filter(isRunning).flatMap((session) => itemOf(session, items) ?? []).map(label))
 }

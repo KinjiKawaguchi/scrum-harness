@@ -32,7 +32,7 @@ describe('M-TICKET-STATE', () => {
 
   it('names a running session whose item is held by someone who is no member, or by nobody', () => {
     assert.match(lint([session(42)], [issue(42, { status: 'In Progress', assignee: 'someone-login' })])[0]?.message ?? '', /assigned to someone-login, who is no member of the team/)
-    assert.match(lint([session(42)], [issue(42, { status: 'In Progress', assignee: null })])[0]?.message ?? '', /assigned to nobody/)
+    assert.match(lint([session(42)], [issue(42, { status: 'In Progress', assignee: null })])[0]?.message ?? '', /has no assignee on the board/)
   })
 
   it('leaves alone a session that has stopped, ended or been handed over, an item that is closed, and an item that is not on the board', () => {
