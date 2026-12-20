@@ -21,6 +21,7 @@ import { prioritize } from './prioritize.ts'
 import { applySettings } from './apply-settings.ts'
 import { conversation, message, noteDefinition } from './talk.ts'
 import { noteFigures } from './figures.ts'
+import { ticketScope } from '../tickets/scope.ts'
 import { needsMembersOf, noteNeedsBelow } from './needs-members.ts'
 import { agentMessage } from './agent-message.ts'
 import { createTicket } from './create-ticket.ts'
@@ -88,7 +89,7 @@ function view(request: RuntimeInput, deps: RuntimeDeps): RuntimeResponse<unknown
   const ticketWorker = ticket === undefined ? undefined : ticketWorkerOf(ticket.agent, readTicketSessions(p.ticketSessions), signals, { reports: readRemoteReports(p.remoteTicketSessions), now, staleMs: (ticket.remoteReportMinutes ?? DEFAULT_REMOTE_REPORT_MINUTES) * 60_000 })
   const teamView = buildTeamView({ org: request.org, team: request.team, label: labelOf(request, config), config, snapshot, members, ...(ticketWorker === undefined ? {} : { ticketWorker }), stored: readRequests(p), now, doneTimes: readDoneTimes(p.doneTimes), teamTurn: request.op === 'view' && request.teamTurn === true })
   const problem = teamViewProblem(teamView)
-  const needs = needsMembersOf(snapshot, members, config, readJson<ReadySince>(p.readySince, {}), now)
+  const needs = needsMembersOf(snapshot, members, config, ticketScope(config.launch?.ticket, p.dir), readJson<ReadySince>(p.readySince, {}), now)
   const answered = needs === null ? teamView : { ...teamView, needsMembers: needs }
   const wrong = problem ?? teamViewProblem(answered)
   return wrong === null ? { result: answered } : fail(503, `the team view is not valid: ${wrong}`)

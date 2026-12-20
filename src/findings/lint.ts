@@ -10,6 +10,7 @@ import type { SessionDirectory, WatchHookTimeout } from '../ports/index.ts'
 import { readJson, readTeamUid, type Paths } from '../store.ts'
 import { readHeartbeats, recordSessionStates } from '../team/heartbeat.ts'
 import { lintReadyWaits } from '../team/ready.ts'
+import { ticketScope } from '../tickets/scope.ts'
 import { lintStaffing, type ReadySince } from '../team/staffing.ts'
 import { lintBlockedByUnread, type BlockedByUnread } from '../board/blocked-by-read.ts'
 import { lintLeadAbove } from '../team/lead-wait.ts'
@@ -232,7 +233,7 @@ export function lintAll(ctx: LintContext): LintResult {
     ...lintTalkWithoutMcp(ctx.config),
     ...lintRuntimeUnread(ctx.config),
     ...lintBlockedByUnread(ctx.blockedByUnread ?? null),
-    ...lintStaffing(ctx.snapshot, ctx.members, ctx.config, ctx.readySince ?? {}, ctx.now),
+    ...lintStaffing(ctx.snapshot, ctx.members, ctx.config, ticketScope(ctx.config.launch?.ticket, ctx.stateDir), ctx.readySince ?? {}, ctx.now),
     ...lintChildNeedsMembers(ctx.needsBelow ?? null),
     ...lintNodeProof(ctx.config, ctx.nodeProofUnsigned ?? null, ctx.now),
     ...lintUserClipboard(ctx.config, ctx.isClipboardOpen === true),

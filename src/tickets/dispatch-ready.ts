@@ -1,28 +1,15 @@
 import { isEpic } from '../board/rules.ts'
-import { effectivePriority, itemsByRef, parentChain, priorityRank } from '../board/priority.ts'
+import { effectivePriority, itemsByRef, priorityRank } from '../board/priority.ts'
 import type { BoardItem, Snapshot } from '../board/types.ts'
-import { shortRepo, type Config } from '../config.ts'
+import type { Config } from '../config.ts'
 import { compareOrder, hasSkipLabel, isHeldByPriority, isOpenIssue, isReleaseIssue } from '../dispatch/choose.ts'
 import type { TicketConfig } from './config.ts'
 import { resolveTicket, type Resolved } from './resolve.ts'
-import { isTeamOfOneEpic } from './epic-sharing.ts'
+import { isInTeamEpicScope, isTeamEpic } from './scope.ts'
 import type { TicketSession } from './sessions.ts'
 
 /** A ticket that is ready for a session: the board item, where its session would be, and the member the item is taken for. */
 export type ReadyTicket = { readonly item: BoardItem; readonly found: Resolved; readonly as: string }
-
-/** Whether the item is the Epic the team was made for (`launch.ticket.epic`, `owner/name#number`; the board may name the repository with or without its owner). */
-function isTeamEpic(item: BoardItem, epic: string | undefined): boolean {
-  const match = epic === undefined ? null : /^([^/]+)\/([^#]+)#(\d+)$/.exec(epic)
-  if (match === null) return false
-  const [, owner = '', name = '', number = ''] = match
-  return item.number === Number(number) && (item.repo.toLowerCase() === `${owner}/${name}`.toLowerCase() || shortRepo(item.repo).toLowerCase() === name.toLowerCase())
-}
-
-/** Whether the item is a child of the Epic the team was made for, however many levels below it. */
-function isUnderTeamEpic(item: BoardItem, epic: string | undefined, itemOf: (ref: string) => BoardItem | undefined): boolean {
-  return parentChain(item, itemOf).some((parent) => isTeamEpic(parent, epic))
-}
 
 /** Whether the item is at a stage a ticket can be started from: Next, or Backlog (whether it is ready is read from facts, as for the hand-over to a member; the stage only orders). */
 const isReadyStage = (item: BoardItem, config: Config): boolean => item.status === config.statuses.next || item.status === config.statuses.backlog
@@ -41,7 +28,7 @@ export function readyTickets(snapshot: Snapshot, config: Config, ticket: TicketC
     if (!isOpenIssue(item, config) || !isReadyStage(item, config) || item.reason !== config.reasonNone) return []
     if (hasSkipLabel(item, config) || isReleaseIssue(item)) return []
     if (isEpic(item, snapshot.items) || isTeamEpic(item, ticket.epic)) return []
-    if (isTeamOfOneEpic(ticket) && !isUnderTeamEpic(item, ticket.epic, itemOf)) return []
+    if (!isInTeamEpicScope(item, ticket, itemOf)) return []
     const as = takenFor(item)
     if ((item.assignee ?? '') !== '' && item.assignee !== as) return []
     const priority = effectivePriority(item, itemOf)

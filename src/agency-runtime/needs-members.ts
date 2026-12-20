@@ -4,6 +4,7 @@ import type { Snapshot } from '../board/types.ts'
 import type { Config } from '../config.ts'
 import { makeFinding, type Finding } from '../findings/types.ts'
 import type { MemberState } from '../team/types.ts'
+import type { TicketScope } from '../tickets/scope.ts'
 import { staffingWaits, type ReadySince } from '../team/staffing.ts'
 import { logError, readJson, writeJson, type Paths } from '../store.ts'
 import { isFigureTime } from './figures.ts'
@@ -19,8 +20,8 @@ export type NeedsMembers = { readonly since: string; readonly issues: readonly N
  * The ready, prioritized issues that have waited unassigned for `staffing.waitHours` or more while no member of the team is idle, the longest wait first, with when the
  * oldest was first seen ready: what `T-NEEDS-MEMBERS` says, for the node to show the unit above. Null when none (the member is left out of the `view`).
  */
-export function needsMembersOf(snapshot: Snapshot, members: readonly MemberState[], config: Config, readySince: ReadySince, now: Date): NeedsMembers | null {
-  const waits = staffingWaits(snapshot, members, config, readySince, now)
+export function needsMembersOf(snapshot: Snapshot, members: readonly MemberState[], config: Config, scope: TicketScope, readySince: ReadySince, now: Date): NeedsMembers | null {
+  const waits = staffingWaits(snapshot, members, config, scope, readySince, now)
   const since = waits.flatMap(({ item }) => readySince[label(item)] ?? []).toSorted()[0]
   if (waits.length === 0 || since === undefined) return null
   const itemOf = itemsByRef(snapshot.items)
