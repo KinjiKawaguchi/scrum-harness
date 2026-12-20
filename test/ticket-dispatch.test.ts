@@ -88,6 +88,21 @@ describe('which tickets are ready, and in which order', () => {
     assert.deepEqual(found.map((one) => one.item.number), [14, 6, 5, 7, 8])
   })
 
+  it('takes an unassigned Backlog item that has a priority, after Next, and not one that has none, is deferred, is blocked or is held by another', () => {
+    const backlog = (number: number, overrides: Parameters<typeof ready>[1] = {}) => ready(number, { status: 'Backlog', ...overrides })
+    const items = [
+      ready(5, { priority: 'low' }),
+      backlog(6, { priority: 'highest' }),
+      backlog(7),
+      backlog(8, { priority: 'deferred' }),
+      backlog(9, { priority: 'high', reason: 'Needs decision' }),
+      backlog(10, { priority: 'high', assignee: 'Bob' }),
+      backlog(11, { priority: 'high', subIssues: 2 }),
+      backlog(12, { priority: 'high' }),
+    ]
+    assert.deepEqual(readyTickets(snapshot(items), config, ticket, alice, [], []).map((one) => one.item.number), [5, 6, 12])
+  })
+
   it('leaves out an Epic: one with sub-issues, one another item names as its parent, and the Epic the team was made for', () => {
     const team = configOf({ epic: 'example-org/app#20' })
     const teamTicket = team.launch?.ticket as typeof ticket
