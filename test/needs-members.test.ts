@@ -13,6 +13,7 @@ import { belowOf, lintChildNeedsMembers, MAX_NEEDING, needsMembersOf, readNeedsB
 import { PROOF_DOMAIN } from '../src/agency-runtime/node-proof.ts'
 import { paths, type Paths } from '../src/store.ts'
 import type { ReadySince } from '../src/team/staffing.ts'
+import { EVERY_ISSUE } from '../src/tickets/scope.ts'
 import type { MemberState } from '../src/team/types.ts'
 import { canonicalJson } from '../src/talk/canonical.ts'
 import { fakePorts } from './fake-ports.ts'
@@ -29,7 +30,7 @@ const BELOW = { team: 'side-team', label: 'Side Team', since: '2026-12-19T08:00:
 describe('what this team says of its own ready work that waits', () => {
   it('lists the issues that waited staffing.waitHours, the longest first, and the time the oldest was first seen ready', () => {
     const seen: ReadySince = { 'app#12': hoursAgo(26), 'app#13': hoursAgo(40), 'app#14': hoursAgo(3) }
-    const needs = needsMembersOf(snapshot([ready(12), ready(13, { priority: 'medium' }), ready(14)]), [], config, seen, NOW)
+    const needs = needsMembersOf(snapshot([ready(12), ready(13, { priority: 'medium' }), ready(14)]), [], config, EVERY_ISSUE, seen, NOW)
     assert.deepEqual(needs, {
       since: hoursAgo(40),
       issues: [
@@ -41,17 +42,17 @@ describe('what this team says of its own ready work that waits', () => {
 
   it('says nothing when the work has not waited long enough, when a member is idle, or when there is none', () => {
     const seen: ReadySince = { 'app#12': hoursAgo(26) }
-    assert.equal(needsMembersOf(snapshot([ready(12)]), [], config, { 'app#12': hoursAgo(3) }, NOW), null)
-    assert.equal(needsMembersOf(snapshot([]), [], config, {}, NOW), null)
+    assert.equal(needsMembersOf(snapshot([ready(12)]), [], config, EVERY_ISSUE, { 'app#12': hoursAgo(3) }, NOW), null)
+    assert.equal(needsMembersOf(snapshot([]), [], config, EVERY_ISSUE, {}, NOW), null)
     const withMember = parseConfig({ ...base, techlead: 'Lead', members: ['Alice'] }) as Config
-    assert.equal(needsMembersOf(snapshot([ready(12)]), [{ name: 'Alice', state: 'idle', since: hoursAgo(2) }], withMember, seen, NOW), null)
-    assert.notEqual(needsMembersOf(snapshot([ready(12)]), [busy('Alice')], withMember, seen, NOW), null)
+    assert.equal(needsMembersOf(snapshot([ready(12)]), [{ name: 'Alice', state: 'idle', since: hoursAgo(2) }], withMember, EVERY_ISSUE, seen, NOW), null)
+    assert.notEqual(needsMembersOf(snapshot([ready(12)]), [busy('Alice')], withMember, EVERY_ISSUE, seen, NOW), null)
   })
 
   it('names at most MAX_NEEDING issues', () => {
     const numbers = Array.from({ length: MAX_NEEDING + 20 }, (_, index) => index + 1)
     const seen: ReadySince = Object.fromEntries(numbers.map((number) => [`app#${number}`, hoursAgo(30)]))
-    assert.equal(needsMembersOf(snapshot(numbers.map((number) => ready(number))), [], config, seen, NOW)?.issues.length, MAX_NEEDING)
+    assert.equal(needsMembersOf(snapshot(numbers.map((number) => ready(number))), [], config, EVERY_ISSUE, seen, NOW)?.issues.length, MAX_NEEDING)
   })
 })
 

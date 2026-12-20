@@ -4,6 +4,7 @@ import { withDerivedBlocks } from '../src/board/derived-block.ts'
 import type { BoardItem } from '../src/board/types.ts'
 import { parseConfig, type Config } from '../src/config.ts'
 import { lintStaffing, noteReadySince, readyUnassigned, staffingWaits, waitHoursOf, type ReadySince } from '../src/team/staffing.ts'
+import { EVERY_ISSUE } from '../src/tickets/scope.ts'
 import type { MemberState } from '../src/team/types.ts'
 import type { OwnerRequest } from '../src/requests/types.ts'
 import { config as base, issue, NOW, snapshot } from './helpers.ts'
@@ -30,8 +31,8 @@ describe('the lead is told to add members when ready work waits and no member is
   it('names the team, the issue and the wait once ready, prioritized work has waited staffing.waitHours with an empty roster', () => {
     const config = configOf()
     const board = snapshot([ready(12)])
-    assert.deepEqual(lintStaffing(board, [], config, seen('app#12')(23), NOW), [])
-    const [finding] = lintStaffing(board, [], config, seen('app#12')(26), NOW)
+    assert.deepEqual(lintStaffing(board, [], config, EVERY_ISSUE, seen('app#12')(23), NOW), [])
+    const [finding] = lintStaffing(board, [], config, EVERY_ISSUE, seen('app#12')(26), NOW)
     assert.equal(finding?.rule, 'T-NEEDS-MEMBERS')
     assert.equal(finding?.subject, 'epic-app')
     assert.match(finding?.message ?? '', /^Add members to epic-app: 1 ready, prioritized issue has waited unassigned for 24 hours or more and no member of the team is idle: app#12 \[high\] \(26 h\)\./)
@@ -42,17 +43,17 @@ describe('the lead is told to add members when ready work waits and no member is
     assert.equal(waitHoursOf(configOf({ staffing: { waitHours: 48 } })), 48)
     assert.equal(waitHoursOf(configOf({ staffing: { waitHours: -1 } })), 24)
     const board = snapshot([ready(12)])
-    assert.equal(lintStaffing(board, [], configOf({ staffing: { waitHours: 48 } }), seen('app#12')(30), NOW).length, 0)
-    assert.equal(lintStaffing(board, [], configOf({ staffing: { waitHours: 48 } }), seen('app#12')(50), NOW).length, 1)
-    assert.equal(lintStaffing(board, [], configOf({ staffing: { waitHours: 0 } }), seen('app#12')(500), NOW).length, 0)
+    assert.equal(lintStaffing(board, [], configOf({ staffing: { waitHours: 48 } }), EVERY_ISSUE, seen('app#12')(30), NOW).length, 0)
+    assert.equal(lintStaffing(board, [], configOf({ staffing: { waitHours: 48 } }), EVERY_ISSUE, seen('app#12')(50), NOW).length, 1)
+    assert.equal(lintStaffing(board, [], configOf({ staffing: { waitHours: 0 } }), EVERY_ISSUE, seen('app#12')(500), NOW).length, 0)
   })
 
   it('says nothing while a member of the team is idle, and speaks when the members are all busy', () => {
     const config = configOf({ members: ['Alice', 'Bob'] })
     const board = snapshot([ready(12)])
-    assert.equal(staffingWaits(board, [busy('Alice'), idle('Bob')], config, seen('app#12')(30), NOW).length, 0)
-    assert.equal(staffingWaits(board, [busy('Alice'), busy('Bob')], config, seen('app#12')(30), NOW).length, 1)
-    assert.equal(staffingWaits(board, [busy('Alice'), { name: 'Lead', state: 'idle', since: hoursAgo(2) }], config, seen('app#12')(30), NOW).length, 1)
+    assert.equal(staffingWaits(board, [busy('Alice'), idle('Bob')], config, EVERY_ISSUE, seen('app#12')(30), NOW).length, 0)
+    assert.equal(staffingWaits(board, [busy('Alice'), busy('Bob')], config, EVERY_ISSUE, seen('app#12')(30), NOW).length, 1)
+    assert.equal(staffingWaits(board, [busy('Alice'), { name: 'Lead', state: 'idle', since: hoursAgo(2) }], config, EVERY_ISSUE, seen('app#12')(30), NOW).length, 1)
   })
 
   it('counts a prioritized issue in Backlog as ready, and leaves out work that is not: blocked, unprioritized, deferred, assigned, or an epic', () => {
@@ -63,20 +64,20 @@ describe('the lead is told to add members when ready work waits and no member is
       requests,
       config,
     )
-    assert.deepEqual(readyUnassigned(board, config).map((item) => item.number), [12, 18])
+    assert.deepEqual(readyUnassigned(board, config, EVERY_ISSUE).map((item) => item.number), [12, 18])
   })
 
   it('writes a Backlog issue into the record of when work was first seen ready, with none in Next', () => {
     const config = configOf()
-    assert.deepEqual(noteReadySince({}, snapshot([ready(18, { status: 'Backlog' }), ready(19, { status: 'Backlog', priority: 'deferred' })]), config, NOW), { 'app#18': NOW.toISOString() })
+    assert.deepEqual(noteReadySince({}, snapshot([ready(18, { status: 'Backlog' }), ready(19, { status: 'Backlog', priority: 'deferred' })]), config, EVERY_ISSUE, NOW), { 'app#18': NOW.toISOString() })
   })
 
   it('keeps when an issue was first seen ready, drops it when it is not ready any more, and adds a new one at the time of the read', () => {
     const config = configOf()
-    const first = noteReadySince({}, snapshot([ready(12)]), config, new Date(NOW.getTime() - 5 * 3_600_000))
+    const first = noteReadySince({}, snapshot([ready(12)]), config, EVERY_ISSUE, new Date(NOW.getTime() - 5 * 3_600_000))
     assert.deepEqual(first, { 'app#12': hoursAgo(5) })
-    assert.equal(noteReadySince(first, snapshot([ready(12)]), config, NOW), first)
-    assert.deepEqual(noteReadySince(first, snapshot([ready(12), ready(13)]), config, NOW), { 'app#12': hoursAgo(5), 'app#13': NOW.toISOString() })
-    assert.deepEqual(noteReadySince(first, snapshot([ready(12, { assignee: 'Alice' })]), config, NOW), {})
+    assert.equal(noteReadySince(first, snapshot([ready(12)]), config, EVERY_ISSUE, NOW), first)
+    assert.deepEqual(noteReadySince(first, snapshot([ready(12), ready(13)]), config, EVERY_ISSUE, NOW), { 'app#12': hoursAgo(5), 'app#13': NOW.toISOString() })
+    assert.deepEqual(noteReadySince(first, snapshot([ready(12, { assignee: 'Alice' })]), config, EVERY_ISSUE, NOW), {})
   })
 })

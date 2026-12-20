@@ -14,6 +14,7 @@ import { withAssignee } from '../compat.ts'
 import { pruneStandby } from '../members/standby.ts'
 import { latestAnswers } from '../requests/answered.ts'
 import { readRequests } from '../requests/store.ts'
+import { ticketScope } from '../tickets/scope.ts'
 import { noteReadySince, type ReadySince } from '../team/staffing.ts'
 import { unreadLine, type BlockedByUnread, withBlockedBy } from './blocked-by-read.ts'
 import { withDerivedBlocks, withoutDerivedBlocks } from './derived-block.ts'
@@ -114,7 +115,7 @@ function noteUnread(p: Paths, unread: BlockedByUnread | null): void {
 function noteReady(p: Paths, snapshot: Snapshot, config: Config, now: Date): void {
   try {
     const before = readJson<ReadySince>(p.readySince, {})
-    const next = noteReadySince(before, snapshot, config, now)
+    const next = noteReadySince(before, snapshot, config, ticketScope(config.launch?.ticket, p.dir), now)
     if (next !== before) writeJson(p.readySince, next)
   } catch (error) {
     logError(p, 'ready-since', error)
