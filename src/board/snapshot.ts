@@ -1,4 +1,4 @@
-import type { Config } from '../config.ts'
+import { loadConfig, type Config } from '../config.ts'
 import type { BoardSource } from '../ports/index.ts'
 import { appendEvents, trimLog } from '../activity/log.ts'
 import { readDoneTimes, recordDone, writeDoneTimes } from '../agency-runtime/done-at.ts'
@@ -14,6 +14,8 @@ import { withAssignee } from '../compat.ts'
 import { pruneStandby } from '../members/standby.ts'
 import { latestAnswers } from '../requests/answered.ts'
 import { readRequests } from '../requests/store.ts'
+import { withBlockedBy } from './blocked-by-read.ts'
+import { withDerivedBlocks, withoutDerivedBlocks } from './derived-block.ts'
 import type { Snapshot } from './types.ts'
 
 /** A saved board copy, with every item's `tanto` read as `assignee`. */
@@ -22,12 +24,23 @@ function readSnapshot(path: string): Snapshot | null {
   return snapshot === null ? null : { ...snapshot, items: snapshot.items.map(withAssignee) }
 }
 
+/**
+ * The board copy, with the reason that stands for what stops each issue (board/derived-block.ts): the open issues that block it and the requests that wait for an
+ * answer and name it. The copy is as the board holds it when there is no configuration to read the reasons from.
+ */
 export function loadSnapshot(p: Paths): Snapshot | null {
-  return readSnapshot(p.snapshot)
+  const raw = readSnapshot(p.snapshot)
+  return raw === null ? null : derivedFrom(p, raw)
 }
 
+function derivedFrom(p: Paths, snapshot: Snapshot): Snapshot {
+  const config = loadConfig(p.dir)
+  return config === null ? snapshot : withDerivedBlocks(snapshot, readRequests(p), config)
+}
+
+/** Saves the board copy as the board holds it: a reason that stood for a derived block is never written as one a person set. */
 export function saveSnapshot(p: Paths, snapshot: Snapshot): void {
-  writeJson(p.snapshot, snapshot)
+  writeJson(p.snapshot, withoutDerivedBlocks(snapshot))
 }
 
 /** The board copy from the last successful re-fetch. It is the baseline for the comparison that finds Done issues, and is kept separate from the board copy (loadSnapshot) that the hook writes after correcting Status. */
@@ -90,9 +103,10 @@ export function refreshSnapshot(p: Paths, config: Config, now: Date, source: Boa
     writeJson(p.refreshAttempt, now.toISOString())
     // The comparison baseline is the board copy from the last successful re-fetch. The board copy (loadSnapshot) in which the hook corrected Status after a script that rewrites Status (scripts.setStatus)
     // is already Done, so the change from In Progress to Done is not visible and it is not used. If there is none yet (the very first run), the current board copy is used
-    const previous = loadFetchedSnapshot(p) ?? loadSnapshot(p)
+    const earlier = readSnapshot(p.snapshot)
+    const previous = loadFetchedSnapshot(p) ?? earlier
     const obtained = obtainBoard(p, config, now, source)
-    const snapshot = obtained.snapshot
+    const snapshot = withBlockedBy(obtained.snapshot, earlier, config, source, now, (error) => logError(p, 'blocked-by', error))
     recordCost(p.graphqlCost, obtained, now)
     saveSnapshot(p, snapshot)
     clearRefreshFailure(p.refreshFailure)
@@ -100,7 +114,7 @@ export function refreshSnapshot(p: Paths, config: Config, now: Date, source: Boa
     pruneStandby(p.memberStandby, snapshot, config, now, latestAnswers(readRequests(p)))
     noteDone(p, previous, snapshot, config)
     if (noteCompletions(p, previous, snapshot, config, now, source)) writeJson(p.fetchedSnapshot, snapshot)
-    return snapshot
+    return withDerivedBlocks(snapshot, readRequests(p), config)
   } catch (error) {
     // Held back to leave the hour's points to others, with no copy to use: the board copy there is stays as it is, and that is no error.
     if (error instanceof BoardReadHeld) return loadSnapshot(p)

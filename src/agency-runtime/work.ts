@@ -2,6 +2,7 @@ import { effectivePriority, parentChain } from '../board/priority.ts'
 import { label } from '../board/rules.ts'
 import type { BoardItem } from '../board/types.ts'
 import type { Config } from '../config.ts'
+import { WAITING_ON_PREVIOUS } from '../board/derived-block.ts'
 import { doneAtOf, EMPTY_DONE_TIMES, type DoneTimes } from './done-at.ts'
 import { runtimeOf } from './config.ts'
 import type { BlockedReason, WorkItem, WorkStatus } from './types.ts'
@@ -23,7 +24,7 @@ export function blockedReasonOf(item: BoardItem, config: Config): BlockedReason 
   if (item.reason === null || item.reason === config.reasonNone) return null
   if (item.reason === config.reasonJudge) return 'needsDecision'
   const names = runtimeOf(config).blockedReasons ?? {}
-  if (item.reason === names.waitingOnPrevious) return 'waitingOnPrevious'
+  if (item.reason === names.waitingOnPrevious || (item.derived !== undefined && item.reason === WAITING_ON_PREVIOUS)) return 'waitingOnPrevious'
   if (item.reason === names.timeOrEquipment) return 'timeOrEquipment'
   return 'external'
 }
