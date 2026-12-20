@@ -68,7 +68,7 @@ describe('writeId: a write sent again is answered the same and written once', ()
   })
 
   it('is listed in describe\'s features', () => {
-    assert.deepEqual(run({ ...envelope, op: 'describe' }).result?.features, ['writeId', 'figures'])
+    assert.deepEqual(run({ ...envelope, op: 'describe' }).result?.features, ['writeId', 'figures', 'needsMembers', 'needsMembersBelow'])
   })
 
   describe('the form', () => {
