@@ -50,7 +50,7 @@ export function epicTeamNames(epics: EpicsConfig | undefined): readonly string[]
 const hasTeam = (stateDir: string): boolean => existsSync(join(stateDir, 'config.json'))
 
 /** The Epic a team's configuration says it is for (`launch.ticket.epic`), or null when it says none or cannot be read. */
-function recordedEpic(stateDir: string): string | null {
+export function recordedEpic(stateDir: string): string | null {
   try {
     const raw = JSON.parse(readFileSync(join(stateDir, 'config.json'), 'utf8')) as { launch?: { ticket?: { epic?: unknown } } }
     const epic = raw.launch?.ticket?.epic

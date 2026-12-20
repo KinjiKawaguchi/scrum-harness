@@ -10,6 +10,7 @@ import { heldBack, readRefused, saveRefused, withRefusal, type Refused } from '.
 import { memberOf } from './areas.ts'
 import { nextCapacity, readCapacity, saveCapacity } from './capacity.ts'
 import type { TicketConfig } from './config.ts'
+import { isTeamOfOneEpic, teamsSharingEpic } from './epic-sharing.ts'
 import { routeTicket } from './epics.ts'
 import { isOpenIssue } from '../dispatch/choose.ts'
 import { watchOrphans } from './orphans.ts'
@@ -116,6 +117,9 @@ function look(config: Config, ports: Ports, deps: TicketDeps, snapshot: Snapshot
   const working = sessions.filter((one) => one.isHandedOver !== true).length
   const refused = readRefused(paths.ticketDispatch)
   const held = heldBack(refused, deps.now())
+  // Teams of the same Epic would start the same children, so none of them starts one by itself (M-TICKET-EPIC-SHARED says so).
+  const sharing = isTeamOfOneEpic(ticket) ? teamsSharingEpic(paths.dir, ticket.epic) : []
+  if (sharing.length > 0) return { lines: [], startable: 0, working, why: `${sharing.join(', ')} on this machine names the same Epic as this team (${ticket.epic}), so no ticket is started by itself`, hasStarted: false, isHeld: true }
   const takenFor = (item: BoardItem): string => memberOf(ticket.areas, item.labels, dispatch.as)
   const candidates = readyTickets(snapshot, config, ticket, takenFor, sessions, windows).filter((one) => !held.has(one.found.name))
   const base = { startable: candidates.length, working, hasStarted: false, isHeld: false }

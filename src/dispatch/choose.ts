@@ -27,6 +27,14 @@ function tierOf(item: BoardItem, member: string, config: Config): Tier | null {
   return null
 }
 
+/**
+ * Whether the priority keeps an issue from being handed over: `deferred` always, and none when `dispatch.unprioritized` is `skip`, or when `needsPriority` (an unassigned
+ * issue in Backlog: nobody put it in Next to say it is wanted).
+ */
+export function isHeldByPriority(priority: string | null, needsPriority: boolean, config: Config): boolean {
+  return priority === 'deferred' || (priority === null && (needsPriority || dispatchOf(config).unprioritized === 'skip'))
+}
+
 /** Whether an issue is an epic: one with sub-issues, which nobody works on itself. */
 const isEpicIssue = (item: BoardItem): boolean => item.subIssues !== undefined && item.subIssues > 0
 
@@ -88,7 +96,7 @@ export function candidatesFor(snapshot: Snapshot, member: string, config: Config
       const tier = tierOf(item, member, config)
       const priority = effectivePriority(item, itemOf)
       const isUnassignedTier = tier === 3 || tier === 4
-      const isHeld = priority === 'deferred' || (priority === null && (tier === 4 || dispatchOf(config).unprioritized === 'skip')) || (isUnassignedTier && isEpicIssue(item))
+      const isHeld = isHeldByPriority(priority, tier === 4, config) || (isUnassignedTier && isEpicIssue(item))
       return tier === null || isHeld ? [] : [{ item, tier, rank: priorityRank(priority) }]
     })
   return candidates
