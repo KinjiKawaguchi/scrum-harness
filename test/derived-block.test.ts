@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { lintBlockedByUnread, type BlockedByUnread } from '../src/board/blocked-by-read.ts'
 import { withDerivedBlocks, withoutDerivedBlocks } from '../src/board/derived-block.ts'
 import { lintBoard } from '../src/board/rules.ts'
 import { isBlocked } from '../src/board/blocked.ts'
@@ -13,7 +14,7 @@ import type { ItemRelations } from '../src/ports/board.ts'
 import type { BoardSource } from '../src/ports/index.ts'
 import type { OwnerRequest } from '../src/requests/types.ts'
 import { writeRequest } from '../src/requests/store.ts'
-import { paths, type Paths } from '../src/store.ts'
+import { paths, readJson, type Paths } from '../src/store.ts'
 import { config, issue, NOW, snapshot } from './helpers.ts'
 
 const request = (id: string, overrides: Partial<OwnerRequest> = {}): OwnerRequest => ({
@@ -61,18 +62,17 @@ describe('what stops an issue, worked out from the facts and not typed on the bo
     assert.equal(derived.items[0]?.derived, undefined)
   })
 
-  it('holds back an issue whose blockers were never read, and does not when the tracker cannot say what blocks an issue', () => {
+  it('judges an issue whose blockers were never read by the board\'s reason alone, as before', () => {
     const board = snapshot([nextIssue(12)])
-    assert.equal(withDerivedBlocks(board, [], config).items[0]?.derived, undefined)
-    const asked = withDerivedBlocks({ ...board, blockedByRead: true }, [], config)
-    assert.equal(isBlocked(asked.items[0] as BoardItem, config), true)
-    assert.equal(asked.items[0]?.derived?.isUnread, true)
-    assert.deepEqual(candidatesFor(asked, 'SWE1', config), [])
+    const derived = withDerivedBlocks(board, [], config)
+    assert.equal(derived.items[0]?.derived, undefined)
+    assert.equal(isBlocked(derived.items[0] as BoardItem, config), false)
+    assert.equal(candidatesFor(derived, 'SWE1', config).length, 1)
   })
 
   it('says an earlier read of the blockers is old when it is older than the last read of the board', () => {
     const old = nextIssue(12, { blockedBy: ['app#5'], blockedByAt: new Date(NOW.getTime() - 3_600_000).toISOString() })
-    const derived = withDerivedBlocks({ ...snapshot([old, issue(5)]), blockedByRead: true }, [], config)
+    const derived = withDerivedBlocks(snapshot([old, issue(5)]), [], config)
     assert.equal(derived.items[0]?.derived?.isStale, true)
     assert.equal(isBlocked(derived.items[0] as BoardItem, config), true)
   })
@@ -158,11 +158,30 @@ describe('the board copy read from disk and refreshed from the tracker', () => {
     assert.equal(item.derived?.isStale, true)
   })
 
-  it('holds an issue back, and does not take it for ready, when its blockers could never be read', () => {
+  it('leaves an issue whose blockers could never be read as the board has it, and says so in errors.log and in a finding', () => {
     failing = true
     const first = refreshSnapshot(p, config, NOW, source(() => [nextIssue(12)]))
-    assert.equal(isBlocked(first?.items[0] as BoardItem, config), true)
-    assert.equal(first?.items[0]?.derived?.isUnread, true)
+    assert.equal(isBlocked(first?.items[0] as BoardItem, config), false)
+    assert.equal(candidatesFor(first as Snapshot, 'SWE1', config).length, 1)
+    assert.match(readFileSync(p.errors, 'utf8'), /the blockers of open issues were not read \(the read failed: rate limited\): 0 issue\(s\) stand on an earlier read, 1 were never read/)
+    const [finding] = lintBlockedByUnread(readJson<BlockedByUnread | null>(p.blockedByUnread, null))
+    assert.equal(finding?.rule, 'B-BLOCKED-BY-UNREAD')
+    assert.match(finding?.message ?? '', /0 issues stand on an earlier read and 1 was never read/)
+  })
+
+  it('does not stop the hand-over when the first refresh finds 7% of the hour\'s points, and says what it did not read until a refresh reads it', () => {
+    let remaining = 7
+    relations = new Map([['app#12', { labels: [], blockedBy: [] }]])
+    const low: BoardSource = { ...source(() => [nextIssue(12)]), shared: { key: 'k', readWhole: () => ({ items: [], openIssues: [] }), scope: (whole) => ({ fetchedAt: NOW.toISOString(), ...whole }), allowance: () => ({ remaining, limit: 100, resetAt: NOW.toISOString() }) } }
+    const first = refreshSnapshot(p, config, NOW, low)
+    assert.equal(reads, 0)
+    assert.equal(candidatesFor(first as Snapshot, 'SWE1', config).length, 1)
+    assert.match(readFileSync(p.errors, 'utf8'), /too few of the hour's points were left\): 0 issue\(s\) stand on an earlier read, 1 were never read/)
+    assert.equal(lintBlockedByUnread(readJson<BlockedByUnread | null>(p.blockedByUnread, null))[0]?.rule, 'B-BLOCKED-BY-UNREAD')
+    remaining = 80
+    refreshSnapshot(p, config, new Date(NOW.getTime() + 60_000), low)
+    assert.equal(reads, 1)
+    assert.deepEqual(lintBlockedByUnread(readJson<BlockedByUnread | null>(p.blockedByUnread, null)), [])
   })
 
   it('leaves a board whose tracker cannot say what blocks an issue as it is', () => {

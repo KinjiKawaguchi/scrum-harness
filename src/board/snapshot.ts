@@ -15,7 +15,7 @@ import { pruneStandby } from '../members/standby.ts'
 import { latestAnswers } from '../requests/answered.ts'
 import { readRequests } from '../requests/store.ts'
 import { noteReadySince, type ReadySince } from '../team/staffing.ts'
-import { withBlockedBy } from './blocked-by-read.ts'
+import { unreadLine, type BlockedByUnread, withBlockedBy } from './blocked-by-read.ts'
 import { withDerivedBlocks, withoutDerivedBlocks } from './derived-block.ts'
 import type { Snapshot } from './types.ts'
 
@@ -97,6 +97,19 @@ function noteDone(p: Paths, previous: Snapshot | null, fresh: Snapshot, config: 
   }
 }
 
+/** Leaves what a refresh did not read of the blockers in errors.log and in a record the lint reads; the record goes when a refresh reads them. */
+function noteUnread(p: Paths, unread: BlockedByUnread | null): void {
+  try {
+    if (unread === null) writeJson(p.blockedByUnread, null)
+    else {
+      logError(p, 'blocked-by', unreadLine(unread))
+      writeJson(p.blockedByUnread, unread)
+    }
+  } catch (error) {
+    logError(p, 'blocked-by', error)
+  }
+}
+
 /** Keeps when each issue that is ready and waits unassigned was first seen ready (T-NEEDS-MEMBERS). A failure is left in errors.log; it never fails the re-fetch. */
 function noteReady(p: Paths, snapshot: Snapshot, config: Config, now: Date): void {
   try {
@@ -118,7 +131,8 @@ export function refreshSnapshot(p: Paths, config: Config, now: Date, source: Boa
     const earlier = readSnapshot(p.snapshot)
     const previous = loadFetchedSnapshot(p) ?? earlier
     const obtained = obtainBoard(p, config, now, source)
-    const snapshot = withBlockedBy(obtained.snapshot, earlier, config, source, now, (error) => logError(p, 'blocked-by', error))
+    const { snapshot, unread } = withBlockedBy(obtained.snapshot, earlier, config, source, now)
+    noteUnread(p, unread)
     recordCost(p.graphqlCost, obtained, now)
     saveSnapshot(p, snapshot)
     clearRefreshFailure(p.refreshFailure)

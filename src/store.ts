@@ -97,6 +97,7 @@ export function paths(dir: string = stateDir(), drop: string | undefined = proce
     /** When the team's lead began to wait at a permission prompt, and whether the lead above was told of it (see team/lead-wait.ts) */
     leadWait: join(dir, 'cache', 'lead-wait.json'),
     readySince: join(dir, 'cache', 'ready-since.json'),
+    blockedByUnread: join(dir, 'cache', 'blocked-by-unread.json'),
     heartbeats: join(dir, 'team'),
     /** Each session's state changes, one per line, for the time a member was busy or idle (see team/state-log.ts) */
     memberStates: join(dir, 'log', 'member-states.jsonl'),

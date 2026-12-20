@@ -120,7 +120,7 @@ const ITEM_RULES: readonly ItemRule[] = [
     rule: 'B-NEXT-BLOCKED',
     severity: 'medium',
     applies: (item, config) => isOpenIssue(item) && item.status === config.statuses.next && isStopped(item, config),
-    message: (item) => `${label(item)} is in Next but blocked (${item.derived === undefined ? item.reason : `${item.reason}, by ${item.derived.by.join(', ') || 'blockers not read yet'}${item.derived.isStale ? ', from an earlier read' : ''}`})`,
+    message: (item) => `${label(item)} is in Next but blocked (${item.derived === undefined ? item.reason : `${item.reason}, by ${item.derived.by.join(', ')}${item.derived.isStale ? ', from an earlier read' : ''}`})`,
     fix: (item, config) => fixWith(config, item, 'setStatus', config.statuses.backlog, `Set Status to ${config.statuses.backlog}`),
   },
   {

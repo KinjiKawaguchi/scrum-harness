@@ -13,8 +13,8 @@ import type { BoardItem, Snapshot } from './types.ts'
  *  - a reason on the board stays as it is (it may name a wait neither of those can: something outside), and is shown as the board's own.
  *
  * Nothing is written to the board. The reason of an item with none on the board is the one that stands for what stops it, worked out each time the board copy is read,
- * so a block lifts on its own when its cause is gone, and a reason a person set is never taken for one the harness set. When the blockers of an issue were never
- * read, the issue is held back (it is not taken for ready); when they were read before and cannot be now, the earlier read stands and says it is old.
+ * so a block lifts on its own when its cause is gone, and a reason a person set is never taken for one the harness set. When the blockers of an issue were read
+ * before and cannot be now, the earlier read stands and says it is old; an issue whose blockers were never read is judged by the board's reason alone, as it always was.
  */
 
 /** The reason the board has for an issue that waits for another; the configuration may name it (`runtime.blockedReasons.waitingOnPrevious`). */
@@ -52,13 +52,12 @@ function derivedOf(item: BoardItem, snapshot: Snapshot, requests: readonly Owner
   if (!isBlockerRead(item, config) || !isEmptyReason(item, config)) return item
   const issues = openBlockers(item, snapshot)
   const asked = requestsBlocking(item, requests)
-  const isUnread = snapshot.blockedByRead === true && item.blockedBy === undefined
   const by = [...issues, ...asked]
-  if (by.length === 0 && !isUnread) return item
+  if (by.length === 0) return item
   const waiting = runtimeOf(config).blockedReasons?.waitingOnPrevious ?? WAITING_ON_PREVIOUS
-  const reason = issues.length > 0 || isUnread ? waiting : config.reasonJudge
+  const reason = issues.length > 0 ? waiting : config.reasonJudge
   const since = (item.since ?? snapshot.fetchedAt).slice(0, 10)
-  const derived = { by, isStale: issues.length > 0 && isOlder(item.blockedByAt, snapshot), isUnread, boardReason: item.reason, boardSince: item.since }
+  const derived = { by, isStale: issues.length > 0 && isOlder(item.blockedByAt, snapshot), boardReason: item.reason, boardSince: item.since }
   return { ...item, reason, since, derived }
 }
 
@@ -82,6 +81,6 @@ export function withoutDerivedBlocks(snapshot: Snapshot): Snapshot {
 /** What stops an item, for a line that names it: the issues and requests, with a word for a read that is old or was never made; null when the board's own reason stands alone. */
 export function blockedByText(item: BoardItem): string | null {
   if (item.derived === undefined) return null
-  const parts = item.derived.by.length > 0 ? item.derived.by.join(', ') : 'its blockers were not read yet'
+  const parts = item.derived.by.join(', ')
   return item.derived.isStale ? `${parts} (as of ${item.blockedByAt?.slice(0, 16) ?? 'an earlier read'})` : parts
 }

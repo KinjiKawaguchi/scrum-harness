@@ -69,13 +69,12 @@ export type BoardItem = {
 
 /**
  * What stops an item that the board's own reason (`boardReason`) does not say: the open issues that block it and the unanswered requests that name it in `blocks`
- * (`by`: an issue as `<repo>#<number>`, a request as its id), or the fact that the blockers of the issue were never read (`isUnread`). `isStale` says the issues' state is
+ * (`by`: an issue as `<repo>#<number>`, a request as its id). `isStale` says the issues' state is
  * from an earlier read than the last one. The reason of the item is the one this stands for; `boardReason` and `boardSince` are what the board holds.
  */
 export type DerivedBlock = {
   readonly by: readonly string[]
   readonly isStale: boolean
-  readonly isUnread: boolean
   readonly boardReason: string | null
   readonly boardSince: string | null
 }
@@ -98,6 +97,4 @@ export type Snapshot = {
   readonly openIssues: readonly OpenIssue[]
   /** The options of the board's team field when the copy was read, for a board that is narrowed to a team: what every team's `team.value` is checked against (B-TEAM-VALUE-UNKNOWN) */
   readonly teamOptions?: readonly string[]
-  /** Whether the tracker was asked what blocks each issue at the last read (a tracker that cannot says nothing, and no issue is then held back for it) */
-  readonly blockedByRead?: boolean
 }
