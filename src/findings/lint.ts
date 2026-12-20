@@ -77,6 +77,7 @@ import type { OwnerRequest } from '../requests/types.ts'
 import { missingImportFolders } from '../tickets/import-trust.ts'
 import { readCapacity, type Capacity } from '../tickets/capacity.ts'
 import { readOrphans, type Orphans } from '../tickets/orphans.ts'
+import { lintTicketEpicShared } from '../tickets/epic-sharing.ts'
 import { lintImportFolders, lintTicketDead, lintTicketOrphans, lintTicketPrompt, lintTicketState, lintTicketWorktrees } from '../tickets/rules.ts'
 import { lintTicketRepoUnknown } from '../tickets/repo-names.ts'
 import { readTicketSessions, type TicketSession } from '../tickets/sessions.ts'
@@ -124,6 +125,8 @@ export type LintContext = {
   readonly memberSources?: readonly MemberSource[]
   /** The sessions made for tickets (M-TICKET-WORKTREE) */
   readonly ticketSessions?: readonly TicketSession[]
+  /** The team's state directory (the folders next to it hold the other teams of the machine) */
+  readonly stateDir?: string
   /** The state changes of every session of the team (the state log), for the time since a member was last busy */
   readonly stateMarks?: readonly StateMark[]
   /** The items In Progress that no ticket session works on (M-TICKET-ORPHAN) */
@@ -204,6 +207,7 @@ export function lintAll(ctx: LintContext): LintResult {
     ...lintStartFailures(ctx.startFailures ?? [], ctx.members),
     ...lintRefusedStarts(ctx.memberSources ?? [], ctx.members),
     ...lintTicketWorktrees(ctx.ticketSessions ?? []),
+    ...(ctx.stateDir === undefined ? [] : lintTicketEpicShared(ctx.stateDir, ctx.config.launch?.ticket)),
     ...lintTicketDead(ctx.ticketSessions ?? []),
     ...lintTicketRepoUnknown(ctx.ticketSessions ?? [], ctx.config),
     ...lintTicketPrompt(ctx.ticketSessions ?? []),
@@ -314,6 +318,7 @@ export function loadContext(p: Paths, config: Config, now: Date, sessions: Sessi
     overThreshold: readOver(p.memberOver),
     memberSources: readMemberSources(p.memberSources),
     ticketSessions: readTicketSessions(p.ticketSessions),
+    stateDir: p.dir,
     stateMarks: readStateMarks(p.memberStates),
     ticketOrphans: readOrphans(p.ticketOrphans),
     knownLogins,

@@ -16,6 +16,7 @@ import { paths } from '../src/store.ts'
 import { parseTicket } from '../src/tickets/config.ts'
 import { dispatchTicket } from '../src/tickets/dispatch.ts'
 import { readyTickets } from '../src/tickets/dispatch-ready.ts'
+import { lintTicketEpicShared } from '../src/tickets/epic-sharing.ts'
 import { readCapacity } from '../src/tickets/capacity.ts'
 import { RETRY_MS } from '../src/tickets/dispatch-refused.ts'
 import type { TicketDeps } from '../src/tickets/launch.ts'
@@ -38,8 +39,8 @@ const open: TicketRead = { title: 'Speed up the list', body: 'It is slow.', isOp
 const ready = (number: number, extra: Partial<BoardItem> = {}) => issue(number, { status: 'Next', ...extra })
 const plenty: MachineLoad = { freeMemoryMB: 8192, freeDiskMB: 100_000, loadPerCpu: 0.5 }
 
-function state(items: readonly BoardItem[]) {
-  const p = paths(mkdtempSync(join(tmpdir(), 'scrum-dispatch-state-')))
+function state(items: readonly BoardItem[], stateDir?: string) {
+  const p = paths(stateDir ?? mkdtempSync(join(tmpdir(), 'scrum-dispatch-state-')))
   saveSnapshot(p, snapshot(items))
   return p
 }
@@ -50,8 +51,8 @@ function depsOf(p: ReturnType<typeof state>, machine = 'box', now = () => NOW): 
   return { startFailuresPath: p.startFailures, paths: p, now: () => new Date(time), sleep: (milliseconds) => void (time += milliseconds), signals: () => [1, 2, 3, 4, 5, 6, 7].map((n) => signal(`app-${n}`)), machine }
 }
 
-function world(items: readonly BoardItem[], options: { load?: MachineLoad | null; pr?: (branch: string) => PullRequestRead | 'none' | null } = {}) {
-  const p = state(items)
+function world(items: readonly BoardItem[], options: { load?: MachineLoad | null; pr?: (branch: string) => PullRequestRead | 'none' | null; stateDir?: string } = {}) {
+  const p = state(items, options.stateDir)
   const started: LaunchPlan[] = []
   const made = new Set<string>()
   const written: string[] = []
@@ -106,10 +107,11 @@ describe('which tickets are ready, and in which order', () => {
   it('leaves out an Epic: one with sub-issues, one another item names as its parent, and the Epic the team was made for', () => {
     const team = configOf({ epic: 'example-org/app#20' })
     const teamTicket = team.launch?.ticket as typeof ticket
-    const items = [ready(5), ready(6, { subIssues: 2 }), ready(7), ready(8, { epic: 'app#7' }), ready(20), ready(21, { repo: 'example-org/app', number: 21 })]
+    const under = { epic: 'app#20' }
+    const items = [ready(5, under), ready(6, { ...under, subIssues: 2 }), ready(7, under), ready(8, { epic: 'app#7' }), ready(20), ready(21, { ...under, repo: 'example-org/app', number: 21 })]
     const found = readyTickets(snapshot(items), team, teamTicket, alice, [], [])
     assert.deepEqual(found.map((one) => one.item.number), [5, 8, 21])
-    assert.deepEqual(readyTickets(snapshot(items), config, ticket, alice, [], []).map((one) => one.item.number), [5, 8, 20, 21])
+    assert.deepEqual(readyTickets(snapshot(items), config, ticket, alice, [], []).map((one) => one.item.number), [5, 8, 21])
   })
 
   it('leaves out a ticket that has a session or a window, and one of a repository the team has no clone of', () => {
@@ -123,6 +125,71 @@ describe('which tickets are ready, and in which order', () => {
     const skipping = parseConfig({ ...base, techlead: 'Lead', members: ['Alice'], dispatch: { enabled: true, unprioritized: 'skip' }, launch: { tmuxSession: 'team', members: { Lead: { dir } }, ticket: ticketOf() } }) as Config
     const found = readyTickets(snapshot([ready(5), ready(6, { priority: 'low' })]), skipping, skipping.launch?.ticket as typeof ticket, alice, [], [])
     assert.deepEqual(found.map((one) => one.item.number), [6])
+  })
+})
+
+describe('a team made for one Epic', () => {
+  const ofEpic = configOf({ epic: 'example-org/app#100' })
+  const epicTicket = ofEpic.launch?.ticket as typeof ticket
+
+  it('takes the children of its Epic at any level and any stage, and nothing else', () => {
+    const items = [
+      ready(100),
+      ready(101, { epic: 'app#100' }),
+      issue(102, { status: 'Backlog', priority: 'high', epic: 'app#100' }),
+      issue(103, { status: 'Backlog', epic: 'app#100' }),
+      ready(104, { epic: 'app#100' }),
+      ready(110, { epic: 'app#104' }),
+      ready(200),
+      ready(201, { epic: 'app#200' }),
+      ready(777),
+    ]
+    const found = readyTickets(snapshot(items), ofEpic, epicTicket, alice, [], [])
+    assert.deepEqual(found.map((one) => one.item.number), [101, 110, 102], 'a child of a child counts; the container in between is an Epic and is not started; Next comes before Backlog; a Backlog child with no priority is not taken')
+    assert.deepEqual(readyTickets(snapshot(items), config, ticket, alice, [], []).map((one) => one.item.number).includes(777), true, 'a team made for no Epic is not narrowed')
+  })
+
+  const sharedRoot = () => mkdtempSync(join(tmpdir(), 'scrum-epic-teams-'))
+  const teamState = (root: string, name: string, epic: string | null): string => {
+    const stateDir = join(root, name)
+    mkdirSync(stateDir, { recursive: true })
+    writeFileSync(join(stateDir, 'config.json'), JSON.stringify(epic === null ? {} : { launch: { ticket: { epic } } }))
+    return stateDir
+  }
+  const epicOne = configOf({ epic: 'example-org/app#1' })
+  const board = [ready(1), ready(2, { epic: 'app#1' })]
+
+  it('starts one session for a child when it is the only team naming the Epic', () => {
+    const root = sharedRoot()
+    teamState(root, 'epic-200', 'example-org/app#200')
+    const w = world(board, { stateDir: teamState(root, 'epic-1', 'example-org/app#1') })
+    assert.match(w.run(epicOne).join('\n'), /^app-2: started/)
+    assert.deepEqual(names(w.p), ['app-2'])
+  })
+
+  it('starts nothing, in either team, while two teams on the machine name the same Epic, and says so', () => {
+    const root = sharedRoot()
+    const first = teamState(root, 'epic-1', 'example-org/app#1')
+    const second = teamState(root, 'epic-400', 'app#1')
+    const results = [first, second].map((stateDir) => world(board, { stateDir }))
+    for (const w of results) {
+      assert.deepEqual(w.run(epicOne), [])
+      assert.deepEqual([names(w.p), w.started.length, w.written], [[], 0, []])
+      assert.match(readCapacity(w.p.ticketCapacity)?.why ?? '', /names the same Epic as this team/)
+    }
+    const [finding] = lintTicketEpicShared(first, epicOne.launch?.ticket)
+    assert.equal(finding?.rule, 'M-TICKET-EPIC-SHARED')
+    assert.equal(finding?.severity, 'high')
+    assert.match(finding?.message ?? '', /epic-400/)
+  })
+
+  it('raises nothing for a team that names its Epic alone, or for one that routes by `epics`', () => {
+    const root = sharedRoot()
+    const own = teamState(root, 'epic-1', 'example-org/app#1')
+    teamState(root, 'epic-200', 'example-org/app#200')
+    assert.deepEqual(lintTicketEpicShared(own, epicOne.launch?.ticket), [])
+    assert.deepEqual(lintTicketEpicShared(own, undefined), [])
+    assert.deepEqual(lintTicketEpicShared(own, { epic: 'app#1', epics: {} }), [])
   })
 })
 
