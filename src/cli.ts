@@ -35,7 +35,7 @@ import { initCommand } from './init/command.ts'
 import { jobsOf, scheduleCommand } from './schedule/command.ts'
 import { scheduleSetup } from './schedule/setup.ts'
 import { SCRUM_CLI } from './cli-path.ts'
-import { appendLine, logError, paths, readJson, type Paths } from './store.ts'
+import { appendLine, logError, paths, type Paths } from './store.ts'
 import { aimsOfState } from './team/aims.ts'
 import { resolveIdentity } from './team/identity.ts'
 import type { Ports } from './ports/index.ts'
@@ -65,8 +65,6 @@ import { refreshGrants } from './tickets/grants.ts'
 import { createEpicTeam, makeKeyHere, removeTeamConfig, writeTeamConfig } from './tickets/epic-team.ts'
 import { startRouted } from './tickets/route-start.ts'
 import { tellUpperLead } from './team/lead-wait.ts'
-import { tellLeadOfStaffing } from './team/staffing-tell.ts'
-import type { ReadySince } from './team/staffing.ts'
 import { aggregateMembers } from './team/state.ts'
 import { localMachine } from './tickets/start.ts'
 import { autoMove } from './members/move.ts'
@@ -367,7 +365,7 @@ async function main(argv: readonly string[]): Promise<number> {
         const asked = askOwnerWhenOver(p, currentBudget(readBudgetRecord(p.budget), new Date()), new Date())
         const moved = snapshot === null ? null : autoMove(c, ports, { startFailuresPath: p.startFailures, memberSourcesPath: p.memberSources, memberMovesPath: p.memberMoves, memberOverPath: p.memberOver, paths: p, now: () => new Date(), sleep: sleepSync, signals: () => collectSignals(p, c, new Date(), ports.sessions) })
         const watchdog = { startFailuresPath: p.startFailures, paths: p, now: () => new Date(), sleep: sleepSync, signals: () => collectSignals(p, c, new Date(), ports.sessions) }
-        const told = [...dropFinishedCiAcks(p, ports, snapshot, new Date()), ...continueIdle(c, ports, watchdog), ...checkStuck(c, ports, watchdog), ...turnOverTickets(c, ports, { ...watchdog, machine: localMachine() }, snapshot, existsSync), ...[sendRemoteReport(c, ports, { machine: localMachine(), now: () => new Date(), signals: watchdog.signals, ticketSessionsPath: p.ticketSessions, noted: () => noteOfThisMachine(p) }), tellUpperLead(c, ports, p.leadWait, aggregateMembers(watchdog.signals(), teamNamesOf(c)), new Date(), localMachine()), tellLeadOfStaffing(c, ports, p.staffingTold, aggregateMembers(watchdog.signals(), teamNamesOf(c)), snapshot, readJson<ReadySince>(p.readySince, {}), new Date(), localMachine())].filter((line) => line !== null)]
+        const told = [...dropFinishedCiAcks(p, ports, snapshot, new Date()), ...continueIdle(c, ports, watchdog), ...checkStuck(c, ports, watchdog), ...turnOverTickets(c, ports, { ...watchdog, machine: localMachine() }, snapshot, existsSync), ...[sendRemoteReport(c, ports, { machine: localMachine(), now: () => new Date(), signals: watchdog.signals, ticketSessionsPath: p.ticketSessions, noted: () => noteOfThisMachine(p) }), tellUpperLead(c, ports, p.leadWait, aggregateMembers(watchdog.signals(), teamNamesOf(c)), new Date(), localMachine())].filter((line) => line !== null)]
         const note = `${told.map((line) => `\n${line}`).join('')}${fundingProblem === null ? '' : ` (the funding sources could not be read: ${fundingProblem})`}${budgetProblem === null ? '' : ` (the weekly budget could not be read: ${budgetProblem})`}${grantsProblem === null ? '' : ` (the grants of agent keys could not be read: ${grantsProblem})`}${mainProblem === null ? '' : ` (${mainProblem})`}${readerProblem === null ? '' : ` (${readerProblem})`}${moved === null ? '' : `\n${moved}`}${asked === null ? '' : `\n${asked}`}`
         const cost = snapshot === null ? '' : [describeCost(readCostRecord(p.graphqlCost), new Date()), describeUse(graphqlUseOf(new Date()))].filter((part) => part !== '').join('; ')
         return snapshot === null ? `Could not refresh (another process is refreshing, or an error; see ${p.errors})${note}` : `Refreshed ${snapshot.items.length} items${cost === '' ? '' : ` (${cost})`}${note}`

@@ -73,7 +73,7 @@ export function waitsNamed(waits: readonly StaffingWait[], snapshot: Snapshot): 
 /** The team the work waits in, as the lead knows it: the unit of the org definition, else the lead's own name. */
 export const teamNameOf = (config: Config): string => orgUnitOf(config) ?? config.techlead
 
-/** The words to the lead: which team, which issues, how long, and what to do. */
+/** The words of the finding: which team, which issues, how long, and what to do. */
 export function staffingText(config: Config, waits: readonly StaffingWait[], snapshot: Snapshot): string {
   const limit = waitHoursOf(config)
   return `Add members to ${teamNameOf(config)}: ${waits.length} ready, prioritized issue${waits.length === 1 ? ' has' : 's have'} waited unassigned for ${limit} hours or more and no member of the team is idle: ${waitsNamed(waits, snapshot)}. Add or move a member within your delegation, or file a request if the owner's hands are needed (a key's grant, say).`
