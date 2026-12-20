@@ -54,6 +54,7 @@ import { lintLaunchConfig } from '../members/launch-check.ts'
 import { lintFreshness, lintTeamValue, lintTeamValues } from '../board/freshness.ts'
 import { readRefreshFailure, type RefreshFailure } from '../board/refresh-failure.ts'
 import { lintNodeProof } from '../agency-runtime/node-proof-check.ts'
+import { nodeProofOf, type NodeProofSource } from '../agency-runtime/node-proof-source.ts'
 import { lintRuntimeUnread } from '../agency-runtime/unread-check.ts'
 import type { UnsignedRecord } from '../agency-runtime/node-proof.ts'
 import { lintUserClipboard } from '../members/clipboard-check.ts'
@@ -167,6 +168,8 @@ export type LintContext = {
   readonly isClipboardOpen?: boolean
   /** The calls that change work taken without a proof of the node while the mode is `warn` (M-NODE-PROOF-UNSIGNED) */
   readonly nodeProofUnsigned?: UnsignedRecord | null
+  /** Where the node's proof key and mode come from, and what they are (M-NODE-PROOF-CONFIG, M-NODE-PROOF-UNSIGNED) */
+  readonly nodeProofSource?: NodeProofSource
 }
 
 export type LintResult = { readonly active: readonly Finding[]; readonly acked: readonly Finding[] }
@@ -218,7 +221,7 @@ export function lintAll(ctx: LintContext): LintResult {
     ...lintLaunchConfig(ctx.config),
     ...lintTalkWithoutMcp(ctx.config),
     ...lintRuntimeUnread(ctx.config),
-    ...lintNodeProof(ctx.config, ctx.nodeProofUnsigned ?? null, ctx.now),
+    ...lintNodeProof(ctx.config, ctx.nodeProofUnsigned ?? null, ctx.now, ctx.nodeProofSource),
     ...lintUserClipboard(ctx.config, ctx.isClipboardOpen === true),
     ...lintWorkerKeys(ctx.grants ?? null, ctx.config, ctx.now, ctx.madeKeys ?? []),
     ...lintOrphanGrants(ctx.grants ?? null, ctx.config, ctx.epicTeams ?? null),
@@ -324,6 +327,7 @@ export function loadContext(p: Paths, config: Config, now: Date, sessions: Sessi
     epicTeams: epicTeamNames(config.launch?.ticket?.epics),
     missingImportFolders: missingImportFolders(config),
     nodeProofUnsigned: readJson<UnsignedRecord | null>(p.nodeProofUnsigned, null),
+    nodeProofSource: nodeProofOf({ p, config }),
     talkWaiting: readWaitingMessages(p.talk),
     talkDefinitionRefusal: readDefinitionRefusal(p.talk),
     refreshFailure: readRefreshFailure(p.refreshFailure),

@@ -1,6 +1,7 @@
 import { canonicalJson } from './canonical.ts'
 import { isDelegatedSuccessor, isDelegatedVersion } from './delegated.ts'
 import { aimsOf, kpisOf, skippedAimsOf, targetsOf, teamAimsOf, teamSkippedAimsOf, type AimEntry, type KpiEntry, type TargetEntry } from './definition-aims.ts'
+import { nodesOf, teamNodeOf, type NodeEntry } from './definition-nodes.ts'
 import { agentSettingsOf, teamEntryOf, type AgentSettingsEntry, type TeamEntry } from './definition-settings.ts'
 import { isSignedBy, parsePublicKey } from './keys.ts'
 
@@ -19,6 +20,8 @@ export type UnitEntry = {
   readonly parent: string | null
   /** Whether the unit has a team of its own (`team`): the agents of a unit below it are its team's, not those of a team above */
   readonly hasTeam: boolean
+  /** The origin of the node the unit's team runs on (`team.node`); null for a unit with no team */
+  readonly nodeOrigin: string | null
   /** The kinds of key custody a device may have to write to the unit's team (`team.talk.custody`); null while the definition says nothing of it */
   readonly talkCustody: readonly string[] | null
   /** The team's owner, participants and practices (`team`); null for a unit with no team */
@@ -42,6 +45,8 @@ export type Definition = {
   readonly teamAims: Readonly<Record<string, readonly AimEntry[]>>
   /** How many entries of each team's `plan.aims` are not shaped as an aim and are left out, by the team's id */
   readonly teamSkippedAims: Readonly<Record<string, number>>
+  /** The org's nodes (`nodes`) and the proof each is asked to sign its calls with */
+  readonly nodes: readonly NodeEntry[]
 }
 
 /** The largest definition the harness reads, in characters of its JSON. */
@@ -87,11 +92,12 @@ function definitionOf(body: Record<string, unknown>): Definition | null {
     people: people.filter((person): person is PersonEntry => person !== null),
     revoked: new Set(body.revoked),
     units: entriesOf(body.units, (entry) =>
-      isText(entry.id) ? { id: entry.id, parent: isText(entry.parent) ? entry.parent : null, hasTeam: isRecord(entry.team), talkCustody: talkCustodyOf(entry), team: teamEntryOf(entry), targets: targetsOf(entry), aims: aimsOf(entry), skippedAims: skippedAimsOf(entry) } : null,
+      isText(entry.id) ? { id: entry.id, parent: isText(entry.parent) ? entry.parent : null, hasTeam: isRecord(entry.team), nodeOrigin: teamNodeOf(entry), talkCustody: talkCustodyOf(entry), team: teamEntryOf(entry), targets: targetsOf(entry), aims: aimsOf(entry), skippedAims: skippedAimsOf(entry) } : null,
     ),
     kpis: kpisOf(body),
     teamAims: teamAimsOf(body),
     teamSkippedAims: teamSkippedAimsOf(body),
+    nodes: nodesOf(body),
     agents: entriesOf(body.agents, (entry) => (isText(entry.id) ? { id: entry.id, unit: isText(entry.unit) ? entry.unit : null, settings: agentSettingsOf(entry) } : null)),
   }
 }

@@ -6,6 +6,7 @@ import { readJson, writeJson, type Paths } from '../store.ts'
 import { canonicalJson } from '../talk/canonical.ts'
 import { isSignedBy, parsePublicKey } from '../talk/keys.ts'
 import { runtimeOf } from './config.ts'
+import { nodeProofOf } from './node-proof-source.ts'
 import type { RuntimeError } from './types.ts'
 
 /**
@@ -92,7 +93,7 @@ function proofOf(value: unknown): Proof | null {
  * `warn` (and is counted) and is refused in `require`; a call whose proof is not good is refused in both, whatever the reason.
  */
 export function nodeProofRefusal(input: string, op: string, deps: { readonly p: Paths; readonly config: Config; readonly now: Date }): RuntimeError | null {
-  const setting = runtimeOf(deps.config).nodeProof
+  const { setting } = nodeProofOf(deps)
   if (setting === undefined || setting.mode === 'off' || !WORK_OPS.includes(op)) return null
   const raw = JSON.parse(input) as Record<string, unknown>
   const { proof: given, ...body } = raw
@@ -138,7 +139,7 @@ function proofRefusal(body: Record<string, unknown>, given: unknown, setting: No
  */
 export type FiguresTrust = 'proven' | 'unauthenticated' | 'refused'
 export function figuresTrust(input: string, deps: { readonly p: Paths; readonly config: Config; readonly now: Date }): FiguresTrust {
-  const setting = runtimeOf(deps.config).nodeProof
+  const { setting } = nodeProofOf(deps)
   if (setting === undefined || setting.mode === 'off') return 'unauthenticated'
   try {
     const { proof: given, ...body } = JSON.parse(input) as Record<string, unknown>
@@ -149,7 +150,7 @@ export function figuresTrust(input: string, deps: { readonly p: Paths; readonly 
 }
 
 /** The harness's `describe` lists `nodeProof` when it takes the proof and can check it, so that the node signs only for a harness that reads it. */
-export const offersNodeProof = (config: Config): boolean => {
-  const setting = runtimeOf(config).nodeProof
+export const offersNodeProof = (deps: { readonly p: Paths; readonly config: Config }): boolean => {
+  const { setting } = nodeProofOf(deps)
   return setting !== undefined && setting.mode !== 'off' && isNodeProofReadable(setting)
 }
