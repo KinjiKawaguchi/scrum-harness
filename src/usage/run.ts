@@ -5,9 +5,9 @@ import { appendEvents, trimLog } from '../activity/log.ts'
 import { messageEvents } from '../activity/messages.ts'
 import { teamFiles, baseName, sessionNames } from './attribution.ts'
 import { readIndex, updateIndex, type OnMessages } from './index-store.ts'
+import { teamNamesOf, usageNamesOf } from './team-sessions.ts'
 
-/** The sessions whose usage is reported: the TechLead and the members (the people of the team view). */
-export const teamNamesOf = (config: Config): ReadonlySet<string> => new Set([config.techlead, ...config.members].map(baseName))
+export { teamNamesOf } from './team-sessions.ts'
 
 /** An index older than this is read again in the background. */
 export const INDEX_STALE_MS = 5 * 60_000
@@ -26,7 +26,8 @@ export function runUsageIndex(p: Paths, config: Config, transcripts: Ports['tran
   try {
     const names = sessionNames(p, transcripts)
     const team = teamNamesOf(config)
-    const files = teamFiles(transcripts.files(), names, team)
+    // The ticket sessions' transcripts are read for their usage; what they sent is no member's activity.
+    const files = teamFiles(transcripts.files(), names, usageNamesOf(config))
     // The messages the team's sessions sent go to the activity log as they are read; the index itself keeps only token use.
     const onMessages: OnMessages = (file, messages) => {
       const name = file.isSubagent ? undefined : names.get(file.sessionId)

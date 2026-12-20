@@ -47,6 +47,8 @@ export type RuntimeDeps = {
   readonly spawnRefresh: () => void
   /** Starts reading the agents' transcripts in the background, for the same reason. */
   readonly spawnUsageIndex: () => void
+  /** The first label of this machine's hostname, which tells its ticket sessions from those of the machines that report to it; the hostname when not given. */
+  readonly machine?: string
   /** How long a `createTicket` waits for the call for the same envelope that is still making the ticket; 15 seconds when not given. */
   readonly makeWaitMs?: number
   /** How long a write waits for the same write that is still running (`writeId`); 15 seconds when not given. */

@@ -4,6 +4,7 @@ import type { AuthRefusal } from '../team/auth-refusal.ts'
 import { isCleanLogin, isNoteTime, latestPerName, PROGRAM } from '../team/drop-notes.ts'
 import type { ShellRunFile } from '../team/shell-wait.ts'
 import type { MemberState } from '../team/types.ts'
+import { parseRemoteUsage, type RemoteUsage } from './remote-usage.ts'
 
 /**
  * What a machine that runs a team's ticket sessions tells the machine of the team's node: for each session its name, its ticket and its state. Nothing of
@@ -35,6 +36,8 @@ export type RemoteReport = {
   /** What the hooks of the sessions of that machine noted: left out when there is none */
   readonly shellWaits?: readonly RemoteShellWait[]
   readonly authRefusals?: readonly RemoteAuthRefusal[]
+  /** What the machine's ticket sessions spent: left out by a machine that has not read its transcripts yet, or whose harness does not tell it */
+  readonly usage?: RemoteUsage
 }
 
 const MACHINE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$/
@@ -93,14 +96,15 @@ export function parseRemoteReport(text: string): RemoteReport | null {
   } catch {
     return null
   }
-  if (!isObject(raw) || Object.keys(raw).some((key) => !['machine', 'sentAt', 'sessions', 'shellWaits', 'authRefusals'].includes(key)) || !('machine' in raw) || !('sentAt' in raw) || !('sessions' in raw)) return null
+  if (!isObject(raw) || Object.keys(raw).some((key) => !['machine', 'sentAt', 'sessions', 'shellWaits', 'authRefusals', 'usage'].includes(key)) || !('machine' in raw) || !('sentAt' in raw) || !('sessions' in raw)) return null
   const { machine, sentAt, sessions } = raw
   if (typeof machine !== 'string' || !MACHINE.test(machine) || !isTime(sentAt) || !Array.isArray(sessions) || sessions.length > MOST_SESSIONS) return null
   const parsed = sessions.map(parseSession)
   const shellWaits = listOf(raw, 'shellWaits', parseShellWait)
   const authRefusals = listOf(raw, 'authRefusals', parseAuthRefusal)
-  if (parsed.some((one) => one === null) || shellWaits === null || authRefusals === null) return null
-  return { machine, sentAt, sessions: parsed as readonly RemoteSession[], ...(shellWaits === undefined ? {} : { shellWaits }), ...(authRefusals === undefined ? {} : { authRefusals }) }
+  const usage = 'usage' in raw ? parseRemoteUsage(raw.usage) : undefined
+  if (parsed.some((one) => one === null) || shellWaits === null || authRefusals === null || usage === null) return null
+  return { machine, sentAt, sessions: parsed as readonly RemoteSession[], ...(shellWaits === undefined ? {} : { shellWaits }), ...(authRefusals === undefined ? {} : { authRefusals }), ...(usage === undefined ? {} : { usage }) }
 }
 
 /** Keeps the report of its machine (one file for each), replacing the last one whole, so that a reader never sees half of it. */
@@ -155,7 +159,7 @@ export function remoteNotes(reports: readonly RemoteReport[], now: Date, staleMs
 /** What `scrum ticket report` does with the text it was given: keeps the report it holds, or says why not. */
 export function receiveRemoteReport(dir: string, text: string): { readonly isOk: boolean; readonly text: string } {
   const report = parseRemoteReport(text)
-  if (report === null) return { isOk: false, text: 'the report is not one: it takes {"machine","sentAt","sessions":[{"name","ticket","state","since"}]} as JSON on standard input, and may hold "shellWaits" and "authRefusals" too' }
+  if (report === null) return { isOk: false, text: 'the report is not one: it takes {"machine","sentAt","sessions":[{"name","ticket","state","since"}]} as JSON on standard input, and may hold "shellWaits", "authRefusals" and "usage" too' }
   saveRemoteReport(dir, report)
   return { isOk: true, text: `kept the report of ${report.machine} (${report.sessions.length} sessions)` }
 }
