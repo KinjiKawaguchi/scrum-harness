@@ -14,6 +14,7 @@ import { withAssignee } from '../compat.ts'
 import { pruneStandby } from '../members/standby.ts'
 import { latestAnswers } from '../requests/answered.ts'
 import { readRequests } from '../requests/store.ts'
+import { noteReadySince, type ReadySince } from '../team/staffing.ts'
 import { withBlockedBy } from './blocked-by-read.ts'
 import { withDerivedBlocks, withoutDerivedBlocks } from './derived-block.ts'
 import type { Snapshot } from './types.ts'
@@ -96,6 +97,17 @@ function noteDone(p: Paths, previous: Snapshot | null, fresh: Snapshot, config: 
   }
 }
 
+/** Keeps when each issue that is ready and waits unassigned was first seen ready (T-NEEDS-MEMBERS). A failure is left in errors.log; it never fails the re-fetch. */
+function noteReady(p: Paths, snapshot: Snapshot, config: Config, now: Date): void {
+  try {
+    const before = readJson<ReadySince>(p.readySince, {})
+    const next = noteReadySince(before, snapshot, config, now)
+    if (next !== before) writeJson(p.readySince, next)
+  } catch (error) {
+    logError(p, 'ready-since', error)
+  }
+}
+
 /** Re-fetches the board and writes it to the board copy. Does nothing if another process is re-fetching. */
 export function refreshSnapshot(p: Paths, config: Config, now: Date, source: BoardSource): Snapshot | null {
   if (!tryLock(p.refreshLock)) return null
@@ -114,7 +126,9 @@ export function refreshSnapshot(p: Paths, config: Config, now: Date, source: Boa
     pruneStandby(p.memberStandby, snapshot, config, now, latestAnswers(readRequests(p)))
     noteDone(p, previous, snapshot, config)
     if (noteCompletions(p, previous, snapshot, config, now, source)) writeJson(p.fetchedSnapshot, snapshot)
-    return withDerivedBlocks(snapshot, readRequests(p), config)
+    const derived = withDerivedBlocks(snapshot, readRequests(p), config)
+    noteReady(p, derived, config, now)
+    return derived
   } catch (error) {
     // Held back to leave the hour's points to others, with no copy to use: the board copy there is stays as it is, and that is no error.
     if (error instanceof BoardReadHeld) return loadSnapshot(p)
