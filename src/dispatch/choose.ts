@@ -4,8 +4,8 @@ import { effectivePriority, itemsByRef, priorityRank } from '../board/priority.t
 import type { BoardItem, Snapshot } from '../board/types.ts'
 import { dispatchOf, type Config } from '../config.ts'
 
-/** 1: In Next and assigned to that person. 2: In Backlog and assigned to that person. 3: In Next and unassigned. */
-export type Tier = 1 | 2 | 3
+/** 1: In Next and assigned to that person. 2: In Backlog and assigned to that person. 3: In Next and unassigned. 4: In Backlog and unassigned. */
+export type Tier = 1 | 2 | 3 | 4
 
 export type ChooseResult =
   | { readonly kind: 'chosen'; readonly item: BoardItem; readonly tier: Tier }
@@ -23,8 +23,12 @@ function tierOf(item: BoardItem, member: string, config: Config): Tier | null {
   if (item.status === config.statuses.next && item.assignee === member) return 1
   if (item.status === config.statuses.backlog && item.assignee === member) return 2
   if (item.status === config.statuses.next && isUnassigned) return 3
+  if (item.status === config.statuses.backlog && isUnassigned) return 4
   return null
 }
+
+/** Whether an issue is an epic: one with sub-issues, which nobody works on itself. */
+const isEpicIssue = (item: BoardItem): boolean => item.subIssues !== undefined && item.subIssues > 0
 
 /** An issue whose title starts with release/<number>. Release issues are cut out by hand, so they do not fit the base of the handover text and are excluded from hand-over. */
 const RELEASE_TITLE = /^release\/\d+/
@@ -69,7 +73,12 @@ export function compareOrder(a: number | null | undefined, b: number | null | un
   return a - b
 }
 
-/** The issues that can be handed to a member, best first, whatever the number of issues In Progress. */
+/**
+ * The issues that can be handed to a member, best first, whatever the number of issues In Progress. Whether an issue is ready is read from facts and not from the stage
+ * a person set: an open issue that is not blocked, not a release or skipped by label, and not an epic, is a candidate when it is unassigned (in Next, or in Backlog when
+ * it has a priority that is not `deferred`) or the member's own. Next comes before Backlog, each by priority; an unprioritized issue in Next is handed over last, or not
+ * at all with `dispatch.unprioritized` at `skip`; one in Backlog needs a priority, since nobody put it in Next to say it is wanted.
+ */
 export function candidatesFor(snapshot: Snapshot, member: string, config: Config): readonly { readonly item: BoardItem; readonly tier: Tier }[] {
   const load = peoplePerEpic(snapshot, config)
   const itemOf = itemsByRef(snapshot.items)
@@ -78,7 +87,8 @@ export function candidatesFor(snapshot: Snapshot, member: string, config: Config
     .flatMap((item) => {
       const tier = tierOf(item, member, config)
       const priority = effectivePriority(item, itemOf)
-      const isHeld = priority === 'deferred' || (priority === null && dispatchOf(config).unprioritized === 'skip')
+      const isUnassignedTier = tier === 3 || tier === 4
+      const isHeld = priority === 'deferred' || (priority === null && (tier === 4 || dispatchOf(config).unprioritized === 'skip')) || (isUnassignedTier && isEpicIssue(item))
       return tier === null || isHeld ? [] : [{ item, tier, rank: priorityRank(priority) }]
     })
   return candidates

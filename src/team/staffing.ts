@@ -11,7 +11,7 @@ import type { MemberState } from './types.ts'
  * T-NEEDS-MEMBERS: ready, prioritized work waits unassigned and no member of the team is idle to take it. The team's lead is told to add members; the team has too few.
  * It is what no finding of a member can say: a team with an empty roster has no member whose idleness would be reported, and its work waits without a word.
  *
- * Ready is what the dispatch would hand to a member that has no work: open, not blocked (by an issue, an unanswered request, or the board's reason), in Next, unassigned,
+ * Ready is what the dispatch would hand to a member that has no work: open, not blocked (by an issue, an unanswered request, or the board's reason), unassigned, in Next or in Backlog,
  * not a release or skipped by label, and not an epic of sub-issues. It has a priority that is not `deferred` (unprioritized and deferred work is left out, as the dispatch
  * leaves it out). The wait counts from when the harness first saw the issue ready (`ReadySince`), since the board does not say when an issue became ready.
  */
@@ -34,7 +34,7 @@ export function waitHoursOf(config: Config): number {
 export function readyUnassigned(snapshot: Snapshot, config: Config): readonly BoardItem[] {
   const itemOf = itemsByRef(snapshot.items)
   return candidatesFor(snapshot, NOBODY, config)
-    .filter(({ tier, item }) => tier === 3 && (item.subIssues === undefined || item.subIssues === 0) && effectivePriority(item, itemOf) !== null)
+    .filter(({ tier, item }) => (tier === 3 || tier === 4) && effectivePriority(item, itemOf) !== null)
     .map(({ item }) => item)
 }
 

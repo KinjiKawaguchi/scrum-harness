@@ -55,15 +55,20 @@ describe('the lead is told to add members when ready work waits and no member is
     assert.equal(staffingWaits(board, [busy('Alice'), { name: 'Lead', state: 'idle', since: hoursAgo(2) }], config, seen('app#12')(30), NOW).length, 1)
   })
 
-  it('leaves out work that is not ready: blocked, unprioritized, deferred, assigned, an epic, or not in Next', () => {
+  it('counts a prioritized issue in Backlog as ready, and leaves out work that is not: blocked, unprioritized, deferred, assigned, or an epic', () => {
     const requests: OwnerRequest[] = [{ id: 'r-1', title: 't', context: '', kind: 'question', from: 'Lead', createdAt: hoursAgo(30), blocks: ['app#13'], options: [], waiting: 'owner', messages: [] }]
     const config = configOf()
     const board = withDerivedBlocks(
-      snapshot([ready(12), ready(13), ready(14, { priority: null }), ready(15, { priority: 'deferred' }), ready(16, { assignee: 'Alice' }), ready(17, { subIssues: 3 }), ready(18, { status: 'Backlog' }), ready(19, { reason: 'Waiting on previous' })]),
+      snapshot([ready(12), ready(13), ready(14, { priority: null }), ready(15, { priority: 'deferred' }), ready(16, { assignee: 'Alice' }), ready(17, { subIssues: 3 }), ready(18, { status: 'Backlog' }), ready(19, { reason: 'Waiting on previous' }), ready(20, { status: 'Backlog', priority: null })]),
       requests,
       config,
     )
-    assert.deepEqual(readyUnassigned(board, config).map((item) => item.number), [12])
+    assert.deepEqual(readyUnassigned(board, config).map((item) => item.number), [12, 18])
+  })
+
+  it('writes a Backlog issue into the record of when work was first seen ready, with none in Next', () => {
+    const config = configOf()
+    assert.deepEqual(noteReadySince({}, snapshot([ready(18, { status: 'Backlog' }), ready(19, { status: 'Backlog', priority: 'deferred' })]), config, NOW), { 'app#18': NOW.toISOString() })
   })
 
   it('keeps when an issue was first seen ready, drops it when it is not ready any more, and adds a new one at the time of the read', () => {
