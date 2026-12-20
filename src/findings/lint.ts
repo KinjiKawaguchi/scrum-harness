@@ -10,6 +10,8 @@ import type { SessionDirectory, WatchHookTimeout } from '../ports/index.ts'
 import { readJson, readTeamUid, type Paths } from '../store.ts'
 import { readHeartbeats, recordSessionStates } from '../team/heartbeat.ts'
 import { lintReadyWaits } from '../team/ready.ts'
+import { lintStaffing, type ReadySince } from '../team/staffing.ts'
+import { lintBlockedByUnread, type BlockedByUnread } from '../board/blocked-by-read.ts'
 import { lintLeadAbove } from '../team/lead-wait.ts'
 import { lintTeam } from '../team/rules.ts'
 import { readFundingDirs } from '../members/funding-dirs.ts'
@@ -167,6 +169,10 @@ export type LintContext = {
   readonly isClipboardOpen?: boolean
   /** The calls that change work taken without a proof of the node while the mode is `warn` (M-NODE-PROOF-UNSIGNED) */
   readonly nodeProofUnsigned?: UnsignedRecord | null
+  /** When each ready issue that waits unassigned was first seen ready (T-NEEDS-MEMBERS) */
+  readonly readySince?: ReadySince
+  /** What the last refresh left unread of the blockers of open issues (B-BLOCKED-BY-UNREAD) */
+  readonly blockedByUnread?: BlockedByUnread | null
 }
 
 export type LintResult = { readonly active: readonly Finding[]; readonly acked: readonly Finding[] }
@@ -218,6 +224,8 @@ export function lintAll(ctx: LintContext): LintResult {
     ...lintLaunchConfig(ctx.config),
     ...lintTalkWithoutMcp(ctx.config),
     ...lintRuntimeUnread(ctx.config),
+    ...lintBlockedByUnread(ctx.blockedByUnread ?? null),
+    ...lintStaffing(ctx.snapshot, ctx.members, ctx.config, ctx.readySince ?? {}, ctx.now),
     ...lintNodeProof(ctx.config, ctx.nodeProofUnsigned ?? null, ctx.now),
     ...lintUserClipboard(ctx.config, ctx.isClipboardOpen === true),
     ...lintWorkerKeys(ctx.grants ?? null, ctx.config, ctx.now, ctx.madeKeys ?? []),
@@ -324,6 +332,8 @@ export function loadContext(p: Paths, config: Config, now: Date, sessions: Sessi
     epicTeams: epicTeamNames(config.launch?.ticket?.epics),
     missingImportFolders: missingImportFolders(config),
     nodeProofUnsigned: readJson<UnsignedRecord | null>(p.nodeProofUnsigned, null),
+    readySince: readJson<ReadySince>(p.readySince, {}),
+    blockedByUnread: readJson<BlockedByUnread | null>(p.blockedByUnread, null),
     talkWaiting: readWaitingMessages(p.talk),
     talkDefinitionRefusal: readDefinitionRefusal(p.talk),
     refreshFailure: readRefreshFailure(p.refreshFailure),

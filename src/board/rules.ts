@@ -120,14 +120,14 @@ const ITEM_RULES: readonly ItemRule[] = [
     rule: 'B-NEXT-BLOCKED',
     severity: 'medium',
     applies: (item, config) => isOpenIssue(item) && item.status === config.statuses.next && isStopped(item, config),
-    message: (item) => `${label(item)} is in Next but blocked (${item.reason})`,
+    message: (item) => `${label(item)} is in Next but blocked (${item.derived === undefined ? item.reason : `${item.reason}, by ${item.derived.by.join(', ')}${item.derived.isStale ? ', from an earlier read' : ''}`})`,
     fix: (item, config) => fixWith(config, item, 'setStatus', config.statuses.backlog, `Set Status to ${config.statuses.backlog}`),
   },
   {
     rule: 'B-JUDGE-OWNER',
     severity: 'medium',
     applies: (item, config) =>
-      isOpenIssue(item) && item.reason === config.reasonJudge && item.owner !== config.ownerUser,
+      isOpenIssue(item) && item.derived === undefined && item.reason === config.reasonJudge && item.owner !== config.ownerUser,
     message: (item, config) =>
       `${label(item)} is blocked on "${config.reasonJudge}" but its Owner is ${item.owner ?? 'empty'} (it does not show in ${config.ownerLabel}'s view)`,
     fix: (_item, config) => `Set Owner to ${config.ownerUser}`,
