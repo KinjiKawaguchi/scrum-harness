@@ -7,7 +7,9 @@ import type { ScheduledJob, Scheduler, ScheduleSetup } from '../src/ports/index.
 import { scheduleOfTeam } from '../src/schedule/team.ts'
 import { config as base } from './helpers.ts'
 
-const machine = { home: '/home/alice', scrumDir: '/opt/scrum', defaultStateDir: '/home/alice/.claude/scrum', nodePath: process.execPath, shellPath: '/usr/bin:/bin' }
+/** A PATH with no gh in it, whatever the machine that runs the test has in /usr/bin. */
+const machine = { home: '/home/alice', scrumDir: '/opt/scrum', defaultStateDir: '/home/alice/.claude/scrum', nodePath: process.execPath, shellPath: '/nonexistent' }
+const withoutGh = mkdtempSync(join(tmpdir(), 'scrum-schedule-team-nogh-'))
 const withGh = mkdtempSync(join(tmpdir(), 'scrum-schedule-team-gh-'))
 writeFileSync(join(withGh, 'gh'), '#!/bin/sh\n', { mode: 0o755 })
 
@@ -35,13 +37,13 @@ describe('the schedule of a team', () => {
   it('installs the alerts and the refresh of a team that starts tickets, named for the team and reading its state directory', () => {
     const { scheduler, done } = fakeScheduler()
     const dir = teamFolder(withTicket)
-    assert.equal(scheduleOfTeam(scheduler, { ...machine, shellPath: `${withGh}:/usr/bin` })('install', dir, 'epic-808'), null)
+    assert.equal(scheduleOfTeam(scheduler, { ...machine, shellPath: withGh })('install', dir, 'epic-808'), null)
     assert.deepEqual(done, [`install alerts epic-808 ${dir}`, `install refresh epic-808 ${dir}`])
   })
 
   it('installs only the alerts for a team that starts no ticket', () => {
     const { scheduler, done } = fakeScheduler()
-    scheduleOfTeam(scheduler, { ...machine, shellPath: `${withGh}:/usr/bin` })('install', teamFolder(), 'epic-808')
+    scheduleOfTeam(scheduler, { ...machine, shellPath: withGh })('install', teamFolder(), 'epic-808')
     assert.deepEqual(done.map((line) => line.split(' ')[1]), ['alerts'])
   })
 
@@ -53,8 +55,8 @@ describe('the schedule of a team', () => {
 
   it('says why it could not: no scheduler on the platform, no gh, a configuration that cannot be read', () => {
     const { scheduler } = fakeScheduler()
-    assert.match(scheduleOfTeam(null, { ...machine, shellPath: `${withGh}:/usr/bin` })('install', teamFolder(), 'epic-808') ?? '', /no scheduler for this platform/)
-    assert.match(scheduleOfTeam(scheduler, machine)('install', teamFolder(), 'epic-808') ?? '', /gh was not found in PATH/)
+    assert.match(scheduleOfTeam(null, { ...machine, shellPath: withGh })('install', teamFolder(), 'epic-808') ?? '', /no scheduler for this platform/)
+    assert.match(scheduleOfTeam(scheduler, { ...machine, shellPath: withoutGh })('install', teamFolder(), 'epic-808') ?? '', /gh was not found in PATH/)
     assert.match(scheduleOfTeam(scheduler, machine)('install', '/nowhere/epic-808', 'epic-808') ?? '', /configuration in \/nowhere\/epic-808 cannot be read/)
   })
 })
