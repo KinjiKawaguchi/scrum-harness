@@ -10,18 +10,21 @@ import { config as base } from './helpers.ts'
 const HEAD = 'a4a0f17116b55718bf5f784171cd35f027f0e918'
 const OLD = 'c4a0f17116b55718bf5f784171cd35f027f0e918'
 const MERGE = 'd4a0f17116b55718bf5f784171cd35f027f0e918'
+const ON_MAIN = 'e4a0f17116b55718bf5f784171cd35f027f0e918'
+const OFF_MAIN = 'f4a0f17116b55718bf5f784171cd35f027f0e918'
 const gated: Config = parseConfig({ ...base, readerGate: { repos: ['example-org/app'], readers: ['ReviewerTwo'] } }) as Config
 const target = { repo: 'example-org/app', number: 7 }
 
-type World = { pull: PullFacts | null; commits: readonly PullCommit[] | null; events: readonly PullEvent[] | null; comments: readonly PullComment[] | null; issues: Record<number, string | null> }
+type World = { pull: PullFacts | null; commits: readonly PullCommit[] | null; events: readonly PullEvent[] | null; comments: readonly PullComment[] | null; issues: Record<number, string | null>; onMain: Record<string, boolean | null> }
 const GO: PullComment = { author: 'lead', at: '2026-12-21T10:00:00Z', body: `Checked ${HEAD.slice(0, 8)}: go` }
 const LABEL: PullEvent = { kind: 'label', at: '2026-12-21T10:05:00Z', actor: 'lead' }
 const world = (over: Partial<World> = {}): World => ({
-  pull: { state: 'open', isDraft: false, isSameRepo: true, headSha: HEAD, labels: ['merge-ready'], body: 'Closes #5' },
-  commits: [{ sha: HEAD, parents: 1 }],
+  pull: { state: 'open', isDraft: false, isSameRepo: true, headSha: HEAD, baseRef: 'main', labels: ['merge-ready'], body: 'Closes #5' },
+  commits: [{ sha: HEAD, parents: [OLD] }],
   events: [LABEL],
   comments: [GO],
   issues: { 5: 'Plain issue.' },
+  onMain: { [ON_MAIN]: true, [OFF_MAIN]: false },
   ...over,
 })
 const source = (w: World): PassCheckSource => ({
@@ -29,6 +32,7 @@ const source = (w: World): PassCheckSource => ({
   commits: () => w.commits,
   events: () => w.events,
   comments: () => w.comments,
+  isOnBranch: (_repo, _branch, sha) => w.onMain[sha] ?? null,
   issueBody: (_repo, issue) => w.issues[issue] ?? null,
 })
 const check = (w: World, label?: string) => checkPass(gated, source(w), target, label)
@@ -81,7 +85,7 @@ describe('scrum pass check', () => {
   })
 
   it('accepts a go for the newest commit that is not a merge of main, when a merge of main is the head', () => {
-    const merged = world({ pull: { ...(world().pull as PullFacts), headSha: MERGE }, commits: [{ sha: HEAD, parents: 1 }, { sha: MERGE, parents: 2 }] })
+    const merged = world({ pull: { ...(world().pull as PullFacts), headSha: MERGE }, commits: [{ sha: HEAD, parents: [OLD] }, { sha: MERGE, parents: [HEAD, ON_MAIN] }] })
     assert.equal(check(merged).code, 0)
     assert.equal(check({ ...merged, comments: [{ ...GO, body: `Checked ${OLD.slice(0, 8)}` }] }).code, 1)
     assert.equal(check({ ...merged, comments: [{ ...GO, body: `Checked ${MERGE.slice(0, 8)}` }] }).code, 0)
@@ -89,6 +93,31 @@ describe('scrum pass check', () => {
     assert.equal(check({ ...reads, comments: [GO, verdict('PASS', MERGE, '2026-12-21T10:10:00Z')] }).code, 0)
     assert.equal(check({ ...reads, comments: [GO, verdict('PASS', HEAD, '2026-12-21T10:10:00Z')] }).code, 0)
     assert.equal(check({ ...reads, comments: [GO, verdict('PASS', OLD, '2026-12-21T10:10:00Z')] }).code, 1)
+  })
+
+  it('counts a merge of anything but main as a real commit: only a merge whose second parent main already has is left out', () => {
+    const pull = { ...(world().pull as PullFacts), headSha: MERGE }
+    const merged = (second: string) => world({ pull, commits: [{ sha: HEAD, parents: [OLD] }, { sha: MERGE, parents: [HEAD, second] }] })
+    const goNaming = (sha: string): PullComment => ({ ...GO, body: `Checked ${sha.slice(0, 8)}` })
+    assert.equal(check({ ...merged(OFF_MAIN), comments: [goNaming(MERGE)] }).code, 0)
+    assert.equal(check({ ...merged(OFF_MAIN), comments: [goNaming(HEAD)] }).code, 1)
+    assert.equal(check({ ...merged(ON_MAIN), comments: [goNaming(HEAD)] }).code, 0)
+    const three = world({ pull, commits: [{ sha: HEAD, parents: [OLD] }, { sha: MERGE, parents: [HEAD, ON_MAIN, OFF_MAIN] }] })
+    assert.equal(check({ ...three, comments: [goNaming(MERGE)] }).code, 0)
+    assert.equal(check({ ...three, comments: [goNaming(HEAD)] }).code, 1)
+    const root = world({ pull: { ...pull, headSha: HEAD }, commits: [{ sha: HEAD, parents: [] }] })
+    assert.equal(check(root).code, 0)
+    const unread = check({ ...merged('0'.repeat(40)), comments: [goNaming(HEAD)] })
+    assert.equal(unread.code, 2)
+    assert.match(unread.line, /^not known: whether the merges of example-org\/app#7 are merges of main/)
+  })
+
+  it('counts the PASS of any one configured reader, though the daemon names only one: a difference that stays until the daemon reads the list', () => {
+    const two = parseConfig({ ...base, readerGate: { repos: ['example-org/app'], readers: ['ReviewerTwo', 'ReviewerThree'] } }) as Config
+    const withPass = (who: string) => ({ ...asksReader, issues: { 5: 'The reader ReviewerTwo gives a PASS.' }, comments: [GO, verdict('PASS', HEAD, '2026-12-21T10:10:00Z', who)] })
+    for (const who of ['ReviewerTwo', 'ReviewerThree']) assert.equal(checkPass(two, source(withPass(who)), target).code, 0, who)
+    assert.equal(checkPass(two, source(withPass('ReviewerFour')), target).code, 1)
+    assert.equal(checkPass(two, source({ ...withPass('ReviewerThree'), issues: { 5: 'The reader ReviewerThree gives a PASS.' } }), target).code, 0)
   })
 
   it('needs the reader PASS for the head when an issue it closes asks for the reader, and a later FAIL takes it back', () => {

@@ -5,12 +5,14 @@ export type PullFacts = {
   /** Whether its head branch is in the repository it is opened against (not a fork) */
   readonly isSameRepo: boolean
   readonly headSha: string
+  /** The branch it is to be merged into */
+  readonly baseRef: string
   readonly labels: readonly string[]
   readonly body: string
 }
 
-/** One commit of a pull request, oldest first, with the number of its parents (a merge of main has two). */
-export type PullCommit = { readonly sha: string; readonly parents: number }
+/** One commit of a pull request, oldest first, with the shas of its parents (a merge has two). */
+export type PullCommit = { readonly sha: string; readonly parents: readonly string[] }
 
 /** What happened to a pull request that matters to a go: the handoff label put on, or its branch force-pushed. */
 export type PullEvent = { readonly kind: 'label' | 'force'; readonly at: string; readonly actor: string }
@@ -28,6 +30,8 @@ export type PassCheckSource = {
   /** The events of the handoff label (`label`) and the force-pushes of the branch, for the label of that name */
   readonly events: (repo: string, number: number, label: string) => readonly PullEvent[] | null
   readonly comments: (repo: string, number: number) => readonly PullComment[] | null
+  /** Whether the commit is the tip of the branch or one of its ancestors (a commit that main already has) */
+  readonly isOnBranch: (repo: string, branch: string, sha: string) => boolean | null
   /** The body of an issue, or null when it cannot be read */
   readonly issueBody: (repo: string, issue: number) => string | null
 }

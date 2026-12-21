@@ -1,5 +1,5 @@
 import type { Config } from '../config.ts'
-import type { PassCheckSource, PullComment, PullEvent } from '../ports/pass-check.ts'
+import type { PassCheckSource, PullComment, PullCommit, PullEvent } from '../ports/pass-check.ts'
 
 /** What `scrum pass check` answers: 0 the pull request may go on a lead train, 1 it may not (and why), 2 something could not be read (and what). */
 export type PassCheck = { readonly code: 0 | 1 | 2; readonly line: string }
@@ -42,6 +42,21 @@ function goNamesCommit(events: readonly PullEvent[], comments: readonly PullComm
   return named.some((one) => namesAny(one, commits)) ? { ok: true } : { ok: false, why: `no go names the head ${commits[1]?.slice(0, 8) ?? ''} (the go is the newest comment of ${label.actor} before the label that names a commit)` }
 }
 
+/**
+ * The newest commit that is not a merge of the base branch into the pull request: a commit with two parents, the second of which the base branch already has. A merge of
+ * another branch, or of a commit the base branch does not have, counts as a real commit. The daemon also asks that the merge's tree be the plain merge of its two parents,
+ * which the code host's reads do not show, so a merge of main whose conflicts were resolved by hand is left out here and counts there. Null when a read could not be made.
+ */
+function newestRealCommit(source: PassCheckSource, repo: string, base: string, commits: readonly PullCommit[], head: string): string | null {
+  for (const commit of [...commits].reverse()) {
+    if (commit.parents.length !== 2) return commit.sha
+    const onBase = source.isOnBranch(repo, base, commit.parents[1] as string)
+    if (onBase === null) return null
+    if (!onBase) return commit.sha
+  }
+  return head
+}
+
 /** The newest verdict of a configured reader that names the head or the newest real commit: whether it is a PASS. A later FAIL takes a PASS back. */
 function readerPassed(comments: readonly PullComment[], readers: readonly string[], commits: readonly string[]): boolean {
   const verdicts = comments
@@ -77,7 +92,8 @@ export function checkPass(config: Config, source: PassCheckSource, target: { rea
   const events = source.events(target.repo, target.number, label)
   const comments = source.comments(target.repo, target.number)
   if (commits === null || events === null || comments === null) return unknown(`the commits, events or comments of ${name}`)
-  const real = commits.filter((commit) => commit.parents <= 1).at(-1)?.sha ?? pull.headSha
+  const real = newestRealCommit(source, target.repo, pull.baseRef, commits, pull.headSha)
+  if (real === null) return unknown(`whether the merges of ${name} are merges of ${pull.baseRef}`)
   const go = goNamesCommit(events, comments, [real, pull.headSha])
   if (!go.ok) return no(`not ready: ${name}: ${go.why}`)
   const asks: number[] = []
