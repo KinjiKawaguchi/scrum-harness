@@ -1,6 +1,6 @@
 import { label } from '../board/rules.ts'
 import type { Snapshot } from '../board/types.ts'
-import type { Config } from '../config.ts'
+import { isAssignedTo, type Config } from '../config.ts'
 import { usageOffsetMinutes } from '../agency-runtime/config.ts'
 import { makeFinding, type Finding } from '../findings/types.ts'
 import { SCRUM_CLI } from '../cli-path.ts'
@@ -43,7 +43,7 @@ export const readStandby = (path: string): readonly Standby[] => readJson<readon
 /** The open issues of the team that are the member's: In Progress or Next with the member as assignee. */
 function itemsOf(snapshot: Snapshot | null, config: Config, name: string): readonly string[] {
   return (snapshot?.items ?? [])
-    .filter((item) => item.kind === 'issue' && item.state === 'OPEN' && item.assignee === name && (item.status === config.statuses.doing || item.status === config.statuses.next))
+    .filter((item) => item.kind === 'issue' && item.state === 'OPEN' && isAssignedTo(item.assignee, name) && (item.status === config.statuses.doing || item.status === config.statuses.next))
     .map(label)
 }
 
@@ -88,7 +88,7 @@ export function waitedByMember(records: readonly Standby[], snapshot: Snapshot |
   const waits = viewStandby(records, snapshot, config, now, new Map(), requests).active.filter((one) => one.name === name && one.waitsFor !== undefined)
   const named = waits.flatMap((one) => [...waitedIssues(one.waitsFor ?? '', snapshot, requests)])
   if (waits.length === 0 || named.length > 0) return new Set(named)
-  return new Set((snapshot?.items ?? []).filter((item) => item.kind === 'issue' && item.state === 'OPEN' && item.assignee === name && item.status === config.statuses.doing).map(label))
+  return new Set((snapshot?.items ?? []).filter((item) => item.kind === 'issue' && item.state === 'OPEN' && isAssignedTo(item.assignee, name) && item.status === config.statuses.doing).map(label))
 }
 
 /**
@@ -97,7 +97,7 @@ export function waitedByMember(records: readonly Standby[], snapshot: Snapshot |
  * else, so a standby is no way to keep several In Progress issues.
  */
 export function leftOutOfCount(records: readonly Standby[], snapshot: Snapshot | null, config: Config, now: Date, requests: readonly OwnerRequest[] = []): ReadonlySet<string> {
-  const own = (name: string) => (snapshot?.items ?? []).filter((item) => item.kind === 'issue' && item.state === 'OPEN' && item.assignee === name && item.status === config.statuses.doing)
+  const own = (name: string) => (snapshot?.items ?? []).filter((item) => item.kind === 'issue' && item.state === 'OPEN' && isAssignedTo(item.assignee, name) && item.status === config.statuses.doing)
   const left = viewStandby(records, snapshot, config, now, new Map(), requests).active.flatMap((one) => {
     if (one.waitsFor === undefined) return []
     const named = waitedIssues(one.waitsFor, snapshot, requests)

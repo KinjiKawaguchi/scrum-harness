@@ -1,7 +1,7 @@
 import { label } from '../board/rules.ts'
 import type { BoardItem, Snapshot } from '../board/types.ts'
 import { SCRUM_CLI } from '../cli-path.ts'
-import { shortRepo, teamNamesOf, type Config } from '../config.ts'
+import { shortRepo, teamMemberNamed, type Config } from '../config.ts'
 import { makeFinding, type Finding } from '../findings/types.ts'
 import { ORPHAN_MINUTES, type Orphans } from './orphans.ts'
 import { labelOf } from './ref.ts'
@@ -122,7 +122,6 @@ function fixOf(ref: string, kind: 'status' | 'no-assignee' | 'other-assignee', m
  */
 export function lintTicketState(sessions: readonly TicketSession[], snapshot: Snapshot | null, config: Config): readonly Finding[] {
   const items = snapshot?.items ?? []
-  const members = new Set(teamNamesOf(config))
   return sessions.filter(isRunning).flatMap((session) => {
     const item = itemOf(session, items)
     if (item === undefined || item.state === 'CLOSED') return []
@@ -132,7 +131,7 @@ export function lintTicketState(sessions: readonly TicketSession[], snapshot: Sn
         ? `its item is ${item.status ?? 'without a Status'}, not ${config.statuses.doing}`
         : item.assignee === null
           ? `its item has no assignee on the board${session.member === undefined ? '' : `: the Assigned to field probably has no option named ${session.member}`}`
-          : !members.has(item.assignee)
+          : teamMemberNamed(config, item.assignee) === undefined
             ? `its item is assigned to ${item.assignee}, who is no member of the team`
             : null
     if (problem === null) return []
