@@ -289,7 +289,7 @@ function projectTarget(project: ProjectFiles, p: Paths, cwd: string | null): Tar
 }
 
 /** The `git` subcommand of a command line, after the options that take a directory or a setting. */
-function gitSubcommand(rest: readonly string[]): { readonly name: string; readonly after: readonly string[] } | null {
+export function gitSubcommand(rest: readonly string[]): { readonly name: string; readonly after: readonly string[] } | null {
   for (let index = 0; index < rest.length; index += 1) {
     const word = rest[index] as string
     if (word === '-C' || word === '-c') index += 1

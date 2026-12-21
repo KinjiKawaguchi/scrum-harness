@@ -62,6 +62,13 @@ export function applyMarks(run: GhRun, marks: readonly Mark[], config: Config): 
   })
 }
 
+/** Writes an item's story points into the board's points field. Throws when the board has no such field or the write fails. */
+function writePoints(run: GhRun, config: Config, item: BoardItem, points: number): void {
+  const fieldName = config.sprint?.pointsField
+  if (fieldName === undefined) throw new Error('there is no sprint section in the configuration, so there is no points field')
+  run(['project', 'item-edit', '--project-id', config.projectId, '--id', item.itemId, '--field-id', fieldId(run, config, fieldName), '--number', String(points)])
+}
+
 /**
  * The item as the configured scripts take it. A bare number is only an item of the repository the script defaults to (`defaultRepo`), and the same number exists in
  * the other repositories of a shared board, so a script that takes only numbers is never given the number of an item of another repository: it would write to the
@@ -101,6 +108,7 @@ export function githubBoardWriter(config: Config, exec: Exec, run: GhRun): Board
     addNewToBoard: (repo, number) => addNewIssueToBoard(run, config, repo, number),
     setTeam: (item, team) => setItemTeam(run, config, item, team),
     setPriority: (item, priority) => setItemPriority(run, config, item, priority),
+    ...(config.sprint === undefined ? {} : { setPoints: (item: BoardItem, points: number) => writePoints(run, config, item, points) }),
     writeOverrun: (marks) => applyMarks(run, marks, config),
   }
 }

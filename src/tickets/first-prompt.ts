@@ -23,6 +23,8 @@ export type PromptFacts = {
   readonly restarted?: boolean
   /** How the session hands its pull request over, from the team's configuration: none when the team names no label */
   readonly handoff?: { readonly label: string; readonly requiredChecks: readonly string[] }
+  /** Set when the team estimates its tickets (it has a `sprint` section): how the session gives this ticket its story points, as the command to run */
+  readonly estimate?: { readonly command: string; readonly field: string }
   /** The briefs of the ticket's areas, from the team's configuration (`launch.ticket.areas`), in the order of the list: none when its areas give none */
   readonly areas?: readonly AreaBrief[]
 }
@@ -41,6 +43,13 @@ function endingOf(handoff: PromptFacts['handoff']): string {
   const checks = handoff.requiredChecks.length === 0 ? 'the work is done and pushed' : `the checks ${handoff.requiredChecks.join(', ')} are green at the head of the branch`
   return `${ends} If the pull request is only part of the ticket (the ticket is worked in many pull requests), write "Part of #<the ticket's number>" in its words and no closing word for the ticket: handing that pull request over, or its merge, does not end this session, and the ticket's last pull request says "Closes #<the ticket's number>". To hand the pull request over to the merge daemon: when ${checks}, post a comment on the pull request that names the head commit${handoff.requiredChecks.length === 0 ? '' : ' and says those checks are green'}, and then add the label "${handoff.label}". The session ends there; if the daemon gives the pull request back, a new session takes it.`
 }
+
+/**
+ * What a session is told of estimating: first, before any commit, push or pull request, from the ticket and the code, with the reason written. The harness holds
+ * those commands until the ticket has points, so the instruction is also the way out of the refusal.
+ */
+const estimateText = (estimate: NonNullable<PromptFacts['estimate']>): string =>
+  `Before you commit, push or open a pull request, estimate this ticket: read it and the code it touches, choose the story points the work needs, and give them with one line of reason: ${estimate.command}. It writes the board's ${estimate.field} field and a comment on the issue with the reason. Your commit, push, pull request and hand-over are refused until the ticket has points. Give the size you find, with what makes it that size (what you read, what must change, what is uncertain); a number taken for lack of a reason, or the middle one by habit, is not an estimate. If the ticket has points already, leave them.`
 
 /** The team's brief for the ticket's area: the team's own words, which the session follows like the rest of this message (unlike the ticket's text). */
 const areaText = (area: AreaBrief): string =>
@@ -72,12 +81,13 @@ const quoted = (text: string): string => text.split('\n').map((line) => `> ${lin
  * builds on, and the way it ends. Nothing of any earlier session is carried over.
  */
 export function firstPrompt(facts: PromptFacts): string {
-  const { ticket, branch, base, returned, handoff, restarted, areas } = facts
+  const { ticket, branch, base, returned, handoff, restarted, areas, estimate } = facts
   const { kept, left } = newestComments(ticket.comments, COMMENT_CHARACTERS)
   const label = labelOf(ticket.ref)
   const parts = [
     `You are a session made for one ticket: ${label}, "${ticket.title}". Do the work it describes, on the branch ${branch} (made from ${base}), and open a pull request for it. ${endingOf(handoff)}`,
     RESTORED_FILES_SENTENCE,
+    estimate === undefined ? '' : estimateText(estimate),
     ...(areas ?? []).map(areaText),
     returned === undefined ? '' : returnedText(returned.words),
     restarted === true ? 'The session that worked on this ticket before you stopped before it finished, so the branch may hold work already, and a pull request may be open. Read the branch (its log and status) and the pull request first, and go on from where it is; do not start over.' : '',

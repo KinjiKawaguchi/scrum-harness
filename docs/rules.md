@@ -244,7 +244,7 @@ It runs only when `sprint` is set in the configuration. A checkpoint is a divisi
 | Rule | Severity | Condition | Fix |
 |---|---|---|---|
 | S-POINTS-OVER | Medium | An In Progress issue's effort has exceeded its budget (with how much). **An acknowledgement (`scrum ack`) removes it only when, after the checkpoint that showed the overrun, the first line of one of the issue's comments has the overrun-handling mark** | At the next checkpoint review, decide whether to revise the estimate, split the issue, add hands, or keep the estimate, and add the mark |
-| S-POINTS-MISSING | Medium | An In Progress issue or one in Next has no story points | Enter the points before the checkpoint |
+| S-POINTS-MISSING | Medium | An In Progress issue or one in Next has no story points | Enter the points before the checkpoint (`scrum points set <repo>#<number> <points> --basis "<one line>"`). A ticket session whose ticket has none is refused its commit, push, pull request and hand-over label by the hooks until it has |
 | S-POINTS-INVALID | Low | The story points are not in the tiers (the keys of `pointBudgets`) | Make it one of the tiers |
 | S-CHECKPOINT | Medium | A checkpoint was recorded (shown for 1 hour after it is recorded). With the number In Progress and the overrun | Review, and decide the order until the next checkpoint |
 
