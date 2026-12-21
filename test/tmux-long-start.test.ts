@@ -1,7 +1,7 @@
 import { after, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmuxHost } from '../src/adapters/tmux/host.ts'
 import { runOrThrow } from '../src/adapters/run.ts'
@@ -76,6 +76,7 @@ describe('a long first prompt in a real tmux window', { skip: !hasTmux }, () => 
     const out = join(dir, 'out.txt')
     const scratch = join(dir, 'scratch')
     mkdirSync(scratch)
+    writeFileSync(join(scratch, 'theme.1.lock'), '')
     const savedTmp = process.env.TMPDIR
     process.env.TMPDIR = scratch
     const plan: LaunchPlan = { name: 'SWE1', dir, env: { SCRUM_NAME: 'SWE1' }, argv: ['sh', '-c', 'printf %s "$1" > "$2" && touch "$2.done"', 'sh', prompt, out] }
@@ -88,6 +89,7 @@ describe('a long first prompt in a real tmux window', { skip: !hasTmux }, () => 
     }
     for (let tries = 0; tries < 150 && !existsSync(`${out}.done`); tries += 1) await wait(100)
     assert.equal(readFileSync(out, 'utf8'), prompt)
-    assert.deepEqual(readdirSync(scratch), [], 'the script and its folder are removed once the window runs it')
+    // The window's shell is the user's own, and a prompt theme may write its own files into the TMPDIR it inherited: only what the launcher made is looked at.
+    assert.deepEqual(readdirSync(scratch).filter((name) => name.startsWith('scrum-start-')), [], 'the script and its folder are removed once the window runs it')
   })
 })
