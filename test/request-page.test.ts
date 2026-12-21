@@ -159,6 +159,8 @@ describe('what an agent is told about a page', () => {
     assert.ok(REQUEST_USAGE.includes(PAGE_GUIDE))
     assert.equal(PAGE_GUIDE, 'docs/request-page-guide.md')
     assert.match(REQUEST_USAGE, /page_guide/)
+    assert.match(REQUEST_USAGE, /main body is a page by default, unless it is a plain question/)
+    for (const can of ['scripts', 'tabs', 'charts', 'libraries']) assert.ok(REQUEST_USAGE.includes(can), can)
   })
 
   it('says, as ask_owner does, where a page goes and to read page_guide first', () => {
