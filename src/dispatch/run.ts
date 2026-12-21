@@ -6,7 +6,7 @@ import type { BoardItem } from '../board/types.ts'
 import { isRefreshDue, refreshSnapshot } from '../board/snapshot.ts'
 import { takeItem } from '../board/take.ts'
 import { hasCodeChanged, SOURCE_DIR } from '../code-change.ts'
-import { isOnHold } from '../members/standby.ts'
+import { isOnHold, waitedByMember } from '../members/standby.ts'
 import { dispatchOf, type Config } from '../config.ts'
 import { followConfig } from '../config-follow.ts'
 import { loadContext } from '../findings/lint.ts'
@@ -69,7 +69,8 @@ export function dispatchStep(
     const member = ctx.members.find((one) => one.name === memberName)
     if (member === undefined || ctx.snapshot === null || !idleGate(member, ctx.acks, config, now).isDue) return null
     const seen = readSeen(p)
-    const action = decideAction(ctx.snapshot, member, ctx.dispatches ?? [], config, now, tokenWith(ports.code.activity), seen)
+    const waited = waitedByMember(ctx.standby ?? [], ctx.snapshot, config, memberName, now, ctx.requests ?? [])
+    const action = decideAction(ctx.snapshot, member, ctx.dispatches ?? [], config, now, tokenWith(ports.code.activity), seen, waited)
     if (action.kind === 'none') {
       if (action.reason === 'progressing') writeSeen(p, observe(seen, memberName, label(action.item), action.token, now))
       return null

@@ -1,4 +1,5 @@
 import { isBlocked } from '../board/blocked.ts'
+import { label } from '../board/rules.ts'
 import { countDoing } from '../board/commands.ts'
 import { effectivePriority, itemsByRef, priorityRank } from '../board/priority.ts'
 import type { BoardItem, Snapshot } from '../board/types.ts'
@@ -63,12 +64,12 @@ function peoplePerEpic(snapshot: Snapshot, config: Config): ReadonlyMap<string, 
 }
 
 /**
- * That person's In Progress issue that is not blocked (see `isBlocked`). If there is one, no new issue is handed over, and the member is nudged to advance it.
+ * That person's In Progress issue that is not blocked (see `isBlocked`), and not one they wait for (`waited`). If there is one, no new issue is handed over, and the member is nudged to advance it.
  * If there are several, the one with the smallest number.
  */
-export function ownDoingIssue(snapshot: Snapshot, member: string, config: Config): BoardItem | null {
+export function ownDoingIssue(snapshot: Snapshot, member: string, config: Config, waited: ReadonlySet<string> = new Set()): BoardItem | null {
   const own = snapshot.items.filter(
-    (item) => isOpenIssue(item, config) && item.status === config.statuses.doing && isAssignedTo(item.assignee, member) && !isBlocked(item, config),
+    (item) => isOpenIssue(item, config) && item.status === config.statuses.doing && isAssignedTo(item.assignee, member) && !isBlocked(item, config) && !waited.has(label(item)),
   )
   return own.toSorted((a, b) => (a.number ?? 0) - (b.number ?? 0))[0] ?? null
 }
@@ -87,11 +88,11 @@ export function compareOrder(a: number | null | undefined, b: number | null | un
  * it has a priority that is not `deferred`) or the member's own. Next comes before Backlog, each by priority; an unprioritized issue in Next is handed over last, or not
  * at all with `dispatch.unprioritized` at `skip`; one in Backlog needs a priority, since nobody put it in Next to say it is wanted.
  */
-export function candidatesFor(snapshot: Snapshot, member: string, config: Config): readonly { readonly item: BoardItem; readonly tier: Tier }[] {
+export function candidatesFor(snapshot: Snapshot, member: string, config: Config, waited: ReadonlySet<string> = new Set()): readonly { readonly item: BoardItem; readonly tier: Tier }[] {
   const load = peoplePerEpic(snapshot, config)
   const itemOf = itemsByRef(snapshot.items)
   const candidates = snapshot.items
-    .filter((item) => isOpenIssue(item, config) && item.repo === config.defaultRepo && !hasSkipLabel(item, config) && !isReleaseIssue(item))
+    .filter((item) => isOpenIssue(item, config) && item.repo === config.defaultRepo && !hasSkipLabel(item, config) && !isReleaseIssue(item) && !waited.has(label(item)))
     .flatMap((item) => {
       const tier = tierOf(item, member, config)
       const priority = effectivePriority(item, itemOf)
@@ -112,9 +113,9 @@ export function candidatesFor(snapshot: Snapshot, member: string, config: Config
 }
 
 /** The order of issues to hand over: tier, the effective priority (highest first; none after low, or not handed over when `dispatch.unprioritized` is `skip`; deferred is never handed over), the board's "order" (smaller first, none last), Epics with fewer people working, then number. */
-export function chooseNext(snapshot: Snapshot, member: string, config: Config): ChooseResult {
+export function chooseNext(snapshot: Snapshot, member: string, config: Config, waited: ReadonlySet<string> = new Set()): ChooseResult {
   // In Progress is counted the same way as the guard before a write (checkGuard). In Progress by excluded authors (a different development party) is also counted
   if (countDoing(snapshot, config) >= config.wipLimit) return { kind: 'none', reason: 'wip-limit' }
-  const first = candidatesFor(snapshot, member, config)[0]
+  const first = candidatesFor(snapshot, member, config, waited)[0]
   return first === undefined ? { kind: 'none', reason: 'no-candidate' } : { kind: 'chosen', item: first.item, tier: first.tier }
 }

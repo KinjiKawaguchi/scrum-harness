@@ -23,7 +23,8 @@ export function idleAckRefusal(p: Paths, config: Config, member: string, now: Da
   if (!config.members.includes(member) && !isReaderOfTeam) return null
   const snapshot = loadSnapshot(p)
   if (snapshot === null) return null
-  const isOnStandby = viewStandby(readStandby(p.memberStandby), snapshot, config, now, latestAnswers(readRequests(p))).active.some((one) => one.name === member)
+  const requests = readRequests(p)
+  const isOnStandby = viewStandby(readStandby(p.memberStandby), snapshot, config, now, latestAnswers(requests), requests).active.some((one) => one.name === member)
   if (isOnStandby) return null
   const ready = config.members.includes(member) ? readyFor(snapshot, member, config, workScope(config, p.dir, readTicketSessions(p.ticketSessions), snapshot)) : []
   const reading = isReaderOfTeam ? readerWork(readReaderRecord(p.readerGate)) : []
