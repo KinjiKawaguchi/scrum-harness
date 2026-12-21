@@ -5,7 +5,7 @@ import { lintAll, loadContext } from '../findings/lint.ts'
 import { atLeast, makeFinding, type Finding } from '../findings/types.ts'
 import { orgUnitOf } from '../members/org-check.ts'
 import type { Ports } from '../ports/index.ts'
-import { paths, readJson, writeJson, type Paths } from '../store.ts'
+import { onceUnderLock, paths, readJson, writeJson, type Paths } from '../store.ts'
 import { localKeyPlanOf } from '../tickets/lead-notice.ts'
 import { siblingStateDirs } from '../tickets/epic-sharing.ts'
 
@@ -17,7 +17,8 @@ const NAMED = 5
 const MOST_CHARS = 1500
 const SUMMARY_CHARS = 100
 
-const oneLine = (text: string, most: number): string => text.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, most)
+/** The text on one line: line breaks and control characters (the C0 and C1 ones, and DEL) become a space, spaces are folded, and at most `most` characters stay. */
+export const oneLine = (text: string, most: number): string => text.replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, most)
 
 /** The line for one finding, in a fixed form: the team, the rule, the subject and a short summary. */
 export const findingLine = (team: string, finding: Finding): string => `- [${oneLine(team, 60)}] ${finding.rule} ${oneLine(finding.subject, 60)}: ${oneLine(finding.message, SUMMARY_CHARS)}`
@@ -46,8 +47,12 @@ const problemOf = (outcome: { readonly kind: string; readonly reason?: string })
  * Nothing is done unless `otherTeams.tell` is on. The line to tell when it could not be sent (and differs from the last), else null.
  */
 export function tellLeadOfFindings(p: Paths, config: Config, ports: Ports, now: Date, machine: string): string | null {
-  const upper = config.upperLead
-  if (config.otherTeams?.tell !== true || upper === undefined) return null
+  if (config.otherTeams?.tell !== true || config.upperLead === undefined) return null
+  return onceUnderLock(p.otherTold, () => tellUnderLock(p, config, ports, now, machine))
+}
+
+function tellUnderLock(p: Paths, config: Config, ports: Ports, now: Date, machine: string): string | null {
+  const upper = config.upperLead as NonNullable<Config['upperLead']>
   const before = readJson<LeadToldRecord | null>(p.otherTold, null)
   const current = lintAll(loadContext(p, config, now, ports.sessions)).active.filter(atLeast('medium')).filter((finding) => finding.rule !== 'M-LEAD-NOT-TOLD')
   const told = new Set(before?.keys ?? [])
