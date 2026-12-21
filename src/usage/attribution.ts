@@ -4,6 +4,9 @@ import type { TranscriptFile, TranscriptSource } from '../ports/index.ts'
 import { readJson, type Paths } from '../store.ts'
 import type { UsageIndex } from './index-store.ts'
 
+/** The names a set of sessions is told by: a set of names, or a rule over names. */
+export type NameFilter = { readonly has: (name: string) => boolean }
+
 /** Drops the number that is added when a second session takes the same name ("SWE1 (2)" is "SWE1"). */
 export function baseName(name: string): string {
   return name.replace(/ \(\d+\)$/, '')
@@ -33,7 +36,7 @@ export function sessionNames(p: Paths, source: TranscriptSource): ReadonlyMap<st
 }
 
 /** The files of every project folder that holds at least one session of the team. The transcripts of other work are never read. */
-export function teamFiles(files: readonly TranscriptFile[], names: ReadonlyMap<string, string>, team: ReadonlySet<string>): readonly TranscriptFile[] {
+export function teamFiles(files: readonly TranscriptFile[], names: ReadonlyMap<string, string>, team: NameFilter): readonly TranscriptFile[] {
   const isTeamSession = (sessionId: string) => {
     const name = names.get(sessionId)
     return name !== undefined && team.has(baseName(name))
@@ -43,7 +46,7 @@ export function teamFiles(files: readonly TranscriptFile[], names: ReadonlyMap<s
 }
 
 /** Session id → team member, for the sessions of the index that belong to the team. */
-export function membersBySession(index: UsageIndex, names: ReadonlyMap<string, string>, team: ReadonlySet<string>): ReadonlyMap<string, string> {
+export function membersBySession(index: UsageIndex, names: ReadonlyMap<string, string>, team: NameFilter): ReadonlyMap<string, string> {
   return new Map(
     index.sessionIds.flatMap((sessionId) => {
       const name = names.get(sessionId) ?? index.titles[sessionId]

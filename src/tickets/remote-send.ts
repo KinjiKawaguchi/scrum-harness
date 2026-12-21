@@ -6,6 +6,7 @@ import type { ShellRunFile } from '../team/shell-wait.ts'
 import { aggregateMembers } from '../team/state.ts'
 import type { SessionSignal } from '../team/types.ts'
 import { isHere, placementOf } from './machines.ts'
+import type { RemoteUsage } from './remote-usage.ts'
 import { MOST_NOTES, MOST_SESSIONS, type RemoteReport, type RemoteSession } from './remote-report.ts'
 import { readTeamUid, type Paths } from '../store.ts'
 import { readAuthRefusals } from '../team/auth-refusal.ts'
@@ -20,6 +21,8 @@ export type ReportDeps = {
   readonly ticketSessionsPath: string
   /** What the hooks of this machine's sessions noted and that are still there (the shell calls waited on, the refused logins); none when not given */
   readonly noted?: () => { readonly shellRuns: readonly ShellRunFile[]; readonly authRefusals: readonly AuthRefusal[] }
+  /** What this machine's ticket sessions spent, as far as its transcripts were read; none when they have not been read yet (the node then counts the team's usage as not known whole) */
+  readonly usage?: () => RemoteUsage | undefined
 }
 
 export type Noted = NonNullable<ReportDeps['noted']> extends () => infer T ? T : never
@@ -42,7 +45,7 @@ const message = (text: string): string => text.replace(/\s+/g, ' ').trim().slice
  * What this machine says of its ticket sessions: for each live one its name, its ticket and its state, as the team view of this machine would count it. A session whose
  * state is unknown is left out, as the view leaves it out; the report is sent even with none, so that the node learns the sessions it was told of have ended.
  */
-export function reportOf(machine: string, sessions: readonly TicketSession[], signals: readonly SessionSignal[], now: Date, noted?: Noted): RemoteReport {
+export function reportOf(machine: string, sessions: readonly TicketSession[], signals: readonly SessionSignal[], now: Date, noted?: Noted, usage?: RemoteUsage): RemoteReport {
   const states = aggregateMembers(signals, sessions.map((one) => one.name))
   const live = sessions.flatMap((session): readonly RemoteSession[] => {
     const state = states.find((one) => one.name === session.name)
@@ -52,7 +55,7 @@ export function reportOf(machine: string, sessions: readonly TicketSession[], si
   const names = new Set(live.map((one) => one.name))
   const shellWaits = latestPerName((noted?.shellRuns ?? []).filter((one) => isSoundShellNote(one, names)), (one) => one.run.since).slice(0, MOST_NOTES).map((one) => ({ name: one.name, since: one.run.since, command: one.run.command }))
   const authRefusals = latestPerName((noted?.authRefusals ?? []).filter((one) => isSoundRefusalNote(one, names)), (one) => one.at).slice(0, MOST_NOTES).map((one) => ({ name: one.name, at: one.at, login: one.login }))
-  return { machine, sentAt: now.toISOString(), sessions: live.slice(0, MOST_SESSIONS), ...(shellWaits.length === 0 ? {} : { shellWaits }), ...(authRefusals.length === 0 ? {} : { authRefusals }) }
+  return { machine, sentAt: now.toISOString(), sessions: live.slice(0, MOST_SESSIONS), ...(shellWaits.length === 0 ? {} : { shellWaits }), ...(authRefusals.length === 0 ? {} : { authRefusals }), ...(usage === undefined ? {} : { usage }) }
 }
 
 /**
@@ -68,7 +71,8 @@ export function sendRemoteReport(config: Config, ports: Ports, deps: ReportDeps)
   const node = placementOf(nodeName, machines)
   const ssh = node.machine?.ssh
   if (isHere(node, deps.machine) || ssh === undefined) return null
-  const report = reportOf(placementOf(deps.machine, machines).name, readTicketSessions(deps.ticketSessionsPath), deps.signals(), deps.now(), deps.noted?.())
+  const name = placementOf(deps.machine, machines).name
+  const report = reportOf(name, readTicketSessions(deps.ticketSessionsPath), deps.signals(), deps.now(), deps.noted?.(), deps.usage?.())
   const result = ports.remote.run(ssh, [...(node.machine?.command ?? ['scrum']), 'ticket', 'report'], JSON.stringify(report))
   return result.isOk ? null : `the ticket sessions of this machine could not be reported to ${node.name}, the machine of the team's node: ${message(result.output)}`
 }
