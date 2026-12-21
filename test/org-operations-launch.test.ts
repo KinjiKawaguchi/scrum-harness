@@ -17,7 +17,7 @@ const LAUNCH = {
   ticket: { worktrees: '/work/tickets', repos: { app: '/work/app' }, agent: 'AppWorker', maxSessions: 2, branchPrefix: 'ticket/', handoffLabel: 'merge-ready', requiredChecks: ['ci'], daemonLogins: ['bot[bot]'], daemonStart: 'merge', dispatch: { machine: 'host1', as: 'SWE1', minFreeMemoryMB: 1000, minFreeDiskMB: 2000, maxLoadPerCpu: 3, diskPaths: ['/work/disk'], stallLeadMinutes: 20, stallOwnerMinutes: 40 } },
 }
 const file = parseConfig({ ...baseConfig, launch: LAUNCH }) as Config
-const applied = (launch: unknown): AppliedState => ({ kind: 'read', record: { version: 7, settings: { owner: 'owner', participants: [], talkCustody: [], operations: { launch } } } })
+const applied = (launch: unknown): AppliedState => ({ kind: 'read', record: { version: 7, settings: { owner: 'owner', participants: [], talkCustody: [], workingSettings: { launch } } } })
 const take = (launch: unknown, config: Config = file): Config => withOperations(config, applied(launch), SECTION_READERS)
 const isRefused = (launch: unknown): boolean => {
   const taken = take(launch)
