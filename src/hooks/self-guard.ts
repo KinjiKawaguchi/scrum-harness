@@ -150,7 +150,19 @@ const movesFolderUntraceably = (command: SimpleCommand): boolean => FOLDER_MOVER
  * The variables that make a shell run a file or a command line of its own accord, or that name the command another program runs (its pager, its editor, its
  * ssh program, its diff program, a program a pager reads through), which a line that sets one is refused for: they are not used in ordinary work.
  */
-const PLANTED_VARIABLES = ['BASH_ENV', 'ENV', 'PROMPT_COMMAND', 'PAGER', 'MANPAGER', 'GIT_PAGER', 'EDITOR', 'VISUAL', 'GIT_EDITOR', 'GIT_SSH_COMMAND', 'GIT_SSH', 'GIT_EXTERNAL_DIFF', 'GIT_PROXY_COMMAND', 'GIT_ASKPASS', 'SSH_ASKPASS', 'GIT_SEQUENCE_EDITOR', 'LESSOPEN', 'LESSCLOSE']
+const PLANTED_VARIABLES = ['BASH_ENV', 'ENV', 'PROMPT_COMMAND', 'PAGER', 'MANPAGER', 'GIT_PAGER', 'EDITOR', 'VISUAL', 'GIT_EDITOR', 'GIT_SSH_COMMAND', 'GIT_SSH', 'GIT_EXTERNAL_DIFF', 'GIT_PROXY_COMMAND', 'GIT_ASKPASS', 'SSH_ASKPASS', 'GIT_SEQUENCE_EDITOR', 'LESSOPEN', 'LESSCLOSE', 'SUDO_ASKPASS', 'BROWSER', 'GIT_BROWSER', 'GIT_CONFIG_COUNT', 'GIT_CONFIG_PARAMETERS', 'GIT_CONFIG']
+
+/** The variables that hand git a configuration file or a folder to run programs from; a line that sets one is refused unless it is set to the empty device, which is how a line leaves git's configuration out. */
+const PLANTED_FILE_VARIABLES = ['GIT_CONFIG_GLOBAL', 'GIT_CONFIG_SYSTEM', 'GIT_EXEC_PATH']
+
+/** The variables that carry the settings of `GIT_CONFIG_COUNT`, one pair for each number. */
+const PLANTED_NUMBERED_VARIABLES = /^GIT_CONFIG_(KEY|VALUE)_\d+\+?=/
+
+/** Whether a word sets `LESS` to options that make the pager run a command (`+!command`, `+|command`). */
+const setsPagerCommand = (word: string): boolean => /^LESS\+?=.*[!|]/.test(word)
+
+/** Whether a word sets one of the variables that plant a configuration file or a folder of programs. */
+const plantsFile = (word: string): boolean => PLANTED_FILE_VARIABLES.some((variable) => word.startsWith(`${variable}+=`) || (word.startsWith(`${variable}=`) && word !== `${variable}=/dev/null`))
 
 /** The programs whose subcommand is the runtime's or a signing call: handed an argument by `xargs` from its input, with none written, the subcommand cannot be told. */
 const SUBCOMMAND_PROGRAMS = new Set(['scrum', 'scrum.sh', 'cli.ts', 'agency'])
@@ -169,7 +181,7 @@ export function retargetsCommands(all: readonly string[]): boolean {
   if (name === 'hash') return rest.some((word) => /^-[A-Za-z]*p/.test(word))
   if (name === 'enable') return rest.some((word) => /^-[A-Za-z]*f/.test(word))
   if (name === 'shopt') return rest.includes('expand_aliases') && rest.some((word) => /^-[A-Za-z]*s/.test(word))
-  return all.some((word) => PLANTED_VARIABLES.some((variable) => word.startsWith(`${variable}=`) || word.startsWith(`${variable}+=`)))
+  return all.some((word) => PLANTED_VARIABLES.some((variable) => word.startsWith(`${variable}=`) || word.startsWith(`${variable}+=`)) || plantsFile(word) || PLANTED_NUMBERED_VARIABLES.test(word) || setsPagerCommand(word))
 }
 
 /** Whether a `cd`, `pushd` or `popd` goes where the line does not say: back (`cd -`, `popd`), to a place of the stack (`pushd +1`), or by a search path the line sets. */
