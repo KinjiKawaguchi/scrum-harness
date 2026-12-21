@@ -13,6 +13,7 @@ import { projectBoardSource } from './project-board.ts'
 import { githubTicketMaker } from './ticket-maker.ts'
 import { githubTicketTree } from './ticket-tree.ts'
 import { githubMainChecks } from './main-checks.ts'
+import { githubPassPoster } from './pass-post.ts'
 import { githubReaderGate } from './reader-gate.ts'
 import { githubTicketSource } from './tickets.ts'
 
@@ -23,7 +24,7 @@ import { githubTicketSource } from './tickets.ts'
 export const ledgerNamesOf = (config: Config): { readonly team: string; readonly unit: string } => ({ team: config.team?.value ?? '', unit: orgUnitOf(config) ?? '' })
 
 /** Handles the GitHub Project board, issues, and PRs with gh and the configured scripts. */
-export function githubPorts(config: Config): Pick<Ports, 'board' | 'writer' | 'actions' | 'issues' | 'code' | 'notices' | 'ticketMaker' | 'tickets' | 'ticketTree' | 'mainChecks' | 'readerGate'> {
+export function githubPorts(config: Config): Pick<Ports, 'board' | 'writer' | 'actions' | 'issues' | 'code' | 'notices' | 'ticketMaker' | 'tickets' | 'ticketTree' | 'mainChecks' | 'readerGate' | 'passPoster'> {
   const { run, within } = ghFor(config.host, (raw) => limitGuard({ directory: sharedDir(), ...ledgerNamesOf(config), raw }))
   return {
     board: projectBoardSource(run, config),
@@ -37,5 +38,6 @@ export function githubPorts(config: Config): Pick<Ports, 'board' | 'writer' | 'a
     ticketTree: githubTicketTree(run),
     mainChecks: githubMainChecks(run),
     readerGate: githubReaderGate(run),
+    passPoster: githubPassPoster(run),
   }
 }

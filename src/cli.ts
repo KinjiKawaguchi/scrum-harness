@@ -25,6 +25,7 @@ import {
 import { alertsCommand } from './alerts/command.ts'
 import { scheduleOfTeam, type TeamSchedule } from './schedule/team.ts'
 import { tellLeadOfFindings } from './otherteams/tell.ts'
+import { passCommand } from './readergate/pass-command.ts'
 import { configPath, dispatchOf, loadConfig, stateDir, teamNamesOf, type Config } from './config.ts'
 import { dispatchOnce, formatOnce } from './dispatch/once.ts'
 import { guarded } from './hooks/fail-closed.ts'
@@ -91,6 +92,7 @@ const USAGE = `scrum: check the GitHub Project board and member activity
   scrum aims                        the epics the team's plan aims at a KPI, the unit's target and deadline for it, and that no reading of it is held; the open epics that aim at none (from the org definition the node last passed)
   scrum points                      points, budget, effort, and overrun of In Progress issues
   scrum link-prs [--dry-run]        list open PRs between the markers in the body of the issue each one points to (the watch runs it too when links.enabled; --dry-run only shows the plan)
+  scrum pass post <repo#N> --file <verdict>  post the PASS in a reviewer's verdict file on the pull request as a comment: only a first line "PASS (<reader>) at <sha>" of a reader of the readerGate section, for the pull request's head, once
   scrum alerts                      advance the stall detection (E-STALL, Q-EMPTY) once; the scheduler (scrum schedule) runs it every 5 minutes
   scrum dispatch --once [<name>...] for idle members, pick the next work once, write it to the board, and print the text to send (for members already idle right after enabling dispatch)
   scrum checkpoint                  record the last checkpoint not yet recorded (the watch also records it)
@@ -401,6 +403,8 @@ async function main(argv: readonly string[]): Promise<number> {
         const broken = result.broken.map((one) => `${one.repo}#${one.issue}: the markers are broken (only one of them, two or more pairs, or in reverse order). Not rewritten`)
         return [...lines, ...broken, `${result.planned.length} planned, ${result.applied.length} rewritten, ${result.skipped.length} skipped, ${result.broken.length} with broken markers`].join('\n')
       })
+    case 'pass':
+      return needConfig((c, ports) => passCommand(p, c, ports, positional, flags, new Date()))
     case 'alerts':
       return needConfig((c, ports) => alertsCommand(p, c, new Date(), ports))
     case 'dispatch':
