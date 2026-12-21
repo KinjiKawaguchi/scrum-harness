@@ -15,6 +15,8 @@ import { paths, type Paths } from '../src/store.ts'
 import { fakePorts } from './fake-ports.ts'
 import { config as baseConfig } from './helpers.ts'
 import { NOW, talkConfig, world, type World } from './talk-fixture.ts'
+import { DEFAULT_WAIT_HOURS, waitHoursOf } from '../src/team/staffing.ts'
+import { parseStaffing } from '../src/team/staffing-config.ts'
 
 type Obj = Record<string, unknown>
 
@@ -294,5 +296,45 @@ describe('the members the definition names', () => {
     const settings = { ...SETTINGS, participants: [{ name: 'alice', kind: 'member', id: 'owner' }, { name: 'swe9', kind: 'agent', id: 'swe9' }] }
     assert.equal(apply(settings, body).result?.applied, 5)
     assert.deepEqual(loadConfig(p.dir)?.members, ['SWE9'])
+  })
+})
+
+describe('the staffing section', () => {
+  const file = parseConfig({ ...baseConfig, staffing: { waitHours: 6 } }) as Config
+  const readers = { sprint: parseSprint, staffing: parseStaffing }
+  const applied = (operations: Obj): AppliedState => ({ kind: 'read', record: { version: 7, settings: { owner: 'owner', participants: [], talkCustody: [], operations } } })
+
+  it('is taken from the definition in place of the file\'s, and names a difference', () => {
+    const taken = withOperations(file, applied({ staffing: { waitHours: 12 } }), readers)
+    assert.equal(waitHoursOf(taken), 12)
+    assert.deepEqual(taken.orgOperations, { version: 7, taken: ['staffing'], unread: [], differs: ['staffing'] })
+  })
+
+  it('may be empty, which is the default wait, and may be 0, which is off', () => {
+    assert.equal(waitHoursOf(withOperations(file, applied({ staffing: {} }), readers)), DEFAULT_WAIT_HOURS)
+    assert.equal(waitHoursOf(withOperations(file, applied({ staffing: { waitHours: 0 } }), readers)), 0)
+  })
+
+  it('leaves the file\'s section in use for a shape it does not have, and says so', () => {
+    for (const staffing of [{ waitHours: -1 }, { waitHours: '6' }, { waitHours: 1.5e400 }, [], 'six', null]) {
+      const taken = withOperations(file, applied({ staffing }), readers)
+      assert.equal(waitHoursOf(taken), 6, JSON.stringify(staffing))
+      assert.deepEqual(taken.orgOperations?.unread, ['staffing'], JSON.stringify(staffing))
+    }
+  })
+
+  it('takes no section by a name that only objects have (toString, constructor)', () => {
+    const taken = withOperations(file, applied({ toString: {}, constructor: {}, hasOwnProperty: {} }), readers)
+    assert.deepEqual(taken.orgOperations, { version: 7, taken: [], unread: ['toString', 'constructor', 'hasOwnProperty'], differs: [] })
+    assert.equal(waitHoursOf(taken), 6)
+  })
+
+  it('reaches every process through loadConfig, with the sprint of the same settings', () => {
+    writeFileSync(configPath(p.dir), JSON.stringify({ ...baseConfig }))
+    const operations = { sprint: SPRINT_DEFINED, staffing: { waitHours: 3 } }
+    assert.equal(apply({ ...SETTINGS, operations }, definitionBody(w, 5, operations)).result?.applied, 5)
+    const loaded = loadConfig(p.dir) as Config
+    assert.equal(waitHoursOf(loaded), 3)
+    assert.deepEqual(loaded.sprint, SPRINT_DEFINED)
   })
 })
