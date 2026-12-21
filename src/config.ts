@@ -14,7 +14,7 @@ import { parseAdapterModule, type AdaptersConfig } from './adapter-module.ts'
 import { parseOffBoardScope, type OffBoardScope } from './board/off-board-scope.ts'
 import { parseTeamScope, type TeamScope } from './board/team-scope.ts'
 import { readLaunch, type LaunchConfig, type LaunchProblem } from './members/config.ts'
-import { parseOtherTeams, parseOtherTeamsFromDefinition, type OtherTeamsConfig } from './otherteams/config.ts'
+import { parseOtherTeams, parseOtherTeamsFromDefinition, parseUpperLeadFromDefinition, type OtherTeamsConfig } from './otherteams/config.ts'
 import { isConfigPath } from './paths.ts'
 import { withConfigAliases } from './compat.ts'
 import { isPromptLead, type PromptLead } from './tickets/liveness-config.ts'
@@ -320,7 +320,7 @@ export function configPath(dir: string = stateDir()): string {
 
 /** null if the config is absent or broken. The hook finishes without doing anything. */
 /** The sections of the configuration that can be taken from the org's definition, each with the reader its own text goes through. A section is one more entry here. */
-export const SECTION_READERS = { sprint: parseSprint, staffing: parseStaffing, readerGate: (raw: unknown) => parseReaderGate(raw) ?? undefined, alerts: parseAlertsFromDefinition, otherTeams: parseOtherTeamsFromDefinition, upperLead: (raw: unknown) => (isPromptLead(raw) ? raw : undefined) } satisfies SectionReaders
+export const SECTION_READERS = { sprint: parseSprint, staffing: parseStaffing, readerGate: (raw: unknown) => parseReaderGate(raw) ?? undefined, alerts: parseAlertsFromDefinition, otherTeams: parseOtherTeamsFromDefinition, upperLead: parseUpperLeadFromDefinition } satisfies SectionReaders
 
 export function loadConfig(dir: string = stateDir()): Config | null {
   try {

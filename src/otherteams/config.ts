@@ -1,3 +1,6 @@
+import type { TeamContext } from '../config-operations.ts'
+import { isPromptLead, type PromptLead } from '../tickets/liveness-config.ts'
+
 /**
  * Teams that read, and teams that tell, the findings of the other teams.
  * - `enabled`: the team's lead reads the findings of the other teams on this machine (the folders next to the team's state directory) as its own.
@@ -24,4 +27,13 @@ export function parseOtherTeamsFromDefinition(raw: unknown, own: unknown): Other
   if (parsed === undefined) return undefined
   const ownEnabled = typeof own === 'object' && own !== null ? (own as Partial<OtherTeamsConfig>).enabled : undefined
   return { ...parsed, enabled: ownEnabled === true }
+}
+
+/**
+ * `upperLead` as the org's definition gives it, or undefined (the file's stays) when it is not `{ team, name }` or does not name an agent of the unit above the team's: `team`
+ * is that unit, and `name` an agent of it (by its label or its id in the org). A team whose unit is at the top has no unit above it, so the definition gives it none.
+ */
+export function parseUpperLeadFromDefinition(raw: unknown, _own: unknown, team: TeamContext): PromptLead | undefined {
+  if (!isPromptLead(raw) || team.upper === null || raw.team !== team.upper.unit) return undefined
+  return team.upper.agents.some((agent) => agent.id === raw.name || agent.label === raw.name) ? raw : undefined
 }

@@ -450,19 +450,45 @@ describe('the otherTeams and upperLead sections', () => {
     }
   })
 
-  it('takes upperLead from the definition, and refuses one that is not a team and a name', () => {
-    assert.deepEqual(withOperations(file, applied({ upperLead: { team: 'platform', name: 'PlatformLead' } }), SECTION_READERS).upperLead, { team: 'platform', name: 'PlatformLead' })
-    for (const upperLead of [{ team: 'platform' }, { team: 'platform', name: 'a b' }, { team: 'p', name: 'n', extra: 1 }, 'lead', null, []]) {
-      const taken = withOperations(file, applied({ upperLead }), SECTION_READERS)
-      assert.deepEqual(taken.upperLead, file.upperLead, JSON.stringify(upperLead))
-      assert.deepEqual(taken.orgOperations?.unread, ['upperLead'], JSON.stringify(upperLead))
+  const UPPER = { unit: 'platform', agents: [{ id: 'platform-lead', label: 'PlatformLead' }, { id: 'unlabeled', label: null }] }
+  const appliedUnder = (operations: Obj, upper?: unknown): AppliedState => ({ kind: 'read', record: { version: 7, settings: { owner: 'owner', participants: [], talkCustody: [], operations, ...(upper === undefined ? {} : { upper }) } as never } })
+
+  it('takes upperLead from the definition when it names an agent of the unit above the team\'s, by label or by id', () => {
+    for (const name of ['PlatformLead', 'platform-lead', 'unlabeled']) {
+      const taken = withOperations(file, appliedUnder({ upperLead: { team: 'platform', name } }, UPPER), SECTION_READERS)
+      assert.deepEqual(taken.upperLead, { team: 'platform', name }, name)
+      assert.deepEqual(taken.orgOperations?.differs, ['upperLead'], name)
     }
+  })
+
+  it('refuses an upperLead that is not of the unit above: another unit, an agent that is not in it, no unit above, or a shape it does not have', () => {
+    const wrong: readonly [unknown, unknown][] = [
+      [{ team: 'other', name: 'PlatformLead' }, UPPER], [{ team: 'platform', name: 'Stranger' }, UPPER], [{ team: 'platform', name: 'null' }, UPPER], [{ team: 'platform', name: 'PlatformLead' }, undefined],
+      [{ team: 'platform', name: 'PlatformLead' }, { unit: 'platform', agents: [] }], [{ team: 'platform', name: 'PlatformLead' }, { unit: 'platform', agents: 'PlatformLead' }],
+      [{ team: 'platform', name: 'PlatformLead' }, { agents: UPPER.agents }], [{ team: 'platform', name: 'PlatformLead' }, 'platform'],
+      [{ team: 'platform', name: 'PlatformLead' }, { unit: 'platform', agents: [null] }], [{ team: 'platform', name: 'PlatformLead' }, { unit: 'platform', agents: [{ id: 5, label: 'PlatformLead' }] }],
+      [{ team: 'platform' }, UPPER], [{ team: 'platform', name: 'a b' }, UPPER], [{ team: 'platform', name: 'PlatformLead', extra: 1 }, UPPER], ['PlatformLead', UPPER], [null, UPPER], [[], UPPER],
+    ]
+    for (const [upperLead, upper] of wrong) {
+      const taken = withOperations(file, appliedUnder({ upperLead }, upper), SECTION_READERS)
+      assert.deepEqual(taken.upperLead, file.upperLead, JSON.stringify([upperLead, upper]))
+      assert.deepEqual(taken.orgOperations?.unread, ['upperLead'], JSON.stringify([upperLead, upper]))
+    }
+  })
+
+  it('keeps the unit above the team\'s and its agents from the definition, and none for a unit at the top', () => {
+    const above = { ...definitionBody(w, 5), units: [{ id: 'platform', label: 'Platform' }, { id: 'app', label: 'App', parent: 'platform', team: { node: 'https://host.example', owner: 'owner', participants: { alice: 'owner' } } }], agents: [{ id: 'platform-lead', label: 'PlatformLead', unit: 'platform' }, { id: 'someone', label: 'Someone', unit: 'elsewhere' }] }
+    assert.equal(apply(SETTINGS, above).result?.applied, 5)
+    assert.deepEqual(readApplied(join(p.dir, 'talk'))?.settings.upper, { unit: 'platform', agents: [{ id: 'platform-lead', label: 'PlatformLead' }] })
+    assert.equal(apply(SETTINGS, definitionBody(w, 6)).result?.applied, 6)
+    assert.equal(readApplied(join(p.dir, 'talk'))?.settings.upper, undefined)
   })
 
   it('reaches every process through loadConfig', () => {
     writeFileSync(configPath(p.dir), JSON.stringify({ ...baseConfig, otherTeams: { enabled: true } }))
     const operations = { otherTeams: { tell: true }, upperLead: { team: 'platform', name: 'PlatformLead' } }
-    assert.equal(apply({ ...SETTINGS, operations }, definitionBody(w, 5, operations)).result?.applied, 5)
+    const above = { ...definitionBody(w, 5, operations), units: [{ id: 'platform', label: 'Platform' }, { id: 'app', label: 'App', parent: 'platform', team: { node: 'https://host.example', owner: 'owner', participants: { alice: 'owner' }, operations } }], agents: [{ id: 'platform-lead', label: 'PlatformLead', unit: 'platform' }] }
+    assert.equal(apply({ ...SETTINGS, operations }, above).result?.applied, 5)
     const loaded = loadConfig(p.dir) as Config
     assert.deepEqual(loaded.otherTeams, { enabled: true, tell: true })
     assert.deepEqual(loaded.upperLead, { team: 'platform', name: 'PlatformLead' })

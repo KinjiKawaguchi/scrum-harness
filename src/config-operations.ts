@@ -1,7 +1,7 @@
 import type { Config } from './config.ts'
 import { membersFromAgents, type SkippedAgent } from './config-members.ts'
 import type { AppliedState } from './settings/applied.ts'
-import type { AppliedAgent } from './settings/check.ts'
+import type { AppliedAgent, AppliedUpper } from './settings/check.ts'
 import { canonicalJson } from './talk/canonical.ts'
 
 /**
@@ -23,8 +23,12 @@ export type OrgOperations = {
   readonly skippedAgents?: readonly SkippedAgent[]
 }
 
-/** What a reader may check a section against: what the team is, by the configuration file (the repositories the team's board is connected to). */
-export type TeamContext = { readonly repos: readonly string[] }
+/** What a reader may check a section against: what the team is, by the configuration file (the repositories the team's board is connected to) and the unit above it (what the definition says). */
+export type TeamContext = {
+  readonly repos: readonly string[]
+  /** The unit above the team's, with its agents, as the definition kept them; null for a unit at the top or when no definition is kept */
+  readonly upper: AppliedUpper | null
+}
 
 /**
  * The sections that can be taken from the definition, each with the reader that checks its shape (the one the file's section goes through), undefined for a shape it refuses.
@@ -40,15 +44,23 @@ const isSame = (a: unknown, b: unknown): boolean => {
   }
 }
 
+/** The unit above the team as the kept settings hold it; null when there is none or what is kept is not shaped as one (the file is the node's, but a reader should not trust its shape). */
+function readUpper(raw: unknown): AppliedUpper | null {
+  const isAgent = (one: unknown): boolean => typeof one === 'object' && one !== null && typeof (one as { id?: unknown }).id === 'string' && ['string', 'object'].includes(typeof (one as { label?: unknown }).label)
+  if (typeof raw !== 'object' || raw === null) return null
+  const { unit, agents } = raw as { unit?: unknown; agents?: unknown }
+  return typeof unit === 'string' && Array.isArray(agents) && agents.every(isAgent) ? (raw as AppliedUpper) : null
+}
+
 /** The sections the definition gives, as the configuration reads each: the ones taken, the ones that were not, and the ones whose value differs from the file's. */
-function readSections(config: Config, operations: Readonly<Record<string, unknown>>, readers: SectionReaders): { readonly sections: Record<string, unknown>; readonly taken: string[]; readonly unread: string[]; readonly differs: string[] } {
+function readSections(config: Config, operations: Readonly<Record<string, unknown>>, readers: SectionReaders, team: TeamContext): { readonly sections: Record<string, unknown>; readonly taken: string[]; readonly unread: string[]; readonly differs: string[] } {
   const taken: string[] = []
   const unread: string[] = []
   const differs: string[] = []
   const sections: Record<string, unknown> = {}
   for (const [name, raw] of Object.entries(operations)) {
     const own = (config as Record<string, unknown>)[name]
-    const value = Object.hasOwn(readers, name) ? readers[name]?.(raw, own, { repos: config.repos }) : undefined
+    const value = Object.hasOwn(readers, name) ? readers[name]?.(raw, own, team) : undefined
     if (value === undefined) {
       unread.push(name)
       continue
@@ -83,7 +95,7 @@ export function withOperations(config: Config, state: AppliedState, readers: Sec
   const operations = applied.settings.operations ?? {}
   const members = readMembers(config, applied.settings.agents ?? [])
   if (Object.keys(operations).length === 0 && members === null) return config
-  const { sections, taken, unread, differs } = readSections(config, operations, readers)
+  const { sections, taken, unread, differs } = readSections(config, operations, readers, { repos: config.repos, upper: readUpper(applied.settings.upper) })
   const isMembersTaken = members !== null && members.names.length > 0
   return {
     ...config,
