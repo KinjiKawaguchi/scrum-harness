@@ -122,6 +122,14 @@ describe('M-WORKER-KEY-ORPHAN', () => {
     assert.deepEqual(lintOrphanGrants(grants, config, []).map((finding) => finding.subject), ['aaaaaaaaaaaaaaaa', 'bbbbbbbbbbbbbbbb'])
   })
 
+  it('says nothing when the node is on another machine, whose Epic teams have their folders there, and still names the grant when the node is here', () => {
+    const grants = record(grant('acme/epic-808', 'active', 'aaaaaaaaaaaaaaaa'))
+    const withTicket = (extra: object): Config => ({ ...config, launch: { ...config.launch, ticket: { ...config.launch?.ticket, ...extra } } }) as Config
+    assert.deepEqual(lintOrphanGrants(grants, withTicket({ grants: { command: ['/usr/bin/ssh', 'node-host', 'agency'] } }), []), [], 'the program is run over ssh')
+    assert.deepEqual(lintOrphanGrants(grants, withTicket({ nodeMachine: 'rack', machines: { rack: { ssh: 'rack-host' } } }), []), [], 'the team names the machine of its node')
+    assert.deepEqual(lintOrphanGrants(grants, withTicket({ grants: { command: ['/opt/agency/bin/agency'] } }), []).map((finding) => finding.subject), ['aaaaaaaaaaaaaaaa'], 'a node run here is still asked')
+  })
+
   it('reads a folder that is not there as not known, and one that is there as the teams in it', () => {
     const epics = { dir: join(tmpdir(), `no-such-epics-${process.pid}`), name: 'epic-{number}', orphan: 'here' as const }
     assert.equal(epicTeamNames(epics), null)

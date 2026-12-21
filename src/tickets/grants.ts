@@ -1,3 +1,4 @@
+import { basename } from 'node:path'
 import type { Config } from '../config.ts'
 import { makeFinding, type Finding } from '../findings/types.ts'
 import type { GrantRead, Ports } from '../ports/index.ts'
@@ -64,12 +65,21 @@ export function lintWorkerKeys(record: GrantRecord | null, config: Config, now: 
 
 /**
  * M-WORKER-KEY-ORPHAN: a grant that works for a Worker of an Epic's team (a team of this org named as `launch.ticket.epics.name` names them) whose state directory is
- * gone. When the folder of the Epic teams is not on this machine (`teamsPresent` is null) it says nothing: it cannot tell which teams are gone. A grant should end with the team that used it; the node keeps accepting the key until it expires.
+ * gone. When the folder of the Epic teams is not on this machine (`teamsPresent` is null), or the node is on another machine (`isNodeElsewhere`), it says nothing: it cannot tell which teams are gone. A grant should end with the team that used it; the node keeps accepting the key until it expires.
  */
+/**
+ * Whether the node whose grants are listed runs on another machine: the team names a machine for its node (`launch.ticket.nodeMachine`), or the program that lists the grants
+ * is `ssh` (the node's program is run over ssh). The folders of this machine say nothing of which teams of such a node are gone: they are on the node's machine.
+ */
+export const isNodeElsewhere = (config: Config): boolean => {
+  const ticket = config.launch?.ticket
+  return ticket?.nodeMachine !== undefined || basename(ticket?.grants?.command[0] ?? '') === 'ssh'
+}
+
 export function lintOrphanGrants(record: GrantRecord | null, config: Config, teamsPresent: readonly string[] | null): readonly Finding[] {
   const epics = config.launch?.ticket?.epics
   const org = talkOf(config)?.org
-  if (record === null || teamsPresent === null || epics === undefined || org === undefined) return []
+  if (record === null || teamsPresent === null || epics === undefined || org === undefined || isNodeElsewhere(config)) return []
   const [before = '', after = ''] = epics.name.split('{number}')
   const escape = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   const shape = new RegExp(`^${escape(before)}[1-9][0-9]*${escape(after)}$`)
