@@ -41,3 +41,22 @@ export function isCommandSetting(key: string, value: string): boolean {
   if (!RUNS_BANG_VALUE.test(key)) return false
   return value.startsWith('!') || (isCredentialHelper(key) && value.startsWith('/'))
 }
+
+/**
+ * The keys whose value names a place git takes programs or settings from: the folder its hooks run from, a file of settings it reads in, the folder it copies hooks from.
+ * What is in the place is not read, so a line that sets one is refused, unless it sets the empty device, which is how a line leaves the place out.
+ */
+const PLACE_KEYS = /^(core\.hookspath|include\.path|includeif\..+\.path|init\.templatedir)$/i
+
+/** A string that an expansion decides, which is how a line says that what it runs cannot be told from its text. */
+export const UNREAD_LINE = 'eval "$PLACE"'
+
+/** Whether the key names a place git takes programs or settings from. */
+export const isPlaceKey = (key: string): boolean => PLACE_KEYS.test(key)
+
+/** The line a setting stands for as something git runs, or null when it is not one: the value for a program, a string that cannot be read for a place that is not the empty device. */
+export function lineOfSetting(key: string, value: string): string | null {
+  if (isPlaceKey(key)) return value === '/dev/null' ? null : UNREAD_LINE
+  if (!isCommandSetting(key, value)) return null
+  return value.startsWith('!') ? value.slice(1) : value
+}
