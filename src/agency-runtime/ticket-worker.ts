@@ -31,12 +31,12 @@ function liveOf(sessions: readonly TicketSession[], signals: readonly SessionSig
 /**
  * The team's worker agent (`launch.ticket.agent`) as one person. Every ticket session runs as it, so it works when any of them works, and what it
  * holds is the tickets of the sessions that are live: several sessions are several items. Sessions on other machines count by what those machines last
- * reported; a machine that has not reported in time is not taken as stopped, and a worker with nothing live but such a machine is unknown. Without a live session it is away.
+ * reported; a machine that has not reported in time is not taken as stopped, and a worker with nothing live but such a machine is unknown. Without a live session it is away ("No ticket session running").
  */
 export function ticketWorkerOf(agent: string, sessions: readonly TicketSession[], signals: readonly SessionSignal[], remote?: RemoteSessions): PersonStatus {
   const { live, silent } = liveOf(sessions, signals, remote)
   const base = { id: agent, label: agent, kind: 'agent', role: 'member', holding: live.map(({ ticket }) => ticket) } as const
-  if (live.length === 0) return silent.length === 0 ? { ...base, state: 'away', status: 'No live session' } : { ...base, state: 'unknown', status: `No recent report from ${silent.join(', ')}` }
+  if (live.length === 0) return silent.length === 0 ? { ...base, state: 'away', status: 'No ticket session running' } : { ...base, state: 'unknown', status: `No recent report from ${silent.join(', ')}` }
   const since = live.flatMap(({ state }) => (state.since === null ? [] : [state.since])).sort()[0]
   const when = since === undefined ? {} : { since: new Date(since).toISOString() }
   if (live.some(({ state }) => state.state === 'waiting')) {
@@ -45,4 +45,16 @@ export function ticketWorkerOf(agent: string, sessions: readonly TicketSession[]
   const tickets = base.holding.join(', ')
   if (live.some(({ state }) => state.state === 'busy')) return { ...base, ...when, state: 'working', status: `Working on ${tickets}` }
   return { ...base, ...when, state: 'idle', status: `Idle; ${tickets}` }
+}
+
+/**
+ * A member that is a ticket Worker (`dispatch.as`, the member of an area) as one person: the sessions started for it (`member` of the record) are what it holds and does.
+ * What other machines report does not say whose a session is, so it is not counted for one Worker; when the Worker has no live session here and another machine reports
+ * live sessions, it shows that they run, without saying which of them are its own.
+ */
+export function memberWorkerOf(name: string, sessions: readonly TicketSession[], signals: readonly SessionSignal[], remote?: RemoteSessions): PersonStatus {
+  const own = ticketWorkerOf(name, sessions.filter((session) => session.member === name), signals)
+  if (own.state !== 'away' || remote === undefined) return own
+  const machines = remote.reports.filter((report) => isFresh(report, remote) && report.sessions.some((one) => one.state !== 'unknown')).map((report) => report.machine)
+  return machines.length === 0 ? own : { ...own, status: `Ticket sessions run on ${machines.join(', ')}` }
 }

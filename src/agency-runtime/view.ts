@@ -19,6 +19,8 @@ export type ViewInput = {
   readonly members: readonly MemberState[]
   /** The team's ticket worker, when it runs ticket sessions (`launch.ticket`) */
   readonly ticketWorker?: PersonStatus
+  /** The members that are ticket Workers (`dispatch.as`, the members of the areas), by what their tickets' sessions do: they have no resident session of their own name */
+  readonly workers?: readonly PersonStatus[]
   /** The requests the team filed (see src/requests) */
   readonly stored: readonly OwnerRequest[]
   readonly now: Date
@@ -44,7 +46,7 @@ export function buildTeamView(input: ViewInput): TeamView {
     team: input.team,
     label: input.label,
     generatedAt: new Date(snapshot.fetchedAt).toISOString(),
-    people: peopleOf(members, items, waiting, config, now, input.ticketWorker === undefined ? [] : [input.ticketWorker]),
+    people: peopleOf(members, items, waiting, config, now, [...(input.ticketWorker === undefined ? [] : [input.ticketWorker]), ...(input.workers ?? [])]),
     requests,
     work: workItems(items, config, snapshot.fetchedAt, epicRefsOf(items), doneTimes, itemsByRef(items)),
     epics: epicForecasts(items, config, doneTimes, now),

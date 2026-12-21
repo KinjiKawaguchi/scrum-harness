@@ -80,6 +80,7 @@ import { readRequests } from '../requests/store.ts'
 import type { OwnerRequest } from '../requests/types.ts'
 import { missingImportFolders } from '../tickets/import-trust.ts'
 import { readCapacity, type Capacity } from '../tickets/capacity.ts'
+import { lintNoSession } from '../team/no-session.ts'
 import { readOrphans, type Orphans } from '../tickets/orphans.ts'
 import { lintTicketEpicShared } from '../tickets/epic-sharing.ts'
 import { heldByOtherTeams } from '../tickets/held.ts'
@@ -210,6 +211,7 @@ export function lintAll(ctx: LintContext): LintResult {
     ...lintBoard(snapshot, ctx.config, ctx.now, new Set([...itemsHeldBySession([...(ctx.ticketSessions ?? []), ...(ctx.otherTeamsTicketSessions ?? [])], snapshot), ...(ctx.remoteHeld ?? [])])),
     ...lintDoingUntouched(ctx.snapshot, ctx.stateMarks ?? [], ctx.config, ctx.now, new Set([...itemsHeldBySession([...(ctx.ticketSessions ?? []), ...(ctx.otherTeamsTicketSessions ?? [])], snapshot), ...(ctx.remoteHeld ?? [])])),
     ...lintTeam(subordinates, snapshot, ctx.config, ctx.now),
+    ...lintNoSession(ctx.members, ctx.stateMarks ?? [], ctx.config, ctx.now),
     ...lintAuthRefusals(ctx.authRefusals ?? [], ctx.now, ctx.knownLogins ?? null),
     ...lintShellWaits(ctx.shellRuns ?? [], ctx.now),
     ...lintLeadAbove(ctx.members, ctx.config, ctx.now),
