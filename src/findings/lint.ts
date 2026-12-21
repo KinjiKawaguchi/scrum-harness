@@ -26,6 +26,7 @@ import { lintShellWaits, readShellRuns, type ShellRunFile } from '../team/shell-
 import { aggregateMembers } from '../team/state.ts'
 import type { MemberState, SessionSignal } from '../team/types.ts'
 import { EMPTY_HISTORY, loadCountingHistory, type CountingHistory } from '../sprint/counting-history.ts'
+import { busyMinutesOf } from '../sprint/busy.ts'
 import { lintSprint } from '../sprint/rules.ts'
 import { evaluateAlerts } from '../alerts/rules.ts'
 import { readAlertState } from '../alerts/state.ts'
@@ -101,6 +102,8 @@ export type LintContext = {
   readonly now: Date
   /** Past records used when counting effort (the checkpoint records and the time when all sessions were stalled). If absent, no checkpoint is excluded */
   readonly history?: CountingHistory
+  /** The minutes each In Progress or Next item's ticket session was busy, by label (`busyMinutesByLabel`); the sprint findings say it beside the count of checkpoints */
+  readonly busyMinutes?: ReadonlyMap<string, number>
   /** The record of work handed to free members */
   readonly dispatches?: readonly DispatchRecord[]
   /** The time first seen, remembered by stall detection */
@@ -216,7 +219,7 @@ export function lintAll(ctx: LintContext): LintResult {
     ...lintShellWaits(ctx.shellRuns ?? [], ctx.now),
     ...lintLeadAbove(ctx.members, ctx.config, ctx.now),
     ...lintReaderWaits(ctx.readerGate ?? null, ctx.config, ctx.now),
-    ...lintSprint(snapshot, ctx.history ?? EMPTY_HISTORY, ctx.config, ctx.now),
+    ...lintSprint(snapshot, ctx.history ?? EMPTY_HISTORY, ctx.config, ctx.now, ctx.busyMinutes),
     ...lintDispatch(ctx.dispatches ?? [], ctx.config, ctx.now, subordinates, ctx.snapshot, ctx.seen ?? {}),
     ...evaluateAlerts({ ...ctx, dispatches: ctx.dispatches ?? [], alerts: ctx.alerts ?? EMPTY_ALERT_STATE }).findings,
     ...lintRequests(ctx.requests ?? [], ctx.config),
@@ -317,13 +320,16 @@ export function loadContext(p: Paths, config: Config, now: Date, sessions: Sessi
   const teamUid = readTeamUid(p.dropTeamUid)
   const funding = [...readFundingDirs(p.fundingDirs).claude, '~/.claude']
   const knownLogins = new Set([...funding, ...funding.map(expandHome)])
+  const stateMarks = readStateMarks(p.memberStates)
+  const board = snapshot === undefined ? loadSnapshot(p) : snapshot
   return {
-    snapshot: snapshot === undefined ? loadSnapshot(p) : snapshot,
+    snapshot: board,
     members: aggregateMembers(signals, names),
     acks: readJson<readonly Ack[]>(p.acks, []).map((ack) => ({ ...ack, rule: currentRuleName(ack.rule) })),
     config,
     now,
     history: config.sprint === undefined ? EMPTY_HISTORY : loadCountingHistory(p, now),
+    ...(config.sprint === undefined || board === null ? {} : { busyMinutes: busyMinutesOf(p, config, board.items, now) }),
     dispatches: readDispatches(p),
     alerts: readAlertState(p),
     seen: readSeen(p),
@@ -341,7 +347,7 @@ export function loadContext(p: Paths, config: Config, now: Date, sessions: Sessi
     ticketSessions: readTicketSessions(p.ticketSessions),
     ...heldByOtherTeams(p, config, snapshot === undefined ? loadSnapshot(p) : snapshot, now),
     stateDir: p.dir,
-    stateMarks: readStateMarks(p.memberStates),
+    stateMarks,
     ticketOrphans: readOrphans(p.ticketOrphans),
     knownLogins,
     authRefusals: [...readAuthRefusals(p.authRefusals, now), ...readAuthRefusals(p.dropAuthRefusals, now, true, ticketNames, (name) => userSessions.get(name), dropOwnUid, teamUid), ...remote.authRefusals],

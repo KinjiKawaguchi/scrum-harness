@@ -6,6 +6,7 @@ import { appendLine, logError, releaseLock, tryLock, type Paths } from '../store
 import { planMarks, type Mark } from './marks.ts'
 import { appendRecord, buildRecord, dueCheckpoint, loadRecords, type CheckpointRecord } from './record.ts'
 import { loadCountingHistory } from './counting-history.ts'
+import { busyMinutesOf } from './busy.ts'
 import { checkpointWrittenPath, writeOncePerBoard } from './written-once.ts'
 
 /**
@@ -22,7 +23,7 @@ export function recordDueCheckpoint(
   const history = loadCountingHistory(p, now)
   const due = dueCheckpoint(history.records, config, now)
   if (due === null) return null
-  const record = buildRecord(snapshot, history, config, due, now)
+  const record = buildRecord(snapshot, history, config, due, now, busyMinutesOf(p, config, snapshot.items, now))
   appendRecord(p, record)
   if (config.sprint?.overrunField !== undefined) {
     const overByLabel = new Map(record.items.map((item) => [item.label, item.over ?? 0]))
