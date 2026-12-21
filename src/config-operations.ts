@@ -1,4 +1,5 @@
 import type { Config } from './config.ts'
+import type { AppliedState } from './settings/applied.ts'
 import { canonicalJson } from './talk/canonical.ts'
 
 /**
@@ -9,7 +10,10 @@ import { canonicalJson } from './talk/canonical.ts'
 
 /** What the definition gave the configuration: its version, the sections taken, the ones that were not (unknown, or not shaped as the section is), and the ones that differ from the file's. */
 export type OrgOperations = {
-  readonly version: number
+  /** The version of the definition the settings are of; null when the applied settings could not be read */
+  readonly version: number | null
+  /** The applied settings are in the folder but cannot be read: the team runs with what it had (a long-lived process) or with the file's own sections */
+  readonly isUnreadable?: boolean
   readonly taken: readonly string[]
   readonly unread: readonly string[]
   readonly differs: readonly string[]
@@ -27,9 +31,12 @@ const isSame = (a: unknown, b: unknown): boolean => {
 }
 
 /** The configuration the team runs with: `config` with each section the definition gives taken from it. The same configuration when the definition gives none. */
-export function withOperations(config: Config, applied: { readonly version: number; readonly settings: { readonly operations?: Readonly<Record<string, unknown>> } } | null, readers: SectionReaders): Config {
-  const operations = applied?.settings.operations
-  if (applied === null || operations === undefined || Object.keys(operations).length === 0) return config
+export function withOperations(config: Config, state: AppliedState, readers: SectionReaders): Config {
+  if (state.kind === 'unreadable') return { ...config, orgOperations: { version: null, isUnreadable: true, taken: [], unread: [], differs: [] } }
+  if (state.kind === 'absent') return config
+  const applied = state.record
+  const operations = applied.settings.operations
+  if (operations === undefined || Object.keys(operations).length === 0) return config
   const taken: string[] = []
   const unread: string[] = []
   const differs: string[] = []

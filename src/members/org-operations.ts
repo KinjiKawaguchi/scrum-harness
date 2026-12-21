@@ -10,6 +10,17 @@ import { makeFinding, type Finding } from '../findings/types.ts'
 export function lintOrgOperations(config: Config): readonly Finding[] {
   const operations = config.orgOperations
   if (operations === undefined) return []
+  if (operations.isUnreadable === true) {
+    return [
+      makeFinding({
+        rule: 'M-ORG-OPERATIONS-FILE',
+        subject: 'applied-settings.json',
+        severity: 'medium',
+        message: "The settings the org's definition gave the team (talk/applied-settings.json) are in the state folder but cannot be read. The team runs with what it had when this process started, or with the sections of config.json when it had none",
+        fix: "Ask the node to hand the settings over again (the next `applySettings` writes the file anew), or check that the file is a record the harness's user can read",
+      }),
+    ]
+  }
   const unread = operations.unread.map((name) =>
     makeFinding({
       rule: 'M-ORG-OPERATIONS-UNREAD',

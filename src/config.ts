@@ -2,7 +2,7 @@ import { parseReaderGate, type ReaderGateConfig } from './readergate/config.ts'
 import { parseFreeze, type FreezeConfig } from './freeze/leads.ts'
 import { parseMergeNotice, type MergeNoticeConfig } from './notices/config.ts'
 import { withOperations, type OrgOperations } from './config-operations.ts'
-import { readApplied } from './settings/applied.ts'
+import { readAppliedState } from './settings/applied.ts'
 import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -321,7 +321,7 @@ export function configPath(dir: string = stateDir()): string {
 export function loadConfig(dir: string = stateDir()): Config | null {
   try {
     const config = parseConfig(JSON.parse(readFileSync(configPath(dir), 'utf8')))
-    return config === null ? null : withOperations(config, readApplied(join(dir, 'talk')), { sprint: parseSprint })
+    return config === null ? null : withOperations(config, readAppliedState(join(dir, 'talk')), { sprint: parseSprint })
   } catch {
     return null
   }
