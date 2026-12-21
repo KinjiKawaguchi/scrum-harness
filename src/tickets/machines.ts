@@ -14,7 +14,7 @@ export type Machine = {
   /** The program and the words that come before `ticket start` there: an absolute path or a bare word, then its arguments (`env SCRUM_STATE_DIR=… /path/scrum`). Default: `scrum` */
   readonly command?: readonly string[]
   /** Where the Worker's key is made on this machine: the `agency` program (an absolute path, a version whose `mcp` takes --key) and the folder of key files (outside any git work tree) */
-  readonly keys?: { readonly agency: string; readonly dir: string }
+  readonly keys?: { readonly agency: string; readonly dir: string; /** The node's data directory, for `--dir`, when the node there does not use its default */ readonly nodeDir?: string }
   /** The operating-system user the team's ticket sessions run as on this machine (and whose home they run in, with that user's own login); none: they run as the user of the harness */
   readonly user?: string
   /** What is laid over the team's configuration where `epic-team create` makes it on this machine (paths and programs that differ from machine to machine); objects are merged, other values replaced */
@@ -47,7 +47,7 @@ function parseMachine(raw: unknown): Machine | null {
   if (hostname !== undefined && !(typeof hostname === 'string' && NAME.test(hostname))) return null
   if (ssh !== undefined && !(typeof ssh === 'string' && SSH.test(ssh))) return null
   if (command !== undefined && !isCommandWords(command)) return null
-  if (keys !== undefined && !(isObject(keys) && Object.keys(keys).sort().join() === 'agency,dir' && [keys.agency, keys.dir].every((path) => typeof path === 'string' && path.startsWith('/') && WORD.test(path) && !path.includes('..')))) return null
+  if (keys !== undefined && !(isObject(keys) && Object.keys(keys).every((name) => ['agency', 'dir', 'nodeDir'].includes(name)) && [keys.agency, keys.dir, ...(keys.nodeDir === undefined ? [] : [keys.nodeDir])].every((path) => typeof path === 'string' && path.startsWith('/') && WORD.test(path) && !path.includes('..')))) return null
   return { ...(hostname === undefined ? {} : { hostname: hostname as string }), ...(ssh === undefined ? {} : { ssh: ssh as string }), ...(command === undefined ? {} : { command: command as readonly string[] }), ...(keys === undefined ? {} : { keys: keys as Machine['keys'] }), ...(config === undefined ? {} : { config: config as Machine['config'] }), ...(user === undefined ? {} : { user: user as string }) }
 }
 

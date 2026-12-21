@@ -18,7 +18,7 @@ import { fakePorts } from './fake-ports.ts'
 import { config as base, NOW, snapshot } from './helpers.ts'
 import { world as talkWorld } from './talk-fixture.ts'
 
-const KEYS = { agency: '/opt/agency/bin/agency', dir: '/keys' }
+const KEYS = { agency: '/opt/agency/bin/agency', dir: '/keys', nodeDir: '/srv/node/data' }
 const ABOVE = { team: 'core', name: 'CoreLead' }
 const configOf = (extra: object = { upperLead: ABOVE, otherTeams: { tell: true } }): Config =>
   parseConfig({
@@ -59,6 +59,7 @@ describe('the lead above is told of the team\'s own new findings', () => {
     assert.equal(w.sent.length, 1)
     const [sent] = w.sent
     assert.deepEqual([sent?.toTeam, sent?.to], ['core', 'CoreLead'])
+    assert.equal(sent?.key.nodeDir, '/srv/node/data', 'the send names the data directory of the node on that machine')
     assert.match(sent?.text ?? '', /^Team app \(on box-1\) has 2 new findings of high or medium severity:\n- \[app\] T-IDLE Alice: Alice has been idle for 600 minutes/)
     assert.equal(tell(w), null)
     assert.equal(w.sent.length, 1, 'a second refresh tells nothing twice')
