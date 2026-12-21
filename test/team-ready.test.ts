@@ -9,6 +9,7 @@ import { teamCommand } from '../src/cli-commands.ts'
 import { lintAll } from '../src/findings/lint.ts'
 import type { Standby } from '../src/members/standby.ts'
 import { lintReadyWaits, READY_IDLE_MINUTES } from '../src/team/ready.ts'
+import { EVERY_ISSUE } from '../src/tickets/scope.ts'
 import type { MemberState } from '../src/team/types.ts'
 import { paths, writeJson } from '../src/store.ts'
 import { fakePorts } from './fake-ports.ts'
@@ -20,7 +21,7 @@ const member = (name: string, state: MemberState['state'], sinceMinutesAgo: numb
 const standbyOf = (name: string, reason = "pacing the week's usage"): Standby => ({ name, reason, since: minutesAgo(90), by: 'TechLead' })
 const next = (number: number, extra: Parameters<typeof issue>[1] = {}) => issue(number, { status: 'Next', ...extra })
 const lint = (members: readonly MemberState[], items: Parameters<typeof snapshot>[0], standby: readonly Standby[] = [], skip: readonly string[] = []) =>
-  lintReadyWaits(members, standby, snapshot(items), config, NOW, new Set(skip))
+  lintReadyWaits(members, standby, snapshot(items), config, EVERY_ISSUE, NOW, new Set(skip))
 
 describe('T-READY-WAITS: a member idles while ready work waits', () => {
   it('names the member, how long, and the ready issues in the board\'s order, the highest priority first', () => {
@@ -71,7 +72,7 @@ describe('T-READY-WAITS: a member idles while ready work waits', () => {
 
   it('is no finding when no work is ready, or the board has not been read', () => {
     assert.deepEqual(lint([member('SWE1', 'idle', 60)], []), [])
-    assert.deepEqual(lintReadyWaits([member('SWE1', 'idle', 60)], [], null, config, NOW, new Set()), [])
+    assert.deepEqual(lintReadyWaits([member('SWE1', 'idle', 60)], [], null, config, EVERY_ISSUE, NOW, new Set()), [])
   })
 
   it('leaves the members it is told to leave', () => {

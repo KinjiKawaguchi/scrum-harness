@@ -1,0 +1,68 @@
+import type { CheckAt, OpenPull, ReaderGate } from '../../ports/reader-gate.ts'
+import type { GhRun } from './gh.ts'
+
+type RawPull = { readonly number?: unknown; readonly title?: unknown; readonly html_url?: unknown; readonly draft?: unknown; readonly body?: unknown; readonly head?: { readonly sha?: unknown } }
+type RawRun = { readonly status?: unknown; readonly conclusion?: unknown; readonly completed_at?: unknown }
+
+const GOOD = new Set(['success', 'neutral', 'skipped'])
+const ESCAPE = /[.*+?^${}()|[\]\\]/g
+const names = (readers: readonly string[]): string => readers.map((one) => one.replace(ESCAPE, '\\$&')).join('|')
+
+/** The issues a pull request says it closes, by the words the code host acts on: `Closes #12`, `fixes #3`, `resolved #4`. */
+export function closesOf(body: unknown): readonly number[] {
+  if (typeof body !== 'string') return []
+  return [...new Set([...body.matchAll(/\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s+#(\d+)/gi)].map((found) => Number(found[1])))]
+}
+
+/** Whether a comment starts with a reader's PASS line for this head: `PASS (<reader>) at <sha>`, the sha whole or as an abbreviation of at least 7 characters. */
+export function isPassFor(body: string, readers: readonly string[], headSha: string): boolean {
+  if (readers.length === 0) return false
+  const found = new RegExp(`^PASS \\((?:${names(readers)})\\) at ([0-9a-f]{7,64})\\b`).exec(body.trimStart())
+  return found !== null && headSha.startsWith(found[1] as string)
+}
+
+/** Whether an issue's body holds a line that names a reader and says PASS: the issue requires a reader's PASS before a merge. */
+export function requiresReader(body: string, readers: readonly string[]): boolean {
+  return body.split('\n').some((line) => line.includes('PASS') && readers.some((reader) => line.includes(reader)))
+}
+
+function checkOf(raw: RawRun | undefined): CheckAt {
+  if (raw === undefined) return { result: 'none', finishedAt: null }
+  if (raw.status !== 'completed') return { result: 'pending', finishedAt: null }
+  const isGood = typeof raw.conclusion === 'string' && GOOD.has(raw.conclusion)
+  return { result: isGood ? 'success' : 'failure', finishedAt: isGood && typeof raw.completed_at === 'string' ? raw.completed_at : null }
+}
+
+/** The pull requests of a repository and where each stands with the reader gate, through `gh api` (the REST interface: it does not spend GraphQL points). Each read fails to null. */
+export function githubReaderGate(run: GhRun): ReaderGate {
+  const read = <T>(args: readonly string[], use: (value: unknown) => T): T | null => {
+    try {
+      return use(JSON.parse(run(args)))
+    } catch {
+      return null
+    }
+  }
+  return {
+    openPulls: (repo) =>
+      read(['api', `repos/${repo}/pulls?state=open&per_page=100`], (value): readonly OpenPull[] =>
+        (value as readonly RawPull[]).flatMap((pull): readonly OpenPull[] =>
+          typeof pull.number === 'number' && typeof pull.head?.sha === 'string'
+            ? [{ number: pull.number, title: typeof pull.title === 'string' ? pull.title : '', url: typeof pull.html_url === 'string' ? pull.html_url : '', headSha: pull.head.sha, isDraft: pull.draft === true, closes: closesOf(pull.body) }]
+            : [],
+        ),
+      ),
+    checkAt: (repo, sha, check) => read(['api', `repos/${repo}/commits/${sha}/check-runs?check_name=${encodeURIComponent(check)}`], (value) => checkOf((value as { check_runs?: readonly RawRun[] }).check_runs?.[0])),
+    issueNeedsReader: (repo, issue, readers) => read(['api', `repos/${repo}/issues/${issue}`], (value) => requiresReader(String((value as { body?: unknown }).body ?? ''), readers)),
+    hasPass: (repo, pull, readers, headSha) => readPasses(run, repo, pull, readers, headSha),
+  }
+}
+
+/** The comments are read one body to a line by `--jq`, and each body is a JSON string, so that a body with newlines is still one line. */
+function readPasses(run: GhRun, repo: string, pull: number, readers: readonly string[], headSha: string): boolean | null {
+  try {
+    const text = run(['api', `repos/${repo}/issues/${pull}/comments?per_page=100`, '--paginate', '--jq', '.[].body | @json'])
+    return text.split('\n').filter((line) => line.trim() !== '').some((line) => isPassFor(JSON.parse(line) as string, readers, headSha))
+  } catch {
+    return null
+  }
+}

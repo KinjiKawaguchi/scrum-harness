@@ -1,15 +1,33 @@
+import { statSync } from 'node:fs'
 import { lintBoard } from '../board/rules.ts'
+import { lintDoingUntouched } from '../board/untouched.ts'
+import { readStateMarks, type StateMark } from '../team/state-log.ts'
+import { lintDecisionsWithoutRequest } from '../board/judge-requests.ts'
 import { loadSnapshot } from '../board/snapshot.ts'
 import type { Snapshot } from '../board/types.ts'
-import { teamNamesOf, type Config } from '../config.ts'
+import { configPath, dispatchOf, teamNamesOf, type Config } from '../config.ts'
 import type { SessionDirectory, WatchHookTimeout } from '../ports/index.ts'
-import { readJson, type Paths } from '../store.ts'
+import { readJson, readTeamUid, type Paths } from '../store.ts'
 import { readHeartbeats, recordSessionStates } from '../team/heartbeat.ts'
 import { lintReadyWaits } from '../team/ready.ts'
+import { ticketScope, workScope } from '../tickets/scope.ts'
+import { lintStaffing, type ReadySince } from '../team/staffing.ts'
+import { lintBlockedByUnread, type BlockedByUnread } from '../board/blocked-by-read.ts'
+import { lintNoticeAccount, readNoticeAccount, type NoticeAccount } from '../notices/account.ts'
+import { lintLeadAbove } from '../team/lead-wait.ts'
 import { lintTeam } from '../team/rules.ts'
+import { readFundingDirs } from '../members/funding-dirs.ts'
+import { expandHome } from '../paths.ts'
+import { placementOf } from '../tickets/machines.ts'
+import { readRemoteReports, remoteNotes } from '../tickets/remote-report.ts'
+import { DEFAULT_REMOTE_REPORT_MINUTES } from '../tickets/config.ts'
+import { lintAuthRefusals, readAuthRefusals, type AuthRefusal } from '../team/auth-refusal.ts'
+import { userSessionsOf } from '../team/drop-notes.ts'
+import { lintShellWaits, readShellRuns, type ShellRunFile } from '../team/shell-wait.ts'
 import { aggregateMembers } from '../team/state.ts'
 import type { MemberState, SessionSignal } from '../team/types.ts'
 import { EMPTY_HISTORY, loadCountingHistory, type CountingHistory } from '../sprint/counting-history.ts'
+import { busyMinutesOf } from '../sprint/busy.ts'
 import { lintSprint } from '../sprint/rules.ts'
 import { evaluateAlerts } from '../alerts/rules.ts'
 import { readAlertState } from '../alerts/state.ts'
@@ -35,24 +53,45 @@ import { readContinued, type Continued } from '../members/continued.ts'
 import { readOver, type OverRecord } from '../members/over-threshold.ts'
 import { lintContinued, lintOverThreshold, lintRefusedStarts, lintStartFailures } from '../members/rules.ts'
 import { activeFreeze, readFreeze, type Freeze } from '../freeze/freeze.ts'
-import { lintStandbyBusy, readStandby, viewStandby, type Standby } from '../members/standby.ts'
+import { leftOutOfCount, lintStandbyBusy, readStandby, viewStandby, type Standby } from '../members/standby.ts'
 import { readStartFailures, type StartFailure } from '../members/start-failures.ts'
 import { lintLaunchConfig } from '../members/launch-check.ts'
 import { lintFreshness, lintTeamValue, lintTeamValues } from '../board/freshness.ts'
 import { readRefreshFailure, type RefreshFailure } from '../board/refresh-failure.ts'
+import { lintNodeProof } from '../agency-runtime/node-proof-check.ts'
+import { lintRuntimeUnread } from '../agency-runtime/unread-check.ts'
+import { lintChildNeedsMembers, readNeedsBelow, type KeptNeedsBelow } from '../agency-runtime/needs-members.ts'
+import type { UnsignedRecord } from '../agency-runtime/node-proof.ts'
+import { lintUserClipboard } from '../members/clipboard-check.ts'
+import { lintTalkWithoutMcp } from '../members/mcp-check.ts'
+import { lintOrgOperations } from '../members/org-operations.ts'
 import { lintOrg, lintUnitSplit, readOrg, type OrgReading } from '../members/org-check.ts'
 import { readGrantFile, type MadeKey } from '../tickets/grant-file.ts'
+import { readMainRecord, type MainRecord } from '../mainwatch/record.ts'
+import { readReaderRecord, type ReaderRecord } from '../readergate/record.ts'
+import { lintReaderWaits } from '../readergate/rules.ts'
 import { lintOrphanGrants, lintWorkerKeys, readGrantRecord, type GrantRecord } from '../tickets/grants.ts'
+import { lintLeadTold, type LeadToldRecord } from '../otherteams/tell.ts'
+import { readOtherTeams } from '../otherteams/read.ts'
 import { epicTeamNames } from '../tickets/epics.ts'
 import { lintRemovedAgents } from '../requests/removed-agents.ts'
 import { readBackgrounds, withBackgroundWork } from '../members/background.ts'
 import { lintStuck, readStuck, type Stuck } from '../members/stuck.ts'
 import { lintWatchHook } from '../members/watch-hook.ts'
+import { readOrgRequests } from '../requests/org-requests.ts'
 import { readRequests } from '../requests/store.ts'
 import type { OwnerRequest } from '../requests/types.ts'
 import { missingImportFolders } from '../tickets/import-trust.ts'
-import { lintImportFolders, lintTicketWorktrees } from '../tickets/rules.ts'
+import { readCapacity, type Capacity } from '../tickets/capacity.ts'
+import { lintNoSession } from '../team/no-session.ts'
+import { readOrphans, type Orphans } from '../tickets/orphans.ts'
+import { lintTicketEpicShared } from '../tickets/epic-sharing.ts'
+import { heldByOtherTeams } from '../tickets/held.ts'
+import { itemsHeldBySession, lintImportFolders, lintTicketDead, lintTicketOrphans, lintTicketPrompt, lintTicketState, lintTicketWorktrees } from '../tickets/rules.ts'
+import { lintTicketRepoUnknown } from '../tickets/repo-names.ts'
 import { readTicketSessions, type TicketSession } from '../tickets/sessions.ts'
+import { lintTalkUnclaimed, readWaitingMessages, type WaitingMessage } from '../talk/unclaimed.ts'
+import { lintTalkDefinition, readDefinitionRefusal, type DefinitionRefusal } from '../talk/definition-refusal.ts'
 import { applyAcks, type Ack } from './acks.ts'
 import { bySeverity, makeFinding, type Finding } from './types.ts'
 
@@ -65,6 +104,8 @@ export type LintContext = {
   readonly now: Date
   /** Past records used when counting effort (the checkpoint records and the time when all sessions were stalled). If absent, no checkpoint is excluded */
   readonly history?: CountingHistory
+  /** The minutes each In Progress or Next item's ticket session was busy, by label (`busyMinutesByLabel`); the sprint findings say it beside the count of checkpoints */
+  readonly busyMinutes?: ReadonlyMap<string, number>
   /** The record of work handed to free members */
   readonly dispatches?: readonly DispatchRecord[]
   /** The time first seen, remembered by stall detection */
@@ -73,6 +114,8 @@ export type LintContext = {
   readonly seen?: SeenMap
   /** Requests to the owner. One the owner answered and the team has not closed becomes R-ANSWERED. */
   readonly requests?: readonly OwnerRequest[]
+  /** The requests of every team of the org, this team's included: a request another team filed still brings an item to the owner's inbox (B-JUDGE-NO-REQUEST). Without it, this team's requests. */
+  readonly orgRequests?: readonly OwnerRequest[]
   /** Members that were started and showed no sign of life (M-START-FAILED) */
   readonly startFailures?: readonly StartFailure[]
   /** What the last refresh cost in GraphQL points */
@@ -93,6 +136,30 @@ export type LintContext = {
   readonly memberSources?: readonly MemberSource[]
   /** The sessions made for tickets (M-TICKET-WORKTREE) */
   readonly ticketSessions?: readonly TicketSession[]
+  /** The sessions made for tickets by the other teams of this machine (the folders next to the state directory), read only when an issue is In Progress: the team that runs one says its item's state (M-TICKET-STATE), the others do not */
+  readonly otherTeamsTicketSessions?: readonly TicketSession[]
+  /** The items (`repo#number`) that the fresh reports of other machines say a ticket session works on, for this team and the other teams of this machine (read when an issue is In Progress) */
+  readonly remoteHeld?: readonly string[]
+  /** The team's state directory (the folders next to it hold the other teams of the machine) */
+  readonly stateDir?: string
+  /** The high and medium findings of the other teams on this machine that this team's lead reads (`otherTeams`), each named with its team */
+  readonly otherTeams?: readonly Finding[]
+  /** What came of telling the lead above of this team's findings (`otherTeams.tell`) */
+  readonly leadTold?: LeadToldRecord | null
+  /** The kind of account the configured merge-notice account is, from the latest comment of it that was read */
+  readonly noticeAccount?: NoticeAccount | null
+  /** The state changes of every session of the team (the state log), for the time since a member was last busy */
+  readonly stateMarks?: readonly StateMark[]
+  /** The items In Progress that no ticket session works on (M-TICKET-ORPHAN) */
+  readonly ticketOrphans?: Orphans
+  /** The sessions whose login was refused and have not worked since (M-AUTH-REFUSED) */
+  readonly authRefusals?: readonly AuthRefusal[]
+  /** The login directories the node knows (its funding sources'), which a finding may name: any other login came from a note */
+  readonly knownLogins?: ReadonlySet<string>
+  /** The shell commands the sessions of the team are still waiting for (M-SHELL-WAIT) */
+  readonly shellRuns?: readonly ShellRunFile[]
+  /** What the last refresh of the dispatching machine found of its capacity (M-TICKET-STALLED, through the alerts) */
+  readonly ticketCapacity?: Capacity | null
   /** The team's weekly budget as the node last said, when it is fresh (B-BUDGET-OVER, B-BUDGET-WARNING) */
   readonly budget?: BudgetStatus | null
   /** Members whose last reply was an API error (M-API-ERROR) */
@@ -109,12 +176,29 @@ export type LintContext = {
   readonly org?: OrgReading
   /** The keys granted to agents on the node, as it last listed them (M-WORKER-KEY-EXPIRES) */
   readonly grants?: GrantRecord | null
+  readonly mainChecks?: MainRecord | null
+  /** The pull requests that wait for the reader's PASS, as the last refresh found them (M-READER-WAITS) */
+  readonly readerGate?: ReaderRecord | null
   /** The keys `epic-team create` made for this team, with the machine of each (the file beside the state directory) */
   readonly madeKeys?: readonly MadeKey[]
   /** The names of the Epic teams whose state directory is there, for M-WORKER-KEY-ORPHAN */
   readonly epicTeams?: readonly string[] | null
+  /** The owner's messages that wait to be handed to a session (M-TALK-UNCLAIMED) */
+  readonly talkWaiting?: readonly WaitingMessage[]
+  /** The org definition version the node holds that the harness could not verify (M-TALK-DEFINITION) */
+  readonly talkDefinitionRefusal?: DefinitionRefusal | null
   /** The folders of `launch.ticket.trustedImports` that are not on this machine (M-TICKET-IMPORT-FOLDER) */
   readonly missingImportFolders?: readonly string[]
+  /** Whether the tmux server passes what a program writes to its terminal on to the clipboard (M-USER-CLIPBOARD); only the lint command asks it */
+  readonly isClipboardOpen?: boolean
+  /** The calls that change work taken without a proof of the node while the mode is `warn` (M-NODE-PROOF-UNSIGNED) */
+  readonly nodeProofUnsigned?: UnsignedRecord | null
+  /** When each ready issue that waits unassigned was first seen ready (T-NEEDS-MEMBERS) */
+  readonly readySince?: ReadySince
+  /** The teams below this team's unit that the node last said need members (T-CHILD-NEEDS-MEMBERS) */
+  readonly needsBelow?: KeptNeedsBelow | null
+  /** What the last refresh left unread of the blockers of open issues (B-BLOCKED-BY-UNREAD) */
+  readonly blockedByUnread?: BlockedByUnread | null
 }
 
 export type LintResult = { readonly active: readonly Finding[]; readonly acked: readonly Finding[] }
@@ -125,22 +209,41 @@ export function lintAll(ctx: LintContext): LintResult {
   const snapshot = ctx.snapshot ?? EMPTY
   const subordinates = ctx.members.filter((member) => ctx.config.members.includes(member.name))
   // A member the lead keeps idle on purpose is no T-IDLE, and its busy time without an item is reported as a stale mark.
-  const onStandby = viewStandby(ctx.standby ?? [], ctx.snapshot, ctx.config, ctx.now, latestAnswers(ctx.requests ?? [])).active
+  const onStandby = viewStandby(ctx.standby ?? [], ctx.snapshot, ctx.config, ctx.now, latestAnswers(ctx.requests ?? []), ctx.requests ?? []).active
+  // What a member's standby waits for is handed other work meanwhile (when the dispatch runs), so it is neither a second item of theirs nor a silence the lead must break.
+  const waitedItems = leftOutOfCount(onStandby, ctx.snapshot, ctx.config, ctx.now, ctx.requests ?? [])
+  const handedWork = dispatchOf(ctx.config).enabled ? new Set(onStandby.filter((one) => one.waitsFor !== undefined).map((one) => one.name)) : new Set<string>()
   const standbyNames = new Set(onStandby.map((one) => one.name))
   const findings = [
     ...lintFreshness(ctx.snapshot, ctx.refreshFailure ?? null, ctx.config, ctx.now),
     ...lintTeamValue(ctx.refreshFailure ?? null),
     ...lintTeamValues(ctx.snapshot ?? null, ctx.teamsInUse ?? [], ctx.config, ctx.now),
-    ...lintBoard(snapshot, ctx.config, ctx.now),
+    ...lintBoard(snapshot, ctx.config, ctx.now, new Set([...itemsHeldBySession([...(ctx.ticketSessions ?? []), ...(ctx.otherTeamsTicketSessions ?? [])], snapshot), ...(ctx.remoteHeld ?? []), ...waitedItems])),
+    ...lintDoingUntouched(ctx.snapshot, ctx.stateMarks ?? [], ctx.config, ctx.now, new Set([...itemsHeldBySession([...(ctx.ticketSessions ?? []), ...(ctx.otherTeamsTicketSessions ?? [])], snapshot), ...(ctx.remoteHeld ?? [])])),
     ...lintTeam(subordinates, snapshot, ctx.config, ctx.now),
-    ...lintSprint(snapshot, ctx.history ?? EMPTY_HISTORY, ctx.config, ctx.now),
+    ...lintNoSession(ctx.members, ctx.stateMarks ?? [], ctx.config, ctx.now),
+    ...lintAuthRefusals(ctx.authRefusals ?? [], ctx.now, ctx.knownLogins ?? null),
+    ...lintShellWaits(ctx.shellRuns ?? [], ctx.now),
+    ...lintLeadAbove(ctx.members, ctx.config, ctx.now),
+    ...lintNoticeAccount(ctx.noticeAccount ?? null, ctx.config),
+    ...lintReaderWaits(ctx.readerGate ?? null, ctx.config, ctx.now),
+    ...lintSprint(snapshot, ctx.history ?? EMPTY_HISTORY, ctx.config, ctx.now, ctx.busyMinutes),
     ...lintDispatch(ctx.dispatches ?? [], ctx.config, ctx.now, subordinates, ctx.snapshot, ctx.seen ?? {}),
     ...evaluateAlerts({ ...ctx, dispatches: ctx.dispatches ?? [], alerts: ctx.alerts ?? EMPTY_ALERT_STATE }).findings,
     ...lintRequests(ctx.requests ?? [], ctx.config),
+    ...lintDecisionsWithoutRequest(snapshot, ctx.orgRequests ?? ctx.requests ?? [], ctx.config),
     ...lintStartFailures(ctx.startFailures ?? [], ctx.members),
     ...lintRefusedStarts(ctx.memberSources ?? [], ctx.members),
     ...lintTicketWorktrees(ctx.ticketSessions ?? []),
+    ...(ctx.stateDir === undefined ? [] : lintTicketEpicShared(ctx.stateDir, ctx.config.launch?.ticket)),
+    ...lintTicketDead(ctx.ticketSessions ?? []),
+    ...lintTicketRepoUnknown(ctx.ticketSessions ?? [], ctx.config),
+    ...lintTicketPrompt(ctx.ticketSessions ?? []),
+    ...lintTicketState(ctx.ticketSessions ?? [], ctx.snapshot, ctx.config),
+    ...lintTicketOrphans(ctx.ticketOrphans ?? {}, ctx.now),
     ...lintImportFolders(ctx.missingImportFolders ?? []),
+    ...lintTalkUnclaimed(ctx.talkWaiting ?? [], ctx.now),
+    ...lintTalkDefinition(ctx.talkDefinitionRefusal ?? null, ctx.now),
     ...lintContinued(ctx.continued ?? {}, ctx.now),
     ...lintGraphqlAllowance(ctx.graphqlCost ?? null, ctx.now, ctx.graphqlCounted),
     ...(ctx.graphqlUse === undefined ? [] : lintGraphqlUse(ctx.graphqlUse, ctx.graphqlCost?.cost?.limit ?? null)),
@@ -151,10 +254,20 @@ export function lintAll(ctx: LintContext): LintResult {
     ...lintStuck(ctx.stuck ?? {}, ctx.now),
     ...lintWatchHook(ctx.watchHooks ?? [], ctx.config),
     ...lintLaunchConfig(ctx.config),
+    ...lintTalkWithoutMcp(ctx.config),
+    ...lintRuntimeUnread(ctx.config),
+    ...lintBlockedByUnread(ctx.blockedByUnread ?? null),
+    ...lintStaffing(ctx.snapshot, ctx.members, ctx.config, ticketScope(ctx.config.launch?.ticket, ctx.stateDir), ctx.readySince ?? {}, ctx.now),
+    ...lintChildNeedsMembers(ctx.needsBelow ?? null),
+    ...lintNodeProof(ctx.config, ctx.nodeProofUnsigned ?? null, ctx.now),
+    ...lintUserClipboard(ctx.config, ctx.isClipboardOpen === true),
     ...lintWorkerKeys(ctx.grants ?? null, ctx.config, ctx.now, ctx.madeKeys ?? []),
     ...lintOrphanGrants(ctx.grants ?? null, ctx.config, ctx.epicTeams ?? null),
     ...lintUnitSplit(ctx.config),
+    ...lintOrgOperations(ctx.config),
     ...(ctx.org === undefined ? [] : [...lintOrg(ctx.org, ctx.config), ...lintRemovedAgents(ctx.requests ?? [], ctx.org)]),
+    ...(ctx.otherTeams ?? []),
+    ...lintLeadTold(ctx.leadTold ?? null, ctx.config),
   ]
   // While the weekly budget is used the harness holds back new work on purpose, so an idle member is no finding.
   // The lead's freeze of new work holds work back in the same way: members that are idle under it are idle on purpose.
@@ -166,15 +279,15 @@ export function lintAll(ctx: LintContext): LintResult {
   const { active, acked } = applyAcks(reported, ctx.acks.filter((ack) => isValidIdleAck(ack, ctx.config)), ctx.now)
   // A member that idles or stands by while ready work waits is reported on its own, unless its idleness is reported already (T-IDLE), it is stuck, or the budget holds the work back.
   const hasIdle = new Set(active.filter((finding) => finding.rule === 'T-IDLE').map((finding) => finding.subject))
-  const unreadied = isHeld ? new Set(subordinates.map((member) => member.name)) : new Set([...hasIdle, ...stuck])
-  const waiting = lintReadyWaits(subordinates, onStandby, ctx.snapshot, ctx.config, ctx.now, unreadied)
+  const unreadied = isHeld ? new Set(subordinates.map((member) => member.name)) : new Set([...hasIdle, ...stuck, ...handedWork])
+  const waiting = lintReadyWaits(subordinates, onStandby, ctx.snapshot, ctx.config, workScope(ctx.config, ctx.stateDir, ctx.ticketSessions ?? [], ctx.snapshot ?? null), ctx.now, unreadied)
   return { active: [...active, ...waiting].toSorted(bySeverity), acked }
 }
 
 /** Combines the hook heartbeat and the session records. A member without a heartbeat is also known to be free. */
-export function collectSignals(p: Paths, config: Config, now: Date, sessions: SessionDirectory): readonly SessionSignal[] {
+export function collectSignals(p: Paths, config: Config, now: Date, sessions: SessionDirectory, isReadOnly = false): readonly SessionSignal[] {
   const observed = sessions.signals()
-  recordSessionStates(p, observed, new Set(teamNamesOf(config)), now)
+  if (!isReadOnly) recordSessionStates(p, observed, new Set(teamNamesOf(config)), now)
   return withBackgroundWork([...observed, ...readHeartbeats(p, now)], readBackgrounds(p.memberBackground), now)
 }
 
@@ -195,40 +308,81 @@ export function graphqlCountedBy(now: Date, directory: string | null = sharedDir
   return (resetAt) => summarizeUse(entries, now, new Date(Date.parse(resetAt) - 60 * 60_000)).points
 }
 
-export function loadContext(p: Paths, config: Config, now: Date, sessions: SessionDirectory, snapshot?: Snapshot | null): LintContext {
+/** When a file was last written; null when it cannot be read. */
+const modifiedAt = (path: string): Date | null => {
+  try {
+    return statSync(path).mtime
+  } catch {
+    return null
+  }
+}
+
+/** `isReadOnly`: the context of a folder that is another team's, which is read and never written to (the activity of its sessions is not noted there). */
+export function loadContext(p: Paths, config: Config, now: Date, sessions: SessionDirectory, snapshot?: Snapshot | null, dropOwnUid: number | undefined = process.getuid?.(), isReadOnly = false): LintContext {
   const names = teamNamesOf(config)
-  const signals = collectSignals(p, config, now, sessions)
+  const signals = collectSignals(p, config, now, sessions, isReadOnly)
+  const machines = config.launch?.ticket?.machines ?? {}
+  const remote = remoteNotes(readRemoteReports(p.remoteTicketSessions), now, (config.launch?.ticket?.remoteReportMinutes ?? DEFAULT_REMOTE_REPORT_MINUTES) * 60_000, (machine) => placementOf(machine, machines).machine?.user)
+  // What a team's user wrote in a drop folder counts only for a ticket session of this machine, and the finding names that user.
+  const userSessions = userSessionsOf(readTicketSessions(p.ticketSessions))
+  const ticketNames = new Set(userSessions.keys())
+  const teamUid = readTeamUid(p.dropTeamUid)
+  const funding = [...readFundingDirs(p.fundingDirs).claude, '~/.claude']
+  const knownLogins = new Set([...funding, ...funding.map(expandHome)])
+  const stateMarks = readStateMarks(p.memberStates)
+  const board = snapshot === undefined ? loadSnapshot(p) : snapshot
   return {
-    snapshot: snapshot === undefined ? loadSnapshot(p) : snapshot,
+    snapshot: board,
     members: aggregateMembers(signals, names),
     acks: readJson<readonly Ack[]>(p.acks, []).map((ack) => ({ ...ack, rule: currentRuleName(ack.rule) })),
     config,
     now,
     history: config.sprint === undefined ? EMPTY_HISTORY : loadCountingHistory(p, now),
+    ...(config.sprint === undefined || board === null ? {} : { busyMinutes: busyMinutesOf(p, config, board.items, now) }),
     dispatches: readDispatches(p),
     alerts: readAlertState(p),
     seen: readSeen(p),
     requests: readRequests(p),
+    orgRequests: readOrgRequests(p),
     startFailures: readStartFailures(p.startFailures),
     continued: readContinued(p.memberContinued),
     graphqlCost: readCostRecord(p.graphqlCost),
     graphqlUse: graphqlUseOf(now),
     graphqlCounted: graphqlCountedBy(now),
     standby: readStandby(p.memberStandby),
+    noticeAccount: readNoticeAccount(p.noticeState),
     freeze: readFreeze(p.freeze),
     overThreshold: readOver(p.memberOver),
     memberSources: readMemberSources(p.memberSources),
     ticketSessions: readTicketSessions(p.ticketSessions),
+    ...heldByOtherTeams(p, config, snapshot === undefined ? loadSnapshot(p) : snapshot, now),
+    stateDir: p.dir,
+    stateMarks,
+    ticketOrphans: readOrphans(p.ticketOrphans),
+    knownLogins,
+    authRefusals: [...readAuthRefusals(p.authRefusals, now), ...readAuthRefusals(p.dropAuthRefusals, now, true, ticketNames, (name) => userSessions.get(name), dropOwnUid, teamUid), ...remote.authRefusals],
+    shellRuns: [...readShellRuns(p.shellRuns, now), ...readShellRuns(p.dropShellRuns, now, true, ticketNames, dropOwnUid, teamUid), ...remote.shellRuns],
+    ticketCapacity: readCapacity(p.ticketCapacity),
     budget: currentBudget(readBudgetRecord(p.budget), now),
     turnErrors: findTurnErrors(signals, sessions, names, now),
     stuck: readStuck(p.memberStuck),
     watchHooks: sessions.watchHookTimeouts?.() ?? [],
-    org: readOrg(p.talk, config),
+    org: readOrg(p.talk, config, modifiedAt(configPath(p.dir))),
     grants: readGrantRecord(p.agentGrants),
+    mainChecks: readMainRecord(p.mainChecks),
+    readerGate: readReaderRecord(p.readerGate),
     madeKeys: readGrantFile(p.dir),
     epicTeams: epicTeamNames(config.launch?.ticket?.epics),
     missingImportFolders: missingImportFolders(config),
+    nodeProofUnsigned: readJson<UnsignedRecord | null>(p.nodeProofUnsigned, null),
+    readySince: readJson<ReadySince>(p.readySince, {}),
+    needsBelow: readNeedsBelow(p, now),
+    blockedByUnread: readJson<BlockedByUnread | null>(p.blockedByUnread, null),
+    talkWaiting: readWaitingMessages(p.talk),
+    talkDefinitionRefusal: readDefinitionRefusal(p.talk),
     refreshFailure: readRefreshFailure(p.refreshFailure),
     teamsInUse: teamsInUseOf(now),
+    otherTeams: isReadOnly ? [] : readOtherTeams(p, config, now, sessions),
+    leadTold: readJson<LeadToldRecord | null>(p.otherTold, null),
   }
 }

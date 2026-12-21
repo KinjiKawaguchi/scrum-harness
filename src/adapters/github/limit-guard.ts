@@ -78,10 +78,15 @@ const MOST_WAIT_SECONDS = 15 * 60
 /** When the points reset cannot be asked, the wait for a primary limit. */
 const UNKNOWN_RESET_SECONDS = 10 * 60
 
+const unitOf = (unit: string | undefined): { readonly unit?: string } => (unit === undefined || unit === '' ? {} : { unit })
+
 export type GuardOptions = {
   /** The directory the teams of a machine share; null turns the guard off (nothing counted, nothing held back) */
   readonly directory: string | null
+  /** The team's value on the board (the one `B-TEAM-VALUE-UNKNOWN` checks against the board's options); empty for a team that has none */
   readonly team: string
+  /** The team's unit in the org, to tell teams apart in the report when they have no value on the board; never a board value */
+  readonly unit?: string
   /** Runs gh without the guard, to ask `rate_limit` (which costs no points) when the points reset */
   readonly raw: GhRun
   readonly now?: () => Date
@@ -103,7 +108,7 @@ function resetOf(raw: GhRun): Date | null {
  * during the wait is otherwise refused here, without asking GitHub, since asking again is what the limit punishes.
  */
 export function limitGuard(options: GuardOptions): Guard {
-  const { directory, team } = options
+  const { directory, team, unit } = options
   const now = options.now ?? (() => new Date())
   if (directory === null) return { before: () => undefined, after: () => undefined }
   /** Whether the wait is one for the hour's points and the last ask (or the first sight of the limit) was long enough ago. */
@@ -119,7 +124,7 @@ export function limitGuard(options: GuardOptions): Guard {
   const probe = (waiting: Backoff, at: Date): Backoff | null => {
     try {
       const stdout = options.raw(PROBE_ARGS)
-      recordUse(directory, { at: at.toISOString(), team, what: 'graphql viewer (probe)', points: pointsOf(stdout) }, at)
+      recordUse(directory, { at: at.toISOString(), team, ...unitOf(unit), what: 'graphql viewer (probe)', points: pointsOf(stdout) }, at)
       clearBackoff(directory)
       return null
     } catch {
@@ -142,7 +147,7 @@ export function limitGuard(options: GuardOptions): Guard {
       if (!isGraphqlCall(args)) return
       const at = now()
       if (outcome.ok) {
-        recordUse(directory, { at: at.toISOString(), team, what: whatOf(args), points: pointsOf(outcome.stdout) }, at)
+        recordUse(directory, { at: at.toISOString(), team, ...unitOf(unit), what: whatOf(args), points: pointsOf(outcome.stdout) }, at)
         if (readBackoff(directory) !== null) clearBackoff(directory)
         return
       }

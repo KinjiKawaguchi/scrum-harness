@@ -1,4 +1,6 @@
 import type { Config } from '../config.ts'
+import type { TeamContext } from '../config-operations.ts'
+import { parseMainWatch, type MainWatchConfig } from '../mainwatch/config.ts'
 
 /**
  * Stall detection (E-STALL, Q-EMPTY) and notifications to the liaison and the owner. If it is absent or enabled is not true, it does not run.
@@ -20,6 +22,8 @@ export type AlertsConfig = {
   readonly epicPushMinutes: number
   /** Lower bound (minutes) on the interval for notifying the owner about the same member with no issue to hand over (Q-EMPTY-OWNER) */
   readonly emptyPushMinutes: number
+  /** The main branches watched for a red check (M-MAIN-RED). None: not watched */
+  readonly mainWatch?: MainWatchConfig
 }
 
 export const DEFAULT_ALERTS: AlertsConfig = {
@@ -42,7 +46,7 @@ const isPositiveNumber = (value: unknown): value is number => typeof value === '
 /** Reads the alerts config. If the shape differs, only this feature is stopped (undefined). Missing items are filled with defaults. */
 export function parseAlerts(raw: unknown): AlertsConfig | undefined {
   if (typeof raw !== 'object' || raw === null) return undefined
-  const { enabled, liaison, epicStallMinutes, emptyEscalateMinutes, isDesktopEnabled, parkedLabels, epicPushMinutes, emptyPushMinutes } = raw as Record<string, unknown>
+  const { enabled, liaison, epicStallMinutes, emptyEscalateMinutes, isDesktopEnabled, parkedLabels, epicPushMinutes, emptyPushMinutes, mainWatch } = raw as Record<string, unknown>
   const isValid =
     typeof enabled === 'boolean' &&
     (liaison === undefined || (typeof liaison === 'string' && liaison !== '')) &&
@@ -51,7 +55,8 @@ export function parseAlerts(raw: unknown): AlertsConfig | undefined {
     (isDesktopEnabled === undefined || typeof isDesktopEnabled === 'boolean') &&
     (parkedLabels === undefined || isStringList(parkedLabels)) &&
     (epicPushMinutes === undefined || isPositiveNumber(epicPushMinutes)) &&
-    (emptyPushMinutes === undefined || isPositiveNumber(emptyPushMinutes))
+    (emptyPushMinutes === undefined || isPositiveNumber(emptyPushMinutes)) &&
+    (mainWatch === undefined || parseMainWatch(mainWatch) !== null)
   if (!isValid) return undefined
   return {
     enabled,
@@ -62,5 +67,25 @@ export function parseAlerts(raw: unknown): AlertsConfig | undefined {
     parkedLabels: (parkedLabels as readonly string[] | undefined) ?? DEFAULT_ALERTS.parkedLabels,
     epicPushMinutes: (epicPushMinutes as number | undefined) ?? DEFAULT_ALERTS.epicPushMinutes,
     emptyPushMinutes: (emptyPushMinutes as number | undefined) ?? DEFAULT_ALERTS.emptyPushMinutes,
+    ...(mainWatch === undefined ? {} : { mainWatch: parseMainWatch(mainWatch) as MainWatchConfig }),
   }
+}
+
+const isWithinRepos = (watch: MainWatchConfig | undefined, team: TeamContext): boolean => {
+  const own = new Set(team.repos.map((repo) => repo.toLowerCase()))
+  return (watch?.repos ?? []).every((repo) => own.has(repo.toLowerCase()))
+}
+
+/**
+ * The alerts section as the org's definition gives it, or undefined for a shape it does not have. `isDesktopEnabled` is a setting of the machine the harness runs on
+ * (whether it can show a desktop notification), so the definition does not give it: a section that holds it is refused, and the value in use is the configuration file's
+ * (`own`), or the default when the file has none. The repositories it watches (`mainWatch.repos`) must be among the team's own (`team.repos`, where the team's board is
+ * connected): a repository outside them refuses the section, so a definition cannot make the harness read, or run again, the checks of a repository that is not the team's.
+ */
+export function parseAlertsFromDefinition(raw: unknown, own: unknown, team: TeamContext): AlertsConfig | undefined {
+  if (typeof raw !== 'object' || raw === null || 'isDesktopEnabled' in raw) return undefined
+  const parsed = parseAlerts(raw)
+  if (parsed === undefined || !isWithinRepos(parsed.mainWatch, team)) return undefined
+  const ownDesktop = typeof own === 'object' && own !== null ? (own as Partial<AlertsConfig>).isDesktopEnabled : undefined
+  return { ...parsed, isDesktopEnabled: typeof ownDesktop === 'boolean' ? ownDesktop : DEFAULT_ALERTS.isDesktopEnabled }
 }

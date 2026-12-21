@@ -27,6 +27,8 @@ export type VerifyContext = {
   readonly team: string
   /** The highest definition version already verified; a lower one is refused. */
   readonly highestVersion: number
+  /** The definitions kept before this one, oldest first, which a version a delegated key signed is checked from */
+  readonly earlier?: readonly unknown[]
   readonly now: Date
 }
 
@@ -96,7 +98,7 @@ export function verifyMessage(signed: unknown, definitionInput: unknown, context
   if (!isRecord(signed) || typeof signed.signer !== 'string' || typeof signed.signature !== 'string') return refuse('malformed')
   const body = bodyOf(signed.body)
   if (body === null) return refuse('malformed')
-  const definition = verifiedDefinition(definitionInput, context.rootKey, context.highestVersion)
+  const definition = verifiedDefinition(definitionInput, context.rootKey, context.highestVersion, context.earlier)
   if (definition === null || definition.org !== context.org) return refuse('definition')
   const person = definition.people.find((one) => one.id === context.owner)
   if (person === undefined || person.account !== body.account) return refuse('owner')

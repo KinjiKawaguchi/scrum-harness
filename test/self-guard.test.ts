@@ -78,6 +78,13 @@ describe('what the guard keeps an agent from while the owner\'s messages are on'
       assert.notEqual(selfGuardReason(bash(command), p), null, command)
   })
 
+  it('refuses a write of the ticket session records, which the org chart reads, by a command or by a file tool', () => {
+    for (const command of [`echo '[]' > ${p.ticketSessions}`, `cp /tmp/x ${p.ticketSessions}`, 'echo x > "$SCRUM_STATE_DIR/cache/ticket-sessions.json"'])
+      assert.notEqual(selfGuardReason(bash(command), p), null, command)
+    for (const tool of ['Edit', 'Write']) assert.notEqual(selfGuardReason(file(tool, p.ticketSessions), p), null, tool)
+    assert.equal(selfGuardReason(bash(`cat ${p.ticketSessions}`), p), null)
+  })
+
   it('refuses a write of the harness\'s configuration or its message store, by a command or by a file tool', () => {
     for (const command of [`echo '{}' > ${configPath(p.dir)}`, `sed -i s/a/b/ ${configPath(p.dir)}`, `cp /tmp/x ${p.dir}/talk/messages/${'0'.repeat(32)}.json`, `touch ${p.dir}/talk/inbox/x && echo > ${p.dir}/talk/queued`, `python3 -c "open('${configPath(p.dir)}','w')"`, `tee ${configPath(p.dir)} < /tmp/x`])
       assert.notEqual(selfGuardReason(bash(command), p), null, command)
@@ -182,6 +189,20 @@ describe('what the guard keeps an agent from while the owner\'s messages are on'
       assert.notEqual(selfGuardReason(bash(command), p), null, command)
   })
 
+  it('refuses a write of the settings the org\'s definition gave (`talk/applied-settings.json`), as it does of the configuration they replace', () => {
+    const applied = `${p.dir}/talk/applied-settings.json`
+    for (const command of [
+      `echo '{}' > ${applied}`, `cp /tmp/x ${applied}`, `sed -i s/a/b/ ${applied}`, `mv /tmp/x ${applied}`, `ln -sf /tmp/evil ${applied}`,
+      'echo x > "$SCRUM_STATE_DIR/talk/applied-settings.json"', 'echo x > ${SCRUM_STATE_DIR}/talk/applied-settings.json', 'echo x > ${base}/talk/applied-settings.json', 'echo x > "$dir/applied-settings.json"',
+      `cd ${p.dir}/talk && echo x > applied-settings.json`, `cd ${p.dir} && cp x talk/applied-settings.json`, 'cd "$SCRUM_STATE_DIR" && cp x talk/applied-settings.json', 'cd $SOMEWHERE && echo x > applied-settings.json',
+      `python3 -c "open('${applied}','w').write('{}')"`,
+    ])
+      assert.notEqual(selfGuardReason(bash(command), p), null, command)
+    for (const tool of ['Edit', 'Write']) assert.notEqual(selfGuardReason(file(tool, applied), p), null, tool)
+    for (const command of [`cat ${applied}`, `cd ${p.dir}/talk && cat applied-settings.json`, 'cd /tmp && echo x > applied-settings.json', `echo x > ${p.dir}/log/applied-settings.json`])
+      assert.equal(selfGuardReason(bash(command), p), null, command)
+  })
+
   it('follows a cd into the state directory or the store, so a relative write after it is the file it names, and reads find -exec as a command start', () => {
     const state = p.dir
     for (const command of [
@@ -195,10 +216,22 @@ describe('what the guard keeps an agent from while the owner\'s messages are on'
   })
 
   it('reads the home spelling of the path: ~/ and $HOME/', () => {
-    const home = { dir: join(homedir(), '.claude', 'scrum-guard-test') } as Paths
+    const home = paths(join(homedir(), '.claude', 'scrum-guard-test'))
     for (const command of ['echo x > ~/.claude/scrum-guard-test/config.json', 'echo x > $HOME/.claude/scrum-guard-test/talk/queued', 'rm -rf "${HOME}/.claude/scrum-guard-test/talk"'])
       assert.notEqual(selfGuardReason(bash(command), home), null, command)
     assert.equal(selfGuardReason(bash('cat ~/.claude/scrum-guard-test/config.json'), home), null)
+  })
+
+  it('refuses the runtime command and socket on the runtime scope alone, and the store only on the store scope', () => {
+    const socket = 'printf x | nc -U /work/scrum-harness/.runtime.sock'
+    const only = (isStoreGuarded: boolean, isRuntimeGuarded: boolean) => ({ isStoreGuarded, isRuntimeGuarded, keys: null })
+    for (const command of ['scrum runtime', socket]) {
+      assert.notEqual(selfGuardReason(bash(command), p, only(false, true)), null, command)
+      assert.equal(selfGuardReason(bash(command), p, only(false, false)), null, command)
+      assert.equal(selfGuardReason(bash(command), p, only(true, false)), null, command)
+    }
+    assert.equal(selfGuardReason(bash(`echo x > ${configPath(p.dir)}`), p, only(false, true)), null)
+    assert.notEqual(selfGuardReason(bash(`echo x > ${configPath(p.dir)}`), p, only(true, false)), null)
   })
 
   it('leaves what is ordinary work alone, and a read of the configuration', () => {
@@ -231,6 +264,37 @@ describe('the guard in the PreToolUse hook', () => {
       assert.match(JSON.stringify(result.stdout), /the owner wants this done, they do it at their terminal/)
     }
     assert.equal(decision(handleHook('PreToolUse', file('Edit', configPath(p.dir)), deps('SWE1', on))), 'deny')
+  })
+
+  it('refuses a command line that is nested too deeply to be read, whatever follows it, instead of failing before it decides', () => {
+    const deep = `echo ${'$(('.repeat(6000)}1${'))'.repeat(6000)}; scrum runtime < in.json`
+    for (const name of ['SWE1', 'TechLead']) {
+      const result = handleHook('PreToolUse', bash(deep), deps(name, on))
+      assert.equal(decision(result), 'deny', name)
+      assert.match(JSON.stringify(result.stdout), /cannot read/)
+    }
+    assert.equal(decision(handleHook('PreToolUse', bash('echo $(echo hi); ls'), deps('SWE1', on))), undefined, 'a line that is not deep is let through')
+  })
+
+  it('refuses the runtime command and socket to an agent of the team whenever the runtime offers an op that changes the team\'s work, with messages off', () => {
+    const offering = (ports: object, config: Config = baseConfig): HookDeps => ({ ...deps('SWE1', config), ports: { ...deps('SWE1', config).ports, ...ports } })
+    const writer = fakePorts().writer
+    const withCreate = { ...baseConfig, runtime: parseRuntime({ createTicket: { repo: baseConfig.repos?.[0] ?? 'example-org/app' } }) } as Config
+    const offers: readonly [string, HookDeps][] = [
+      ['a priority', offering({ writer: { ...writer, setPriority: () => undefined, canSetStatus: false } })],
+      ['a Status', offering({ writer: { ...writer, setPriority: undefined, canSetStatus: true } })],
+      ['a new ticket', offering({ writer: { ...writer, setPriority: undefined, canSetStatus: false }, ticketMaker: { make: () => { throw new Error('unused') } } }, withCreate)],
+    ]
+    for (const [what, one] of offers) {
+      for (const command of ['scrum runtime < move.json', 'printf x | nc -U /work/scrum-harness/.runtime.sock']) assert.equal(decision(handleHook('PreToolUse', bash(command), one)), 'deny', `${what}: ${command}`)
+      assert.equal(decision(handleHook('PreToolUse', bash('ls'), one)), undefined, what)
+      assert.equal(decision(handleHook('PreToolUse', file('Edit', join(p.dir, 'notes.md')), one)), undefined, `${what}: it keeps no store while messages are off`)
+      for (const identity of [null, { sessionId: 'sid-x', name: 'Stranger', pid: null }]) {
+        for (const command of ['scrum runtime', 'printf x | nc -U /work/scrum-harness/.runtime.sock']) assert.equal(decision(handleHook('PreToolUse', bash(command), { ...one, identity })), undefined, `${what}: outside the team: ${command}`)
+      }
+    }
+    const none = offering({ writer: { ...writer, setPriority: undefined, canSetStatus: false }, ticketMaker: null })
+    for (const command of ['scrum runtime', 'printf x | nc -U /work/scrum-harness/.runtime.sock']) assert.equal(decision(handleHook('PreToolUse', bash(command), none)), undefined, `nothing that changes work is offered: ${command}`)
   })
 
   it('does nothing outside the team, while messages are off, and for ordinary work', () => {

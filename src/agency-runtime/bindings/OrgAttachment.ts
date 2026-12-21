@@ -3,7 +3,12 @@ import type { Id } from "./Id.js";
 import type { PanelState } from "./PanelState.js";
 
 /**
- * An attachment of an org's plugin that is on, for the org tree: its panel's state and how many of its rules are
- * broken and unknown.
+ * An attachment of an org's plugin that is on, for the org tree: its panel's state, how many of its rules are broken
+ * and unknown, and whether the tree marks its unit.
  */
-export type OrgAttachment = { unit: Id, plugin: Id, state: PanelState, broken: number, unknown: number, };
+export type OrgAttachment = { unit: Id, plugin: Id, state: PanelState, broken: number, unknown: number, 
+/**
+ * Whether the org tree marks the unit: a rule is broken and the attachment's `onBroken` holds `mark`. The node
+ * decides it, so that a mark is always the owner's choice; a client marks nothing when it is left out.
+ */
+marked?: boolean, };

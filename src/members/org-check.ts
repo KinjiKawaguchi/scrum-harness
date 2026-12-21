@@ -1,9 +1,9 @@
 import type { Config } from '../config.ts'
-import { teamNamesOf } from '../config.ts'
+import { isSameName, teamNamesOf } from '../config.ts'
 import { runtimeOf, talkOf } from '../agency-runtime/config.ts'
 import { makeFinding, type Finding } from '../findings/types.ts'
 import { verifiedDefinition, type Definition } from '../talk/definition.ts'
-import { readLatestDefinition } from '../talk/store.ts'
+import { readDefinitionConfirmedAt, readDefinitions, readLatestDefinition } from '../talk/store.ts'
 
 /**
  * A team's members are written in two places: the configuration (who the harness runs) and the org definition (the agents of the team's unit, which the org chart,
@@ -11,24 +11,32 @@ import { readLatestDefinition } from '../talk/store.ts'
  * on a `view` call and verified against the pinned root key (agency-runtime/talk.ts), and this reads that copy.
  */
 export type OrgReading =
-  | { readonly kind: 'read'; readonly unit: string; readonly definition: Definition }
+  | { readonly kind: 'read'; readonly unit: string; readonly definition: Definition; readonly confirmedAt: Date | null; readonly configChangedAt: Date | null }
   | { readonly kind: 'unread'; readonly why: string }
 
 /** The unit of the org definition this team is: `orgUnit` when the configuration says so, else the team's name in `runtime.talk`. */
 export const orgUnitOf = (config: Config): string | null => config.orgUnit ?? runtimeOf(config).talk?.team ?? null
 
-/** The newest verified definition the harness kept, with the unit this team is in it; why there is none when it cannot be read. */
-export function readOrg(talkDir: string, config: Config): OrgReading {
+/**
+ * The newest verified definition the harness kept, with the unit this team is in it; why there is none when it cannot be read. `confirmedAt` is when the node last
+ * handed it over: a unit-apply moves the node's version at once and the harness learns of it only with the next hand-over, so the definition speaks only for what
+ * happened before then. `configChangedAt` is when the configuration was last written (null when it is not known).
+ */
+export function readOrg(talkDir: string, config: Config, configChangedAt: Date | null = null): OrgReading {
   const talk = talkOf(config)
   const unit = orgUnitOf(config)
   if (talk === null) return { kind: 'unread', why: 'runtime.talk is not on, so the node passes no definition to keep' }
   if (unit === null) return { kind: 'unread', why: 'the team has no unit: set `orgUnit`, or `runtime.talk.team`' }
   const kept = readLatestDefinition(talkDir)
   if (kept === null) return { kind: 'unread', why: 'no definition is kept yet: the node passes it on its next `view` call' }
-  const definition = verifiedDefinition(kept, talk.rootKey, 0)
+  const definition = verifiedDefinition(kept, talk.rootKey, 0, readDefinitions(talkDir))
   if (definition === null || definition.org !== talk.org) return { kind: 'unread', why: 'the definition that is kept is not signed by the pinned root key for this org' }
-  return { kind: 'read', unit, definition }
+  return { kind: 'read', unit, definition, confirmedAt: readDefinitionConfirmedAt(talkDir), configChangedAt }
 }
+
+/** Whether the definition was handed over at or after `at`, so that it can say a name is missing; false when no hand-over is noted. */
+export const isConfirmedSince = (reading: Extract<OrgReading, { kind: 'read' }>, at: Date | null): boolean =>
+  reading.confirmedAt !== null && (at === null || at.getTime() <= reading.confirmedAt.getTime())
 
 /**
  * M-ORG-UNIT-SPLIT: `orgUnit` names another unit than the team's name in `runtime.talk.team`. The members are compared with the agents of `orgUnit`, but the node
@@ -49,10 +57,46 @@ export function lintUnitSplit(config: Config): readonly Finding[] {
   ]
 }
 
-/** A name the harness writes (`AliceBot`) and an id the definition writes (`alicebot`) are the same one. */
-export const isSameName = (left: string, right: string): boolean => left.toLowerCase() === right.toLowerCase()
 
 const hasUnit = (reading: Extract<OrgReading, { kind: 'read' }>): boolean => reading.definition.units.some((unit) => unit.id === reading.unit)
+
+/**
+ * Whether an agent in the unit `agentUnit` is one the team that is the unit `team` speaks for: the agents of the team's own unit, and those of every unit below it
+ * that has no team of its own, up to a unit that has one (the node reads the same reach: `OrgDefinition::team_of` of agency). An agent in no unit, or in a unit the
+ * definition does not have, belongs to no team.
+ */
+export function isInReach(definition: Definition, team: string, agentUnit: string | null): boolean {
+  let at = agentUnit
+  // A definition is signed and checked for a cycle; the bound keeps a malformed copy from looping all the same.
+  for (let steps = 0; at !== null && steps <= definition.units.length; steps += 1) {
+    if (at === team) return true
+    const unit = definition.units.find((one) => one.id === at)
+    if (unit === undefined || unit.hasTeam) return false
+    at = unit.parent
+  }
+  return false
+}
+
+/**
+ * The team the definition places the unit in: the unit itself when it has a team, else the nearest unit above it that has one; null when none does (or the unit is
+ * not in the definition). The reach of isInReach read from the other end.
+ */
+export function teamOfUnit(definition: Definition, unit: string): string | null {
+  let at: string | null = unit
+  for (let steps = 0; at !== null && steps <= definition.units.length; steps += 1) {
+    const found = definition.units.find((one) => one.id === at)
+    if (found === undefined) return null
+    if (found.hasTeam) return found.id
+    at = found.parent
+  }
+  return null
+}
+
+/** How the definition places an agent of `unit`: the unit, and the team it is in when that is another unit. */
+const placedIn = (definition: Definition, unit: string): string => {
+  const team = teamOfUnit(definition, unit)
+  return team === null || team === unit ? `the unit ${unit}` : `the unit ${unit} of the team ${team}`
+}
 
 /** The agent entry that adds `name` to the unit: what goes into `agents` of the next definition version. */
 export const agentEntryFor = (name: string, unit: string): string => JSON.stringify({ id: name.toLowerCase(), label: name, unit })
@@ -64,10 +108,13 @@ export const agentEntryFor = (name: string, unit: string): string => JSON.string
 export function whyNotInOrg(reading: OrgReading, name: string): string | null {
   if (reading.kind !== 'read' || !hasUnit(reading)) return null
   const own = reading.definition.agents.find((agent) => isSameName(agent.id, name))
-  if (own?.unit === reading.unit) return null
-  const where = own === undefined ? 'is not an agent of the org' : own.unit === null ? 'is an agent in no unit' : `is an agent of the unit ${own.unit}`
+  if (own !== undefined && isInReach(reading.definition, reading.unit, own.unit)) return null
+  const where = own === undefined ? 'is not an agent of the org' : own.unit === null ? 'is an agent in no unit' : `is an agent of ${placedIn(reading.definition, own.unit)}`
   return `${name} ${where}, not of the unit ${reading.unit} (definition version ${reading.definition.version}). The next definition version needs the agent ${agentEntryFor(name, reading.unit)}`
 }
+
+/** Whether the definition is read, has this team's unit, and places `name` in it: unlike whyNotInOrg, a definition that cannot say is not taken as yes. */
+export const isPlacedInTeam = (reading: OrgReading, name: string): boolean => reading.kind === 'read' && hasUnit(reading) && whyNotInOrg(reading, name) === null
 
 /**
  * M-ORG-MEMBER-MISSING, M-ORG-AGENT-UNRUN and M-ORG-UNIT-MISSING: the members the harness runs and the agents of the team's unit in the org definition are not the
@@ -100,8 +147,9 @@ export function lintOrg(reading: OrgReading, config: Config): readonly Finding[]
   }
   // The worker identity of the team's ticket sessions is run by the harness, though it is not a member: the sessions count as it.
   const members = [...teamNamesOf(config), ...(config.launch?.ticket === undefined ? [] : [config.launch.ticket.agent])]
-  const agents = definition.agents.filter((agent) => agent.unit === unit)
-  const missing = members.filter((name) => !agents.some((agent) => isSameName(agent.id, name)))
+  const agents = definition.agents.filter((agent) => isInReach(definition, unit, agent.unit))
+  // Members the configuration gained after the last hand-over may be in a newer version the harness has not been given yet: they are not called missing until it comes.
+  const missing = isConfirmedSince(reading, reading.configChangedAt) ? members.filter((name) => !agents.some((agent) => isSameName(agent.id, name))) : []
   const unrun = agents.filter((agent) => !members.some((name) => isSameName(agent.id, name)))
   return [
     ...missing.map((name) =>
@@ -118,7 +166,10 @@ export function lintOrg(reading: OrgReading, config: Config): readonly Finding[]
         rule: 'M-ORG-AGENT-UNRUN',
         subject: agent.id,
         severity: 'high',
-        message: `${agent.id} is an agent of the unit ${unit} in the org definition (version ${definition.version}) that the harness does not run`,
+        message:
+          agent.unit === unit
+            ? `${agent.id} is an agent of the unit ${unit} in the org definition (version ${definition.version}) that the harness does not run`
+            : `${agent.id} is an agent of the unit ${agent.unit}, which the team ${unit} speaks for, in the org definition (version ${definition.version}) that the harness does not run`,
         fix: `Remove ${agent.id} from the next definition version (the owner signs it) if it is retired, or add it to the members of the configuration and start it`,
       }),
     ),

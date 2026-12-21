@@ -1,4 +1,4 @@
-import type { Config } from '../config.ts'
+import { isAssignedTo, type Config } from '../config.ts'
 import type { BoardSource, BoardWriter } from '../ports/index.ts'
 import type { Paths } from '../store.ts'
 import { isBlocked } from './blocked.ts'
@@ -8,7 +8,15 @@ import type { BoardItem, Snapshot } from './types.ts'
 import { recordBoardWrite } from './write-through.ts'
 
 /** What writing an item to the board needs: the copy it is reflected in, the writer, and the team's rules. `board` is the source whose shared copy is kept up to date with the write (see `recordBoardWrite`); without it only the team's copy is. */
-export type TakeDeps = { readonly p: Paths; readonly config: Config; readonly writer: BoardWriter; readonly now: Date; readonly board?: BoardSource }
+export type TakeDeps = {
+  readonly p: Paths
+  readonly config: Config
+  readonly writer: BoardWriter
+  readonly now: Date
+  readonly board?: BoardSource
+  /** Optional. What the board holds as the item's assignee now, read after the assignee was written: a name, null for none, undefined when it could not be read. A write that the board did not keep (the name is no option of the field) is then not taken for a take. */
+  readonly assigneeNow?: (item: BoardItem) => string | null | undefined
+}
 
 const isAssigned = (item: BoardItem): boolean => item.assignee !== null && item.assignee !== ''
 
@@ -22,21 +30,25 @@ export function takeProblem(snapshot: Snapshot, item: BoardItem, member: string,
   const name = label(item)
   if (item.kind === 'pr') return `${name} is a pull request, which has no Status`
   if (item.kind !== 'issue' || item.state !== 'OPEN') return `${name} is not an open issue`
-  if (isAssigned(item) && item.assignee !== member) return `${name} is assigned to ${item.assignee}`
+  if (isAssigned(item) && !isAssignedTo(item.assignee, member)) return `${name} is assigned to ${item.assignee}`
   if (isBlocked(item, config)) return `${name} is blocked (${item.reason ?? 'no reason'})`
   return checkGuard(snapshot, [{ kind: 'set-status', label: name, status: config.statuses.doing }], config)
 }
 
 /** Takes the item for the member: the assignee and Status are written, and the board copy follows without waiting for the next read. The reason it was not taken, or null when it was. A write that fails throws, as the writer does. */
 export function takeItem(deps: TakeDeps, snapshot: Snapshot, item: BoardItem, member: string): string | null {
-  const { p, config, writer, now, board } = deps
+  const { p, config, writer, now, board, assigneeNow } = deps
   const problem = takeProblem(snapshot, item, member, config)
   if (problem !== null) return problem
   if (!writer.canAssign) return 'this board cannot be written from here (scripts.setAssignee and scripts.setStatus are not both configured)'
   const isReasonMissing = item.reason !== config.reasonNone
   if (isReasonMissing && !writer.canSetReason) return 'this board cannot be written from here (the item has no blocked reason, and scripts.setReason is not configured)'
   if (isReasonMissing) writer.setReason(item, config.reasonNone)
-  if (item.assignee !== member) writer.assign(item, member)
+  if (!isAssignedTo(item.assignee, member)) {
+    writer.assign(item, member)
+    const held = assigneeNow?.(item)
+    if (held !== undefined && !isAssignedTo(held, member)) return `${label(item)} still has ${held ?? 'no assignee'} on the board after the write: the Assigned to field probably has no option named ${member}; add it to the field, then take the item again (its Status was not changed)`
+  }
   if (item.status !== config.statuses.doing) writer.setStatus(item, config.statuses.doing)
   const commands = [
     ...(isReasonMissing ? [{ kind: 'set-reason', label: label(item), reason: config.reasonNone, since: null } as const] : []),
@@ -47,16 +59,36 @@ export function takeItem(deps: TakeDeps, snapshot: Snapshot, item: BoardItem, me
   return null
 }
 
+/**
+ * Moves the item's Status to In Progress and leaves its assignee as it is: for a member the board's Assigned to field has no option for (the Worker of a team made for an
+ * Epic). The same checks as `takeItem` (an open issue, not someone else's, not blocked, within the In Progress limit). The reason it was not moved, or null when it was or
+ * already is. A write that fails throws, as the writer does.
+ */
+export function moveToDoingAlone(deps: TakeDeps, snapshot: Snapshot, item: BoardItem, member: string): string | null {
+  const { p, config, writer, now, board } = deps
+  const problem = takeProblem(snapshot, item, member, config)
+  if (problem !== null) return problem
+  if (item.status === config.statuses.doing) return null
+  if (writer.canSetStatus !== true) return 'the Status cannot be written from here (scripts.setStatus is not configured)'
+  writer.setStatus(item, config.statuses.doing)
+  recordBoardWrite(p, board, snapshot, [{ kind: 'set-status', label: label(item), status: config.statuses.doing }], config, now)
+  return null
+}
+
 /** Gives the item back: Status to Next (when it is In Progress) and the assignee cleared. Only its assignee can. The reason it was not released, or null when it was. A write that fails throws, as the writer does. */
 export function releaseItem(deps: TakeDeps, snapshot: Snapshot, item: BoardItem, member: string): string | null {
   const { p, config, writer, now, board } = deps
   const name = label(item)
   if (!isAssigned(item)) return `${name} is not assigned to anyone`
-  if (item.assignee !== member) return `${name} is assigned to ${item.assignee}, and only they can give it back`
+  if (!isAssignedTo(item.assignee, member)) return `${name} is assigned to ${item.assignee}, and only they can give it back`
   const clear = config.scripts.clearValue
   if (!writer.canAssign || clear === undefined) return 'this board cannot be written from here (scripts.setAssignee, scripts.setStatus and scripts.clearValue are needed)'
   const isDoing = item.status === config.statuses.doing
-  writer.assign(item, clear)
+  try {
+    writer.assign(item, clear)
+  } catch (error) {
+    throw new Error(`the assignee was not cleared: scripts.clearValue is "${clear}", and the Assigned to field needs an option of that name for the script to write (${error instanceof Error ? error.message.slice(0, 300) : String(error)})`, { cause: error })
+  }
   if (isDoing) writer.setStatus(item, config.statuses.next)
   const commands = [
     { kind: 'set-assignee', label: name, assignee: null },

@@ -71,12 +71,23 @@ function writeEntry(path: string, entry: Entry): void {
 /** A shared copy that nobody has written for this long belongs to a read that no team makes any more (the board's query or the repositories changed, so its key did). */
 const STALE_COPY_MS = 24 * 60 * 60_000
 
-/** Removes the shared copies that no team has written to for a day. Never throws: a copy that stays is only a file. */
+/** A file of the shared directory that a write left half-done (a process that was killed between writing and renaming it) is not waited for after this long: a write takes moments. */
+const STALE_TEMPORARY_MS = 60 * 60_000
+
+/** The copy a write is made into before it is renamed into place: `<file>.<pid>.tmp`, for any file the teams of a machine share. */
+const TEMPORARY = /^(?:board-[0-9a-z-]+\.json|told-[0-9a-z-]+\.json|graphql-use\.jsonl|github-backoff\.json)\.\d+\.tmp$/
+
+const isStale = (directory: string, name: string, now: Date): boolean => {
+  const isCopy = /^(?:board|told)-[0-9a-z-]+\.json$/.test(name)
+  if (!isCopy && !TEMPORARY.test(name)) return false
+  return now.getTime() - statSync(join(directory, name)).mtimeMs > (isCopy ? STALE_COPY_MS : STALE_TEMPORARY_MS)
+}
+
+/** Removes the shared copies that no team has written to for a day, and the half-done writes of any shared file that are an hour old. Never throws: a file that stays is only a file. */
 export function pruneSharedCopies(directory: string, now: Date): void {
   try {
     readdirSync(directory)
-      .filter((name) => /^board-[0-9a-z-]+\.json$/.test(name))
-      .filter((name) => now.getTime() - statSync(join(directory, name)).mtimeMs > STALE_COPY_MS)
+      .filter((name) => isStale(directory, name, now))
       .forEach((name) => rmSync(join(directory, name), { force: true }))
   } catch {
     // The directory may be gone or busy; the next read tries again.

@@ -41,6 +41,7 @@ describe('the members op', () => {
         { name: 'Bob', running: false, source: null, standby: null },
         { name: 'Carol', running: true, source: null, standby: null },
       ],
+      tickets: [],
     })
   })
 

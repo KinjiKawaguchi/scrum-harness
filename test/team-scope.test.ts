@@ -65,12 +65,9 @@ describe('scopeToTeam', () => {
 })
 
 describe('reading the team field', () => {
-  it('reads the field the team is scoped by, and for a team with no scope the one `fields.team` names, else "Team", for the tickets it answers for', () => {
-    const squad = { ...base.fields, team: 'Squad' }
+  it('reads the field only when the team is scoped', () => {
     assert.match(itemNodeSelection(config), /team: fieldValueByName\(name:"Team"\)/)
-    assert.match(itemNodeSelection({ ...config, fields: squad }), /team: fieldValueByName\(name:"Team"\)/)
-    assert.match(itemNodeSelection(base), /team: fieldValueByName\(name:"Team"\)/)
-    assert.match(itemNodeSelection({ ...base, fields: squad }), /team: fieldValueByName\(name:"Squad"\)/)
+    assert.doesNotMatch(itemNodeSelection(base), /team:/)
   })
 })
 

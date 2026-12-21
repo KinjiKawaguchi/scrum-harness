@@ -2,6 +2,7 @@ import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readdirSync
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import { withLock } from '../store.ts'
+import { isDelegatedVersion } from './delegated.ts'
 import { talkWithOf } from './target.ts'
 
 /**
@@ -87,6 +88,12 @@ const queuedIdsIn = (dir: string, folder: string): readonly string[] => {
 
 /** The ids waiting in an inbox: the owner's messages, and the messages of agents of other teams (agent-store.ts), which share the marker. */
 const queuedIds = (dir: string): readonly string[] => [...queuedIdsIn(dir, 'inbox'), ...queuedIdsIn(dir, 'agent-inbox')]
+
+/** The owner's messages that wait in the members' inboxes. */
+export const readQueuedMessages = (dir: string): readonly StoredMessage[] => queuedIdsIn(dir, 'inbox').flatMap((id) => {
+  const message = readMessage(dir, id)
+  return message?.state === 'queued' ? [message] : []
+})
 
 /** Makes the marker say whether anything is queued. A marker left behind by a crash costs one extra start of node and is put right by the next pass. */
 export function syncQueuedMarker(dir: string): void {
@@ -181,47 +188,116 @@ export const readHighestVersion = (dir: string): number => {
   }
 }
 
-export function raiseHighestVersion(dir: string, version: number): void {
-  withStoreLock(dir, () => {
-    if (version <= readHighestVersion(dir)) return
-    const path = join(dir, 'definition-version')
-    writeFileSync(`${path}.tmp`, `${version}\n`, { mode: 0o600 })
-    renameSync(`${path}.tmp`, path)
-  })
+/** Raises the highest version; the caller holds the store's lock (`withStoreLock`). */
+export function raiseHighestVersionLocked(dir: string, version: number): void {
+  if (version <= readHighestVersion(dir)) return
+  const path = join(dir, 'definition-version')
+  writeFileSync(`${path}.tmp`, `${version}\n`, { mode: 0o600 })
+  renameSync(`${path}.tmp`, path)
 }
 
-/** The org definition versions the harness has verified, as the node passed them, kept so that delivery can check a message again. Only the newest is kept. */
+export function raiseHighestVersion(dir: string, version: number): void {
+  withStoreLock(dir, () => raiseHighestVersionLocked(dir, version))
+}
+
+/** The most versions kept from the newest one the root key signed. */
+export const MAX_KEPT_VERSIONS = 100
+
 const definitionsDir = (dir: string): string => join(dir, 'definitions')
 
-export function writeDefinition(dir: string, version: number, signed: unknown): void {
-  withStoreLock(dir, () => {
-    const folder = definitionsDir(dir)
-    ensure(folder)
-    const path = join(folder, `${version}.json`)
-    const text = `${JSON.stringify(signed)}\n`
-    // The node hands the definition with every view, so the same version comes again and again: a file that holds it already is left as it is (one that holds anything else is written).
-    if (!existsSync(path) || readFileSync(path, 'utf8') !== text) {
-      writeFileSync(`${path}.tmp`, text, { mode: 0o600 })
-      renameSync(`${path}.tmp`, path)
-    }
-    readdirSync(folder).filter((name) => /^\d+\.json$/.test(name) && Number.parseInt(name, 10) < version).forEach((name) => rmSync(join(folder, name), { force: true }))
-  })
+/** Keeps a version; the caller holds the store's lock (`withStoreLock`). */
+export function writeDefinitionLocked(dir: string, version: number, signed: unknown, now: Date = new Date()): void {
+  const folder = definitionsDir(dir)
+  ensure(folder)
+  const path = join(folder, `${version}.json`)
+  const text = `${JSON.stringify(signed)}\n`
+  // The node hands the definition with every view, so the same version comes again and again: a file that holds it already is left as it is (one that holds anything else is written).
+  if (!existsSync(path) || readFileSync(path, 'utf8') !== text) {
+    writeFileSync(`${path}.tmp`, text, { mode: 0o600 })
+    renameSync(`${path}.tmp`, path)
+  }
+  writeConfirmedAt(folder, now)
+  // Versions that a delegated key signed are checked against the ones before them, back to the newest one the root key signed: that one and everything after it stays.
+  const kept = definitionFiles(folder)
+  const anchor = kept.findLast((file) => file.version <= version && !isDelegatedVersion(file.signed))?.version ?? version
+  kept.filter((file) => file.version < anchor).forEach((file) => rmSync(file.path, { force: true }))
+  // The org's own signatures make each version after the anchor, so the chain grows only as fast as the org writes; past the bound the oldest go, the chain
+  // no longer reaches the root, and the harness stays on the version it has until the root key signs one.
+  kept.filter((file) => file.version >= anchor).slice(0, -MAX_KEPT_VERSIONS).forEach((file) => rmSync(file.path, { force: true }))
 }
 
-/** The newest definition kept, as it was written. It is only text until it is verified against the pinned key. */
-export function readLatestDefinition(dir: string): unknown {
+/** The org definition versions the harness has verified, as the node passed them, kept so that delivery can check a message again. The newest is kept, and with it the versions it is checked from (see `writeDefinition`). */
+export function writeDefinition(dir: string, version: number, signed: unknown, now: Date = new Date()): void {
+  withStoreLock(dir, () => writeDefinitionLocked(dir, version, signed, now))
+}
+
+const CONFIRMED_FILE = 'confirmed-at'
+
+/** Notes when the node last handed the harness the newest definition, whether or not it had changed: a definition speaks only for what happened before that time. */
+function writeConfirmedAt(folder: string, now: Date): void {
+  const path = join(folder, CONFIRMED_FILE)
+  writeFileSync(`${path}.tmp`, `${now.toISOString()}\n`, { mode: 0o600 })
+  renameSync(`${path}.tmp`, path)
+}
+
+/** When the node last handed the harness the newest definition kept; null when none is noted (nothing was kept, or it was kept before the time was noted). */
+export function readDefinitionConfirmedAt(dir: string): Date | null {
   try {
-    const names = readdirSync(definitionsDir(dir)).filter((name) => /^\d+\.json$/.test(name))
-    const newest = names.toSorted((a, b) => Number.parseInt(b, 10) - Number.parseInt(a, 10))[0]
-    return newest === undefined ? null : JSON.parse(readFileSync(join(definitionsDir(dir), newest), 'utf8'))
+    const at = new Date(readFileSync(join(definitionsDir(dir), CONFIRMED_FILE), 'utf8').trim())
+    return Number.isNaN(at.getTime()) ? null : at
   } catch {
     return null
   }
 }
 
+type DefinitionFile = { readonly version: number; readonly path: string; readonly signed: unknown }
+
+/** The kept definition files, oldest first. A file that cannot be read is left out. */
+function definitionFiles(folder: string): readonly DefinitionFile[] {
+  try {
+    return readdirSync(folder)
+      .filter((name) => /^\d+\.json$/.test(name))
+      .flatMap((name): DefinitionFile[] => {
+        try {
+          return [{ version: Number.parseInt(name, 10), path: join(folder, name), signed: JSON.parse(readFileSync(join(folder, name), 'utf8')) as unknown }]
+        } catch {
+          return []
+        }
+      })
+      .toSorted((a, b) => a.version - b.version)
+  } catch {
+    return []
+  }
+}
+
+/** Every definition kept, oldest first: the one the root key signed that the newest are checked from, and each version after it. They are only text until they are verified against the pinned key. */
+export const readDefinitions = (dir: string): readonly unknown[] => definitionFiles(definitionsDir(dir)).map((file) => file.signed)
+
+/** The newest definition kept, as it was written. It is only text until it is verified against the pinned key. */
+export function readLatestDefinition(dir: string): unknown {
+  try {
+    return definitionFiles(definitionsDir(dir)).at(-1)?.signed ?? null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * The entries with each `at` no earlier than the one before it. A node refuses a whole conversation whose entries are not oldest first, and a reply can be
+ * stamped before a message that a hook delivered meanwhile and written after it, so a feed that holds such a pair is answered in order without being rewritten.
+ */
+export function inTimeOrder(entries: readonly FeedEntry[]): readonly FeedEntry[] {
+  let latest = ''
+  return entries.map((entry) => {
+    const isEarlier = latest !== '' && Date.parse(entry.at) < Date.parse(latest)
+    latest = isEarlier ? latest : entry.at
+    return isEarlier ? { ...entry, at: latest } : entry
+  })
+}
+
 export function readFeed(dir: string): readonly FeedEntry[] {
   try {
-    return readFileSync(feedPath(dir), 'utf8').split('\n').flatMap((line): FeedEntry[] => {
+    const entries = readFileSync(feedPath(dir), 'utf8').split('\n').flatMap((line): FeedEntry[] => {
       try {
         const entry = JSON.parse(line) as FeedEntry
         return Number.isSafeInteger(entry.seq) && typeof entry.id === 'string' ? [entry] : []
@@ -229,6 +305,7 @@ export function readFeed(dir: string): readonly FeedEntry[] {
         return []
       }
     })
+    return inTimeOrder(entries)
   } catch {
     return []
   }
@@ -239,7 +316,9 @@ export function appendFeedHeld(dir: string, entry: Omit<FeedEntry, 'seq'>): Feed
   const seqPath = join(dir, 'feed-seq')
   const last = Number(existsSync(seqPath) ? readFileSync(seqPath, 'utf8').trim() : '0')
   // The feed names the agent by its `talkWith`, which is its name when the name fits the rule and `m-` and a hash otherwise.
-  const written: FeedEntry = { seq: (Number.isSafeInteger(last) ? last : 0) + 1, ...entry, participant: talkWithOf(entry.participant) }
+  const newest = readFeed(dir).at(-1)?.at
+  const at = newest !== undefined && Date.parse(entry.at) < Date.parse(newest) ? newest : entry.at
+  const written: FeedEntry = { seq: (Number.isSafeInteger(last) ? last : 0) + 1, ...entry, at, participant: talkWithOf(entry.participant) }
   appendFileSync(feedPath(dir), `${JSON.stringify(written)}\n`, { mode: 0o600 })
   writeFileSync(seqPath, `${written.seq}\n`, { mode: 0o600 })
   return written

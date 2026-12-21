@@ -42,6 +42,12 @@ describe('lintTeam', () => {
     assert.deepEqual(findings.map((f) => `${f.rule} ${f.severity}`), ['T-WAITING high'])
   })
 
+  it('names what the prompt asks in T-WAITING when it is known, and says nothing more when it is not', () => {
+    const named = lintTeam([{ ...member('SWE1', 'waiting', 6), prompt: 'Claude needs your permission to use Bash' }], board, config, NOW)
+    assert.match(named[0]?.message ?? '', /^SWE1 has been stopped at a permission prompt for 6 minutes: Claude needs your permission to use Bash$/)
+    assert.match(lintTeam([member('SWE1', 'waiting', 6)], board, config, NOW)[0]?.message ?? '', /^SWE1 has been stopped at a permission prompt for 6 minutes$/)
+  })
+
   it('makes T-BUSY-UNTRACKED of a member who has been moving for long with no In Progress item assigned to them', () => {
     const findings = lintTeam([member('SWE1', 'busy', 31)], board, config, NOW)
     assert.deepEqual(findings.map((f) => `${f.rule} ${f.severity}`), ['T-BUSY-UNTRACKED low'])

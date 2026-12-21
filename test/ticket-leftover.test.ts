@@ -30,7 +30,7 @@ function refresh(session: TicketSession, state: WorktreeState | null, removeLeft
   const asked: string[] = []
   const ports = fakePorts({
     members: { windows: () => [], start: () => undefined, stop: () => undefined, screen: () => null, say: () => undefined, press: () => undefined },
-    tickets: { read: () => ({ title: 't', body: '', isOpen: isWaiting, authorAssociation: 'OWNER', comments: [], defaultBranch: 'main' }), pullRequestOf: () => (isWaiting ? { number: 9, state: 'open' as const, labels: ['merge-ready'], checks: {} } : 'none') },
+    tickets: { baseCommitOf: () => 'a'.repeat(40), read: () => ({ title: 't', body: '', isOpen: isWaiting, authorAssociation: 'OWNER', comments: [], defaultBranch: 'main' }), pullRequestOf: () => (isWaiting ? { number: 9, state: 'open' as const, labels: ['merge-ready'], checks: {} } : 'none') },
     worktrees: fakeWorktrees({ state: () => state, removeLeftover: (d: string) => { asked.push(d); return removeLeftover(d) }, stopProcessesIn: stop }),
   })
   const deps: TicketDeps = { startFailuresPath: p.startFailures, paths: p, now: () => NOW, sleep: () => undefined, signals: () => [], machine: 'box' }

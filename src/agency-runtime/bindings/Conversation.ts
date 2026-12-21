@@ -12,4 +12,11 @@ export type Conversation = { org: Id, team: Id, teamLabel: string, talkWith: str
  * When the home node last read the conversation from the team's node (or its runtime). Left out until it has:
  * a client then shows that it is being read, never "no messages".
  */
-readAt?: Timestamp, isAwaitingReply: boolean, entries: Array<ConversationItem>, };
+readAt?: Timestamp, isAwaitingReply: boolean, 
+/**
+ * The node stopped asking the agent for a reply to the account's latest message: held replies named it up to the
+ * most the node takes (`limits::HELD_ANSWERS`), and no reply that was not held named it. Then
+ * `isAwaitingReply` is false, and the message will not be answered. Left out when false. A client says it from this
+ * field and never counts held replies itself.
+ */
+hasStoppedAsking?: boolean, entries: Array<ConversationItem>, };

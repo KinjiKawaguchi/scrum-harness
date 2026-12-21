@@ -22,6 +22,12 @@ describe('aggregateMembers', () => {
     assert.deepEqual(aggregateMembers([], ['SWE1']), [{ name: 'SWE1', state: 'unknown', since: null }])
   })
 
+  it('carries what the prompt asks while the member waits at it, and only then', () => {
+    const asked = 'Claude needs your permission to use Bash'
+    assert.deepEqual(aggregateMembers([signal({ state: 'waiting', prompt: asked })], ['SWE1']), [{ name: 'SWE1', state: 'waiting', since: '2026-10-08T05:00:00.000Z', prompt: asked }])
+    assert.deepEqual(aggregateMembers([signal({ state: 'busy', prompt: asked })], ['SWE1']), [{ name: 'SWE1', state: 'busy', since: '2026-10-08T05:00:00.000Z' }])
+  })
+
   it('for signals of the same session, takes the more recently updated one', () => {
     const old = signal({ state: 'busy', since: '2026-10-08T04:00:00.000Z', updatedAt: '2026-10-08T04:30:00.000Z' })
     const fresh = signal({ state: 'idle', since: '2026-10-08T05:00:00.000Z', updatedAt: '2026-10-08T05:00:00.000Z' })

@@ -15,7 +15,8 @@ export function parseTicketRef(text: string): TicketRef | null {
 export const labelOf = (ref: TicketRef): string => `${ref.owner === undefined ? '' : `${ref.owner}/`}${ref.repo}#${ref.number}`
 
 /**
- * The name of the session made for the ticket: the repository and the number, `app-42`. It is the window's name, the session's `SCRUM_NAME`, and the key of
- * its record. A dot or an underscore of the repository's name is a hyphen, so the name is one word that other names do not use.
+ * The repository and the number, `app-42`: the name a ticket's session has when no other repository of the team makes the same word (see `sessionNameFor`, which
+ * is the name of the session: its window, its `SCRUM_NAME`, and the key of its record). A dot or an underscore of the repository's name is a hyphen, so the name is
+ * one word that other names do not use.
  */
 export const sessionNameOf = (ref: TicketRef): string => `${ref.repo.replace(/[._]/g, '-')}-${ref.number}`

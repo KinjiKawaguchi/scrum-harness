@@ -14,12 +14,39 @@ import { writeRequest } from '../src/requests/store.ts'
 import { lintLaunchConfig } from '../src/members/launch-check.ts'
 import type { LaunchPlan } from '../src/ports/index.ts'
 import { paths } from '../src/store.ts'
+import { sharedTicketAgentOf } from '../src/tickets/shared-agent.ts'
 import { fakePorts } from './fake-ports.ts'
 import { config as base, NOW } from './helpers.ts'
 
 const dir = mkdtempSync(join(tmpdir(), 'scrum-launch-work-'))
 const launchOf = (members: Record<string, unknown>, extra: Record<string, unknown> = {}) => ({ tmuxSession: 'team', defaults: { model: 'model-a' }, members, ...extra })
 const texts = (raw: unknown): readonly string[] => readLaunch(raw).problems.map((problem) => problem.text)
+
+describe('launch.ticketAgent', () => {
+  it('is kept as the name of the shared ticket assignee, with no launch.ticket needed', () => {
+    const read = readLaunch(launchOf({}, { ticketAgent: 'AppWorker' }))
+    assert.equal(read.launch?.ticketAgent, 'AppWorker')
+    assert.equal(read.launch?.ticket, undefined)
+    assert.deepEqual(read.problems, [])
+  })
+
+  it('is off, with a sentence that names the key, when it is not a name', () => {
+    for (const bad of ['', ' x', 'a b', 7, null]) {
+      const read = readLaunch(launchOf({}, { ticketAgent: bad }))
+      assert.equal(read.launch?.ticketAgent, undefined)
+      assert.match(read.problems.map((problem) => problem.text).join('\n'), /launch\.ticketAgent is not valid, so it is off/)
+    }
+  })
+
+  it('does not stop the rest of the section, and the ticket worker of launch.ticket wins when both are there', () => {
+    const read = readLaunch(launchOf({}, { ticketAgent: 'bad name' }))
+    assert.equal(read.launch?.tmuxSession, 'team')
+    const both = { ...base, launch: { ticket: { agent: 'Worker' }, ticketAgent: 'Other' } } as unknown as Config
+    assert.equal(sharedTicketAgentOf(both), 'Worker')
+    assert.equal(sharedTicketAgentOf({ ...base, launch: { ticketAgent: 'Other' } } as unknown as Config), 'Other')
+    assert.equal(sharedTicketAgentOf(base), undefined)
+  })
+})
 
 describe('what is said of a launch section that is not valid', () => {
   it('names the member, the key, what it takes, and what it is, for a product that is not one of the two', () => {

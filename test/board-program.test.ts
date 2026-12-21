@@ -156,6 +156,13 @@ describe('what a program can write, by its capabilities', () => {
     assert.deepEqual(requests(log).map((one) => [one.op, (one.item as { ref: string }).ref, one.field, one.value]), [['set', 'ENG-1', 'assignee', 'SWE1'], ['set', 'ENG-1', 'status', 'In Progress'], ['set', 'ENG-1', 'reason', 'External wait'], ['set', 'ENG-1', 'overrun', 2], ['set', 'ENG-2', 'overrun', null]])
   })
 
+  it('sets the story points through `set` with `write`, and has no way to without it', () => {
+    const { ports, log } = portsWith(['write'])
+    ports.writer.setPoints?.(target, 3)
+    assert.deepEqual(requests(log).map((one) => [one.op, one.field, one.value]), [['set', 'points', 3]])
+    assert.equal(portsWith([]).ports.writer.setPoints, undefined)
+  })
+
   it('names the item\'s ids too, so a program can find it by its own id', () => {
     const { ports, log } = portsWith(['write'])
     ports.writer.setStatus(target, 'Done')

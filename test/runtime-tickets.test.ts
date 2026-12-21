@@ -10,7 +10,6 @@ import { effectivePriority, itemsByRef, parsePriority, priorityRank } from '../s
 import { chooseNext } from '../src/dispatch/choose.ts'
 import { saveSnapshot } from '../src/board/snapshot.ts'
 import { parseItemPages } from '../src/adapters/github/project-board.ts'
-import { parseConfig } from '../src/config.ts'
 import { paths } from '../src/store.ts'
 import type { BoardItem } from '../src/board/types.ts'
 import type { Config } from '../src/config.ts'
@@ -222,11 +221,6 @@ describe('the tickets of teams that share a board', () => {
   it('answers for the whole board when the board has no team field, as before: no item has a value', () => {
     const fieldless = board.map(({ team: _team, ...item }) => item)
     assert.deepEqual(refsOf(answer(fieldless, base)).toSorted(), board.map((item) => `app#${item.number}`).toSorted())
-  })
-
-  it('takes a `fields.team` that can go into a query, and nothing else', () => {
-    assert.equal(parseConfig({ ...base, fields: { ...base.fields, team: 'Squad' } })?.fields.team, 'Squad')
-    for (const bad of ['', ' ', 'Sq"uad', 'Sq\\uad', 'Sq\nuad', 3]) assert.equal(parseConfig({ ...base, fields: { ...base.fields, team: bad } }), null, String(bad))
   })
 })
 

@@ -28,6 +28,7 @@ const ports = (failOn?: string) => {
         written.push(`assign ${item.number} ${who}`)
       },
       setStatus: (item: BoardItem, status: string) => void written.push(`status ${item.number} ${status}`),
+      canSetStatus: true,
     },
   }
 }
@@ -128,6 +129,15 @@ describe('scrum board release', () => {
     const { clearValue: _cleared, ...withoutClear } = base.scripts
     const noClear = { ...config, scripts: withoutClear } as Config
     assert.match(releaseItem({ p, config: noClear, writer: ports().writer, now: NOW }, loadSnapshot(p)!, itemOf(3) as BoardItem, 'Alice') ?? '', /scripts.clearValue are needed/)
+  })
+
+  it('says what is missing when the Assigned to field has no option for scripts.clearValue: the assignee and Status stay as they were', () => {
+    const refusing = ports()
+    const failing = { ...refusing, writer: { ...refusing.writer, assign: () => { throw new Error('Command failed: board_tanto.sh app#3 None: no such option: None') } } }
+    const result = run(['release', 'app#3'], { as: 'Alice' }, failing)
+    assert.match(result, /^could not write app#3: the assignee was not cleared: scripts\.clearValue is "None", and the Assigned to field needs an option of that name for the script to write \(.*no such option: None\)/)
+    assert.deepEqual([itemOf(3)?.assignee, itemOf(3)?.status], ['Alice', 'In Progress'])
+    assert.deepEqual(written, [])
   })
 
   it('leaves the Status of an item that is not In Progress alone', () => {
@@ -266,5 +276,73 @@ describe('take and release name the repository', () => {
   it('accepts a bare number only when the team has one repository', () => {
     const single = { ...config, repos: [config.repos[0] as string] } as Config
     assert.equal(boardCommand(p, single, ports(), ['take', '1'], { as: 'Alice' }), 'app#1: In Progress, assigned to Alice')
+  })
+})
+
+describe('scrum board take --status-only', () => {
+  const only = { as: 'Zed', 'status-only': true as const }
+
+  it('writes the Status alone, for a member the Assigned to field has no option for, and leaves the assignee', () => {
+    assert.equal(run(['take', 'app#1'], only), 'app#1: In Progress, assignee left as it is')
+    assert.deepEqual(written, ['status 1 In Progress'])
+    assert.deepEqual([itemOf(1)?.status, itemOf(1)?.assignee], ['In Progress', null])
+  })
+
+  it('writes nothing for an item that is In Progress already', () => {
+    assert.match(run(['take', 'app#5'], { as: 'Bob', 'status-only': true }), /^app#5: In Progress/)
+    assert.deepEqual(written, [])
+  })
+
+  it('follows the rule of take: not an item of someone else, a closed issue, a blocked one, or a pull request', () => {
+    for (const [ref, why] of [['app#2', /assigned to Bob/], ['app#6', /not an open issue/], ['app#4', /blocked/], ['app#7', /pull request/]] as const) {
+      assert.match(run(['take', ref], only), new RegExp(`^not taken: .*${why.source}`), ref)
+    }
+    assert.deepEqual(written, [])
+  })
+})
+
+describe('a take whose assignee the board did not keep', () => {
+  /** Ports whose board answers `read` when it is read again after the write. */
+  const reading = (read: () => readonly BoardItem[]) => {
+    const on = ports()
+    return { ...on, board: { ...on.board, fetchSnapshot: () => snapshot(read()) } }
+  }
+
+  it('is not taken when the name is no option of the field: it says so, and Status and the board copy are left as they were', () => {
+    const result = run(['take', 'app#1'], { as: 'Zed' }, reading(() => [issue(1, { status: 'Next' })]))
+    assert.match(result, /^not taken: .*app#1 still has no assignee on the board after the write: the Assigned to field probably has no option named Zed/)
+    assert.deepEqual(written, ['assign 1 Zed'])
+    assert.deepEqual([itemOf(1)?.status, itemOf(1)?.assignee], ['Next', null])
+  })
+
+  it('names another assignee the board holds', () => {
+    const result = run(['take', 'app#1'], { as: 'Zed' }, reading(() => [issue(1, { status: 'Next', assignee: 'Bob' })]))
+    assert.match(result, /still has Bob on the board after the write/)
+    assert.deepEqual(written, ['assign 1 Zed'])
+  })
+
+  it('is taken when the board holds the member, and the copy follows', () => {
+    const result = run(['take', 'app#1'], { as: 'Zed' }, reading(() => [issue(1, { status: 'Next', assignee: 'Zed' })]))
+    assert.equal(result, 'app#1: In Progress, assigned to Zed')
+    assert.deepEqual(written, ['assign 1 Zed', 'status 1 In Progress'])
+    assert.deepEqual([itemOf(1)?.status, itemOf(1)?.assignee], ['In Progress', 'Zed'])
+  })
+
+  it('is taken as before when the board cannot be read again', () => {
+    const unreadable = reading(() => {
+      throw new Error('rate limited')
+    })
+    assert.match(run(['take', 'app#1'], { as: 'Zed' }, unreadable), /^app#1: In Progress, assigned to Zed/)
+  })
+
+  it('is taken as before when the item is not in what was read', () => {
+    assert.match(run(['take', 'app#1'], { as: 'Zed' }, reading(() => [])), /^app#1: In Progress, assigned to Zed/)
+  })
+
+  it('does not read the board again for an item that is the member\'s already (nothing was written)', () => {
+    let reads = 0
+    const result = run(['take', 'app#8'], { as: 'Alice' }, reading(() => (reads += 1, [issue(8, { status: 'Next', assignee: 'Bob' })])))
+    assert.match(result, /^app#8: In Progress/)
+    assert.equal(reads, 0)
   })
 })

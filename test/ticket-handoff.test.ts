@@ -6,9 +6,10 @@ import { join } from 'node:path'
 import { claudeCodeLauncher } from '../src/adapters/claude-code/launch.ts'
 import { codexLauncher } from '../src/adapters/codex/launch.ts'
 import { parseConfig, type Config } from '../src/config.ts'
-import type { LaunchPlan, PullRequestRead, TicketRead } from '../src/ports/index.ts'
+import type { LaunchPlan, PullRequestRead, TicketRead, TicketSource, Worktrees } from '../src/ports/index.ts'
 import { paths } from '../src/store.ts'
 import type { TicketDeps } from '../src/tickets/launch.ts'
+import { isPartOfTicket } from '../src/tickets/end.ts'
 import { endTicketSessions } from '../src/tickets/refresh.ts'
 import { readTicketSessions, saveTicketSessions, type TicketSession } from '../src/tickets/sessions.ts'
 import { fakePorts, fakeWorktrees } from './fake-ports.ts'
@@ -33,7 +34,7 @@ function depsOf(p: ReturnType<typeof paths>): TicketDeps {
   return { startFailuresPath: p.startFailures, paths: p, now: () => new Date(time), sleep: (milliseconds: number) => void (time += milliseconds), signals: () => ['app-1', 'app-2', 'app-3'].map(signal), machine: 'box' }
 }
 
-function setup(records: readonly TicketSession[], pr: PullRequestRead | 'none' | null, windows: readonly string[], options: { read?: TicketRead | null; existing?: boolean; useConfig?: Config } = {}) {
+function setup(records: readonly TicketSession[], pr: PullRequestRead | 'none' | null, windows: readonly string[], options: { read?: TicketRead | null; existing?: boolean; useConfig?: Config; worktrees?: Partial<Worktrees>; tickets?: Partial<TicketSource> } = {}) {
   const p = paths(mkdtempSync(join(tmpdir(), 'scrum-handoff-state-')))
   saveTicketSessions(p.ticketSessions, records)
   const stopped: string[] = []
@@ -43,8 +44,8 @@ function setup(records: readonly TicketSession[], pr: PullRequestRead | 'none' |
   const ports = fakePorts({
     launchers: LAUNCHERS,
     members: { windows: () => windows, start: (_s: string, plan: LaunchPlan) => void started.push(plan), stop: (_s: string, name: string) => void stopped.push(name), screen: () => null, say: () => undefined, press: () => undefined },
-    tickets: { read: () => (options.read === undefined ? open : options.read), pullRequestOf: () => pr },
-    worktrees: fakeWorktrees({ add: (request) => { mkdirSync(request.dir, { recursive: true }); added.push(request) }, remove: (_r: string, d: string) => void removed.push(d), state: () => (options.existing === true || added.length > 0 ? 'clean' : null) }),
+    tickets: { baseCommitOf: () => 'a'.repeat(40), read: () => (options.read === undefined ? open : options.read), pullRequestOf: () => pr, ...options.tickets },
+    worktrees: fakeWorktrees({ add: (request) => { mkdirSync(request.dir, { recursive: true }); added.push(request) }, remove: (_r: string, d: string) => void removed.push(d), state: () => (options.existing === true || added.length > 0 ? 'clean' : null) , ...options.worktrees }),
   })
   return { p, stopped, removed, added, started, lines: () => endTicketSessions(options.useConfig ?? config, ports, depsOf(p)) }
 }
@@ -92,12 +93,20 @@ describe('a pull request handed over to the merge daemon', () => {
 })
 
 describe('a pull request the merge daemon gave back', () => {
+  it('is compared, when the session is started again, with the commit GitHub names now', () => {
+    const compared: string[] = []
+    const asked: string[] = []
+    const w = setup([session('app-1', 1, { isHandedOver: true })], given, [], { worktrees: { changedFrom: (_dir: string, commit: string) => (compared.push(commit), []) }, tickets: { baseCommitOf: (_repo: string, branch: string) => (asked.push(branch), 'c'.repeat(40)) } })
+    assert.match(w.lines()[0] ?? '', /app-1: started/)
+    assert.deepEqual([compared, asked], [['c'.repeat(40)], ['main']])
+  })
+
   it('starts the session again on the branch, from the remote\'s copy of it, with the daemon\'s words in its first message', () => {
     const w = setup([session('app-1', 1, { isHandedOver: true })], given, [])
     const [first, second] = w.lines()[0]?.split('\n') ?? []
     assert.match(first ?? '', /was given back by the merge daemon/)
     assert.match(second ?? '', /^app-1: started/)
-    assert.deepEqual(w.added, [{ repoPath: ticket.repos['example-org/app'], dir: join(worktrees, 'app-1'), branch: 'app-1', base: 'app-1' }])
+    assert.deepEqual(w.added, [{ repoPath: ticket.repos['example-org/app'], dir: join(worktrees, 'app-1'), branch: 'app-1', base: 'app-1', repo: 'example-org/app' }])
     assert.equal(w.started.length, 1)
     assert.match(JSON.stringify(w.started[0]), /The branch conflicts with main in list\.ts\./)
     assert.match(JSON.stringify(w.started[0]), /handed over and then given back/)
@@ -158,5 +167,50 @@ describe('a pull request the merge daemon gave back', () => {
     const w = setup([session('app-1', 1, { isHandedOver: true })], given, [], { useConfig: plain })
     assert.deepEqual(w.lines(), [])
     assert.deepEqual(w.started, [])
+  })
+})
+
+describe('a pull request that is only part of its ticket', () => {
+  const words = (body: string): PullRequestRead => ({ ...handed, body })
+  const ticketOne = { repo: 'example-org/app', number: 1 }
+
+  it('keeps the session running when it is handed over and its words say Part of the ticket', () => {
+    const w = setup([session('app-1', 1)], words('Why: one file of many.\n\nPart of #1'), ['app-1'])
+    assert.deepEqual(w.lines(), [])
+    assert.deepEqual(w.stopped, [])
+    assert.notEqual(readTicketSessions(w.p.ticketSessions)[0]?.isHandedOver, true)
+  })
+
+  it('ends it as before when the pull request closes the ticket, or says nothing of it', () => {
+    for (const body of ['Closes #1', 'Part of #1\nCloses #1', 'Fixes #1', 'Resolves example-org/app#1', 'Part of #2', 'Part of other-org/app#1', '', 'Why: it is slow.']) {
+      const w = setup([session('app-1', 1)], words(body), ['app-1'])
+      assert.match(w.lines()[0] ?? '', /is over \(handed over\)/, body)
+    }
+    const unread = setup([session('app-1', 1)], handed, ['app-1'])
+    assert.match(unread.lines()[0] ?? '', /is over \(handed over\)/)
+  })
+
+  it('does not end it when that pull request is merged, but ends it when the ticket is closed', () => {
+    const merged: PullRequestRead = { ...words('Part of #1'), state: 'merged' }
+    const going = setup([session('app-1', 1)], merged, ['app-1'])
+    assert.deepEqual(going.lines(), [])
+    assert.deepEqual(going.stopped, [])
+    const closed = setup([session('app-1', 1)], merged, ['app-1'], { read: { ...open, isOpen: false } })
+    assert.match(closed.lines()[0] ?? '', /is over \(ticket closed\)/)
+  })
+
+  it('still ends a session whose pull request was closed without being merged', () => {
+    const w = setup([session('app-1', 1)], { ...words('Part of #1'), state: 'closed' }, ['app-1'])
+    assert.match(w.lines()[0] ?? '', /is over \(closed\)/)
+  })
+
+  it('reads the words as a reader does: any case, the ticket of this repository only, the number whole', () => {
+    assert.equal(isPartOfTicket('part of #1', ticketOne), true)
+    assert.equal(isPartOfTicket('Part  of  example-org/app#1.', ticketOne), true)
+    assert.equal(isPartOfTicket('Part of #12', ticketOne), false)
+    assert.equal(isPartOfTicket('Part of #1\n\nCloses: #1', ticketOne), false)
+    assert.equal(isPartOfTicket('Part of #1\n\nCloses #2', ticketOne), true)
+    assert.equal(isPartOfTicket('Part of other-org/app#1', ticketOne), false)
+    assert.equal(isPartOfTicket(undefined, ticketOne), false)
   })
 })

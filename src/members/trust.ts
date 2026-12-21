@@ -13,6 +13,9 @@ export const asksCodexTrust = (screen: string | null): boolean => contains(scree
 /** Whether a window is at Claude Code's question about trusting the folder it runs in (its "Accessing workspace" screen). */
 export const asksClaudeTrust = (screen: string | null): boolean => contains(screen, 'Quick safety check: Is this a project you created or one you trust?')
 
+/** Whether a window is at Claude Code's question whether the instruction files of the folder may import files from outside it. */
+export const asksClaudeImports = (screen: string | null): boolean => contains(screen, 'Yes, allow external imports')
+
 /**
  * The same screen has a longer form when the folder brings settings that run code (hooks, MCP servers, commands that run without asking). Trusting that
  * is a bigger step than trusting a folder, so the harness leaves it to a person.
@@ -54,6 +57,7 @@ export function claudeTrustKey(screen: string | null, dir: string): 'Down' | 'En
 /** The question of a product a window waits at: its name (for a line of a list), and what lets the harness answer it (for a message). Null when it shows none of the ones known. */
 export function questionOf(screen: string | null): { readonly name: string; readonly hint: string } | null {
   if (asksClaudeTrust(screen)) return { name: "Claude Code's question whether to trust the folder", hint: "`trustDirectory: true` has the harness answer it for the member's own folder" }
+  if (asksClaudeImports(screen)) return { name: "Claude Code's question whether to allow the instruction files' imports from outside the folder", hint: 'for a ticket the harness answers it only when every file imported from outside lies under a folder of `launch.ticket.trustedImports`; otherwise it is answered by hand once for the folder' }
   if (asksCodexTrust(screen)) return { name: "Codex's question whether to trust the directory", hint: "`trustDirectory: true` has the harness answer it for the member's own directory" }
   return null
 }

@@ -4,22 +4,46 @@
  * `$(`, but not inside quotes, a here-document's body is not read as commands, and a command substitution is a command of its own and leaves `$()` in the word it
  * stood in. It is not a shell: it reads enough to tell what a command starts with, which is all the guard needs, and it never runs anything.
  */
-export type SimpleCommand = { readonly words: readonly string[]; readonly redirects: readonly string[]; /** The files its input is read from (`< file`) */ readonly inputs?: readonly string[] }
+export type SimpleCommand = { readonly words: readonly string[]; readonly redirects: readonly string[]; /** The files its input is read from (`< file`) */ readonly inputs?: readonly string[]; /** Which subshells, command substitutions and backticks it runs in, outermost first (the ids are unique in the line); none when it runs at the top. What it changes in its shell, such as the working folder, does not reach the shell around it */ readonly scope?: readonly string[] }
 
 type Out = SimpleCommand[]
 const SUBSTITUTION = '$()'
+
+/** How deep substitutions may stand in one another before the line is no longer read. A line that goes deeper is not read at all and is one command, `TOO_DEEP`. */
+export const MOST_DEPTH = 64
+/** The word of the command that stands for a line nested deeper than `MOST_DEPTH`: no real word has a NUL in it. */
+export const TOO_DEEP = '\u0000too-deep'
 
 class Reader {
   readonly source: string
   index = 0
   readonly out: Out = []
-  constructor(source: string) {
+  depth: number
+  isTooDeep = false
+  scope: readonly string[] = []
+  count = 0
+  constructor(source: string, depth = 0) {
     this.source = source
+    this.depth = depth
   }
 }
 
-/** Reads commands until the end, or until the `)` that closes a substitution when `nested`. */
+/** Reads commands until the end, or until the `)` that closes a substitution when `nested`. Past `MOST_DEPTH` levels of substitution it stops reading and says so. */
 function readCommands(reader: Reader, nested: boolean): void {
+  if (reader.depth >= MOST_DEPTH) {
+    reader.isTooDeep = true
+    reader.index = reader.source.length
+    return
+  }
+  reader.depth += 1
+  try {
+    readCommandsAt(reader, nested)
+  } finally {
+    reader.depth -= 1
+  }
+}
+
+function readCommandsAt(reader: Reader, nested: boolean): void {
   const { source } = reader
   let words: string[] = []
   let redirects: string[] = []
@@ -40,7 +64,7 @@ function readCommands(reader: Reader, nested: boolean): void {
   }
   const endCommand = (): void => {
     endWord()
-    if (words.length > 0 || redirects.length > 0 || inputs.length > 0) reader.out.push({ words, redirects, ...(inputs.length === 0 ? {} : { inputs }) })
+    if (words.length > 0 || redirects.length > 0 || inputs.length > 0) reader.out.push({ words, redirects, ...(inputs.length === 0 ? {} : { inputs }), ...(reader.scope.length === 0 ? {} : { scope: reader.scope }) })
     words = []
     redirects = []
     inputs = []
@@ -71,7 +95,10 @@ function readCommands(reader: Reader, nested: boolean): void {
         reader.index += 2
       } else if (c === '$' && source[reader.index + 1] === '(') {
         reader.index += 2
+        const outer = reader.scope
+        reader.scope = [...outer, `${(reader.count += 1)}s`]
         readCommands(reader, true)
+        reader.scope = outer
         substitution()
       } else if (c === '`') {
         readBacktick()
@@ -85,9 +112,11 @@ function readCommands(reader: Reader, nested: boolean): void {
   const readBacktick = (): void => {
     const close = source.indexOf('`', reader.index + 1)
     const inner = source.slice(reader.index + 1, close === -1 ? source.length : close)
-    const nestedReader = new Reader(inner)
+    const nestedReader = new Reader(inner, reader.depth)
+    nestedReader.scope = [...reader.scope, `${(reader.count += 1)}b`]
     readCommands(nestedReader, false)
     reader.out.push(...nestedReader.out)
+    if (nestedReader.isTooDeep) reader.isTooDeep = true
     reader.index = close === -1 ? source.length : close + 1
     substitution()
   }
@@ -112,7 +141,10 @@ function readCommands(reader: Reader, nested: boolean): void {
       readBacktick()
     } else if (c === '$' && next === '(') {
       reader.index += 2
+      const outer = reader.scope
+      reader.scope = [...outer, `${(reader.count += 1)}s`]
       readCommands(reader, true)
+      reader.scope = outer
       substitution()
     } else if (c === ')' && nested) {
       endCommand()
@@ -120,6 +152,8 @@ function readCommands(reader: Reader, nested: boolean): void {
       return
     } else if (c === '(' || c === ')' || c === ';' || c === '|' || (c === '&' && next !== '>')) {
       endCommand()
+      if (c === '(') reader.scope = [...reader.scope, `${(reader.count += 1)}g`]
+      if (c === ')') reader.scope = reader.scope.slice(0, -1)
       reader.index += 1
     } else if (c === '\n') {
       endCommand()
@@ -168,7 +202,7 @@ function readCommands(reader: Reader, nested: boolean): void {
 export function simpleCommands(source: string): readonly SimpleCommand[] {
   const reader = new Reader(source)
   readCommands(reader, false)
-  return reader.out
+  return reader.isTooDeep ? [...reader.out, { words: [TOO_DEEP], redirects: [] }] : reader.out
 }
 
 /** The placeholder a command substitution leaves in a word. */

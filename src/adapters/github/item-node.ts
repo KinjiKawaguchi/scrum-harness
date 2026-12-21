@@ -1,5 +1,5 @@
 import { alertsOf } from '../../alerts/config.ts'
-import { shortRepo, teamFieldOf, type Config } from '../../config.ts'
+import { shortRepo, type Config } from '../../config.ts'
 import { parsePriority } from '../../board/priority.ts'
 import type { BoardItem, ContentState, ItemKind } from '../../board/types.ts'
 
@@ -29,24 +29,45 @@ export type RawNode = {
     readonly closedAt?: string | null
     readonly closingIssuesReferences?: { readonly nodes?: readonly { readonly number?: number; readonly repository?: { readonly nameWithOwner?: string } }[] } | null
     readonly title?: string
+    readonly body?: string
+    readonly updatedAt?: string
     readonly state?: string
     readonly author?: { readonly login?: string } | null
     readonly repository?: { readonly nameWithOwner?: string }
     readonly labels?: { readonly nodes?: readonly { readonly name?: string }[] } | null
     readonly parent?: { readonly number?: number; readonly repository?: { readonly nameWithOwner?: string } } | null
-    readonly subIssuesSummary?: { readonly total?: number } | null
+    readonly subIssuesSummary?: { readonly total?: number; readonly completed?: number } | null
   } | null
 }
 
 const KINDS: Readonly<Record<string, ItemKind>> = { ISSUE: 'issue', PULL_REQUEST: 'pr', DRAFT_ISSUE: 'draft' }
+
+const PART_OF = /^[ \t]*Part of[ \t]+(?:([\w.-]+)\/([\w.-]+))?#(\d+)\b/im
+
+/**
+ * The issue a body says it is part of: its first `Part of #N` line, as "<repository name>#number". A line that names another owner's repository is no answer
+ * (the board names a repository without its owner), so it is null, as it is for a body with no such line.
+ */
+export function partOfOf(body: string, repo: string): string | null {
+  const found = PART_OF.exec(body)
+  if (found === null) return null
+  const [, owner, name, number] = found
+  const ownOwner = repo.split('/')[0] ?? ''
+  if (owner !== undefined && owner.toLowerCase() !== ownOwner.toLowerCase()) return null
+  return `${name ?? shortRepo(repo)}#${number}`
+}
 
 /** The hand-over order, labels, and parent issue, fetched only when a dispatch or alerts config exists. When not fetched, the key is not added. */
 function dispatchFields(node: RawNode): Partial<BoardItem> {
   const content = node.content ?? {}
   const parent = content.parent
   const subIssues = content.subIssuesSummary?.total
+  const subIssuesCompleted = content.subIssuesSummary?.completed
   return {
     ...(typeof subIssues === 'number' ? { subIssues } : {}),
+    ...(typeof subIssuesCompleted === 'number' ? { subIssuesCompleted } : {}),
+    ...(typeof content.updatedAt === 'string' ? { updatedAt: content.updatedAt } : {}),
+    ...(typeof content.body === 'string' ? { partOf: partOfOf(content.body, content.repository?.nameWithOwner ?? '') } : {}),
     ...(node.order === undefined ? {} : { order: node.order?.number ?? null }),
     ...(content.labels === undefined ? {} : { labels: (content.labels?.nodes ?? []).flatMap((one) => (one.name === undefined ? [] : [one.name])) }),
     ...(parent === undefined
@@ -113,6 +134,9 @@ function dispatchItemFields(config: Config): string {
   return field === undefined ? '' : `order: fieldValueByName(name:"${field}"){ ... on ProjectV2ItemFieldNumberValue{ number } }`
 }
 
+/** The board's team field that is read into each item: the team's own (`team.field`), else `boardTeamField`, which a team that owns no part of the board sets to read the same copy as the others. */
+export const teamFieldOf = (config: Config): string | undefined => config.team?.field ?? config.boardTeamField
+
 /**
  * The fields read for one board item (ProjectV2Item). The query that counts the whole board (itemsQuery) and the query that reads items one by one
  * (off-board.ts) read the same fields, so they are placed in one spot here.
@@ -124,16 +148,18 @@ export function itemNodeSelection(config: Config): string {
   const issueContent = `${content} closedAt`
   const wantsFamily = config.dispatch?.enabled === true || alertsOf(config).enabled || config.runtime?.activity === true
   // The sub-issues are read from github.com always, since the In Progress limit leaves epics out; another host (an older GitHub Enterprise Server may lack the field) only when a config already reads the parent
-  const subIssues = wantsFamily || config.host === undefined ? ' subIssuesSummary{ total }' : ''
+  const subIssues = wantsFamily || config.host === undefined ? ' subIssuesSummary{ total completed }' : ''
   // The parent is one object, not a list, so it adds no points to a read; it is asked on github.com always (the tickets op needs every item's epic), elsewhere when a config reads it
-  const parent = wantsFamily || config.host === undefined ? ' parent{ number repository{ nameWithOwner } }' : ''
-  const issueExtra = `${wantsFamily ? ' labels(first:20){ nodes{ name } }' : ''}${parent}${subIssues}`
+  const parent = wantsFamily || config.host === undefined ? ' parent{ number repository{ nameWithOwner } } body updatedAt' : ''
+  // The ticket dispatch takes an item for the member its area names, by its labels
+  const wantsLabels = wantsFamily || config.launch?.ticket?.areas !== undefined
+  const issueExtra = `${wantsLabels ? ' labels(first:20){ nodes{ name } }' : ''}${parent}${subIssues}`
   return `id type createdAt
     ${single('status', config.fields.status)} ${single('reason', config.fields.reason)}
     ${single('owner', config.fields.owner)} ${single('assignee', config.fields.assignee)}
     ${single('priority', config.fields.priority ?? 'Priority')}
-    ${single('team', teamFieldOf(config))} ${config.fields.workType === undefined ? '' : single('workType', config.fields.workType)}
+    ${teamFieldOf(config) === undefined ? '' : single('team', teamFieldOf(config) as string)} ${config.fields.workType === undefined ? '' : single('workType', config.fields.workType)}
     since: fieldValueByName(name:"${config.fields.since}"){ ... on ProjectV2ItemFieldDateValue{ date } }
     ${sprintFields(config)} ${dispatchItemFields(config)}
-    content{ ... on Issue{ ${issueContent}${issueExtra} } ... on PullRequest{ ${content} createdAt mergedAt closingIssuesReferences(first:3){ nodes{ number repository{ nameWithOwner } } } } ... on DraftIssue{ title } }`
+    content{ ... on Issue{ ${issueContent}${issueExtra} } ... on PullRequest{ ${content} createdAt mergedAt ${wantsFamily || config.host === undefined ? 'updatedAt ' : ''}closingIssuesReferences(first:3){ nodes{ number repository{ nameWithOwner } } } } ... on DraftIssue{ title } }`
 }

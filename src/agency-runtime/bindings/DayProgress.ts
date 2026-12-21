@@ -2,4 +2,9 @@
 import type { Date } from "./Date.js";
 import type { MergedCounts } from "./MergedCounts.js";
 
-export type DayProgress = { date: Date, merged: MergedCounts, reverts: number, costUsd: number, };
+export type DayProgress = { date: Date, merged: MergedCounts, reverts: number, 
+/**
+ * What the teams whose cost is known spent that day, added up (a team with no entry that day spent nothing);
+ * left out exactly when the period's `costUsd` is, and not a cost of 0.
+ */
+costUsd?: number, };

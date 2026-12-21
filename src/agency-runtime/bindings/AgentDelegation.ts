@@ -15,8 +15,14 @@ agent: Id, publicKey: PublicKey,
  */
 under?: Id, 
 /**
- * The units of the subtree in reach: the ids fixed when the delegation is set. What the holder adds is in
- * reach too (`addedBy`).
+ * Whether the reach is the whole subtree, read from each version as it is: every unit below `unit` and every
+ * agent in `unit` or below it, the ones added or moved in later too. `units` and `agents` are then empty, and
+ * `externals` still names the external parties handed over. Left out when false: the reach is the listed ids.
+ */
+wholeSubtree?: boolean, 
+/**
+ * The units of the subtree in reach, when the reach is not the whole subtree: the ids the delegation names. What
+ * the holder adds is in reach too (`addedBy`).
  */
 units: Array<Id>, 
 /**
@@ -34,4 +40,14 @@ until?: string,
 /**
  * The most the weekly budgets of the subtree may total after a version of this key, in whole US dollars.
  */
-weeklyBudgetCeilingUsd: number, perHour: number, perDay: number, removalsPerVersion: number, removalsPerHour: number, };
+weeklyBudgetCeilingUsd: number, 
+/**
+ * The most versions of this key the root's node marks in an hour, and in a day. Left out, there is no limit: the
+ * one who delegates sets a limit or none.
+ */
+perHour?: number, perDay?: number, 
+/**
+ * The most removals in one version of this key, and in an hour of its versions, past which the root's node holds
+ * the version for the owner. Left out, removals are never held for their number.
+ */
+removalsPerVersion?: number, removalsPerHour?: number, };

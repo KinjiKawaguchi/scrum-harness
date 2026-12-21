@@ -40,6 +40,7 @@
   },
   "wipLimit": 10,
   "staleBlockDays": 7,
+  "doingStaleHours": 6,
   "idleMinutes": 10,
   "waitingMinutes": 5,
   "untrackedMinutes": 30,
@@ -72,6 +73,17 @@
     "parkedLabels": ["epic:parked"],
     "epicPushMinutes": 1440,
     "emptyPushMinutes": 60
+  },
+  "otherTeams": {
+    "enabled": false,
+    "tell": false
+  },
+  "readerGate": {
+    "repos": ["example-org/app"],
+    "readers": ["bob", "carol"],
+    "check": "pr-result",
+    "minutes": 30,
+    "everyMinutes": 10
   },
   "runtime": {
     "label": "App",

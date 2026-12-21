@@ -1,13 +1,14 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmdirSync, rmSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmdirSync, rmSync, writeFileSync } from 'node:fs'
+import { basename, join } from 'node:path'
 import type { Config } from '../config.ts'
-import { parseConfig } from '../config.ts'
+import { isSameName, parseConfig } from '../config.ts'
 import type { RemoteHost, WorkerKeys } from '../ports/index.ts'
-import { isSameName, orgUnitOf, readOrg } from '../members/org-check.ts'
+import { orgUnitOf, readOrg } from '../members/org-check.ts'
 import { epicTeamDir, type EpicsConfig } from './epics.ts'
 import { isHere, placementOf, type Machines } from './machines.ts'
 import { parseTicketRef } from './ref.ts'
 import { grantFileOf, writeRevokeFile } from './grant-file.ts'
+import type { TeamSchedule } from '../schedule/team.ts'
 import { fullRepoOf } from './resolve.ts'
 import { grantCommandOf, keyPlanOf } from './worker-key.ts'
 
@@ -28,6 +29,8 @@ export type EpicTeamRequest = {
   readonly localMachine: string
   /** Makes the key of a Worker on this machine */
   readonly keys: WorkerKeys
+  /** Puts the team's refresh and alerts under the scheduler of this machine, or takes them away */
+  readonly schedule: TeamSchedule
 }
 
 export type EpicTeamResult = { readonly isOk: boolean; readonly text: string }
@@ -81,12 +84,21 @@ const configText = (raw: unknown): string => `${JSON.stringify(raw, null, 2)}\n`
  * `scrum epic-team write`: puts the configuration read from standard input into the state directory that `SCRUM_STATE_DIR` names, which must not have one. It is what
  * `create` runs on the other machines. The directory must be named in the environment: a missing one would be the default state directory of a team that exists.
  */
+/**
+ * Writes a team's configuration so that the owner writes it and the folder's group reads it (the team's operating-system user, whose group the state folder has,
+ * reads the configuration its hook needs), whatever the umask is. The folder closes it to everyone else.
+ */
+function writeConfigFile(path: string, text: string): void {
+  writeFileSync(path, text, { mode: 0o640 })
+  chmodSync(path, 0o640)
+}
+
 export function writeTeamConfig(stateDir: string | undefined, text: string): EpicTeamResult {
   if (stateDir === undefined || stateDir === '') return { isOk: false, text: 'SCRUM_STATE_DIR is not set: it names the state directory of the new team' }
   if (parseConfig(safeJson(text)) === null) return { isOk: false, text: 'the configuration read is not valid' }
   if (existsSync(join(stateDir, 'config.json'))) return { isOk: false, text: `${stateDir} has a configuration already` }
   mkdirSync(stateDir, { recursive: true })
-  writeFileSync(join(stateDir, 'config.json'), text, { mode: 0o600 })
+  writeConfigFile(join(stateDir, 'config.json'), text)
   return { isOk: true, text: `wrote ${join(stateDir, 'config.json')}` }
 }
 
@@ -94,7 +106,7 @@ export function writeTeamConfig(stateDir: string | undefined, text: string): Epi
  * `scrum epic-team remove`: takes away what `write` made, and only that: a state directory that holds nothing but its configuration and the `cache` folder that every run of
  * `scrum` makes in its state directory (this one included), which holds only what can be made again. Anything else there is a team that has worked, and it is left.
  */
-export function removeTeamConfig(stateDir: string | undefined, keys: WorkerKeys, machine?: string): EpicTeamResult {
+export function removeTeamConfig(stateDir: string | undefined, keys: WorkerKeys, machine?: string, schedule?: TeamSchedule): EpicTeamResult {
   if (stateDir === undefined || stateDir === '') return { isOk: false, text: 'SCRUM_STATE_DIR is not set: it names the state directory of the team to take away' }
   const revokeFile = writeRevokeFile(stateDir)
   const revoke = revokeFile === null ? '' : `; the commands that end the grants of its keys, for the node's owner, are in ${revokeFile}`
@@ -103,10 +115,13 @@ export function removeTeamConfig(stateDir: string | undefined, keys: WorkerKeys,
   if (keyProblem !== null) return { isOk: false, text: keyProblem }
   const cache = join(stateDir, 'cache')
   if (readdirSync(stateDir).some((name) => name !== 'config.json' && name !== 'cache')) return { isOk: false, text: `${stateDir} holds more than the configuration that was written, so it is left` }
+  // The schedule is taken away while the configuration is still there, since the jobs a team has are read from it.
+  const unscheduled = schedule === undefined ? null : schedule('uninstall', stateDir, basename(stateDir))
   rmSync(join(stateDir, 'config.json'), { force: true })
   rmSync(cache, { recursive: true, force: true })
   rmdirSync(stateDir)
-  return { isOk: true, text: `took away ${stateDir}${revoke}` }
+  const left = unscheduled === null ? '' : `; its schedule could not be taken away (run \`scrum schedule uninstall --name ${basename(stateDir)}\` with SCRUM_STATE_DIR set to it before that, or remove its units by hand): ${unscheduled.slice(0, 300)}`
+  return { isOk: true, text: `took away ${stateDir}${revoke}${left}` }
 }
 
 /** Takes away the Worker's key file that `key` made on this machine for the team whose configuration is in `stateDir`; why it could not, or null. */
@@ -209,6 +224,25 @@ function grantsFile(request: EpicTeamRequest, config: Config, publicKeys: Readon
 }
 
 /**
+ * Puts the team's refresh and alerts under the scheduler of each machine the team was written to: here, and over ssh on the others (`scrum schedule install --name <team>` with the
+ * machine's own `command`, which names the team's state directory). A team that nothing refreshes raises no finding and tells no lead anything, so this is part of making it.
+ * A machine whose scheduler cannot be installed does not undo the team: the text says which, why, and the command to run there.
+ */
+function installSchedules(request: EpicTeamRequest, machines: Machines, dir: string, team: string): string {
+  const failures = Object.entries(machines).flatMap(([name, machine]): readonly string[] => {
+    if (machine.ssh !== undefined) {
+      const words = [...(machine.command ?? ['scrum']), 'schedule', 'install', '--name', team]
+      const result = request.remote.run(machine.ssh, words)
+      return result.isOk ? [] : [`${name}: ${result.output.slice(0, 300)} (run: ssh ${machine.ssh} ${words.join(' ')})`]
+    }
+    if (!isHere(placementOf(name, machines), request.localMachine)) return []
+    const why = request.schedule('install', dir, team)
+    return why === null ? [] : [`${name}: ${why.slice(0, 300)} (run: SCRUM_STATE_DIR=${dir} scrum schedule install --name ${team})`]
+  })
+  return failures.length === 0 ? '' : `; the refresh and alerts schedule could not be installed on ${failures.join('; ')}`
+}
+
+/**
  * `scrum epic-team create <repo>#<n> --template <file>`: the state directory and the configuration of the team of the Epic, made from a template, here and on each
  * machine the template lists with an `ssh` (where the tickets that must run there start it), and the key of the team's Worker on each machine that says where it is made.
  * It stops when the team is there already, and when the org definition has not the Epic's unit and worker: it then writes what to add to the definition (the file
@@ -219,6 +253,7 @@ export function createEpicTeam(request: EpicTeamRequest, ref: string): EpicTeamR
   const parsed = parseTicketRef(ref)
   if (parsed === null) return { isOk: false, text: `'${ref.slice(0, 60)}' is not an Epic: write it as <repository>#<number>` }
   const dir = epicTeamDir(request.epics, parsed.number)
+  const teamName = basename(dir)
   if (existsSync(dir)) return { isOk: false, text: `${dir} exists already: the team of ${ref} is made` }
   const repo = fullRepoOf(request.repos, parsed)
   if (typeof repo !== 'string') return { isOk: false, text: repo.problem }
@@ -244,12 +279,13 @@ export function createEpicTeam(request: EpicTeamRequest, ref: string): EpicTeamR
   const names = Object.entries(machines).sort(([, left], [, right]) => Number(right.ssh !== undefined) - Number(left.ssh !== undefined)).map(([name]) => name)
   const text = textFor(names.find((name) => machines[name]?.ssh === undefined && isHere(placementOf(name, machines), request.localMachine)))
   const writeHere: Step = {
-    run: () => { mkdirSync(dir, { recursive: true }); writeFileSync(join(dir, 'config.json'), text, { mode: 0o600 }); return null },
-    undo: () => removeTeamConfig(dir, request.keys).isOk,
+    run: () => { mkdirSync(dir, { recursive: true }); writeConfigFile(join(dir, 'config.json'), text); return null },
+    undo: () => removeTeamConfig(dir, request.keys, undefined, request.schedule).isOk,
   }
   const why = runSteps([...names.flatMap((name) => machineSteps(request, made, textFor(name), name, publicKeys)), writeHere])
   if (why !== null) return { isOk: false, text: `the team of ${ref} is not made: ${why}` }
   const grants = publicKeys.size === 0 ? '' : `; the commands that grant the keys (public halves only) are in ${grantsFile(request, made.config, publicKeys, request.epics.name.replace('{number}', String(parsed.number)))}`
   const where = names.filter((name) => made.config.launch?.ticket?.machines?.[name]?.ssh !== undefined)
-  return { isOk: true, text: `made the team of ${ref}: ${dir}${where.length === 0 ? '' : ` and on ${where.join(', ')}`} (unit ${unit}, worker ${worker})${grants}` }
+  const unscheduled = installSchedules(request, machines, dir, teamName)
+  return { isOk: true, text: `made the team of ${ref}: ${dir}${where.length === 0 ? '' : ` and on ${where.join(', ')}`} (unit ${unit}, worker ${worker})${grants}${unscheduled}` }
 }

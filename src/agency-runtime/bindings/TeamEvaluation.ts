@@ -19,6 +19,12 @@ from: Date, until: Date, summary: EvaluationSummary,
  */
 byDay: Array<DayEvaluation>, 
 /**
+ * Whether the team's runtime reports token usage, so that its costs are costs. It is true for a team that spent
+ * nothing too, which has no day with a cost to say so; it is left out for a team whose usage is not known, and by
+ * a node of an earlier release, whose days then say it: a day with a cost.
+ */
+usageKnown?: boolean, 
+/**
  * The team's participants, by name, when its runtime reports them: none otherwise (also from a node
  * that does not know of them).
  */

@@ -101,6 +101,9 @@ describe('which key Claude Code\'s question about a folder gets', () => {
   it('names the question a window waits at, for the failure message', () => {
     assert.match(screenQuestion(question(dir, 'No, exit')) ?? '', /Claude Code's question whether to trust the folder/)
     assert.match(screenQuestion('Do you trust the contents of this directory?') ?? '', /Codex's question/)
+    const imports = ' Important: Only use Claude Code with files you trust. Accessing\n untrusted files may pose security risks\n\n \u276F No, disable external imports\n   Yes, allow external imports\n'
+    assert.match(screenQuestion(imports) ?? '', /Claude Code's question whether to allow the instruction files' imports from outside the folder.*launch\.ticket\.trustedImports/)
+    assert.equal(claudeTrustKey(imports, dir), null, 'the harness does not answer it from the member watchdog')
     assert.equal(screenQuestion('Try "create a util logging.py that..."'), null)
   })
 })

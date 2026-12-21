@@ -37,7 +37,9 @@ export function ask(request: AskRequest, deps: RuntimeDeps, id?: string): Answer
   if (actor !== null) return { error: actor }
   const addressee = addresseeProblem(deps.config, request.draft.to)
   if (addressee !== null) return { error: addressee }
-  if (holdsHidden(request.draft)) return refusal(400, 'a text holds a character that is not allowed (a control or invisible character)')
+  // The explanation is left to its own reader (requests/explanation.ts), which holds each of its texts to the rule of its member: stricter than this one,
+  // except where the protocol allows more, as a carriage return in the html of a page.
+  if (holdsHidden({ ...request.draft, explanation: undefined })) return refusal(400, 'a text holds a character that is not allowed (a control or invisible character)')
   const full = waitingLimitProblem(readRequests(deps.p), request.from)
   if (full !== null) return refusal(429, full)
   const parsed = parseNewRequest(request.draft, request.from, deps.now, id ?? freshRequestId(deps.p, deps.now))

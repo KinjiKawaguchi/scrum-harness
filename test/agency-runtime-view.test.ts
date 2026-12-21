@@ -11,7 +11,7 @@ import { runRuntime, type RuntimeDeps } from '../src/agency-runtime/handle.ts'
 import type { TeamView } from '../src/agency-runtime/types.ts'
 import { teamViewProblem } from '../src/agency-runtime/validate.ts'
 import { paths, type Paths } from '../src/store.ts'
-import { keysOf, sample } from './agency-runtime-fixture.ts'
+import { keysOf, sample, sampleKeys } from './agency-runtime-fixture.ts'
 import { board, config, sessions, statuses } from './agency-runtime-board.ts'
 import { fakePorts } from './fake-ports.ts'
 import { NOW } from './helpers.ts'
@@ -53,7 +53,7 @@ describe('agency-runtime/1 view', () => {
   })
 
   it('uses only keys that the shared sample also uses', () => {
-    const known = keysOf(sample())
+    const known = sampleKeys()
     const unknown = [...keysOf(view())].filter((key) => !known.has(key))
     assert.deepEqual(unknown, [])
   })
@@ -108,22 +108,10 @@ describe('agency-runtime/1 view', () => {
     assert.deepEqual([swe3?.state, swe3?.since, swe3?.status], ['away', undefined, 'No live session'])
   })
 
-  it('turns an item blocked on a decision into a pending decision for the owner', () => {
+  it('lists no request for an item blocked on a decision', () => {
     const { requests, people } = view()
-    assert.equal(requests.length, 1)
-    assert.deepEqual(requests[0], {
-      id: 'app#14',
-      kind: 'pendingDecision',
-      title: 'Drop the old export?',
-      context: 'Blocked on a decision since 2026-10-07.',
-      from: 'board',
-      createdAt: '2026-10-07T00:00:00Z',
-      issue: 'app#14',
-      blocks: ['app#14'],
-      options: [],
-      answerWith: { kind: 'judge', target: 'app#14' },
-    })
-    assert.equal(people.at(-1)?.status, '1 request is waiting for an answer')
+    assert.deepEqual(requests, [])
+    assert.equal(people.at(-1)?.status, 'No requests are waiting for an answer')
   })
 
   it('lists open issues as work, without parents, closed items, outside authors, and unknown statuses', () => {
@@ -133,7 +121,7 @@ describe('agency-runtime/1 view', () => {
 
   it('maps statuses, assignees, parents, and whole-number points', () => {
     const byRef = Object.fromEntries(view().work.map((item) => [item.ref, item]))
-    assert.deepEqual(byRef['app#12'], { ref: 'app#12', title: 'Store sessions', status: 'inProgress', assignee: 'SWE1', epic: 'app#100', points: 3 })
+    assert.deepEqual(byRef['app#12'], { ref: 'app#12', title: 'Store sessions', status: 'inProgress', assignee: 'SWE1', epic: 'app#100', parents: [{ ref: 'app#100', title: 'Persistent sessions' }], points: 3 })
     assert.equal(byRef['app#11']?.status, 'release')
     assert.equal(byRef['app#16']?.points, undefined)
   })
@@ -182,7 +170,7 @@ describe('agency-runtime/1 view and the board', () => {
 
   it('answers from a stale board and starts a refresh in the background', () => {
     saveSnapshot(p, board(new Date(NOW.getTime() - 60 * 60_000)))
-    assert.equal(view().requests.length, 1)
+    assert.equal(view().work.length, 5)
     assert.equal(refreshes, 1)
   })
 
@@ -289,7 +277,7 @@ describe('agency-runtime/1 view: requests the team filed', () => {
       assert.deepEqual(both.people, plain.people)
       assert.equal(both.people.find((one) => one.id === 'SWE1')?.waitingOn?.kind, 'person')
       assert.notEqual(both.people.find((one) => one.id === 'SWE2')?.waitingOn?.kind, 'person')
-      assert.match(both.people.find((one) => one.kind === 'human')?.status ?? '', /^2 requests are waiting for an answer$/)
+      assert.match(both.people.find((one) => one.kind === 'human')?.status ?? '', /^1 request is waiting for an answer$/)
     })
 
     it('puts a reply that gives the turn back to the owner into the plain view again, and passes the view check either way', () => {
@@ -333,14 +321,22 @@ describe('agency-runtime/1 view: requests the team filed', () => {
     writeRequest(p, answer(answered, { text: 'Yes' }, NOW, 'alice', 'owner'))
     const closed = file('r-20261008-054000-c1c1', { title: 'Closed' })
     writeRequest(p, close(closed, '', NOW))
-    assert.deepEqual(view().requests.map((one) => one.id), ['app#14'])
+    assert.deepEqual(view().requests.map((one) => one.id), [])
   })
 
-  it('lists the team requests before the board pending decisions, and counts both for the owner', () => {
-    file('r-20261008-050000-q1q1', { title: 'Which database?' })
-    const result = view()
-    assert.deepEqual(result.requests.map((one) => one.kind), ['question', 'pendingDecision'])
-    assert.equal(result.people.at(-1)?.status, '2 requests are waiting for an answer')
+  it('lists the team requests only, once, with or without a team filter, though an item is blocked on a decision', () => {
+    file('r-20261008-050000-q1q1', { title: 'Which database?', issue: 'app#14' })
+    const filtered = { ...config, team: { field: 'Team', value: 'app', adoptsUnassigned: false } }
+    for (const withConfig of [config, filtered]) {
+      const result = view({ config: withConfig })
+      assert.deepEqual(result.requests.map((one) => [one.kind, one.issue]), [['question', 'app#14']])
+      assert.equal(result.people.at(-1)?.status, '1 request is waiting for an answer')
+    }
+  })
+
+  it('lists nothing for items blocked on a decision, with or without a team filter, when the team filed no request', () => {
+    const filtered = { ...config, team: { field: 'Team', value: 'app', adoptsUnassigned: false } }
+    assert.deepEqual([view({ config }).requests, view({ config: filtered }).requests], [[], []])
   })
 
   it('reports a member who blocks a request as waiting on the owner, with the question', () => {
@@ -354,7 +350,7 @@ describe('agency-runtime/1 view: requests the team filed', () => {
     file('r-20261008-051000-p1p1', { title: 'Add a frontend agent', kind: 'proposal', document: '## Plan', options: approve })
     const result = view()
     assert.equal(teamViewProblem(result), null)
-    const known = keysOf(sample())
+    const known = sampleKeys()
     assert.deepEqual([...keysOf(result)].filter((key) => !known.has(key)), [])
   })
 })

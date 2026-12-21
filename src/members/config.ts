@@ -1,7 +1,7 @@
 import type { BudgetConfig } from '../budget/config.ts'
 import { parseBudget } from '../budget/config.ts'
 import type { TicketConfig } from '../tickets/config.ts'
-import { parseTicket, TICKET_WORDS } from '../tickets/config.ts'
+import { AGENT, parseTicket, TICKET_WORDS } from '../tickets/config.ts'
 
 /**
  * How a team's members are started and found: the one place that says where each runs. Names, directories, and models are values of a team, so they
@@ -58,6 +58,14 @@ export type MemberSpec = {
   readonly startupRetries?: number
   /** The Claude Code configuration directory (`CLAUDE_CONFIG_DIR`) the member runs under, for a team that uses more than one subscription */
   readonly configDir?: string
+  /** The operating-system user the member runs as, in that user's home and under that user's own login (see docs/team-os-user.md); none: it runs as the harness's user */
+  readonly user?: string
+  /**
+   * Where the member's Rust builds put their output (`CARGO_TARGET_DIR`): one directory for all its branches, so that the members' builds together stay within the
+   * disk of a shared build machine. Absent: `cargo-target/<member>` of the state directory. `false` sets neither this nor `CARGO_INCREMENTAL`, and leaves cargo's own
+   * choice (`target/` beside each project, with incremental data) to the member.
+   */
+  readonly cargoTarget?: string | false
 }
 
 /**
@@ -91,6 +99,8 @@ export type LaunchConfig = {
   readonly funding?: FundingConfig
   /** Sessions made for one ticket and ended when its work is done (see tickets/). Off when absent */
   readonly ticket?: TicketConfig
+  /** The assignee that ticket sessions started by another team's node share on this team's board; a team that starts the sessions itself names it in `ticket.agent` */
+  readonly ticketAgent?: string
   /** The tmux session the members' windows are in */
   readonly tmuxSession: string
   /** What a member that does not say otherwise gets */
@@ -106,7 +116,10 @@ const SETTING = /^[A-Za-z0-9][A-Za-z0-9._:-]*$/
 const PRODUCTS: readonly Product[] = ['claude-code', 'codex']
 const SANDBOXES: readonly Sandbox[] = ['read-only', 'workspace-write', 'danger-full-access']
 const PERMISSIONS: readonly Permissions[] = ['ask', 'skip']
-const KEYS = ['dir', 'brief', 'product', 'model', 'effort', 'permissions', 'sandbox', 'configDir', 'startupSeconds', 'startupRetries', 'trustDirectory', 'warningModel', 'continuation', 'handoff'] as const
+const KEYS = ['dir', 'brief', 'product', 'model', 'effort', 'permissions', 'sandbox', 'configDir', 'user', 'cargoTarget', 'startupSeconds', 'startupRetries', 'trustDirectory', 'warningModel', 'continuation', 'handoff'] as const
+
+/** An account name of a Linux machine: what `useradd` takes, in lower case. */
+export const OS_USER = /^[a-z_][a-z0-9_-]{0,31}$/
 
 export const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
 export const isPath = (value: unknown): value is string => typeof value === 'string' && (value.startsWith('/') || value.startsWith('~/')) && value.length > 1
@@ -133,6 +146,8 @@ const SETTING_WORDS = 'letters, digits and . _ : - only, starting with a letter 
 const SPEC_RULES: Readonly<Record<Exclude<(typeof KEYS)[number], 'continuation'>, SpecRule>> = {
   dir: { isValid: isPath, expected: PATH_WORDS },
   configDir: { isValid: isPath, expected: PATH_WORDS },
+  user: { isValid: (value) => typeof value === 'string' && OS_USER.test(value) && value !== 'root', expected: 'an account name of the machine (lower case letters, digits, _ and -; not root)' },
+  cargoTarget: { isValid: (value) => value === false || isPath(value), expected: `false, or ${PATH_WORDS}` },
   brief: { isValid: isPath, expected: PATH_WORDS },
   handoff: { isValid: isPath, expected: PATH_WORDS },
   product: { isValid: (value) => PRODUCTS.includes(value as Product), expected: `one of ${PRODUCTS.join(', ')}` },
@@ -171,10 +186,10 @@ export function specProblems(raw: unknown, path: string): readonly string[] {
 function parseSpec(raw: unknown): MemberSpec | null {
   if (specProblems(raw, '').length > 0 || !isObject(raw)) return null
   // The values are checked by specProblems above; here they are only given their types.
-  const { dir, brief, handoff, model, effort, configDir, warningModel } = raw as Readonly<Record<'dir' | 'brief' | 'handoff' | 'model' | 'effort' | 'configDir' | 'warningModel', string | undefined>>
-  const { product, permissions, sandbox, startupSeconds, startupRetries, trustDirectory, continuation } = raw
+  const { dir, brief, handoff, model, effort, configDir, warningModel, user } = raw as Readonly<Record<'dir' | 'brief' | 'handoff' | 'model' | 'effort' | 'configDir' | 'warningModel' | 'user', string | undefined>>
+  const { product, permissions, sandbox, startupSeconds, startupRetries, trustDirectory, continuation, cargoTarget } = raw
   const parsedContinuation = continuation === undefined ? undefined : parseContinuation(continuation)
-  return { ...(dir === undefined ? {} : { dir }), ...(brief === undefined ? {} : { brief }), ...(handoff === undefined ? {} : { handoff }), ...(product === undefined ? {} : { product: product as Product }), ...(model === undefined ? {} : { model }), ...(warningModel === undefined ? {} : { warningModel }), ...(effort === undefined ? {} : { effort }), ...(permissions === undefined ? {} : { permissions: permissions as Permissions }), ...(sandbox === undefined ? {} : { sandbox: sandbox as Sandbox }), ...(configDir === undefined ? {} : { configDir }), ...(startupSeconds === undefined ? {} : { startupSeconds: startupSeconds as number }), ...(startupRetries === undefined ? {} : { startupRetries: startupRetries as number }), ...(trustDirectory === undefined ? {} : { trustDirectory: trustDirectory as boolean }), ...(parsedContinuation === undefined || parsedContinuation === null ? {} : { continuation: parsedContinuation }) }
+  return { ...(dir === undefined ? {} : { dir }), ...(brief === undefined ? {} : { brief }), ...(handoff === undefined ? {} : { handoff }), ...(product === undefined ? {} : { product: product as Product }), ...(model === undefined ? {} : { model }), ...(warningModel === undefined ? {} : { warningModel }), ...(effort === undefined ? {} : { effort }), ...(permissions === undefined ? {} : { permissions: permissions as Permissions }), ...(sandbox === undefined ? {} : { sandbox: sandbox as Sandbox }), ...(configDir === undefined ? {} : { configDir }), ...(user === undefined ? {} : { user }), ...(cargoTarget === undefined ? {} : { cargoTarget: cargoTarget as string | false }), ...(startupSeconds === undefined ? {} : { startupSeconds: startupSeconds as number }), ...(startupRetries === undefined ? {} : { startupRetries: startupRetries as number }), ...(trustDirectory === undefined ? {} : { trustDirectory: trustDirectory as boolean }), ...(parsedContinuation === undefined || parsedContinuation === null ? {} : { continuation: parsedContinuation }) }
 }
 
 /** Agency's rule for an org or a team id. */
@@ -214,7 +229,7 @@ const BUDGET_WORDS = 'it takes only command (a list of words, the first an absol
 export function readLaunch(raw: unknown): LaunchRead {
   if (raw === undefined) return { launch: undefined, problems: [] }
   if (!isObject(raw)) return { launch: undefined, problems: [{ text: `launch must be an object (it is ${shown(raw)})` }] }
-  const { tmuxSession, defaults, members, ignoreWindows, funding, budget, mcp, ticket } = raw
+  const { tmuxSession, defaults, members, ignoreWindows, funding, budget, mcp, ticket, ticketAgent } = raw
   const fatal: readonly string[] = [
     ...(typeof tmuxSession === 'string' && WORD.test(tmuxSession) ? [] : [`launch.tmuxSession must be a name for tmux: letters, digits and . _ - only, no spaces or colons (it is ${shown(tmuxSession)})`]),
     ...(isObject(members) ? Object.keys(members).filter((name) => !NAME.test(name)).map((name) => `launch.members has a name that is not allowed: ${shown(name)} (letters, digits, spaces and . _ -)`) : [`launch.members must be an object of member names to settings (it is ${shown(members)})`]),
@@ -225,7 +240,9 @@ export function readLaunch(raw: unknown): LaunchRead {
   const memberProblems = entries.flatMap(([name, spec]) => specProblems(spec, `launch.members.${name}`).map((text): LaunchProblem => ({ text, member: name })))
   const features: readonly (readonly [string, unknown, unknown, string])[] = [['mcp', mcp, mcp === undefined ? undefined : parseMcp(mcp), MCP_WORDS], ['funding', funding, funding === undefined ? undefined : parseFunding(funding), FUNDING_WORDS], ['budget', budget, budget === undefined ? undefined : parseBudget(budget), BUDGET_WORDS], ['ticket', ticket, ticket === undefined ? undefined : parseTicket(ticket), TICKET_WORDS]]
   const featureProblems = features.filter(([, value, parsed]) => value !== undefined && parsed === null).map(([name, value, , words]): LaunchProblem => ({ text: `launch.${name} is not valid, so it is off: ${words} (it is ${shown(value)})` }))
-  const problems = [...fatal.map((text): LaunchProblem => ({ text })), ...memberProblems, ...featureProblems]
+  const isAgentName = typeof ticketAgent === 'string' && AGENT.test(ticketAgent)
+  const agentProblems = ticketAgent === undefined || isAgentName ? [] : [{ text: `launch.ticketAgent is not valid, so it is off: it is a name (letters, digits and . _ -, starting with a letter or digit) (it is ${shown(ticketAgent)})` }]
+  const problems = [...fatal.map((text): LaunchProblem => ({ text })), ...memberProblems, ...featureProblems, ...agentProblems]
   if (fatal.length > 0) return { launch: undefined, problems }
   const left = new Set(memberProblems.map((problem) => problem.member))
   const kept = entries.filter(([name]) => !left.has(name)).map(([name, spec]) => [name, parseSpec(spec) as MemberSpec] as const)
@@ -236,6 +253,7 @@ export function readLaunch(raw: unknown): LaunchRead {
       ...(parsedFunding === undefined || parsedFunding === null ? {} : { funding: parsedFunding as FundingConfig }),
       ...(parsedBudget === undefined || parsedBudget === null ? {} : { budget: parsedBudget as BudgetConfig }),
       ...(parsedTicket === undefined || parsedTicket === null ? {} : { ticket: parsedTicket as TicketConfig }),
+      ...(isAgentName ? { ticketAgent: ticketAgent as string } : {}),
       tmuxSession: tmuxSession as string,
       defaults: defaults === undefined ? {} : (parseSpec(defaults) as MemberSpec),
       members: Object.fromEntries(kept),

@@ -1,6 +1,6 @@
 import { label } from '../board/rules.ts'
 import { loadSnapshot } from '../board/snapshot.ts'
-import type { Config } from '../config.ts'
+import { isSameName, type Config } from '../config.ts'
 import type { Ack } from '../findings/acks.ts'
 import type { Ports } from '../ports/index.ts'
 import { appendLine, readJson, writeJson } from '../store.ts'
@@ -35,7 +35,7 @@ export function isStillTyped(screen: string | null, text: string): boolean {
 /** The In Progress issues assigned to a member, by their references. */
 function doingOf(deps: WatchdogDeps, config: Config, name: string): readonly string[] {
   const snapshot = deps.paths === undefined ? null : loadSnapshot(deps.paths)
-  return (snapshot?.items ?? []).filter((item) => item.kind === 'issue' && item.status === config.statuses.doing && item.assignee !== null && baseName(item.assignee) === name).map((item) => label(item))
+  return (snapshot?.items ?? []).filter((item) => item.kind === 'issue' && item.status === config.statuses.doing && item.assignee !== null && isSameName(baseName(item.assignee), name)).map((item) => label(item))
 }
 
 /** Types the continuation text into one member's window, looks that it was submitted, and keeps the record. Returns the notice. */

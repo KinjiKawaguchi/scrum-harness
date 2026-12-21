@@ -1,0 +1,115 @@
+import type { Config } from './config.ts'
+import { membersFromAgents, type SkippedAgent } from './config-members.ts'
+import type { AppliedState } from './settings/applied.ts'
+import type { AppliedAgent, AppliedUpper } from './settings/check.ts'
+import { canonicalJson } from './talk/canonical.ts'
+
+/**
+ * How the team runs, as the org's definition gives it (`units[].team.workingSettings`, kept by `applySettings`): one JSON object for each section of the configuration it
+ * takes over. A section the definition has is the one the team runs with, and the configuration file's own is the fallback for a team the definition does not give it to
+ * (no `runtime.talk`, or no definition kept yet). The two are compared, and a difference is a finding (M-ORG-OPERATIONS).
+ */
+
+/** What the definition gave the configuration: its version, the sections taken, the ones that were not (unknown, or not shaped as the section is), and the ones that differ from the file's. */
+export type OrgOperations = {
+  /** The version of the definition the settings are of; null when the applied settings could not be read */
+  readonly version: number | null
+  /** The applied settings are in the folder but cannot be read: the team runs with what it had (a long-lived process) or with the file's own sections */
+  readonly isUnreadable?: boolean
+  readonly taken: readonly string[]
+  readonly unread: readonly string[]
+  readonly differs: readonly string[]
+  /** Agents of the definition that were not taken as members: a label that cannot be a member's name, or one that another agent has too */
+  readonly skippedAgents?: readonly SkippedAgent[]
+}
+
+/** What a reader may check a section against: what the team is, by the configuration file (the repositories the team's board is connected to) and the unit above it (what the definition says). */
+export type TeamContext = {
+  readonly repos: readonly string[]
+  /** The names of the team's members: the ones the team runs with, once the definition's agents are taken as the members */
+  readonly members: readonly string[]
+  /** The unit above the team's, with its agents, as the definition kept them; null for a unit at the top or when no definition is kept */
+  readonly upper: AppliedUpper | null
+}
+
+/**
+ * The sections that can be taken from the definition, each with the reader that checks its shape (the one the file's section goes through), undefined for a shape it refuses.
+ * A reader is also given the file's own section and what the team is (`TeamContext`), so that a section can keep a value of the file's or be refused for naming what is not the team's.
+ */
+export type SectionReaders = Readonly<Record<string, (raw: unknown, own: unknown, team: TeamContext) => unknown>>
+
+const isSame = (a: unknown, b: unknown): boolean => {
+  try {
+    return canonicalJson(a) === canonicalJson(b)
+  } catch {
+    return JSON.stringify(a) === JSON.stringify(b)
+  }
+}
+
+/** The unit above the team as the kept settings hold it; null when there is none or what is kept is not shaped as one (the file is the node's, but a reader should not trust its shape). */
+function readUpper(raw: unknown): AppliedUpper | null {
+  const isAgent = (one: unknown): boolean => typeof one === 'object' && one !== null && typeof (one as { id?: unknown }).id === 'string' && ['string', 'object'].includes(typeof (one as { label?: unknown }).label)
+  if (typeof raw !== 'object' || raw === null) return null
+  const { unit, agents } = raw as { unit?: unknown; agents?: unknown }
+  return typeof unit === 'string' && Array.isArray(agents) && agents.every(isAgent) ? (raw as AppliedUpper) : null
+}
+
+/** The sections the definition gives, as the configuration reads each: the ones taken, the ones that were not, and the ones whose value differs from the file's. */
+function readSections(config: Config, workingSettings: Readonly<Record<string, unknown>>, readers: SectionReaders, team: TeamContext): { readonly sections: Record<string, unknown>; readonly taken: string[]; readonly unread: string[]; readonly differs: string[] } {
+  const taken: string[] = []
+  const unread: string[] = []
+  const differs: string[] = []
+  const sections: Record<string, unknown> = {}
+  for (const [name, raw] of Object.entries(workingSettings)) {
+    const own = (config as Record<string, unknown>)[name]
+    const value = Object.hasOwn(readers, name) ? readers[name]?.(raw, own, team) : undefined
+    if (value === undefined) {
+      unread.push(name)
+      continue
+    }
+    taken.push(name)
+    sections[name] = value
+    if (own !== undefined && !isSame(own, value)) differs.push(name)
+  }
+  return { sections, taken, unread, differs }
+}
+
+const sameNames = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((name) => b.some((other) => other.toLowerCase() === name.toLowerCase()))
+
+/**
+ * The members the definition names (`membersFromAgents`), and whether they replace the file's: they do when it names at least one, and the file's stay when it names none
+ * (a definition that lists no agent must not stop every member). The roles the file names are not members.
+ */
+function readMembers(config: Config, agents: readonly AppliedAgent[]): { readonly names: readonly string[]; readonly skipped: readonly SkippedAgent[]; readonly differs: boolean } | null {
+  if (agents.length === 0) return null
+  const { names, skipped } = membersFromAgents(agents, [config.techlead, config.alerts?.liaison, config.launch?.ticket?.agent])
+  return { names, skipped, differs: names.length > 0 && config.members.length > 0 && !sameNames(config.members, names) }
+}
+
+/**
+ * The configuration the team runs with: `config` with each section the definition gives taken from it, and the members its agent participants name. The same
+ * configuration when the definition gives neither.
+ */
+export function withOperations(config: Config, state: AppliedState, readers: SectionReaders): Config {
+  if (state.kind === 'unreadable') return { ...config, orgOperations: { version: null, isUnreadable: true, taken: [], unread: [], differs: [] } }
+  if (state.kind === 'absent') return config
+  const applied = state.record
+  const workingSettings = applied.settings.workingSettings ?? {}
+  const members = readMembers(config, applied.settings.agents ?? [])
+  if (Object.keys(workingSettings).length === 0 && members === null) return config
+  const isMembersTaken = members !== null && members.names.length > 0
+  const team: TeamContext = { repos: config.repos, members: isMembersTaken ? members.names : config.members, upper: readUpper(applied.settings.upper) }
+  const { sections, taken, unread, differs } = readSections(config, workingSettings, readers, team)
+  return {
+    ...config,
+    ...sections,
+    ...(isMembersTaken ? { members: members.names } : {}),
+    orgOperations: {
+      version: applied.version,
+      taken: [...taken, ...(isMembersTaken ? ['members'] : [])],
+      unread,
+      differs: [...differs, ...(members?.differs === true ? ['members'] : [])],
+      ...(members === null || members.skipped.length === 0 ? {} : { skippedAgents: members.skipped }),
+    },
+  }
+}

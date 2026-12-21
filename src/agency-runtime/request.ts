@@ -3,7 +3,8 @@ import { PRIORITIES } from '../board/priority.ts'
 import { isMessageId } from '../talk/store.ts'
 import { hasHiddenCharacter } from '../talk/text-rule.ts'
 import type { PriorityChoice } from './bindings/PriorityChoice.js'
-import { MAX_ACTIVITY_LIMIT, MAX_CONVERSATION_LIMIT, MAX_USAGE_DAYS, MAX_UTC_OFFSET_MINUTES, MIN_UTC_OFFSET_MINUTES, RUNTIME_VERSION, type RuntimeDecision, type RuntimeError, type RuntimeInput } from './types.ts'
+import type { WorkStatus } from './bindings/WorkStatus.js'
+import { MAX_ACTIVITY_LIMIT, MAX_CONVERSATION_LIMIT, MAX_USAGE_DAYS, MAX_UTC_OFFSET_MINUTES, MIN_UTC_OFFSET_MINUTES, MOVE_STATUSES, RUNTIME_VERSION, type RuntimeDecision, type RuntimeError, type RuntimeInput } from './types.ts'
 
 /** A decision's target: 1 to 120 ASCII letters, digits, and `.`, `_`, `#`, `-` (Agency's rule for an envelope's target). */
 const TARGET = /^[A-Za-z0-9._#-]{1,120}$/
@@ -70,7 +71,7 @@ export function parseRuntimeRequest(input: string): RuntimeInput | RuntimeError 
   const base = { runtime: RUNTIME_VERSION, org: raw.org, team: raw.team }
   if (raw.op === 'view') {
     if (raw.teamTurn !== undefined && typeof raw.teamTurn !== 'boolean') return malformed('teamTurn must be true or false')
-    return { ...base, op: 'view', ...(raw.definition === undefined ? {} : { definition: raw.definition }), ...(raw.teamTurn === true ? { teamTurn: true } : {}) }
+    return { ...base, op: 'view', ...(raw.definition === undefined ? {} : { definition: raw.definition }), ...(raw.teamTurn === true ? { teamTurn: true } : {}), ...(raw.figures === undefined ? {} : { figures: raw.figures }), ...(raw.asOf === undefined ? {} : { asOf: raw.asOf }), ...(raw.needsMembersBelow === undefined ? {} : { needsMembersBelow: raw.needsMembersBelow }) }
   }
   if (raw.op === 'describe' || raw.op === 'tickets' || raw.op === 'members' || raw.op === 'talkSettings') return { ...base, op: raw.op }
   if (raw.op === 'tokenUsage') {
@@ -99,6 +100,13 @@ export function parseRuntimeRequest(input: string): RuntimeInput | RuntimeError 
     if (byParticipant !== undefined && !(typeof byParticipant === 'string' && byParticipant.trim() !== '' && byParticipant.length <= MAX_NAME_LENGTH)) return malformed('byParticipant must be a name')
     return { ...base, op: 'prioritize', target, priority: priority as PriorityChoice, by, ...(byParticipant === undefined ? {} : { byParticipant }) }
   }
+  if (raw.op === 'moveTicket') {
+    const { target, status, from } = raw
+    if (!isTarget(target)) return malformed('target must be 1 to 120 ASCII letters, digits, ".", "_", "#", or "-"')
+    if (typeof status !== 'string' || !(MOVE_STATUSES as readonly string[]).includes(status)) return malformed(`status must be one of ${MOVE_STATUSES.join(', ')}`)
+    if (!isName(from)) return malformed('from must be the name of a participant')
+    return { ...base, op: 'moveTicket', target, status: status as WorkStatus, from }
+  }
   if (raw.op === 'createTicket') {
     const { id, target, title, priority, by, byParticipant } = raw
     if (!isMessageId(id)) return malformed('id must be the 32 hexadecimal characters of an envelope id')
@@ -116,6 +124,11 @@ export function parseRuntimeRequest(input: string): RuntimeInput | RuntimeError 
     if (!isObj(signed)) return malformed('signed must be an object')
     if (by !== undefined && !(typeof by === 'string' && ID.test(by))) return malformed('by must be an id')
     return { ...base, op: 'message', signed, definition, ...(by === undefined ? {} : { by }) }
+  }
+  if (raw.op === 'applySettings') {
+    const { settings, definition } = raw
+    if (!isObj(settings)) return malformed('settings must be an object')
+    return { ...base, op: 'applySettings', settings, definition }
   }
   if (raw.op === 'conversation') {
     const { after, limit } = raw
@@ -163,7 +176,7 @@ export function parseRuntimeRequest(input: string): RuntimeInput | RuntimeError 
     if ('status' in key) return key
     return typeof text === 'string' ? { ...base, op: 'talkReply', inReplyTo, from, text, ...key } : malformed('text must be a string')
   }
-  if (raw.op !== 'decide') return malformed('op must be "describe", "view", "decide", "tokenUsage", "activity", "participantMetrics", "tickets", "prioritize", "message", "conversation", "talkSettings", "ask", "reply", "close", "talkReply", "agentMessage", or "createTicket"')
+  if (raw.op !== 'decide') return malformed('op must be "describe", "view", "decide", "tokenUsage", "activity", "participantMetrics", "tickets", "prioritize", "moveTicket", "message", "conversation", "talkSettings", "ask", "reply", "close", "talkReply", "agentMessage", "applySettings", or "createTicket"')
   const decision = parseDecision(raw.decision)
   return 'status' in decision ? decision : { ...base, op: 'decide', decision }
 }

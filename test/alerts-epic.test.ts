@@ -189,3 +189,34 @@ describe('one line of the merged notification (the reason it is stalled)', () =>
     assert.equal(lineOf([epic(), doing(101, 'SWE1', 'Needs decision'), doing(102, 'SWE1', 'Needs decision')]), 'nobody is moving app#100 "Epic 100" for 61 minutes (waiting for the owner\'s answer (app#101, app#102))')
   })
 })
+
+describe('the Epics a team made for one Epic looks at', () => {
+  const forEpic = (epicName: string | undefined, extra: object = {}) =>
+    ({ ...enabled, launch: { tmuxSession: 't', members: {}, defaults: {}, ticket: { worktrees: '/w', repos: {}, agent: 'W', ...(epicName === undefined ? {} : { epic: epicName }), ...extra } } }) as unknown as typeof enabled
+  const other = [epic({ number: 200, title: 'Epic 200' } as object), child(201, { epic: 'app#200', status: 'Next' })]
+  const own = [epic(), child(101, { status: 'Next' })]
+  const names = (items: Parameters<typeof snapshot>[0], config: typeof enabled) => epicViews(snapshot(items), [], config).map((view) => view.epic)
+
+  it('is its own Epic only, with a child at any level and an Epic that is not on the board', () => {
+    const team = forEpic('acme/app#100')
+    assert.deepEqual(names([...own, ...other], team), ['app#100'])
+    const nested = [...own, child(110, { epic: 'app#100', status: 'Next' }), child(111, { epic: 'app#110', status: 'Next' })]
+    assert.deepEqual(names(nested, team), ['app#100', 'app#110'])
+    assert.deepEqual(names([child(101, { status: 'Next' }), ...other], team), ['app#100'])
+  })
+
+  it('is every Epic of the board for a team that is not made for one Epic, and for one that routes by `epics`', () => {
+    assert.deepEqual(names([...own, ...other], enabled), ['app#100', 'app#200'])
+    assert.deepEqual(names([...own, ...other], forEpic(undefined)), ['app#100', 'app#200'])
+    assert.deepEqual(names([...own, ...other], forEpic('acme/app#100', { epics: { 'acme/app#200': { worktrees: '/x' } } })), ['app#100', 'app#200'])
+  })
+
+  it('holds for the time an Epic was first seen stalled, and for the finding', () => {
+    const team = forEpic('acme/app#100')
+    const items = [...own, ...other]
+    assert.deepEqual(Object.keys(advanceEpics({}, epicViews(snapshot(items), [], team), NOW)), ['app#100'])
+    const since = { 'app#100': minutesAgo(61), 'app#200': minutesAgo(61) }
+    assert.deepEqual(evaluateEpicStalls(epicViews(snapshot(items), [], team), since, team, NOW).findings.map((finding) => finding.subject), ['app#100'])
+    assert.deepEqual(evaluateEpicStalls(epicViews(snapshot(items), [], enabled), since, enabled, NOW).findings.map((finding) => finding.subject), ['app#100', 'app#200'])
+  })
+})

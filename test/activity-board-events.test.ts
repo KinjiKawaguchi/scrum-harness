@@ -111,13 +111,13 @@ describe('reading what the board events need from GitHub', () => {
   it('asks for the time an item was added, and for a pull request its opening, merging, and the issues it closes', () => {
     const selection = itemNodeSelection(config)
     assert.match(selection, /id type createdAt/)
-    assert.match(selection, /on PullRequest\{.*createdAt mergedAt closingIssuesReferences\(first:3\)/s)
+    assert.match(selection, /on PullRequest\{.*createdAt mergedAt updatedAt closingIssuesReferences\(first:3\)/s)
   })
 
   it('asks for the number of sub-issues of an issue, which the In Progress limit leaves epics out by, on github.com, and on another host only when the parent is read', () => {
-    assert.match(itemNodeSelection(config), /subIssuesSummary\{ total \}/)
+    assert.match(itemNodeSelection(config), /subIssuesSummary\{ total completed \}/)
     assert.doesNotMatch(itemNodeSelection({ ...config, host: 'ghe.example.test' }), /subIssuesSummary/)
-    assert.match(itemNodeSelection({ ...config, host: 'ghe.example.test', runtime: { activity: true } }), /subIssuesSummary\{ total \}/)
+    assert.match(itemNodeSelection({ ...config, host: 'ghe.example.test', runtime: { activity: true } }), /subIssuesSummary\{ total completed \}/)
   })
 
   it('asks for the parent (the epic) on github.com always, and elsewhere only when the runtime asks for activity, or dispatch or alerts are on', () => {

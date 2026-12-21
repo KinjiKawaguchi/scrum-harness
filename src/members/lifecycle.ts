@@ -19,6 +19,8 @@ export type WatchdogDeps = WaitDeps & {
   readonly startFailuresPath: string
   /** Where the account each member started on is kept (for `member list`) */
   readonly memberSourcesPath?: string
+  /** Where the harness records the members it started as the team's user (members/user-members.ts) */
+  readonly memberUsersPath?: string
   /** Where the login directories of the funding sources are kept; refreshed at each start */
   readonly fundingDirsPath?: string
   /** Where what the node last said of the weekly budget is kept (used when the node cannot be asked at a start) */

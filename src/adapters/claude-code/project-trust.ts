@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { dirname, join, resolve, sep } from 'node:path'
+import { basename, dirname, join, resolve, sep } from 'node:path'
 import type { ProjectTrust } from '../../ports/project-trust.ts'
 
 const MAX_DEPTH = 5
@@ -51,15 +51,23 @@ function rulesFiles(folder: string): readonly string[] {
   })
 }
 
-/** The instruction files a session started in `project` reads: those of the folder and its parents, and the folder's rules. */
-function instructionFilesOf(project: string): readonly string[] {
+/** The folder and its parents, nearest first. */
+function foldersOf(project: string): readonly string[] {
   const folders: string[] = []
   for (let folder = project; ; folder = dirname(folder)) {
     folders.push(folder)
     if (dirname(folder) === folder) break
   }
-  const named = folders.flatMap((folder) => INSTRUCTION_FILES.map((name) => realFile(join(folder, name))).filter((path): path is string => path !== null))
-  return [...named, ...rulesFiles(join(project, '.claude', 'rules'))]
+  return folders
+}
+
+/** The rules files of the folder and of its parents (`.claude/rules`): Claude Code reads those of a parent too, and a parent's folder may be a link to rules kept elsewhere. */
+const rulesOf = (project: string): readonly string[] => foldersOf(project).flatMap((folder) => rulesFiles(join(folder, '.claude', 'rules')))
+
+/** The instruction files a session started in `project` reads: those of the folder and its parents, and the rules of the folder and of its parents. */
+function instructionFilesOf(project: string): readonly string[] {
+  const named = foldersOf(project).flatMap((folder) => INSTRUCTION_FILES.map((name) => realFile(join(folder, name))).filter((path): path is string => path !== null))
+  return [...named, ...rulesOf(project)]
 }
 
 /** All files reached by imports from the start files, following imports of imports up to a depth. */
@@ -72,9 +80,14 @@ function reachedFrom(start: readonly string[]): ReadonlySet<string> {
   return reached
 }
 
+/**
+ * The files outside `project` that its instruction files bring in: what they import, and the rules files that lie outside it (a parent's `.claude/rules` that is a
+ * link to a folder elsewhere): Claude Code asks about those as it asks about an import.
+ */
 function outsideImports(project: string): readonly string[] {
   const folder = realpathSync(project)
-  return [...reachedFrom(instructionFilesOf(folder))].filter((path) => !isInside(path, folder)).sort()
+  const rules = rulesOf(folder).flatMap((path) => realFile(path) ?? [])
+  return [...new Set([...reachedFrom(instructionFilesOf(folder)), ...rules])].filter((path) => !isInside(path, folder)).sort()
 }
 
 type ProjectEntry = Record<string, unknown>
@@ -102,11 +115,32 @@ function approveImports(configDir: string | undefined, project: string): void {
   throw new Error(`${file} kept changing while the approval was written`)
 }
 
+/**
+ * The folder of the repository a worktree belongs to: its `.git` is a file that names the worktree's folder inside the repository's `.git`, which names the
+ * repository's own `.git` by its `commondir`. Null for a folder that is not a linked worktree. Claude Code keeps what it was approved for a worktree under this
+ * folder, since a worktree is part of the repository.
+ */
+export function repositoryOf(project: string): string | null {
+  try {
+    const gitFile = join(project, '.git')
+    if (!statSync(gitFile).isFile()) return null
+    const named = /^gitdir:\s*(.+)$/m.exec(readFileSync(gitFile, 'utf8'))?.[1]?.trim()
+    if (named === undefined) return null
+    const worktreeGit = resolve(project, named)
+    const common = readFileSync(join(worktreeGit, 'commondir'), 'utf8').trim()
+    const gitDir = realpathSync(resolve(worktreeGit, common))
+    return basename(gitDir) === '.git' ? dirname(gitDir) : null
+  } catch {
+    return null
+  }
+}
+
 /** False when the file was written by someone else between the read and the rename, and nothing was written. */
 function writeApproval(file: string, project: string): boolean {
   const before = statSync(file)
   const config = JSON.parse(readFileSync(file, 'utf8')) as { projects?: Record<string, ProjectEntry> }
-  const keys = [...new Set([project, realpathSync(project)])]
+  const root = repositoryOf(project)
+  const keys = [...new Set([project, realpathSync(project), ...(root === null ? [] : [root, realpathSync(root)])])]
   const approved = Object.fromEntries(keys.map((key) => [key, { ...config.projects?.[key], hasClaudeMdExternalIncludesApproved: true, hasClaudeMdExternalIncludesWarningShown: true }]))
   const next = { ...config, projects: { ...config.projects, ...approved } }
   const temporary = `${file}.scrum-harness.tmp`

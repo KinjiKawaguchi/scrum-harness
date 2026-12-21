@@ -14,6 +14,7 @@ export const BOARD_USAGE = `scrum board: put work on the board and hand it to a 
   scrum board move <N|repo#N> --team <name>         Hand an item to another team (it leaves this team's part of the board at the next refresh)
   scrum board move --unassigned --team <name>       Give every item that has no team to that team (the first step of sharing a board)
   scrum board take <N|repo#N> [--as <member>]       Start an item: In Progress, assigned to you (SCRUM_NAME, or --as); not an item of someone else, not past the In Progress limit
+  scrum board take <N|repo#N> --as <member> --status-only  Only the Status, for a member the Assigned to field has no option for (a ticket Worker): the assignee is left as it is
   scrum board release <N|repo#N> [--as <member>]    Give your item back: Next, no assignee`
 
 const REFRESH_NOTE = `The board copy changes at the next refresh (${SCRUM_CLI} refresh).`

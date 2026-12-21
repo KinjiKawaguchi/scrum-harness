@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { claudeCodeProjectTrust } from '../src/adapters/claude-code/project-trust.ts'
+import { claudeCodeProjectTrust, repositoryOf } from '../src/adapters/claude-code/project-trust.ts'
 import type { Config } from '../src/config.ts'
 import type { ProjectTrust } from '../src/ports/project-trust.ts'
 import { parseTicket } from '../src/tickets/config.ts'
@@ -68,6 +69,80 @@ test('an import through a symlink is reported by its real path', () => {
   writeFileSync(join(project, 'CLAUDE.md'), '@link.md\n')
   assert.deepEqual(claudeCodeProjectTrust().outsideImports(project), [join(rules, 'a.md')])
   assert.equal(root.length > 0, true)
+})
+
+test('the rules of a parent folder that is a link to rules kept elsewhere are reported, and are approved under a trusted folder', () => {
+  const { root, rules, project } = scene()
+  writeFileSync(join(rules, 'git.md'), 'plain\n')
+  writeFileSync(join(rules, 'style.md'), 'plain\n')
+  const parent = join(root, 'wt')
+  mkdirSync(join(parent, '.claude'), { recursive: true })
+  symlinkSync(rules, join(parent, '.claude', 'rules'))
+  const trust = claudeCodeProjectTrust()
+  assert.deepEqual(trust.outsideImports(project), [join(rules, 'git.md'), join(rules, 'style.md')])
+  assert.equal(approveTrustedImports(trust, [rules], project, join(root, 'no-login')), 'approved')
+  assert.equal(approveTrustedImports(trust, [join(root, 'elsewhere')], project, undefined), 'asks')
+})
+
+test('the project\'s own rules files are no outside file, and a rules file linked from outside is', () => {
+  const { root, rules, project } = scene()
+  writeFileSync(join(project, '.claude', 'rules', 'own.md'), 'plain\n')
+  assert.deepEqual(claudeCodeProjectTrust().outsideImports(project), [])
+  writeFileSync(join(rules, 'shared.md'), 'plain\n')
+  symlinkSync(join(rules, 'shared.md'), join(project, '.claude', 'rules', 'shared.md'))
+  assert.deepEqual(claudeCodeProjectTrust().outsideImports(project), [join(rules, 'shared.md')])
+  assert.equal(root.length > 0, true)
+})
+
+const git = (cwd: string, ...args: string[]): void => {
+  const run = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd, encoding: 'utf8' })
+  assert.equal(run.status, 0, run.stderr)
+}
+
+test('a linked worktree is part of the repository its .git names, and a plain folder is part of none', () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'import-trust-repo-')))
+  const repo = join(root, 'clone')
+  const worktree = join(root, 'wt', 'app-1')
+  mkdirSync(repo)
+  git(repo, 'init', '-q', '-b', 'main')
+  git(repo, 'commit', '-q', '--allow-empty', '-m', 'first')
+  mkdirSync(join(root, 'wt'))
+  git(repo, 'worktree', 'add', '-q', '-b', 'ticket/app-1', worktree)
+  assert.equal(repositoryOf(worktree), repo)
+  assert.equal(repositoryOf(repo), null)
+  assert.equal(repositoryOf(join(root, 'wt')), null)
+  assert.equal(repositoryOf(join(root, 'gone')), null)
+})
+
+test('a worktree of a bare repository is part of no folder, so none is approved for it', () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'import-trust-bare-')))
+  const bare = join(root, 'store.git')
+  const seed = join(root, 'seed')
+  mkdirSync(seed)
+  git(seed, 'init', '-q', '-b', 'main')
+  git(seed, 'commit', '-q', '--allow-empty', '-m', 'first')
+  git(root, 'clone', '-q', '--bare', seed, bare)
+  mkdirSync(join(root, 'wt'))
+  git(bare, 'worktree', 'add', '-q', '-b', 'ticket/app-1', join(root, 'wt', 'app-1'), 'main')
+  assert.equal(repositoryOf(join(root, 'wt', 'app-1')), null)
+})
+
+test('the approval of a worktree is recorded for the repository it belongs to too, since the product reads it there', () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'import-trust-repo-')))
+  const repo = join(root, 'clone')
+  const worktree = join(root, 'wt', 'app-1')
+  mkdirSync(repo)
+  git(repo, 'init', '-q', '-b', 'main')
+  git(repo, 'commit', '-q', '--allow-empty', '-m', 'first')
+  mkdirSync(join(root, 'wt'))
+  git(repo, 'worktree', 'add', '-q', '-b', 'ticket/app-1', worktree)
+  const login = join(root, 'login')
+  mkdirSync(login)
+  writeFileSync(join(login, '.claude.json'), JSON.stringify({ projects: { [repo]: { hasTrustDialogAccepted: true, hasClaudeMdExternalIncludesApproved: false } } }))
+  claudeCodeProjectTrust().approveImports(login, worktree)
+  const after = JSON.parse(readFileSync(join(login, '.claude.json'), 'utf8')) as { projects: Record<string, Record<string, unknown>> }
+  assert.deepEqual(after.projects[repo], { hasTrustDialogAccepted: true, hasClaudeMdExternalIncludesApproved: true, hasClaudeMdExternalIncludesWarningShown: true })
+  assert.equal(after.projects[worktree]?.hasClaudeMdExternalIncludesApproved, true)
 })
 
 test('the adapter records the approval in the login, keeps the rest, and does nothing for a login without a configuration', () => {

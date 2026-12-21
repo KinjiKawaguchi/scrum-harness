@@ -8,6 +8,11 @@ import { emptyChoices } from './empty.ts'
 import { evaluateEmpty } from './empty-findings.ts'
 import { epicViews } from './epic.ts'
 import { evaluateEpicStalls } from './epic-findings.ts'
+import { evaluateMainRed } from '../mainwatch/evaluate.ts'
+import { evaluateCapacity, type Capacity } from '../tickets/capacity.ts'
+import { evaluateTicketPrompts } from '../tickets/prompt-alert.ts'
+import type { TicketSession } from '../tickets/sessions.ts'
+import type { MainRecord } from '../mainwatch/record.ts'
 import type { AlertEvaluation, AlertState } from './types.ts'
 
 export type AlertInput = {
@@ -17,6 +22,12 @@ export type AlertInput = {
   readonly acks: readonly Ack[]
   readonly dispatches: readonly DispatchRecord[]
   readonly alerts: AlertState
+  /** What the last refresh found of the watched main branches */
+  readonly mainChecks?: MainRecord | null
+  /** What the last refresh of the machine that dispatches tickets found of its capacity */
+  readonly ticketCapacity?: Capacity | null
+  /** The sessions made for tickets, for the owner's notice of one that waits at a question */
+  readonly ticketSessions?: readonly TicketSession[]
   readonly config: Config
   readonly now: Date
 }
@@ -32,5 +43,8 @@ export function evaluateAlerts(input: AlertInput): AlertEvaluation {
   if (!alertsOf(config).enabled || snapshot === null) return NOTHING
   const stalls = evaluateEpicStalls(epicViews(snapshot, members, config), alerts.epics, config, now)
   const empties = evaluateEmpty(emptyChoices(snapshot, members, acks, dispatches, config, now), alerts.empty, config, now)
-  return { findings: [...stalls.findings, ...empties.findings], owner: [...stalls.owner, ...empties.owner] }
+  const red = evaluateMainRed(input.mainChecks ?? null, config, now)
+  const capacity = evaluateCapacity(input.ticketCapacity ?? null, config, now)
+  const prompts = evaluateTicketPrompts(input.ticketSessions ?? [], config, now)
+  return { findings: [...stalls.findings, ...empties.findings, ...red.findings, ...capacity.findings], owner: [...stalls.owner, ...empties.owner, ...red.owner, ...capacity.owner, ...prompts.owner] }
 }

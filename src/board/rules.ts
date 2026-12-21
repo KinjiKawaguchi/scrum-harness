@@ -1,6 +1,7 @@
 import { SCRUM_CLI } from '../cli-path.ts'
-import { shortRepo, type Config } from '../config.ts'
+import { isAssignedTo, shortRepo, teamMemberNamed, type Config } from '../config.ts'
 import { makeFinding, type Finding, type Severity } from '../findings/types.ts'
+import { sharedTicketAgentOf } from '../tickets/shared-agent.ts'
 import type { BoardItem, Snapshot } from './types.ts'
 
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -32,6 +33,13 @@ export function fixWith(
   if (name === undefined || item.number === null) return fallback
   if (config.scriptsTakeRepo === true) return `${name} ${label(item)} ${args}`
   return item.repo === config.defaultRepo ? `${name} ${item.number} ${args}` : fallback
+}
+
+/** The command that makes the issue a sub-issue of the one its body names: the parent's repository is the item's own owner's, and the id is the issue's own (not its number). */
+function makeParentCommand(item: BoardItem): string {
+  const [parentRepo = '', parentNumber = ''] = (item.partOf ?? '').split('#')
+  const owner = item.repo.split('/')[0] ?? ''
+  return `gh api repos/${owner}/${parentRepo}/issues/${parentNumber}/sub_issues -F sub_issue_id=$(gh api repos/${item.repo}/issues/${item.number} --jq .id)`
 }
 
 type ItemRule = {
@@ -80,6 +88,20 @@ const ITEM_RULES: readonly ItemRule[] = [
     fix: () => 'Close it, or move it back to In Progress or Backlog',
   },
   {
+    rule: 'B-PARENT-MISSING',
+    severity: 'medium',
+    applies: (item) => isOpenIssue(item) && item.partOf !== undefined && item.partOf !== null && item.epic === null && item.partOf !== label(item),
+    message: (item) => `${label(item)} says it is part of ${item.partOf}, but it has no parent issue, so its completion counts for no epic`,
+    fix: (item) => makeParentCommand(item),
+  },
+  {
+    rule: 'B-EPIC-ALL-CLOSED',
+    severity: 'low',
+    applies: (item) => isOpenIssue(item) && (item.subIssues ?? 0) > 0 && item.subIssuesCompleted === item.subIssues,
+    message: (item) => `${label(item)} is open, and every one of its ${item.subIssues} sub-issues is closed: it is ready to close, or work that belongs to it is not filed under it`,
+    fix: (item) => `Close it, or file the missing work with "Part of #${item.number}" in its body (see B-PARENT-MISSING)`,
+  },
+  {
     rule: 'B-PR-STATUS',
     severity: 'medium',
     applies: (item) => item.kind === 'pr' && item.status !== null,
@@ -98,14 +120,14 @@ const ITEM_RULES: readonly ItemRule[] = [
     rule: 'B-NEXT-BLOCKED',
     severity: 'medium',
     applies: (item, config) => isOpenIssue(item) && item.status === config.statuses.next && isStopped(item, config),
-    message: (item) => `${label(item)} is in Next but blocked (${item.reason})`,
+    message: (item) => `${label(item)} is in Next but blocked (${item.derived === undefined ? item.reason : `${item.reason}, by ${item.derived.by.join(', ')}${item.derived.isStale ? ', from an earlier read' : ''}`})`,
     fix: (item, config) => fixWith(config, item, 'setStatus', config.statuses.backlog, `Set Status to ${config.statuses.backlog}`),
   },
   {
     rule: 'B-JUDGE-OWNER',
     severity: 'medium',
     applies: (item, config) =>
-      isOpenIssue(item) && item.reason === config.reasonJudge && item.owner !== config.ownerUser,
+      isOpenIssue(item) && item.derived === undefined && item.reason === config.reasonJudge && item.owner !== config.ownerUser,
     message: (item, config) =>
       `${label(item)} is blocked on "${config.reasonJudge}" but its Owner is ${item.owner ?? 'empty'} (it does not show in ${config.ownerLabel}'s view)`,
     fix: (_item, config) => `Set Owner to ${config.ownerUser}`,
@@ -170,6 +192,36 @@ function lintWip(items: readonly BoardItem[], config: Config): readonly Finding[
   ]
 }
 
+/**
+ * B-DOING-MANY: one person of the team (the lead or a member) holds two or more open In Progress items that are not epics. Work in progress has one owner who is working on
+ * it, so one finding for each such person names the items and gives, for each, the command that puts it back to Next; which one the person keeps is theirs to say. An item held
+ * by someone who is not of the team (a Worker or a member of another team, a login) is not counted: the way out is for the lead of the team the holder is of, and the team that runs
+ * a Worker's sessions says what is wrong with their items (M-TICKET-STATE, T-DOING-UNTOUCHED).
+ */
+function lintDoingMany(items: readonly BoardItem[], config: Config): readonly Finding[] {
+  // The ticket sessions share one assignee (the team's ticket agent), and each works on its own item: they are judged by M-TICKET-STATE, one session at a time.
+  const ticketAgent = sharedTicketAgentOf(config)
+  const doing = items.filter((item) => isOpenIssue(item) && item.status === config.statuses.doing && item.assignee !== null && !isAssignedTo(item.assignee, ticketAgent) && !isEpic(item, items))
+  // Each person is counted under the name the configuration gives them, so the same person spelled two ways on the board is one.
+  const byPerson = new Map<string, BoardItem[]>()
+  for (const item of doing) {
+    const person = teamMemberNamed(config, item.assignee ?? '')
+    if (person !== undefined) byPerson.set(person, [...(byPerson.get(person) ?? []), item])
+  }
+  return [...byPerson.entries()]
+    .filter(([, held]) => held.length >= 2)
+    .map(([person, held]) => {
+      const back = held.map((item) => `${label(item)}: ${fixWith(config, item, 'setStatus', config.statuses.next, `Set Status to ${config.statuses.next}`)}`).join(' | ')
+      return makeFinding({
+        rule: 'B-DOING-MANY',
+        subject: person,
+        severity: 'medium',
+        message: `${person} holds ${held.length} In Progress items: ${held.map(label).join(' ')}. Work in progress has one owner who is working on it`,
+        fix: `Keep the one ${person} is working on and put each other back (${back})`,
+      })
+    })
+}
+
 function lintOffBoard(snapshot: Snapshot, config: Config): readonly Finding[] {
   const onBoard = new Set(snapshot.items.map(label))
   return snapshot.openIssues
@@ -202,10 +254,16 @@ function unreadableFinding(count: number): Finding {
  * If there are items whose content cannot be read, it cannot be judged which issues are on the board. In that case B-OFF-BOARD is not raised, and
  * the unreadability is made into a single finding.
  */
-export function lintBoard(snapshot: Snapshot, config: Config, now: Date): readonly Finding[] {
+/**
+ * The board's findings. `held` holds the labels of the items a running ticket session works on (of this team or another team of the machine): the session's own record says who works
+ * on such an item, and M-TICKET-STATE of the team that runs it says what is wrong with the board's copy of it, so the board rules that judge the assignee (B-DOING-NO-ASSIGNEE
+ * and B-DOING-MANY) leave it out.
+ */
+export function lintBoard(snapshot: Snapshot, config: Config, now: Date, held: ReadonlySet<string> = new Set()): readonly Finding[] {
   const items = snapshot.items.filter((item) => !config.excludeAuthors.includes(item.author ?? ''))
   const unreadable = items.filter(isUnreadable).length
   const readable = items.filter((item) => !isUnreadable(item))
   const offBoard = unreadable > 0 ? [unreadableFinding(unreadable)] : lintOffBoard(snapshot, config)
-  return [...lintWip(readable, config), ...readable.flatMap((item) => lintItem(item, config, now)), ...offBoard]
+  const ofPeople = (item: BoardItem): readonly Finding[] => lintItem(item, config, now).filter((finding) => !(held.has(label(item)) && finding.rule === 'B-DOING-NO-ASSIGNEE'))
+  return [...lintWip(readable, config), ...lintDoingMany(readable.filter((item) => !held.has(label(item))), config), ...readable.flatMap(ofPeople), ...offBoard]
 }

@@ -1,3 +1,6 @@
+import { noSessionAckRefusal } from './team/no-session.ts'
+import { ticketWorkerRows } from './team/worker-rows.ts'
+import { READER_RULE, readerAckRefusal } from './readergate/rules.ts'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { formatHour, hourOf } from './board/graphql-hour.ts'
@@ -10,13 +13,15 @@ import { readRequests } from './requests/store.ts'
 import { runCheckpoint } from './sprint/checkpoint-run.ts'
 import { localClock } from './sprint/checkpoints.ts'
 import { loadCompletions } from './sprint/completion.ts'
+import { busyMinutesOf } from './sprint/busy.ts'
 import { formatPoints } from './sprint/report.ts'
 import { loadCountingHistory } from './sprint/counting-history.ts'
 import type { Config } from './config.ts'
+import { specOf } from './members/plan.ts'
 import { recordAck } from './findings/record-ack.ts'
 import { OVERRUN_RULE, parseDuration, type Ack } from './findings/acks.ts'
 import { formatFinding, formatStatusline } from './findings/format.ts'
-import { lintAll, loadContext } from './findings/lint.ts'
+import { collectSignals, lintAll, loadContext } from './findings/lint.ts'
 import { ensureConfig, updateSettings, withHooks, withoutHooks } from './install.ts'
 import { formatReport, type MetricsEvent } from './metrics/events.ts'
 import { readJson, readText, type Paths } from './store.ts'
@@ -25,8 +30,9 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { talkOf } from './agency-runtime/config.ts'
 import { alertsOf } from './alerts/config.ts'
-import { dispatchOf } from './config.ts'
+import { dispatchOf, teamNamesOf } from './config.ts'
 import { checkIdleAck, type IdleAckCheck } from './dispatch/idle-ack.ts'
+import { idleAckRefusal } from './dispatch/idle-ack-work.ts'
 import { checkOverrunAck } from './sprint/overrun-ack.ts'
 import type { ActionReader, BoardSource, IssueThread, Ports, SessionDirectory } from './ports/index.ts'
 import { readTicketSessions } from './tickets/sessions.ts'
@@ -35,7 +41,7 @@ import { ticketLines } from './tickets/team-lines.ts'
 export type Flags = Readonly<Record<string, string | true>>
 
 /** Flags that take no value. The next word is not taken as the value but stays a positional argument (so that the name in scrum dispatch --once <name> does not become the flag's value). */
-const SWITCH_FLAGS: ReadonlySet<string> = new Set(['once', 'json', 'refresh', 'dry-run', 'refused', 'off', 'unassigned', 'adopts-unassigned'])
+const SWITCH_FLAGS: ReadonlySet<string> = new Set(['once', 'json', 'refresh', 'dry-run', 'refused', 'off', 'unassigned', 'adopts-unassigned', 'status-only'])
 
 /** Whether the arguments ask for help (`--help` or `-h`). A command that is asked for help prints its usage and does nothing else, whatever else it was given. */
 export const asksForHelp = (args: readonly string[]): boolean => args.some((arg) => arg === '--help' || arg === '-h')
@@ -59,10 +65,13 @@ export function parseFlags(args: readonly string[]): { readonly positional: read
   return { positional, flags }
 }
 
-export function lintCommand(p: Paths, config: Config, flags: Flags, ports: Pick<Ports, 'board' | 'sessions'>): string {
+/** Whether a member runs as an operating-system user: only then is the tmux server asked about the clipboard. */
+const hasUserMember = (config: Config): boolean => teamNamesOf(config).some((name) => specOf(config, name).user !== undefined)
+
+export function lintCommand(p: Paths, config: Config, flags: Flags, ports: Pick<Ports, 'board' | 'sessions' | 'members'>): string {
   const now = new Date()
   const snapshot = flags.refresh === true ? refreshSnapshot(p, config, now, ports.board) : undefined
-  const { active, acked } = lintAll(loadContext(p, config, now, ports.sessions, snapshot ?? undefined))
+  const { active, acked } = lintAll({ ...loadContext(p, config, now, ports.sessions, snapshot ?? undefined), isClipboardOpen: hasUserMember(config) && ports.members.clipboardAcceptsPrograms?.() === true })
   if (flags.json === true) return JSON.stringify({ active, acked }, null, 2)
   const fetchedAt = readJson<{ fetchedAt?: string }>(p.snapshot, {}).fetchedAt ?? 'not fetched'
   const lines = active.length === 0 ? ['No findings'] : active.map(formatFinding)
@@ -73,7 +82,10 @@ export function lintCommand(p: Paths, config: Config, flags: Flags, ports: Pick<
 export function teamCommand(p: Paths, config: Config, sessions: SessionDirectory): string {
   const now = new Date()
   const context = loadContext(p, config, now, sessions)
+  const workerRows = ticketWorkerRows(p, config, context.members, collectSignals(p, config, now, sessions, true), now)
   const rows = context.members.map((member) => {
+    const worker = workerRows.get(member.name)
+    if (worker !== undefined) return `${member.name}\t${worker}`
     const minutes = member.since === null ? '' : ` ${Math.floor((now.getTime() - Date.parse(member.since)) / 60_000)} min`
     return `${member.name}\t${member.state}${minutes}`
   })
@@ -108,8 +120,14 @@ export function ackCommand(
   }
   const idle = rule === 'T-IDLE' ? checkIdle(config, reason, until.getTime() - now.getTime(), now) : null
   if (idle !== null && !idle.ok) return idle.message
+  const work = rule === 'T-IDLE' && config !== null ? idleAckRefusal(p, config, subject, now) : null
+  if (work !== null) return work
   const slotAt = idle?.ok === true ? idle.slotAt : null
   const waitsOn = idle?.ok === true ? (idle.waitsOn ?? null) : null
+  const noSession = rule === 'T-NO-SESSION' ? noSessionAckRefusal(until.getTime() - now.getTime()) : null
+  if (noSession !== null) return noSession
+  const readerRefusal = rule === READER_RULE ? readerAckRefusal(subject, reason, until.getTime() - now.getTime()) : null
+  if (readerRefusal !== null) return readerRefusal
   const overrun = rule === OVERRUN_RULE ? checkOverrunAck(p, subject, config, now, issues) : null
   if (overrun !== null && !overrun.ok) return overrun.message
   const basis = overrun?.ok === true ? overrun.basis : null
@@ -198,7 +216,8 @@ export function checkpointCommand(p: Paths, config: Config, ports: Pick<Ports, '
 export function pointsCommand(p: Paths, config: Config): string {
   const snapshot = loadSnapshot(p) ?? { fetchedAt: new Date(0).toISOString(), items: [], openIssues: [] }
   const now = new Date()
-  return formatPoints(snapshot, loadCountingHistory(p, now), config, now, loadCompletions(p))
+  const busy = config.sprint === undefined ? new Map<string, number>() : busyMinutesOf(p, config, snapshot.items, now)
+  return formatPoints(snapshot, loadCountingHistory(p, now), config, now, loadCompletions(p), busy)
 }
 
 /**
@@ -207,5 +226,7 @@ export function pointsCommand(p: Paths, config: Config): string {
  */
 export function graphqlCommand(board: Pick<BoardSource, 'shared'>, now: Date, directory: string | null = sharedDir()): string {
   const report = hourOf(directory === null ? [] : readUse(directory), board.shared?.allowance?.() ?? null, now)
-  return formatHour(report, now, directory !== null)
+  const parts = board.shared?.keyParts
+  const key = parts === undefined || board.shared === undefined ? '' : `\n\nThe board copy this team shares: ${board.shared.key}\n  made of ${Object.entries(parts).map(([name, value]) => `${name}=${value}`).join(' ')}`
+  return `${formatHour(report, now, directory !== null)}${key}`
 }
