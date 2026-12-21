@@ -1,7 +1,7 @@
 import { parseReaderGate, type ReaderGateConfig } from './readergate/config.ts'
 import { parseFreeze, type FreezeConfig } from './freeze/leads.ts'
 import { parseMergeNotice, type MergeNoticeConfig } from './notices/config.ts'
-import { withOperations, type OrgOperations, type SectionReaders } from './config-operations.ts'
+import { withOperations, type OrgOperations, type SectionReaders, type TeamContext } from './config-operations.ts'
 import { parseStaffing, type StaffingConfig } from './team/staffing-config.ts'
 import { readAppliedState } from './settings/applied.ts'
 import { readFileSync } from 'node:fs'
@@ -240,13 +240,14 @@ function parseDispatch(raw: unknown): DispatchConfig | undefined {
 
 /**
  * The dispatch section as the org's definition gives it, or undefined for a shape it does not have. `scriptDir` names a folder of programs that are run, so it is a setting of
- * the machine: a section that holds it is refused, and the value in use is the configuration file's (`own`), or none.
+ * the machine: a section that holds it is refused, and the value in use is the configuration file's (`own`), or none. The members it hands to must be members of the team
+ * (`team.members`): a name outside the team refuses the section, so a handover cannot be pointed at someone who is not on the team.
  */
-export function parseDispatchFromDefinition(raw: unknown, own: unknown): DispatchConfig | undefined {
+export function parseDispatchFromDefinition(raw: unknown, own: unknown, team: TeamContext): DispatchConfig | undefined {
   if (typeof raw !== 'object' || raw === null || 'scriptDir' in raw) return undefined
   const parsed = parseDispatch(raw)
   const ownDir = typeof own === 'object' && own !== null ? (own as Partial<DispatchConfig>).scriptDir : undefined
-  if (parsed === undefined) return undefined
+  if (parsed === undefined || !(parsed.members ?? []).every((name) => team.members.includes(name))) return undefined
   return typeof ownDir === 'string' ? { ...parsed, scriptDir: ownDir } : parsed
 }
 

@@ -522,6 +522,17 @@ describe('the dispatch section', () => {
     }
   })
 
+  it('hands only to members of the team: a name outside it refuses the section, and the team is the definition\'s when it names one', () => {
+    const outside = withOperations(file, applied({ dispatch: { ...DISPATCH, members: ['SWE1', 'Stranger'] } }), SECTION_READERS)
+    assert.deepEqual(outside.dispatch, file.dispatch)
+    assert.deepEqual(outside.orgOperations?.unread, ['dispatch'])
+    const agent = (label: string) => ({ participant: label.toLowerCase(), id: label.toLowerCase(), label })
+    const withAgents = (members: readonly string[]): AppliedState => ({ kind: 'read', record: { version: 7, settings: { owner: 'owner', participants: [], talkCustody: [], agents: members.map(agent), operations: { dispatch: { ...DISPATCH, members: ['Newcomer'] } } } } })
+    assert.deepEqual(withOperations(file, withAgents(['Newcomer']), SECTION_READERS).dispatch?.members, ['Newcomer'])
+    assert.deepEqual(withOperations(file, withAgents(['Other']), SECTION_READERS).orgOperations?.unread, ['dispatch'])
+    assert.deepEqual(withOperations(file, applied({ dispatch: { enabled: true, members: [] } }), SECTION_READERS).dispatch?.members, [])
+  })
+
   it('reaches every process through loadConfig', () => {
     writeFileSync(configPath(p.dir), JSON.stringify({ ...baseConfig, dispatch: { enabled: false, scriptDir: '/opt/example/scripts' } }))
     const operations = { dispatch: DISPATCH }
