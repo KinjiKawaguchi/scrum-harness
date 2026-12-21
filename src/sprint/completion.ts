@@ -2,10 +2,8 @@ import { label } from '../board/rules.ts'
 import type { BoardItem, Snapshot } from '../board/types.ts'
 import type { Config } from '../config.ts'
 import { appendLine, readText, type Paths } from '../store.ts'
-import { readHeartbeats } from '../team/heartbeat.ts'
-import { readStateMarks } from '../team/state-log.ts'
 import { assessItem } from './assess.ts'
-import { busyMinutesByLabel } from './busy.ts'
+import { busyMinutesOf } from './busy.ts'
 import type { StatusEvent } from './effort.ts'
 import type { BoardSource } from '../ports/index.ts'
 import { loadCountingHistory, type CountingHistory } from './counting-history.ts'
@@ -95,7 +93,7 @@ export function recordCompletions(
   if (pairs.length === 0) return []
   const statusHistory = readEvents(pairs.map((pair) => pair.item))
   const countingHistory = loadCountingHistory(p, now)
-  const busy = busyMinutesByLabel(readStateMarks(p.memberStates), readHeartbeats(p, now), pairs.map((pair) => pair.item), now)
+  const busy = busyMinutesOf(p, config, pairs.map((pair) => pair.item), now)
   const completions = pairs.map((pair) => toCompletion(pair, statusHistory, countingHistory, config, now, busy))
   completions.forEach((one) => appendLine(p.completions, JSON.stringify(one)))
   return completions

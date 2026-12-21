@@ -6,9 +6,8 @@ import { appendLine, logError, releaseLock, tryLock, type Paths } from '../store
 import { planMarks, type Mark } from './marks.ts'
 import { appendRecord, buildRecord, dueCheckpoint, loadRecords, type CheckpointRecord } from './record.ts'
 import { loadCountingHistory } from './counting-history.ts'
-import { readHeartbeats } from '../team/heartbeat.ts'
-import { readStateMarks } from '../team/state-log.ts'
-import { busyMinutesByLabel } from './busy.ts'
+import { busyMinutesOf } from './busy.ts'
+import { checkpointWrittenPath, writeOncePerBoard } from './written-once.ts'
 
 /**
  * If there is a checkpoint not yet recorded, records it and rewrites the board's "Overrun".
@@ -24,7 +23,7 @@ export function recordDueCheckpoint(
   const history = loadCountingHistory(p, now)
   const due = dueCheckpoint(history.records, config, now)
   if (due === null) return null
-  const record = buildRecord(snapshot, history, config, due, now, busyMinutesByLabel(readStateMarks(p.memberStates), readHeartbeats(p, now), snapshot.items, now))
+  const record = buildRecord(snapshot, history, config, due, now, busyMinutesOf(p, config, snapshot.items, now))
   appendRecord(p, record)
   if (config.sprint?.overrunField !== undefined) {
     const overByLabel = new Map(record.items.map((item) => [item.label, item.over ?? 0]))
@@ -56,12 +55,19 @@ function recordWithFreshSnapshot(p: Paths, config: Config, now: Date, ports: Pic
   const snapshot = (isBeforeDue ? refreshSnapshot(p, config, now, ports.board) : null) ?? current
   if (snapshot === null) return null
   return recordDueCheckpoint(p, config, snapshot, now, (marks) => {
-    try {
-      const failed = ports.writer.writeOverrun(marks)
-      if (failed.length > 0) logError(p, 'marks', failed.join('; '))
-      appendLine(p.events, JSON.stringify({ at: now.toISOString(), type: 'marked', count: marks.length - failed.length }))
-    } catch (error) {
-      logError(p, 'marks', error)
+    const write = (): void => {
+      try {
+        const failed = ports.writer.writeOverrun(marks)
+        if (failed.length > 0) logError(p, 'marks', failed.join('; '))
+        appendLine(p.events, JSON.stringify({ at: now.toISOString(), type: 'marked', count: marks.length - failed.length }))
+      } catch (error) {
+        logError(p, 'marks', error)
+      }
     }
+    // Teams that read the same board copy see the same issues and would each write the same Overrun: the first to get here writes, and the others only keep their record.
+    // Nothing to write is nothing to claim.
+    if (marks.length === 0) return write()
+    const outcome = writeOncePerBoard(checkpointWrittenPath(ports.board), due, now, write)
+    if (outcome === 'skipped') appendLine(p.events, JSON.stringify({ at: now.toISOString(), type: 'marked', count: 0, by: 'another team of the board copy' }))
   })
 }

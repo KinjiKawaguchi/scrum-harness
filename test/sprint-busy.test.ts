@@ -4,6 +4,9 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import type { Config } from '../src/config.ts'
+import type { BoardItem } from '../src/board/types.ts'
+import { sessionNameFor } from '../src/tickets/resolve.ts'
+import type { TicketSession } from '../src/tickets/sessions.ts'
 import { busyMinutesByLabel, minutesText } from '../src/sprint/busy.ts'
 import { saveSnapshot } from '../src/board/snapshot.ts'
 import { pointsCommand } from '../src/cli-commands.ts'
@@ -28,33 +31,61 @@ const doingSince = [{ at: jst('2026-10-29T09:00:00').toISOString(), status: 'In 
 const doing = (number: number, over: Parameters<typeof issue>[1] = {}) => issue(number, { status: 'In Progress', assignee: 'SWE1', statusEvents: doingSince, points: 3, ...over })
 const live = (name: string, state: SessionSignal['state'], time: string): SessionSignal => ({ sessionId: `id-${name}`, name, state, since: at(time), updatedAt: NOW.toISOString(), isAlive: true, nameSince: null })
 
+const busy = (marks: readonly StateMark[], signals: readonly SessionSignal[], items: Parameters<typeof busyMinutesByLabel>[0]['items'], sessions: readonly TicketSession[] = [], repos: readonly string[] = config.repos) =>
+  busyMinutesByLabel({ marks, signals, items, repos, sessions, now: NOW })
+
 describe('busyMinutesByLabel', () => {
   const items = [doing(42), doing(43), doing(44)]
 
   it('adds the busy stretches of the session that carries the ticket\'s name, and leaves idle and waiting ones out', () => {
     const marks = [mark('app-42', '09:00', 'busy'), mark('app-42', '09:30', 'idle'), mark('app-42', '10:00', 'busy'), mark('app-42', '10:15', 'waiting'), mark('app-42', '10:30', 'ended')]
-    assert.deepEqual([...busyMinutesByLabel(marks, [], items, NOW)], [['app#42', 45]])
+    assert.deepEqual([...busy(marks, [], items)], [['app#42', 45]])
   })
 
   it('counts a stretch that is still going up to now, for a session that is alive', () => {
     const marks = [mark('app-43', '13:00', 'busy')]
-    assert.deepEqual([...busyMinutesByLabel(marks, [live('app-43', 'busy', '13:00')], items, NOW)], [['app#43', 60]])
+    assert.deepEqual([...busy(marks, [live('app-43', 'busy', '13:00')], items)], [['app#43', 60]])
   })
 
   it('has no entry for an item without such a session, or for the marks of a member', () => {
     const marks = [mark('SWE1', '09:00', 'busy'), mark('SWE1', '10:00', 'ended'), mark('app-42', '09:00', 'busy'), mark('app-42', '09:10', 'ended')]
-    const found = busyMinutesByLabel(marks, [], items, NOW)
+    const found = busy(marks, [], items)
     assert.deepEqual([...found.keys()], ['app#42'])
     assert.equal(found.get('app#43'), undefined)
   })
 
   it('counts the time two sessions of the name are busy at once only once', () => {
     const marks = [mark('app-42', '09:00', 'busy', 's1'), mark('app-42', '09:30', 'ended', 's1'), mark('app-42', '09:15', 'busy', 's2'), mark('app-42', '10:00', 'ended', 's2')]
-    assert.equal(busyMinutesByLabel(marks, [], items, NOW).get('app#42'), 60)
+    assert.equal(busy(marks, [], items).get('app#42'), 60)
+  })
+
+  describe('for two repositories of the team that have the same name', () => {
+    const repos = ['acme/app', 'beta/app']
+    const items = [doing(42, { repo: 'acme/app' }), doing(42, { repo: 'beta/app' }), doing(7, { repo: 'acme/app' })]
+    const nameOf = (repo: string, number: number): string => sessionNameFor(repos, repo, { repo: 'app', number }) as string
+
+    it('names the session of each the way the launcher does, so one repository\'s busy time is not the other\'s', () => {
+      assert.notEqual(nameOf('acme/app', 42), nameOf('beta/app', 42))
+      const marks = [mark(nameOf('acme/app', 42), '09:00', 'busy'), mark(nameOf('acme/app', 42), '09:20', 'ended'), mark('app-42', '10:00', 'busy'), mark('app-42', '11:00', 'ended')]
+      const found = busy(marks, [], [items[0] as BoardItem], [], repos)
+      assert.deepEqual([...found], [['app#42', 20]])
+    })
+
+    it('leaves a label that two items share out of the answer, since it cannot say which item the minutes are of', () => {
+      const marks = [mark(nameOf('beta/app', 42), '09:00', 'busy'), mark(nameOf('beta/app', 42), '09:20', 'ended'), mark(nameOf('acme/app', 7), '09:00', 'busy'), mark(nameOf('acme/app', 7), '09:05', 'ended')]
+      assert.deepEqual([...busy(marks, [], items, [], repos)], [['app#7', 5]])
+    })
+
+    it('takes the name from the session record that is of the item\'s repository', () => {
+      const record: TicketSession = { name: 'custom-name', ticket: { repo: 'app', number: 42 }, repo: 'beta/app', branch: 'b', base: 'main', worktree: '/w', startedAt: NOW.toISOString() }
+      const marks = [mark('custom-name', '09:00', 'busy'), mark('custom-name', '09:40', 'ended')]
+      assert.deepEqual([...busy(marks, [], [items[1] as BoardItem], [record], repos)], [['app#42', 40]])
+      assert.equal(busy(marks, [], [items[0] as BoardItem], [record], repos).size, 0)
+    })
   })
 
   it('is empty when there are no marks of ticket sessions', () => {
-    assert.equal(busyMinutesByLabel([], [], items, NOW).size, 0)
+    assert.equal(busy([], [], items).size, 0)
   })
 })
 

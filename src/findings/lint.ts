@@ -26,7 +26,7 @@ import { lintShellWaits, readShellRuns, type ShellRunFile } from '../team/shell-
 import { aggregateMembers } from '../team/state.ts'
 import type { MemberState, SessionSignal } from '../team/types.ts'
 import { EMPTY_HISTORY, loadCountingHistory, type CountingHistory } from '../sprint/counting-history.ts'
-import { busyMinutesByLabel } from '../sprint/busy.ts'
+import { busyMinutesOf } from '../sprint/busy.ts'
 import { lintSprint } from '../sprint/rules.ts'
 import { evaluateAlerts } from '../alerts/rules.ts'
 import { readAlertState } from '../alerts/state.ts'
@@ -329,7 +329,7 @@ export function loadContext(p: Paths, config: Config, now: Date, sessions: Sessi
     config,
     now,
     history: config.sprint === undefined ? EMPTY_HISTORY : loadCountingHistory(p, now),
-    ...(config.sprint === undefined || board === null ? {} : { busyMinutes: busyMinutesByLabel(stateMarks, signals, board.items, now) }),
+    ...(config.sprint === undefined || board === null ? {} : { busyMinutes: busyMinutesOf(p, config, board.items, now) }),
     dispatches: readDispatches(p),
     alerts: readAlertState(p),
     seen: readSeen(p),

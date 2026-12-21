@@ -52,6 +52,42 @@ function teams(names: readonly string[], key: string, sent: AgentMessageSend[], 
   })
 }
 
+describe('an overrun is told to the lead once for the teams that read the same board copy', () => {
+  const sprintConfig: Config = { ...config, sprint: { checkpoints: ['08:00', '13:00', '21:00'], utcOffset: '+09:00', pointsField: 'Points', pointBudgets: { '1': 1, '2': 1, '3': 2, '5': 3, '8': 5 } } }
+  const doingSince = [{ at: new Date(NOW.getTime() - 5 * 86_400_000).toISOString(), status: 'In Progress' }]
+
+  function sprintTeams(names: readonly string[], key: string, sent: AgentMessageSend[]) {
+    const root = mkdtempSync(join(tmpdir(), 'scrum-board-told-sprint-'))
+    const board = { ...fakePorts().board, shared: { key } } as unknown as BoardSource
+    return names.map((name) => {
+      const dir = join(root, name)
+      mkdirSync(dir, { recursive: true })
+      const p = paths(dir)
+      saveSnapshot(p, { ...snapshot([issue(42, { status: 'In Progress', assignee: 'Alice', points: 3, statusEvents: doingSince })]), fetchedAt: NOW.toISOString() })
+      const ports = fakePorts({ board, agentMessages: { send: (message) => (sent.push(message), { kind: 'taken', id: 'm', state: 'delivered' } as AgentMessageOutcome) }, sessions: { find: () => ({ name: null, pid: null }), signals: () => [{ ...idle('Alice'), state: 'busy' as const }] } })
+      return { tell: () => tellLeadOfFindings(p, sprintConfig, ports, NOW, 'box-1') }
+    })
+  }
+
+  it('reaches the lead, from the first team to see it only', () => {
+    const sent: AgentMessageSend[] = []
+    const [first, second, third] = sprintTeams(['epic-1', 'epic-2', 'epic-3'], 'board-key-sprint', sent)
+    first?.tell()
+    second?.tell()
+    third?.tell()
+    assert.equal(sent.filter((one) => one.text.includes('S-POINTS-OVER')).length, 1)
+  })
+
+  it('is told by each team when the teams do not share a board copy', () => {
+    const sent: AgentMessageSend[] = []
+    const [first] = sprintTeams(['epic-1'], 'board-key-one', sent)
+    const [second] = sprintTeams(['epic-2'], 'board-key-two', sent)
+    first?.tell()
+    second?.tell()
+    assert.equal(sent.filter((one) => one.text.includes('S-POINTS-OVER')).length, 2)
+  })
+})
+
 describe('a finding of the board is told to the lead once for the teams that read the same board copy', () => {
   it('is told by the first team only, and the other teams send what is their own', () => {
     const sent: AgentMessageSend[] = []
