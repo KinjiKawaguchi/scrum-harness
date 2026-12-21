@@ -29,7 +29,8 @@ export type UnitEntry = {
   /** How many entries of its `plan.aims` are not shaped as an aim and are left out */
   readonly skippedAims: number
 }
-export type AgentEntry = { readonly id: string; readonly unit: string | null; readonly settings: AgentSettingsEntry }
+/** `label` is the name the org shows for the agent, which the harness runs it under (`agentEntryFor` writes the harness's name there); null when the definition has none */
+export type AgentEntry = { readonly id: string; readonly label: string | null; readonly unit: string | null; readonly settings: AgentSettingsEntry }
 export type Definition = {
   readonly org: string
   readonly version: number
@@ -92,7 +93,7 @@ function definitionOf(body: Record<string, unknown>): Definition | null {
     kpis: kpisOf(body),
     teamAims: teamAimsOf(body),
     teamSkippedAims: teamSkippedAimsOf(body),
-    agents: entriesOf(body.agents, (entry) => (isText(entry.id) ? { id: entry.id, unit: isText(entry.unit) ? entry.unit : null, settings: agentSettingsOf(entry) } : null)),
+    agents: entriesOf(body.agents, (entry) => (isText(entry.id) ? { id: entry.id, label: isText(entry.label) ? entry.label : null, unit: isText(entry.unit) ? entry.unit : null, settings: agentSettingsOf(entry) } : null)),
   }
 }
 

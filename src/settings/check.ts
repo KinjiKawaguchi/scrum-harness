@@ -18,7 +18,12 @@ export type AppliedSettings = {
   readonly talkCustody: readonly string[]
   readonly practices?: string
   readonly operations?: Readonly<Record<string, unknown>>
+  /** The agents among the participants, with the label the definition gives each (what the harness runs it under); left out when there is none */
+  readonly agents?: readonly AppliedAgent[]
 }
+
+/** An agent participant: its name in the harness's participants, its id in the org, and the definition's label for it. */
+export type AppliedAgent = { readonly participant: string; readonly id: string; readonly label: string | null }
 
 export type Checked = { readonly ok: true; readonly settings: AppliedSettings } | { readonly ok: false; readonly reason: SettingsRefusal }
 
@@ -100,5 +105,6 @@ export function checkSettings(raw: unknown, definition: Definition, team: string
   if (!isSameValue(handed.operations ?? null, operations)) return refuse('operations')
   if (custodyProblem(handed.talkCustody, unit?.talkCustody ?? null)) return refuse('custody')
   const talkCustody = [...new Set(handed.talkCustody)].toSorted()
-  return { ok: true, settings: { owner, participants: handed.participants, talkCustody, ...(handed.practices === undefined ? {} : { practices: handed.practices }), ...(operations === null ? {} : { operations }) } }
+  const agents = handed.participants.filter((one) => one.kind === 'agent').map((one): AppliedAgent => ({ participant: one.name, id: one.id, label: definition.agents.find((agent) => agent.id === one.id)?.label ?? null }))
+  return { ok: true, settings: { owner, participants: handed.participants, talkCustody, ...(handed.practices === undefined ? {} : { practices: handed.practices }), ...(operations === null ? {} : { operations }), ...(agents.length === 0 ? {} : { agents }) } }
 }
