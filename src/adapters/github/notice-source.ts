@@ -50,8 +50,9 @@ function commentOf(repo: string, record: Record<string, unknown>): CommentView |
   const number = /\/issues\/(\d+)$/.exec(text(record.issue_url))?.[1]
   const author = text((record.user as { login?: unknown } | null)?.login)
   const authorId = (record.user as { id?: unknown } | null)?.id
+  const authorType = text((record.user as { type?: unknown } | null)?.type)
   return typeof record.id === 'number' && typeof authorId === 'number' && number !== undefined && author !== '' && TIME.test(text(record.created_at))
-    ? { id: record.id, repo, number: Number(number), author, authorId, body: text(record.body), createdAt: text(record.created_at) }
+    ? { id: record.id, repo, number: Number(number), author, authorId, ...(authorType === '' ? {} : { authorType }), body: text(record.body), createdAt: text(record.created_at) }
     : null
 }
 
