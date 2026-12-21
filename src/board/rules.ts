@@ -1,5 +1,5 @@
 import { SCRUM_CLI } from '../cli-path.ts'
-import { shortRepo, teamMemberNamed, type Config } from '../config.ts'
+import { isAssignedTo, shortRepo, teamMemberNamed, type Config } from '../config.ts'
 import { makeFinding, type Finding, type Severity } from '../findings/types.ts'
 import { sharedTicketAgentOf } from '../tickets/shared-agent.ts'
 import type { BoardItem, Snapshot } from './types.ts'
@@ -201,7 +201,7 @@ function lintWip(items: readonly BoardItem[], config: Config): readonly Finding[
 function lintDoingMany(items: readonly BoardItem[], config: Config): readonly Finding[] {
   // The ticket sessions share one assignee (the team's ticket agent), and each works on its own item: they are judged by M-TICKET-STATE, one session at a time.
   const ticketAgent = sharedTicketAgentOf(config)
-  const doing = items.filter((item) => isOpenIssue(item) && item.status === config.statuses.doing && item.assignee !== null && item.assignee !== ticketAgent && !isEpic(item, items))
+  const doing = items.filter((item) => isOpenIssue(item) && item.status === config.statuses.doing && item.assignee !== null && !isAssignedTo(item.assignee, ticketAgent) && !isEpic(item, items))
   // Each person is counted under the name the configuration gives them, so the same person spelled two ways on the board is one.
   const byPerson = new Map<string, BoardItem[]>()
   for (const item of doing) {

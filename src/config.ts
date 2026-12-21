@@ -158,8 +158,14 @@ export type Config = ProjectConfig &
 /** The lead and the members, each name once (the lead may also be listed in `members`). */
 export const teamNamesOf = (config: Config): readonly string[] => [...new Set([config.techlead, ...config.members])]
 
+/** A name the harness writes (`AliceBot`) and an id or login another system writes (`alicebot`) are the same one. */
+export const isSameName = (left: string, right: string): boolean => left.toLowerCase() === right.toLowerCase()
+
+/** Whether a board item's assignee (absent, empty, or a name as the board spells it) is the person `name`. */
+export const isAssignedTo = (assignee: string | null | undefined, name: string | undefined): boolean => assignee !== null && assignee !== undefined && name !== undefined && isSameName(assignee, name)
+
 /** The name the configuration gives to the lead or member that `name` is, ignoring case (the board's assignee may be spelled `swe1` for the member `SWE1`); undefined when it is neither. */
-export const teamMemberNamed = (config: Config, name: string): string | undefined => teamNamesOf(config).find((one) => one.toLowerCase() === name.toLowerCase())
+export const teamMemberNamed = (config: Config, name: string): string | undefined => teamNamesOf(config).find((one) => isSameName(one, name))
 
 export function dispatchOf(config: Config): DispatchConfig {
   return config.dispatch ?? DEFAULT_DISPATCH

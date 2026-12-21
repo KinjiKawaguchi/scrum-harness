@@ -2,7 +2,7 @@ import { isBlocked } from '../board/blocked.ts'
 import { countDoing } from '../board/commands.ts'
 import { effectivePriority, itemsByRef, priorityRank } from '../board/priority.ts'
 import type { BoardItem, Snapshot } from '../board/types.ts'
-import { dispatchOf, type Config } from '../config.ts'
+import { dispatchOf, isAssignedTo, type Config } from '../config.ts'
 
 /** 1: In Next and assigned to that person. 2: In Backlog and assigned to that person. 3: In Next and unassigned. 4: In Backlog and unassigned. */
 export type Tier = 1 | 2 | 3 | 4
@@ -20,8 +20,8 @@ export function isOpenIssue(item: BoardItem, config: Config): boolean {
 function tierOf(item: BoardItem, member: string, config: Config): Tier | null {
   if (isBlocked(item, config)) return null
   const isUnassigned = item.assignee === null || item.assignee === ''
-  if (item.status === config.statuses.next && item.assignee === member) return 1
-  if (item.status === config.statuses.backlog && item.assignee === member) return 2
+  if (item.status === config.statuses.next && isAssignedTo(item.assignee, member)) return 1
+  if (item.status === config.statuses.backlog && isAssignedTo(item.assignee, member)) return 2
   if (item.status === config.statuses.next && isUnassigned) return 3
   if (item.status === config.statuses.backlog && isUnassigned) return 4
   return null
@@ -68,7 +68,7 @@ function peoplePerEpic(snapshot: Snapshot, config: Config): ReadonlyMap<string, 
  */
 export function ownDoingIssue(snapshot: Snapshot, member: string, config: Config): BoardItem | null {
   const own = snapshot.items.filter(
-    (item) => isOpenIssue(item, config) && item.status === config.statuses.doing && item.assignee === member && !isBlocked(item, config),
+    (item) => isOpenIssue(item, config) && item.status === config.statuses.doing && isAssignedTo(item.assignee, member) && !isBlocked(item, config),
   )
   return own.toSorted((a, b) => (a.number ?? 0) - (b.number ?? 0))[0] ?? null
 }

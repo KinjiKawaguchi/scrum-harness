@@ -1,5 +1,5 @@
 import { SCRUM_CLI } from '../cli-path.ts'
-import { teamMemberNamed, type Config } from '../config.ts'
+import { isAssignedTo, teamMemberNamed, type Config } from '../config.ts'
 import { makeFinding, type Finding } from '../findings/types.ts'
 import { isTeamOfOneEpic } from '../tickets/epic-sharing.ts'
 import { isInTeamEpicScope } from '../tickets/scope.ts'
@@ -53,7 +53,7 @@ export function lintDoingUntouched(snapshot: Snapshot | null, marks: readonly St
   const isUnderTeamEpic = (item: BoardItem): boolean => ticket !== undefined && isTeamOfOneEpic(ticket) && isInTeamEpicScope(item, ticket, itemOf)
   return items.flatMap((item) => {
     if (item.kind !== 'issue' || item.state !== 'OPEN' || item.status !== config.statuses.doing || isEpic(item, items)) return []
-    if (item.assignee === null || item.assignee === sharedTicketAgentOf(config)) return []
+    if (item.assignee === null || isAssignedTo(item.assignee, sharedTicketAgentOf(config))) return []
     const member = teamMemberNamed(config, item.assignee)
     const isMember = member !== undefined
     if (!isMember && (held.has(label(item)) || !isUnderTeamEpic(item))) return []

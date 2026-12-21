@@ -1,5 +1,6 @@
 import { makeFinding, type Finding } from '../findings/types.ts'
-import { isConfirmedSince, isSameName, type OrgReading } from '../members/org-check.ts'
+import { isSameName } from '../config.ts'
+import { isConfirmedSince, type OrgReading } from '../members/org-check.ts'
 import { isOpen, isReservedName } from './model.ts'
 import type { OwnerRequest } from './types.ts'
 
