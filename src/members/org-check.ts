@@ -1,5 +1,5 @@
 import type { Config } from '../config.ts'
-import { teamNamesOf } from '../config.ts'
+import { isSameName, teamNamesOf } from '../config.ts'
 import { runtimeOf, talkOf } from '../agency-runtime/config.ts'
 import { makeFinding, type Finding } from '../findings/types.ts'
 import { verifiedDefinition, type Definition } from '../talk/definition.ts'
@@ -57,8 +57,6 @@ export function lintUnitSplit(config: Config): readonly Finding[] {
   ]
 }
 
-/** A name the harness writes (`AliceBot`) and an id the definition writes (`alicebot`) are the same one. */
-export const isSameName = (left: string, right: string): boolean => left.toLowerCase() === right.toLowerCase()
 
 const hasUnit = (reading: Extract<OrgReading, { kind: 'read' }>): boolean => reading.definition.units.some((unit) => unit.id === reading.unit)
 

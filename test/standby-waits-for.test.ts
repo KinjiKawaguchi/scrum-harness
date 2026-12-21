@@ -193,4 +193,12 @@ describe('what a standby that waits leaves out of the count of In Progress items
     assert.equal(found.length, 1)
     assert.match(found[0]?.message ?? '', /SWE1 holds 2 In Progress items: app#6 app#11/)
   })
+
+  it('reads a pull request and the issue it closes, both In Progress for the member, as one wait: the issue is the one left out, and the pull request is no item', () => {
+    const board = snapshot([doing(5), pr(9, { state: 'OPEN', status: 'In Progress', assignee: 'SWE1', closes: 'app#5' }), next(11)])
+    assert.deepEqual([...leftOutOfCount([mark('app#9')], board, config, NOW)], ['app#5'])
+    assert.equal(lintAll({ snapshot: board, members: [], acks: [], config, now: NOW, standby: [mark('app#9')] }).active.some((one) => one.rule === 'B-DOING-MANY'), false)
+    const action = decideAction(board, idle, [], config, NOW, undefined, {}, waitedByMember([mark('app#9')], board, config, 'SWE1', NOW))
+    assert.equal(action.kind === 'dispatch' ? action.item.number : null, 11)
+  })
 })

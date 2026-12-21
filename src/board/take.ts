@@ -1,4 +1,4 @@
-import type { Config } from '../config.ts'
+import { isAssignedTo, type Config } from '../config.ts'
 import type { BoardSource, BoardWriter } from '../ports/index.ts'
 import type { Paths } from '../store.ts'
 import { isBlocked } from './blocked.ts'
@@ -30,7 +30,7 @@ export function takeProblem(snapshot: Snapshot, item: BoardItem, member: string,
   const name = label(item)
   if (item.kind === 'pr') return `${name} is a pull request, which has no Status`
   if (item.kind !== 'issue' || item.state !== 'OPEN') return `${name} is not an open issue`
-  if (isAssigned(item) && item.assignee !== member) return `${name} is assigned to ${item.assignee}`
+  if (isAssigned(item) && !isAssignedTo(item.assignee, member)) return `${name} is assigned to ${item.assignee}`
   if (isBlocked(item, config)) return `${name} is blocked (${item.reason ?? 'no reason'})`
   return checkGuard(snapshot, [{ kind: 'set-status', label: name, status: config.statuses.doing }], config)
 }
@@ -44,10 +44,10 @@ export function takeItem(deps: TakeDeps, snapshot: Snapshot, item: BoardItem, me
   const isReasonMissing = item.reason !== config.reasonNone
   if (isReasonMissing && !writer.canSetReason) return 'this board cannot be written from here (the item has no blocked reason, and scripts.setReason is not configured)'
   if (isReasonMissing) writer.setReason(item, config.reasonNone)
-  if (item.assignee !== member) {
+  if (!isAssignedTo(item.assignee, member)) {
     writer.assign(item, member)
     const held = assigneeNow?.(item)
-    if (held !== undefined && held !== member) return `${label(item)} still has ${held ?? 'no assignee'} on the board after the write: the Assigned to field probably has no option named ${member}; add it to the field, then take the item again (its Status was not changed)`
+    if (held !== undefined && !isAssignedTo(held, member)) return `${label(item)} still has ${held ?? 'no assignee'} on the board after the write: the Assigned to field probably has no option named ${member}; add it to the field, then take the item again (its Status was not changed)`
   }
   if (item.status !== config.statuses.doing) writer.setStatus(item, config.statuses.doing)
   const commands = [
@@ -80,7 +80,7 @@ export function releaseItem(deps: TakeDeps, snapshot: Snapshot, item: BoardItem,
   const { p, config, writer, now, board } = deps
   const name = label(item)
   if (!isAssigned(item)) return `${name} is not assigned to anyone`
-  if (item.assignee !== member) return `${name} is assigned to ${item.assignee}, and only they can give it back`
+  if (!isAssignedTo(item.assignee, member)) return `${name} is assigned to ${item.assignee}, and only they can give it back`
   const clear = config.scripts.clearValue
   if (!writer.canAssign || clear === undefined) return 'this board cannot be written from here (scripts.setAssignee, scripts.setStatus and scripts.clearValue are needed)'
   const isDoing = item.status === config.statuses.doing
