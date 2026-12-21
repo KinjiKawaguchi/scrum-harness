@@ -7,7 +7,7 @@ import { loadSnapshot } from '../board/snapshot.ts'
 import type { Snapshot } from '../board/types.ts'
 import { configPath, teamNamesOf, type Config } from '../config.ts'
 import type { SessionDirectory, WatchHookTimeout } from '../ports/index.ts'
-import { paths, readJson, readTeamUid, type Paths } from '../store.ts'
+import { readJson, readTeamUid, type Paths } from '../store.ts'
 import { readHeartbeats, recordSessionStates } from '../team/heartbeat.ts'
 import { lintReadyWaits } from '../team/ready.ts'
 import { ticketScope, workScope } from '../tickets/scope.ts'
@@ -81,7 +81,8 @@ import type { OwnerRequest } from '../requests/types.ts'
 import { missingImportFolders } from '../tickets/import-trust.ts'
 import { readCapacity, type Capacity } from '../tickets/capacity.ts'
 import { readOrphans, type Orphans } from '../tickets/orphans.ts'
-import { lintTicketEpicShared, siblingStateDirs } from '../tickets/epic-sharing.ts'
+import { lintTicketEpicShared } from '../tickets/epic-sharing.ts'
+import { heldByOtherTeams } from '../tickets/held.ts'
 import { itemsHeldBySession, lintImportFolders, lintTicketDead, lintTicketOrphans, lintTicketPrompt, lintTicketState, lintTicketWorktrees } from '../tickets/rules.ts'
 import { lintTicketRepoUnknown } from '../tickets/repo-names.ts'
 import { readTicketSessions, type TicketSession } from '../tickets/sessions.ts'
@@ -131,6 +132,8 @@ export type LintContext = {
   readonly ticketSessions?: readonly TicketSession[]
   /** The sessions made for tickets by the other teams of this machine (the folders next to the state directory), read only when an issue is In Progress: the team that runs one says its item's state (M-TICKET-STATE), the others do not */
   readonly otherTeamsTicketSessions?: readonly TicketSession[]
+  /** The items (`repo#number`) that the fresh reports of other machines say a ticket session works on, for this team and the other teams of this machine (read when an issue is In Progress) */
+  readonly remoteHeld?: readonly string[]
   /** The team's state directory (the folders next to it hold the other teams of the machine) */
   readonly stateDir?: string
   /** The high and medium findings of the other teams on this machine that this team's lead reads (`otherTeams`), each named with its team */
@@ -204,7 +207,7 @@ export function lintAll(ctx: LintContext): LintResult {
     ...lintFreshness(ctx.snapshot, ctx.refreshFailure ?? null, ctx.config, ctx.now),
     ...lintTeamValue(ctx.refreshFailure ?? null),
     ...lintTeamValues(ctx.snapshot ?? null, ctx.teamsInUse ?? [], ctx.config, ctx.now),
-    ...lintBoard(snapshot, ctx.config, ctx.now, itemsHeldBySession([...(ctx.ticketSessions ?? []), ...(ctx.otherTeamsTicketSessions ?? [])], snapshot)),
+    ...lintBoard(snapshot, ctx.config, ctx.now, new Set([...itemsHeldBySession([...(ctx.ticketSessions ?? []), ...(ctx.otherTeamsTicketSessions ?? [])], snapshot), ...(ctx.remoteHeld ?? [])])),
     ...lintDoingUntouched(ctx.snapshot, ctx.stateMarks ?? [], ctx.config, ctx.now),
     ...lintTeam(subordinates, snapshot, ctx.config, ctx.now),
     ...lintAuthRefusals(ctx.authRefusals ?? [], ctx.now, ctx.knownLogins ?? null),
@@ -300,23 +303,6 @@ const modifiedAt = (path: string): Date | null => {
   }
 }
 
-/** The sessions of the other teams of this machine, when the board has an open In Progress issue that one of them could hold; nothing is read otherwise. */
-function otherTeamsSessionsIfNeeded(p: Paths, config: Config, snapshot: Snapshot | null, now: Date): readonly TicketSession[] {
-  const isDoing = snapshot?.items.some((item) => item.kind === 'issue' && item.state === 'OPEN' && item.status === config.statuses.doing) === true
-  return isDoing ? siblingStateDirs(p.dir).filter((dir) => isRefreshing(dir, now)).flatMap((dir) => readTicketSessions(paths(dir).ticketSessions)) : []
-}
-
-/** How long a team's board copy may stand unwritten while its refresh is taken to run: its sessions' records are kept up to date by that refresh (a session that ended is marked or removed there), so those of a team that does not refresh say nothing of what runs. */
-const REFRESHING_MS = 60 * 60_000
-
-function isRefreshing(dir: string, now: Date): boolean {
-  try {
-    return now.getTime() - statSync(paths(dir).snapshot).mtimeMs <= REFRESHING_MS
-  } catch {
-    return false
-  }
-}
-
 /** `isReadOnly`: the context of a folder that is another team's, which is read and never written to (the activity of its sessions is not noted there). */
 export function loadContext(p: Paths, config: Config, now: Date, sessions: SessionDirectory, snapshot?: Snapshot | null, dropOwnUid: number | undefined = process.getuid?.(), isReadOnly = false): LintContext {
   const names = teamNamesOf(config)
@@ -351,7 +337,7 @@ export function loadContext(p: Paths, config: Config, now: Date, sessions: Sessi
     overThreshold: readOver(p.memberOver),
     memberSources: readMemberSources(p.memberSources),
     ticketSessions: readTicketSessions(p.ticketSessions),
-    otherTeamsTicketSessions: otherTeamsSessionsIfNeeded(p, config, snapshot === undefined ? loadSnapshot(p) : snapshot, now),
+    ...heldByOtherTeams(p, config, snapshot === undefined ? loadSnapshot(p) : snapshot, now),
     stateDir: p.dir,
     stateMarks: readStateMarks(p.memberStates),
     ticketOrphans: readOrphans(p.ticketOrphans),
