@@ -8,6 +8,9 @@ import { orgUnitOf } from '../members/org-check.ts'
 /** An address a grant takes calls from: an IPv4 or IPv6 address, as the node's `--from` takes it. */
 export const isAddress = (text: string): boolean => /^[0-9A-Fa-f:.]{2,45}$/.test(text) && (text.includes('.') || text.includes(':'))
 
+/** The most addresses one grant takes: `agency agent-key add` takes 16 `--from` at most. */
+export const MOST_FROMS = 16
+
 const quoted = (text: string): string => `'${text.replace(/'/g, `'\\''`)}'`
 
 /** The active grants of the team's Worker in the node's list: the ones a rotation ends once the new key works. */
@@ -97,6 +100,7 @@ export function rotationScript(rotation: Rotation): { readonly script: string } 
   if ('problem' in plan) return plan
   const lead = leadOf(rotation.config)
   if (lead === undefined) return { problem: 'the team names no lead to send the test message to: set upperLead (or launch.ticket.liveness.lead)' }
+  if (rotation.froms.length > MOST_FROMS) return { problem: `a grant takes ${MOST_FROMS} addresses at most (agency agent-key add), and ${rotation.froms.length} were given` }
   if (rotation.froms.length === 0 || !rotation.froms.every(isAddress)) return { problem: 'name the addresses the grant takes calls from with --from <address>[,<address>...]: a key takes calls from those addresses only, and a new one cannot be granted again' }
   return { script: scriptOf(rotation, plan, lead) }
 }
