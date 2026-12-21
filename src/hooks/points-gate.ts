@@ -5,7 +5,8 @@ import { SCRUM_CLI } from '../cli-path.ts'
 import type { Config } from '../config.ts'
 import type { TicketSession } from '../tickets/sessions.ts'
 import { allCommands, effective } from './command-reach.ts'
-import { gitSubcommand } from './self-guard.ts'
+import { gitSubcommand } from './git-commands.ts'
+import { heldGhAction } from './gh-held.ts'
 import { setPointsUsage } from '../sprint/set-points.ts'
 
 /** The `git` subcommands that put the session's work out of its worktree or into the history. */
@@ -18,10 +19,7 @@ function heldAction(words: readonly string[], handoffLabel: string | undefined):
     const sub = gitSubcommand(rest)
     return sub !== null && HELD_GIT.has(sub.name) ? `git ${sub.name}` : null
   }
-  if (basename(program) !== 'gh' || rest[0] !== 'pr') return null
-  if (rest[1] === 'create') return 'gh pr create'
-  const isHandOver = rest[1] === 'edit' && handoffLabel !== undefined && rest.some((word, index) => word.replace(/^--add-label=/, '') === handoffLabel && (word.startsWith('--add-label=') || rest[index - 1] === '--add-label'))
-  return isHandOver ? `gh pr edit --add-label ${handoffLabel}` : null
+  return basename(program) === 'gh' ? heldGhAction(rest, handoffLabel) : null
 }
 
 /** The board item of the session's ticket, in the board copy. The copy names the repository in full, the session's record may name it short. */

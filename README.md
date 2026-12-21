@@ -134,7 +134,7 @@ To use sprint checkpoints and story points (optional), add two Number fields to 
 }
 ```
 
-A person enters the points before a checkpoint, or gives them with `scrum points set <repo>#<number> <points> --basis "<one line>"`, which writes the points field of the board and the basis as a comment of the issue (the points must be one of the `pointBudgets` tiers). A ticket session is told to estimate its ticket first, and while the board copy shows its ticket with no points, the hooks refuse the session's `git commit`, `git push`, `gh pr create` and the hand-over label (`launch.ticket.handoffLabel`), naming the command; starting the session is not held for points. Only the harness writes "Overrun". How they are counted is in "Sprint checkpoints and story points" in docs/rules.md.
+A person enters the points before a checkpoint, or gives them with `scrum points set <repo>#<number> <points> --basis "<one line>"`, which writes the points field of the board and the basis as a comment of the issue (the points must be one of the `pointBudgets` tiers). A ticket session is told to estimate its ticket first, and while the board copy shows its ticket with no points, the hooks refuse the session's `git commit`, `git push`, `gh pr create` (or the same through `gh api`) and the hand-over label (`launch.ticket.handoffLabel`, compared without regard to case, and inside a comma-separated list), naming the command; starting the session is not held for points. Only the harness writes "Overrun". How they are counted is in "Sprint checkpoints and story points" in docs/rules.md.
 
 To show it in the statusline, add this at the end of the statusline script:
 
