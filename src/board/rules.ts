@@ -248,10 +248,16 @@ function unreadableFinding(count: number): Finding {
  * If there are items whose content cannot be read, it cannot be judged which issues are on the board. In that case B-OFF-BOARD is not raised, and
  * the unreadability is made into a single finding.
  */
-export function lintBoard(snapshot: Snapshot, config: Config, now: Date): readonly Finding[] {
+/**
+ * The board's findings. `held` holds the labels of the items a running ticket session works on (of this team or another team of the machine): the session's own record says who works
+ * on such an item, and M-TICKET-STATE of the team that runs it says what is wrong with the board's copy of it, so the board rules that judge the assignee (B-DOING-NO-ASSIGNEE
+ * and B-DOING-MANY) leave it out.
+ */
+export function lintBoard(snapshot: Snapshot, config: Config, now: Date, held: ReadonlySet<string> = new Set()): readonly Finding[] {
   const items = snapshot.items.filter((item) => !config.excludeAuthors.includes(item.author ?? ''))
   const unreadable = items.filter(isUnreadable).length
   const readable = items.filter((item) => !isUnreadable(item))
   const offBoard = unreadable > 0 ? [unreadableFinding(unreadable)] : lintOffBoard(snapshot, config)
-  return [...lintWip(readable, config), ...lintDoingMany(readable, config), ...readable.flatMap((item) => lintItem(item, config, now)), ...offBoard]
+  const ofPeople = (item: BoardItem): readonly Finding[] => lintItem(item, config, now).filter((finding) => !(held.has(label(item)) && finding.rule === 'B-DOING-NO-ASSIGNEE'))
+  return [...lintWip(readable, config), ...lintDoingMany(readable.filter((item) => !held.has(label(item))), config), ...readable.flatMap(ofPeople), ...offBoard]
 }

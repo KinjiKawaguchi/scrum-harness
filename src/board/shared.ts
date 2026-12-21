@@ -75,10 +75,10 @@ const STALE_COPY_MS = 24 * 60 * 60_000
 const STALE_TEMPORARY_MS = 60 * 60_000
 
 /** The copy a write is made into before it is renamed into place: `<file>.<pid>.tmp`, for any file the teams of a machine share. */
-const TEMPORARY = /^(?:board-[0-9a-z-]+\.json|graphql-use\.jsonl|github-backoff\.json)\.\d+\.tmp$/
+const TEMPORARY = /^(?:board-[0-9a-z-]+\.json|told-[0-9a-z-]+\.json|graphql-use\.jsonl|github-backoff\.json)\.\d+\.tmp$/
 
 const isStale = (directory: string, name: string, now: Date): boolean => {
-  const isCopy = /^board-[0-9a-z-]+\.json$/.test(name)
+  const isCopy = /^(?:board|told)-[0-9a-z-]+\.json$/.test(name)
   if (!isCopy && !TEMPORARY.test(name)) return false
   return now.getTime() - statSync(join(directory, name)).mtimeMs > (isCopy ? STALE_COPY_MS : STALE_TEMPORARY_MS)
 }
