@@ -1,3 +1,4 @@
+import { sendProblemOf } from '../talk/send-problem.ts'
 import { readdirSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import type { Config } from '../config.ts'
@@ -38,7 +39,6 @@ export function leadText(team: string, machine: string, fresh: readonly Finding[
   return [...lines, ...others].join('\n').slice(0, MOST_CHARS)
 }
 
-const problemOf = (outcome: { readonly kind: string; readonly reason?: string }): string => (outcome.kind === 'refused' ? `the node refused it: ${outcome.reason}` : `the node could not be reached: ${outcome.reason}`)
 
 /**
  * At a refresh: tells the lead above (`upperLead`) of the team's own new high and medium findings, by one agent message written as the team's Worker with its key on this
@@ -70,7 +70,7 @@ function tellUnderLock(p: Paths, config: Config, ports: Ports, now: Date, machin
     writeJson(p.otherTold, { keys: [...kept, ...fresh.map((finding) => finding.key)].toSorted() })
     return `${upper.name} of ${upper.team} is told of ${fresh.length} new finding${fresh.length === 1 ? '' : 's'} of team ${team}`
   }
-  const problem = problemOf(outcome)
+  const problem = sendProblemOf(outcome)
   writeJson(p.otherTold, { keys: kept, problem })
   return before?.problem === problem ? null : `${upper.name} of ${upper.team} could not be told of ${fresh.length} new finding${fresh.length === 1 ? '' : 's'} of team ${team} (tried again at the next refresh): ${problem}`
 }
