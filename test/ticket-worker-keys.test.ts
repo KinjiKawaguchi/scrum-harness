@@ -190,6 +190,9 @@ describe('the key of a Worker on a machine', () => {
   })
 })
 
+/** A machine whose scheduler is not asked. */
+const noSchedule = (): null => null
+
 describe('scrum epic-team create, with keys', () => {
   const machines = { desk: { hostname: 'box', keys: { agency: '/opt/agency', dir: '' } }, rack: { ssh: 'rack-host', command: ['env', 'SCRUM_STATE_DIR=/srv/teams/{team}', '/srv/scrum'], keys: { agency: '/srv/agency', dir: '/srv/keys' } } }
   const setup = (keysDir: string) => {
@@ -209,8 +212,20 @@ describe('scrum epic-team create, with keys', () => {
   }
   const hostOf = (answer: (words: readonly string[]) => { isOk: boolean; output: string }) => {
     const calls: string[] = []
-    const remote: RemoteHost = { run: (_destination, command) => { const words = command.slice(command.indexOf('epic-team')); calls.push(words.join(' ')); return answer(words) } }
-    return { calls, remote }
+    const schedules: { readonly destination: string; readonly command: readonly string[] }[] = []
+    let scheduleAnswer: { isOk: boolean; output: string } = { isOk: true, output: 'ok' }
+    const remote: RemoteHost = {
+      run: (destination, command) => {
+        if (command.includes('schedule')) {
+          schedules.push({ destination, command })
+          return scheduleAnswer
+        }
+        const words = command.slice(command.indexOf('epic-team'))
+        calls.push(words.join(' '))
+        return answer(words)
+      },
+    }
+    return { calls, schedules, remote, failSchedule: (output: string) => { scheduleAnswer = { isOk: false, output } } }
   }
 
   it('makes the key on every machine that says where, and writes the grant commands with the public halves only', () => {
@@ -218,7 +233,7 @@ describe('scrum epic-team create, with keys', () => {
     const { p, template, own } = setup(keysDir)
     const local = runOf()
     const host = hostOf((words) => (words[1] === 'key' ? { isOk: true, output: 'public-key PUB-RACK=' } : { isOk: true, output: 'ok' }))
-    const made = createEpicTeam({ epics: own, template, talkDir: p.talk, remote: host.remote, localMachine: 'box', repos: ['acme/app'], keys: agencyWorkerKeys(local.run) }, 'app#808')
+    const made = createEpicTeam({ epics: own, template, talkDir: p.talk, remote: host.remote, localMachine: 'box', repos: ['acme/app'], schedule: noSchedule, keys: agencyWorkerKeys(local.run) }, 'app#808')
     assert.equal(made.isOk, true, made.text)
     assert.deepEqual(host.calls, ['epic-team write', 'epic-team key --machine rack'])
     assert.deepEqual(local.calls[0]?.args.slice(0, 8), ['agent-key', 'new', '--org', 'acme', '--team', 'epic-808', '--as', 'Epic808Worker'])
@@ -234,7 +249,7 @@ describe('scrum epic-team create, with keys', () => {
     const keysDir = mkdtempSync(join(tmpdir(), 'scrum-epic-keyfiles-'))
     const { p, template, own } = setup(keysDir)
     const host = hostOf((words) => (words[1] === 'key' ? { isOk: false, output: 'agency: cannot make it' } : { isOk: true, output: 'ok' }))
-    const made = createEpicTeam({ epics: own, template, talkDir: p.talk, remote: host.remote, localMachine: 'box', repos: ['acme/app'], keys: agencyWorkerKeys(runOf().run) }, 'app#808')
+    const made = createEpicTeam({ epics: own, template, talkDir: p.talk, remote: host.remote, localMachine: 'box', repos: ['acme/app'], schedule: noSchedule, keys: agencyWorkerKeys(runOf().run) }, 'app#808')
     assert.equal(made.isOk, false)
     assert.match(made.text, /the key of the Worker could not be made on rack \(rack-host\): agency: cannot make it; nothing was made$/)
     assert.deepEqual(host.calls, ['epic-team write', 'epic-team key --machine rack', 'epic-team remove'])
@@ -247,12 +262,12 @@ describe('scrum epic-team create, with keys', () => {
     const { p, template, own } = setup(keysDir)
     const host = hostOf((words) => (words[1] === 'write' ? { isOk: false, output: 'refused' } : { isOk: true, output: 'ok' }))
     // remote machines are done first, so a failing remote leaves no local key to take away
-    const made = createEpicTeam({ epics: own, template, talkDir: p.talk, remote: host.remote, localMachine: 'box', repos: ['acme/app'], keys: agencyWorkerKeys(runOf().run) }, 'app#808')
+    const made = createEpicTeam({ epics: own, template, talkDir: p.talk, remote: host.remote, localMachine: 'box', repos: ['acme/app'], schedule: noSchedule, keys: agencyWorkerKeys(runOf().run) }, 'app#808')
     assert.equal(made.isOk, false)
     assert.equal(existsSync(join(keysDir, 'acme@epic-808@Epic808Worker.key')), false)
     const existing = join(keysDir, 'acme@epic-808@Epic808Worker.key')
     writeFileSync(existing, 'someone\'s')
-    const failing = createEpicTeam({ epics: own, template, talkDir: p.talk, remote: hostOf(() => ({ isOk: true, output: 'public-key P=' })).remote, localMachine: 'box', repos: ['acme/app'], keys: agencyWorkerKeys(runOf(true).run) }, 'app#808')
+    const failing = createEpicTeam({ epics: own, template, talkDir: p.talk, remote: hostOf(() => ({ isOk: true, output: 'public-key P=' })).remote, localMachine: 'box', repos: ['acme/app'], schedule: noSchedule, keys: agencyWorkerKeys(runOf(true).run) }, 'app#808')
     assert.match(failing.text, /the key of the Worker could not be made on desk: agency: cannot make it/)
     assert.equal(readFileSync(existing, 'utf8'), 'someone\'s', 'a key that was there before is not one this run made')
   })
@@ -289,14 +304,14 @@ describe('what is laid over the team\'s configuration on one machine', () => {
     const { p, template, own } = setupOverlay(keysDir, { launch: { ticket: { worktrees: '/srv/tickets' } } })
     const sent: string[] = []
     const remote: RemoteHost = { run: (_destination, _command, input) => { if (input !== undefined) sent.push(input); return { isOk: true, output: 'public-key P=' } } }
-    const made = createEpicTeam({ epics: own, template, talkDir: p.talk, remote, localMachine: 'box', repos: ['acme/app'], keys: { make: () => 'PUB=', remove: () => true } }, 'app#808')
+    const made = createEpicTeam({ epics: own, template, talkDir: p.talk, remote, localMachine: 'box', repos: ['acme/app'], schedule: noSchedule, keys: { make: () => 'PUB=', remove: () => true } }, 'app#808')
     assert.equal(made.isOk, true, made.text)
     const there = JSON.parse(sent[0] ?? '{}') as { launch: { ticket: { worktrees: string } } }
     const here = JSON.parse(readFileSync(join(own.dir, 'epic-808', 'config.json'), 'utf8')) as { launch: { ticket: { worktrees: string } } }
     assert.equal(there.launch.ticket.worktrees, '/srv/tickets')
     assert.equal(here.launch.ticket.worktrees, '/w')
     const bad = setupOverlay(keysDir, { launch: { ticket: { maxSessions: 'many' } } })
-    const refused = createEpicTeam({ epics: bad.own, template: bad.template, talkDir: bad.p.talk, remote, localMachine: 'box', repos: ['acme/app'], keys: { make: () => 'PUB=', remove: () => true } }, 'app#808')
+    const refused = createEpicTeam({ epics: bad.own, template: bad.template, talkDir: bad.p.talk, remote, localMachine: 'box', repos: ['acme/app'], schedule: noSchedule, keys: { make: () => 'PUB=', remove: () => true } }, 'app#808')
     assert.match(refused.text, /the configuration made for rack from the template and its `config` is not valid/)
   })
 })

@@ -23,6 +23,7 @@ import {
   type Flags,
 } from './cli-commands.ts'
 import { alertsCommand } from './alerts/command.ts'
+import { scheduleOfTeam, type TeamSchedule } from './schedule/team.ts'
 import { tellLeadOfFindings } from './otherteams/tell.ts'
 import { configPath, dispatchOf, loadConfig, stateDir, teamNamesOf, type Config } from './config.ts'
 import { dispatchOnce, formatOnce } from './dispatch/once.ts'
@@ -210,6 +211,9 @@ async function runRuntimeStop(): Promise<number> {
   return 0
 }
 
+/** What puts a team's schedule under this machine's scheduler (`epic-team create` and `remove` use it). */
+const scheduleHere = (): TeamSchedule => scheduleOfTeam(buildScheduler(), { home: homedir(), scrumDir: fileURLToPath(new URL('..', import.meta.url)).replace(/\/$/, ''), defaultStateDir: DEFAULT_STATE_DIR, nodePath: process.execPath, shellPath: process.env.PATH ?? '' })
+
 /** `scrum schedule`: a failure of the system's scheduler is shown with its own message and exit code 1. */
 function runSchedule(action: string, instance: string): number {
   try {
@@ -325,7 +329,7 @@ async function main(argv: readonly string[]): Promise<number> {
     case 'epic-team':
       if (positional[0] === 'write' || positional[0] === 'remove') {
         const machine = typeof flags['machine'] === 'string' ? flags['machine'] : undefined
-        const done = positional[0] === 'write' ? writeTeamConfig(process.env.SCRUM_STATE_DIR, await readStdin()) : removeTeamConfig(process.env.SCRUM_STATE_DIR, buildWorkerKeys(), machine)
+        const done = positional[0] === 'write' ? writeTeamConfig(process.env.SCRUM_STATE_DIR, await readStdin()) : removeTeamConfig(process.env.SCRUM_STATE_DIR, buildWorkerKeys(), machine, scheduleHere())
         ;(done.isOk ? process.stdout : process.stderr).write(`${done.text}\n`)
         return done.isOk ? 0 : 1
       }
@@ -341,7 +345,7 @@ async function main(argv: readonly string[]): Promise<number> {
         if (epics === undefined) return 'launch.ticket.epics is not set: it says where the teams of the Epics are'
         if (!existsSync(template)) return `the template ${template} is not a file`
         const parentUnit = typeof flags['parent'] === 'string' ? flags['parent'] : undefined
-        return createEpicTeam({ epics, template: readFileSync(template, 'utf8'), talkDir: p.talk, remote: prt.remote, localMachine: localMachine(), keys: prt.workerKeys, repos: cfg.repos, ...(parentUnit === undefined ? {} : { parentUnit }) }, positional[1]).text
+        return createEpicTeam({ epics, template: readFileSync(template, 'utf8'), talkDir: p.talk, remote: prt.remote, localMachine: localMachine(), keys: prt.workerKeys, schedule: scheduleHere(), repos: cfg.repos, ...(parentUnit === undefined ? {} : { parentUnit }) }, positional[1]).text
       })
     case 'request':
       return print(requestCli(p, positional, flags, positional[0] === 'add' ? await readStdin() : '', new Date(), addresseeCheckOf(p, config)))
