@@ -17,6 +17,7 @@ import { approveTrustedImports } from './import-trust.ts'
 import { deniedToolsOf, keptPathsOf, keyScopeOf, PROJECT_HOOK_NAMES, projectHookFilesOf } from './key-scope.ts'
 import { envOf } from './build-config.ts'
 import { placementOf } from './machines.ts'
+import { freeBranch, otherWorktreeOf } from './leftover-worktree.ts'
 import { labelOf } from './ref.ts'
 import { orgLaunchRefusal } from './org-launch.ts'
 import { trustedComments, untrustedReason } from './trust.ts'
@@ -125,6 +126,23 @@ function projectHooksProblem(ports: Ports, dir: string, baseCommit: string, base
 }
 
 /**
+ * When the worktree could not be made because another worktree holds the branch (a finished session's, left behind under another name), frees the branch (see
+ * `freeBranch`) and makes the worktree once more. Null when it was made; the text of why it could not be, else. Any other failure is thrown again.
+ */
+function retryFreeingBranch(started: Begun, error: unknown, request: Parameters<Ports['worktrees']['add']>[0]): string | null {
+  const { ports, deps, repoPath, config, record } = started
+  const other = otherWorktreeOf(message(error))
+  const folder = config.launch?.ticket?.worktrees
+  if (other === null || folder === undefined) throw error
+  const sessions = deps.paths === undefined ? [] : readTicketSessions(deps.paths.ticketSessions)
+  const windows = ports.members.windows(config.launch?.tmuxSession ?? '')
+  const freed = freeBranch(ports, repoPath, { other, worktrees: expandHome(folder), sessions, windows }, record.name, record.branch)
+  if (freed !== null) return freed
+  ports.worktrees.add(request)
+  return null
+}
+
+/**
  * Looks for the ticket's worktree and makes it when it is missing, under the ticket's start lock: two starts of one ticket that both found it missing would both
  * make it, and the one that lost must not take away what the winner works in. A text is why it was not made; otherwise whether it was there already.
  */
@@ -136,7 +154,13 @@ function makeWorktree(started: Begun, baseSha: string): { readonly isThere: bool
   try {
     const isThere = ports.worktrees.state(dir) !== null
     if (isThere) return { isThere }
-    ports.worktrees.add({ repoPath, dir, branch: record.branch, base: from, repo, ...(from === record.base ? { startAt: baseSha } : {}) })
+    const request = { repoPath, dir, branch: record.branch, base: from, repo, ...(from === record.base ? { startAt: baseSha } : {}) }
+    try {
+      ports.worktrees.add(request)
+    } catch (error) {
+      const refusal = retryFreeingBranch(started, error, request)
+      if (refusal !== null) return refusal
+    }
     return { isThere }
   } catch (error) {
     return `${name}: not started: the worktree could not be made: ${message(error)}`
