@@ -43,6 +43,7 @@ export function fakePorts(overrides: Partial<Ports> = {}): Ports {
     ticketTree: { parentOf: () => 'none' },
     mainChecks: { read: () => null, rerunFailed: () => false },
     readerGate: { openPulls: () => null, checkAt: () => null, issueNeedsReader: () => null, hasPass: () => null },
+    passPoster: { pull: () => null, post: () => undefined },
     worktrees: fakeWorktrees(),
     grants: null,
     projectTrust: { outsideImports: () => [], approveImports: () => undefined, realPathOf: (path: string) => path },

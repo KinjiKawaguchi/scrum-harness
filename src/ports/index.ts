@@ -12,6 +12,7 @@ import type { MachineProbe } from './machine-load.ts'
 import type { MemberHost } from './members.ts'
 import type { Product } from '../members/config.ts'
 import type { ReaderGate } from './reader-gate.ts'
+import type { PassPoster } from './pass-post.ts'
 import type { MainChecks } from './main-checks.ts'
 import type { SessionDirectory } from './sessions.ts'
 import type { TicketMaker } from './ticket-maker.ts'
@@ -19,6 +20,7 @@ import type { AgentGrants, RemoteHost, WorkerKeys, TeamHost, TicketSource, Ticke
 import type { TranscriptSource } from './usage.ts'
 
 export type { ActionReader, AddedIssue, OnBoard, BoardSource, BoardWriter, EarlierRead, GraphqlAllowance, GraphqlCost, ItemRelations, ToolCall, WholeBoard } from './board.ts'
+export type { PassPoster, PullNow } from './pass-post.ts'
 export type { CodeHost, LinkedBranch, LinkOutcome } from './code-host.ts'
 export type { Conditional, NoticeSource } from './notices.ts'
 export type { BodyThread, IssueBody, IssueComment, IssueThread } from './issue-thread.ts'
@@ -75,6 +77,8 @@ export type Ports = {
   readonly mainChecks: MainChecks
   /** The pull requests that a reader gate may hold back (see readergate/record.ts) */
   readonly readerGate: ReaderGate
+  /** The state of a pull request, and the posting of a reader's PASS on it (see readergate/post.ts) */
+  readonly passPoster: PassPoster
   /** Which ticket a ticket is a sub-issue of */
   readonly ticketTree: TicketTree
   /** The worktrees of ticket sessions */
