@@ -6,6 +6,7 @@ import { SCRUM_CLI } from '../cli-path.ts'
 import { candidatesFor } from '../dispatch/choose.ts'
 import { makeFinding, type Finding } from '../findings/types.ts'
 import type { Standby } from '../members/standby.ts'
+import type { TicketScope } from '../tickets/scope.ts'
 import type { MemberState } from './types.ts'
 
 /** How long a member idles, or stands by, with ready work waiting before it is reported. */
@@ -22,9 +23,15 @@ function named(item: Snapshot['items'][number], itemOf: ReturnType<typeof itemsB
   return `${label(item)}${priority === null ? '' : ` [${priority}]`}`
 }
 
-/** The ready issues of a member, best first: what the dispatch would hand to it (see `lintReadyWaits`), epics with sub-issues left out. */
-export function readyFor(snapshot: Snapshot, member: string, config: Config): readonly Snapshot['items'][number][] {
-  return candidatesFor(snapshot, member, config).filter(({ item }) => item.subIssues === undefined || item.subIssues === 0).map(({ item }) => item)
+/**
+ * The ready issues of a member, best first: what the dispatch would hand to it (see `lintReadyWaits`), epics with sub-issues left out, and only work in the team's `scope`
+ * (not another team's Epic, not an item a running session works on).
+ */
+export function readyFor(snapshot: Snapshot, member: string, config: Config, scope: TicketScope): readonly Snapshot['items'][number][] {
+  const itemOf = itemsByRef(snapshot.items)
+  return candidatesFor(snapshot, member, config)
+    .filter(({ item }) => (item.subIssues === undefined || item.subIssues === 0) && scope(item, itemOf))
+    .map(({ item }) => item)
 }
 
 /** The first issues of `ready` as a finding or a message names them (reference and priority), and how many more there are. */
@@ -39,15 +46,16 @@ export function readyNamed(snapshot: Snapshot, ready: readonly Snapshot['items']
  * that member: open, not blocked, not an epic's release or skipped by label, in Next and assigned to it or unassigned (or in Backlog and assigned to it), not
  * deferred, on the team's part of the board; they are named in the board's order (the highest priority first). Medium: the lead either gives the member work
  * or states why not, and a standby's reason (the budget, the order of reviews) is shown next to the work so that it is a stated choice and not a silence.
+ * Work that is not the team's to hand out is not counted (`workScope`: another team's Epic, an item a running session works on).
  * It is the finding of a member whose T-IDLE is not raised (on standby, or acknowledged); `skip` holds the names of members that have one, or are stuck, or are held.
  */
-export function lintReadyWaits(members: readonly MemberState[], standby: readonly Standby[], snapshot: Snapshot | null, config: Config, now: Date, skip: ReadonlySet<string>): readonly Finding[] {
+export function lintReadyWaits(members: readonly MemberState[], standby: readonly Standby[], snapshot: Snapshot | null, config: Config, scope: TicketScope, now: Date, skip: ReadonlySet<string>): readonly Finding[] {
   if (snapshot === null) return []
   return members.flatMap((member): readonly Finding[] => {
     if (member.state !== 'idle' || member.since === null || skip.has(member.name)) return []
     const minutes = minutesSince(member.since, now)
     if (minutes < READY_IDLE_MINUTES) return []
-    const ready = readyFor(snapshot, member.name, config)
+    const ready = readyFor(snapshot, member.name, config, scope)
     if (ready.length === 0) return []
     const reason = standby.find((one) => one.name === member.name)?.reason
     return [

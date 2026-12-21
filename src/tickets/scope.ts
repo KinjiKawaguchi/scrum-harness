@@ -1,8 +1,12 @@
 import { itemsByRef, parentChain } from '../board/priority.ts'
-import type { BoardItem } from '../board/types.ts'
+import type { BoardItem, Snapshot } from '../board/types.ts'
 import { shortRepo } from '../config.ts'
 import type { TicketConfig } from './config.ts'
-import { isTeamOfOneEpic, teamsSharingEpic } from './epic-sharing.ts'
+import { label } from '../board/rules.ts'
+import type { Config } from '../config.ts'
+import { epicKey, epicsOfOtherTeams, isTeamOfOneEpic, teamsSharingEpic } from './epic-sharing.ts'
+import { itemsHeldBySession } from './rules.ts'
+import type { TicketSession } from './sessions.ts'
 
 /** Whether the item is the Epic the team was made for (`launch.ticket.epic`, `owner/name#number`; the board may name the repository with or without its owner). */
 export function isTeamEpic(item: BoardItem, epic: string | undefined): boolean {
@@ -40,4 +44,22 @@ export function ticketScope(ticket: TicketConfig | undefined, stateDir: string |
   if (ticket === undefined || !isTeamOfOneEpic(ticket)) return EVERY_ISSUE
   if (stateDir !== undefined && teamsSharingEpic(stateDir, ticket.epic).length > 0) return () => false
   return (item, itemOf) => isInTeamEpicScope(item, ticket, itemOf)
+}
+
+/** Whether the item is a child, at any level, of the Epic (`name#number` in any case, with or without the owner), whichever team names it. */
+function isUnderEpic(item: BoardItem, epic: string, itemOf: (ref: string) => BoardItem | undefined): boolean {
+  const key = epicKey(epic)
+  return key !== null && parentChain(item, itemOf).some((parent) => `${shortRepo(parent.repo).toLowerCase()}#${parent.number}` === key)
+}
+
+/**
+ * The work a member of this team could be handed, for T-READY-WAITS and the check of a T-IDLE acknowledgement: what the team's tickets could take (`ticketScope`), and not
+ * an item that a running session of the team works on, nor one under the Epic of another team on this machine, whose ticket worker starts it. Without the state
+ * directory the other teams cannot be seen.
+ */
+export function workScope(config: Config, stateDir: string | undefined, sessions: readonly TicketSession[], snapshot: Snapshot | null): TicketScope {
+  const own = ticketScope(config.launch?.ticket, stateDir)
+  const held = itemsHeldBySession(sessions, snapshot)
+  const others = stateDir === undefined ? [] : epicsOfOtherTeams(stateDir)
+  return (item, itemOf) => own(item, itemOf) && !held.has(label(item)) && !others.some((epic) => isUnderEpic(item, epic, itemOf))
 }
