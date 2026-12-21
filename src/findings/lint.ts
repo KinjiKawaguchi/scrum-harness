@@ -13,6 +13,7 @@ import { lintReadyWaits } from '../team/ready.ts'
 import { ticketScope, workScope } from '../tickets/scope.ts'
 import { lintStaffing, type ReadySince } from '../team/staffing.ts'
 import { lintBlockedByUnread, type BlockedByUnread } from '../board/blocked-by-read.ts'
+import { lintNoticeAccount, readNoticeAccount, type NoticeAccount } from '../notices/account.ts'
 import { lintLeadAbove } from '../team/lead-wait.ts'
 import { lintTeam } from '../team/rules.ts'
 import { readFundingDirs } from '../members/funding-dirs.ts'
@@ -145,6 +146,8 @@ export type LintContext = {
   readonly otherTeams?: readonly Finding[]
   /** What came of telling the lead above of this team's findings (`otherTeams.tell`) */
   readonly leadTold?: LeadToldRecord | null
+  /** The kind of account the configured merge-notice account is, from the latest comment of it that was read */
+  readonly noticeAccount?: NoticeAccount | null
   /** The state changes of every session of the team (the state log), for the time since a member was last busy */
   readonly stateMarks?: readonly StateMark[]
   /** The items In Progress that no ticket session works on (M-TICKET-ORPHAN) */
@@ -222,6 +225,7 @@ export function lintAll(ctx: LintContext): LintResult {
     ...lintAuthRefusals(ctx.authRefusals ?? [], ctx.now, ctx.knownLogins ?? null),
     ...lintShellWaits(ctx.shellRuns ?? [], ctx.now),
     ...lintLeadAbove(ctx.members, ctx.config, ctx.now),
+    ...lintNoticeAccount(ctx.noticeAccount ?? null, ctx.config),
     ...lintReaderWaits(ctx.readerGate ?? null, ctx.config, ctx.now),
     ...lintSprint(snapshot, ctx.history ?? EMPTY_HISTORY, ctx.config, ctx.now, ctx.busyMinutes),
     ...lintDispatch(ctx.dispatches ?? [], ctx.config, ctx.now, subordinates, ctx.snapshot, ctx.seen ?? {}),
@@ -346,6 +350,7 @@ export function loadContext(p: Paths, config: Config, now: Date, sessions: Sessi
     graphqlUse: graphqlUseOf(now),
     graphqlCounted: graphqlCountedBy(now),
     standby: readStandby(p.memberStandby),
+    noticeAccount: readNoticeAccount(p.noticeState),
     freeze: readFreeze(p.freeze),
     overThreshold: readOver(p.memberOver),
     memberSources: readMemberSources(p.memberSources),

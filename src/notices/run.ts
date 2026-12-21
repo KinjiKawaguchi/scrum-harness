@@ -1,6 +1,7 @@
 import type { Config } from '../config.ts'
 import type { Conditional, NoticeSource, Ports } from '../ports/index.ts'
 import { logError, readJson, tryLock, releaseLock, writeJson, type Paths } from '../store.ts'
+import { noticeAccountOf, readNoticeAccount, type NoticeAccount } from './account.ts'
 import { pendingNotices, type CommentView, type OpenPullView } from './gave-up.ts'
 import { enqueueNotice, settleMailboxes } from './mailbox.ts'
 
@@ -16,7 +17,7 @@ const BUCKET_MS = 10 * 60_000
 
 /** What is kept of a repository between two reads: the tags, the pull requests of the last full read, and the time of the last successful read of the comments. */
 type RepoState = { readonly pullsEtag: string | null; readonly pulls: readonly OpenPullView[]; readonly commentsEtag: string | null; readonly commentsSince: string | null; readonly readAt: string | null }
-type NoticeState = { readonly at: string; readonly repos: Readonly<Record<string, RepoState>> }
+type NoticeState = { readonly at: string; readonly repos: Readonly<Record<string, RepoState>>; /** The kind of account the configured account is, from the latest comment of it that was read */ readonly account?: NoticeAccount }
 
 const EMPTY_REPO: RepoState = { pullsEtag: null, pulls: [], commentsEtag: null, commentsSince: null, readAt: null }
 
@@ -55,18 +56,20 @@ export function noticeStep(p: Paths, config: Config, now: Date, ports: Pick<Port
     if (stored !== null && now.getTime() - Date.parse(stored.at) < NOTICE_EVERY_MS) return
     const repos: Record<string, RepoState> = { ...(stored?.repos ?? {}) }
     const fullReads = new Map<string, readonly OpenPullView[]>()
+    let account = readNoticeAccount(p.noticeState)
     for (const repo of config.repos) {
       try {
         const read = readRepo(source, repo, repos[repo] ?? EMPTY_REPO, now)
         repos[repo] = read.state
         if (read.isFullRead) fullReads.set(repo, read.pulls)
+        account = noticeAccountOf(read.comments, notice, account)
         for (const found of pendingNotices(read.pulls, read.comments, notice, config.members)) enqueueNotice(p.notices, found, now)
       } catch (error) {
         logError(p, `notices ${repo}`, error)
       }
     }
     settleMailboxes(p.notices, fullReads, notice.label)
-    writeJson(p.noticeState, { at: now.toISOString(), repos } satisfies NoticeState)
+    writeJson(p.noticeState, { at: now.toISOString(), repos, ...(account === null ? {} : { account }) } satisfies NoticeState)
   } catch (error) {
     logError(p, 'notices', error)
   } finally {
