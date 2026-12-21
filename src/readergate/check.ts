@@ -1,0 +1,93 @@
+import type { Config } from '../config.ts'
+import type { PassCheckSource, PullComment, PullEvent } from '../ports/pass-check.ts'
+
+/** What `scrum pass check` answers: 0 the pull request may go on a lead train, 1 it may not (and why), 2 something could not be read (and what). */
+export type PassCheck = { readonly code: 0 | 1 | 2; readonly line: string }
+
+const CLOSING = /\b(close[sd]?|fix(e[sd])?|resolve[sd]?):? +#([0-9]+)/gi
+const HEX = /[0-9a-f]{8,40}/g
+const HAS_HEX = /[0-9a-f]{8}/
+const VERDICT = /^\s*(PASS|FAIL) \(([^)]*)\) at ([0-9a-f]{8,40})/
+const PASS_WORD = /(^|[^A-Za-z0-9_])PASS([^A-Za-z0-9_]|$)/
+
+const ok = (line: string): PassCheck => ({ code: 0, line })
+const no = (line: string): PassCheck => ({ code: 1, line })
+const unknown = (what: string): PassCheck => ({ code: 2, line: `not known: ${what} cannot be read` })
+
+/** The label that hands a pull request to the merge train, when the command is not given another. */
+export const DEFAULT_HANDOFF_LABEL = 'merge-ready'
+
+/** The issues the body of a pull request closes (`Closes #12`, `Fixes #12`, `Resolves #12`), each once, in order. */
+export function closingIssues(body: string): readonly number[] {
+  return [...new Set([...body.matchAll(CLOSING)].map((match) => Number(match[3])))].toSorted((a, b) => a - b)
+}
+
+/** Whether `named` (hexadecimal, 8 to 40 characters) begins one of the commits. */
+const namesAny = (named: string, commits: readonly string[]): boolean => commits.some((sha) => sha.startsWith(named))
+
+/**
+ * Whether the go names the commit that was checked. The go is the newest comment by the one who put the handoff label on (the newest such event) that names a commit
+ * (8 or more hexadecimal characters) and is not newer than that event; it names the commit when one of the commits it names begins one of `commits` (the newest commit that is not a merge of main, and the head: a go comes before the label,
+ * so a head it names was pushed before the label). A force-push after the label voids it.
+ */
+function goNamesCommit(events: readonly PullEvent[], comments: readonly PullComment[], commits: readonly string[]): { readonly ok: true } | { readonly ok: false; readonly why: string } {
+  const label = events.filter((event) => event.kind === 'label').toSorted((a, b) => a.at.localeCompare(b.at)).at(-1)
+  if (label === undefined) return { ok: false, why: 'no event of the handoff label is found, so the go is not known' }
+  if (events.some((event) => event.kind === 'force' && event.at > label.at)) return { ok: false, why: 'the branch was force-pushed after the label, which voids the go' }
+  const go = comments
+    .filter((comment) => comment.author === label.actor && comment.at <= label.at && HAS_HEX.test(comment.body))
+    .toSorted((a, b) => a.at.localeCompare(b.at))
+    .at(-1)
+  const named = go === undefined ? [] : (go.body.match(HEX) ?? [])
+  return named.some((one) => namesAny(one, commits)) ? { ok: true } : { ok: false, why: `no go names the head ${commits[1]?.slice(0, 8) ?? ''} (the go is the newest comment of ${label.actor} before the label that names a commit)` }
+}
+
+/** The newest verdict of a configured reader that names the head or the newest real commit: whether it is a PASS. A later FAIL takes a PASS back. */
+function readerPassed(comments: readonly PullComment[], readers: readonly string[], commits: readonly string[]): boolean {
+  const verdicts = comments
+    .toSorted((a, b) => a.at.localeCompare(b.at))
+    .flatMap((comment) => {
+      const match = VERDICT.exec(comment.body)
+      return match !== null && readers.includes(match[2] ?? '') ? [{ verdict: match[1], sha: match[3] ?? '' }] : []
+    })
+    .filter((one) => namesAny(one.sha, commits))
+  return verdicts.at(-1)?.verdict === 'PASS'
+}
+
+/** Whether the body of an issue has a line that names one of the readers and says PASS. */
+const asksReader = (body: string, readers: readonly string[]): boolean =>
+  body.split('\n').some((line) => PASS_WORD.test(line) && readers.some((reader) => line.toLowerCase().includes(reader.toLowerCase())))
+
+/**
+ * Whether a pull request may go on a lead train, from the code host's state alone: it is open, not a draft, from a branch of the repository, carries the handoff label, a go that
+ * names its newest commit stands, and, when an issue it closes asks for a reader, the reader's newest verdict naming it is a PASS. The signature of a verdict and the
+ * lead's own note are not looked at here. The reads that cannot be made are said as such (code 2) and never taken as ready.
+ */
+export function checkPass(config: Config, source: PassCheckSource, target: { readonly repo: string; readonly number: number }, label: string = DEFAULT_HANDOFF_LABEL): PassCheck {
+  const gate = config.readerGate
+  const name = `${target.repo}#${target.number}`
+  if (gate === undefined) return no(`not ready: this team has no readerGate section (it names the readers and the repositories)`)
+  if (!gate.repos.some((repo) => repo.toLowerCase() === target.repo.toLowerCase())) return no(`not ready: ${target.repo} is not one of readerGate.repos`)
+  const pull = source.pull(target.repo, target.number)
+  if (pull === null) return unknown(name)
+  if (pull.state !== 'open') return no(`not ready: ${name} is ${pull.state}`)
+  if (pull.isDraft || !pull.isSameRepo) return no(`not ready: ${name} is ${pull.isDraft ? 'a draft' : 'from a fork'}`)
+  if (!pull.labels.includes(label)) return no(`not ready: ${name} does not carry ${label}`)
+  const commits = source.commits(target.repo, target.number)
+  const events = source.events(target.repo, target.number, label)
+  const comments = source.comments(target.repo, target.number)
+  if (commits === null || events === null || comments === null) return unknown(`the commits, events or comments of ${name}`)
+  const real = commits.filter((commit) => commit.parents <= 1).at(-1)?.sha ?? pull.headSha
+  const go = goNamesCommit(events, comments, [real, pull.headSha])
+  if (!go.ok) return no(`not ready: ${name}: ${go.why}`)
+  const asks: number[] = []
+  for (const issue of closingIssues(pull.body)) {
+    const body = source.issueBody(target.repo, issue)
+    if (body === null) return unknown(`issue #${issue}`)
+    if (asksReader(body, gate.readers)) asks.push(issue)
+  }
+  if (asks.length > 0 && !readerPassed(comments, gate.readers, [pull.headSha, real])) {
+    return no(`not ready: ${name}: the issue ${asks.map((issue) => `#${issue}`).join(' ')} asks for the PASS of ${gate.readers.join(' or ')}, and no newest verdict of theirs naming ${pull.headSha.slice(0, 8)} is a PASS`)
+  }
+  return ok(`ready: ${name} at ${pull.headSha.slice(0, 8)} carries ${label}, a go names ${real.slice(0, 8)}${asks.length === 0 ? '' : `, and the PASS of the reader stands`}`)
+}

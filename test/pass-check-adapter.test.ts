@@ -1,0 +1,40 @@
+import { describe, it } from 'node:test'
+import assert from 'node:assert/strict'
+import { githubPassCheck } from '../src/adapters/github/pass-check.ts'
+
+const SHA = 'a'.repeat(40)
+const pullBody = { state: 'open', draft: false, head: { sha: SHA, repo: { full_name: 'Acme/App' } }, base: { repo: { full_name: 'acme/app' } }, labels: [{ name: 'merge-ready' }, { name: 'x' }], body: 'Closes #5' }
+
+describe('the GitHub pass check source', () => {
+  it('reads a pull request through the REST interface: state, draft, whether its branch is in the same repository (in any case), head, labels and body', () => {
+    const calls: (readonly string[])[] = []
+    const source = githubPassCheck((args) => (calls.push(args), JSON.stringify(pullBody)))
+    assert.deepEqual(source.pull('acme/app', 7), { state: 'open', isDraft: false, isSameRepo: true, headSha: SHA, labels: ['merge-ready', 'x'], body: 'Closes #5' })
+    assert.deepEqual(calls[0], ['api', 'repos/acme/app/pulls/7'])
+    assert.equal(githubPassCheck(() => JSON.stringify({ ...pullBody, head: { sha: SHA, repo: { full_name: 'fork/app' } } })).pull('acme/app', 7)?.isSameRepo, false)
+    assert.equal(githubPassCheck(() => JSON.stringify({ ...pullBody, head: { sha: SHA, repo: null } })).pull('acme/app', 7)?.isSameRepo, false)
+    assert.equal(githubPassCheck(() => JSON.stringify({ ...pullBody, state: 'closed', merged: true })).pull('acme/app', 7)?.state, 'merged')
+    assert.equal(githubPassCheck(() => JSON.stringify({ ...pullBody, draft: true })).pull('acme/app', 7)?.isDraft, true)
+  })
+
+  it('fails to null for an answer it cannot use or a read that fails', () => {
+    for (const run of [() => 'not json', () => { throw new Error('offline') }]) {
+      const source = githubPassCheck(run)
+      assert.deepEqual([source.pull('a/b', 1), source.commits('a/b', 1), source.events('a/b', 1, 'merge-ready'), source.comments('a/b', 1), source.issueBody('a/b', 1)], [null, null, null, null, null])
+    }
+    assert.equal(githubPassCheck(() => '{"state":"open"}').pull('a/b', 1), null)
+  })
+
+  it('reads the commits with their number of parents, the label and force-push events, the comments and an issue body', () => {
+    const calls: (readonly string[])[] = []
+    const lines = (...values: object[]) => values.map((value) => JSON.stringify(value)).join('\n')
+    const answers: string[] = [lines({ sha: SHA, parents: 1 }, { sha: 'b'.repeat(40), parents: 2 }), lines({ event: 'labeled', label: 'merge-ready', at: '2026-12-21T10:05:00Z', actor: 'lead' }, { event: 'labeled', label: 'other', at: '2026-12-21T10:06:00Z', actor: 'lead' }, { event: 'head_ref_force_pushed', label: '', at: '2026-12-21T10:07:00Z', actor: 'lead' }, { event: 'labeled', label: 'merge-ready', at: 'garbled', actor: 'lead' }), lines({ author: 'lead', at: '2026-12-21T10:00:00Z', body: 'go' }), JSON.stringify({ body: 'text' })]
+    const source = githubPassCheck((args) => (calls.push(args), answers.shift() ?? ''))
+    assert.deepEqual(source.commits('acme/app', 7), [{ sha: SHA, parents: 1 }, { sha: 'b'.repeat(40), parents: 2 }])
+    assert.deepEqual(source.events('acme/app', 7, 'merge-ready'), [{ kind: 'label', at: '2026-12-21T10:05:00Z', actor: 'lead' }, { kind: 'force', at: '2026-12-21T10:07:00Z', actor: 'lead' }])
+    assert.deepEqual(source.comments('acme/app', 7), [{ author: 'lead', at: '2026-12-21T10:00:00Z', body: 'go' }])
+    assert.equal(source.issueBody('acme/app', 5), 'text')
+    assert.deepEqual(calls.map((args) => args[1]), ['repos/acme/app/pulls/7/commits?per_page=100', 'repos/acme/app/issues/7/events?per_page=100', 'repos/acme/app/issues/7/comments?per_page=100', 'repos/acme/app/issues/5'])
+    assert.ok(calls.slice(0, 3).every((args) => args.includes('--paginate')))
+  })
+})

@@ -26,7 +26,7 @@ import {
 import { alertsCommand } from './alerts/command.ts'
 import { scheduleOfTeam, type TeamSchedule } from './schedule/team.ts'
 import { tellLeadOfFindings } from './otherteams/tell.ts'
-import { passCommand } from './readergate/pass-command.ts'
+import { passCheckCommand, passCommand } from './readergate/pass-command.ts'
 import { configPath, dispatchOf, loadConfig, stateDir, teamNamesOf, type Config } from './config.ts'
 import { dispatchOnce, formatOnce } from './dispatch/once.ts'
 import { guarded } from './hooks/fail-closed.ts'
@@ -413,8 +413,18 @@ async function main(argv: readonly string[]): Promise<number> {
         const broken = result.broken.map((one) => `${one.repo}#${one.issue}: the markers are broken (only one of them, two or more pairs, or in reverse order). Not rewritten`)
         return [...lines, ...broken, `${result.planned.length} planned, ${result.applied.length} rewritten, ${result.skipped.length} skipped, ${result.broken.length} with broken markers`].join('\n')
       })
-    case 'pass':
-      return needConfig((c, ports) => passCommand(p, c, ports, positional, flags, new Date()))
+    case 'pass': {
+      if (positional[0] === 'check') {
+        if (config === null || ports === null) {
+          print(`There is no configuration, or a value is missing: ${configPath()} (copy config.example.json and edit it)`)
+          return 2
+        }
+        const checked = passCheckCommand(config, ports, positional, flags)
+        print(checked.line)
+        return checked.code
+      }
+      return needConfig((c, prt) => passCommand(p, c, prt, positional, flags, new Date()))
+    }
     case 'alerts':
       return needConfig((c, ports) => alertsCommand(p, c, new Date(), ports))
     case 'dispatch':
