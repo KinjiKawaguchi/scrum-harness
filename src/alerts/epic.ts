@@ -1,6 +1,6 @@
 import { label } from '../board/rules.ts'
 import type { BoardItem, Snapshot } from '../board/types.ts'
-import type { Config } from '../config.ts'
+import { isAssignedTo, type Config } from '../config.ts'
 import { alertsOf } from './config.ts'
 import { itemsByRef } from '../board/priority.ts'
 import { isOpenIssue } from '../dispatch/choose.ts'
@@ -46,7 +46,7 @@ export function epicViews(snapshot: Snapshot, members: readonly MemberState[], c
   const children = snapshot.items.filter((item) => isOpenIssue(item, config) && item.epic !== undefined && item.epic !== null && item.epic !== '' && isOfTeamScope(item, config, itemOf))
   const workStatuses = [config.statuses.backlog, config.statuses.next, config.statuses.doing]
   const parked = alertsOf(config).parkedLabels
-  const busy = new Set(members.filter((member) => member.state === 'busy').map((member) => member.name))
+  const busy = members.filter((member) => member.state === 'busy').map((member) => member.name)
   return [...groupByEpic(children)].flatMap(([epic, openChildren]) => {
     const isLive = openChildren.some((child) => workStatuses.includes(child.status ?? ''))
     const self = snapshot.items.find((item) => item.kind === 'issue' && label(item) === epic)
@@ -54,7 +54,7 @@ export function epicViews(snapshot: Snapshot, members: readonly MemberState[], c
     const isExcludedAuthor = self !== undefined && config.excludeAuthors.includes(self.author ?? '')
     if (!isLive || isParked || isExcludedAuthor || (self !== undefined && self.state !== 'OPEN')) return []
     const doing = openChildren.filter((child) => child.status === config.statuses.doing)
-    const movers = [...new Set(doing.flatMap((child) => (child.assignee !== null && busy.has(child.assignee) ? [child.assignee] : [])))]
+    const movers = busy.filter((name, index) => busy.indexOf(name) === index && doing.some((child) => isAssignedTo(child.assignee, name)))
     return [{ epic, title: self?.title ?? null, openChildren, doing, movers }]
   })
 }

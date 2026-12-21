@@ -1,6 +1,6 @@
 import { label } from '../board/rules.ts'
 import type { BoardItem } from '../board/types.ts'
-import type { Config } from '../config.ts'
+import { isAssignedTo, type Config } from '../config.ts'
 import { OWNER } from '../requests/types.ts'
 import type { MemberState } from '../team/types.ts'
 import { isFinished, workStatusOf } from './work.ts'
@@ -17,7 +17,7 @@ const plural = (count: number, one: string, many: string): string => `${count} $
 /** Refs of the open items assigned to a person that are not finished. */
 function holdingOf(name: string, items: readonly BoardItem[], config: Config): string[] {
   return items
-    .filter((item) => item.kind === 'issue' && item.state === 'OPEN' && item.assignee === name && !isFinished(workStatusOf(item, config)) && workStatusOf(item, config) !== null)
+    .filter((item) => item.kind === 'issue' && item.state === 'OPEN' && isAssignedTo(item.assignee, name) && !isFinished(workStatusOf(item, config)) && workStatusOf(item, config) !== null)
     .map(label)
 }
 

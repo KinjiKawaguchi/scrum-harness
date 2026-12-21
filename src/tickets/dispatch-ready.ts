@@ -1,7 +1,7 @@
 import { isEpic } from '../board/rules.ts'
 import { effectivePriority, itemsByRef, priorityRank } from '../board/priority.ts'
 import type { BoardItem, Snapshot } from '../board/types.ts'
-import type { Config } from '../config.ts'
+import { isAssignedTo, type Config } from '../config.ts'
 import { compareOrder, hasSkipLabel, isHeldByPriority, isOpenIssue, isReleaseIssue } from '../dispatch/choose.ts'
 import type { TicketConfig } from './config.ts'
 import { resolveTicket, type Resolved } from './resolve.ts'
@@ -30,7 +30,7 @@ export function readyTickets(snapshot: Snapshot, config: Config, ticket: TicketC
     if (isEpic(item, snapshot.items) || isTeamEpic(item, ticket.epic)) return []
     if (!isInTeamEpicScope(item, ticket, itemOf)) return []
     const as = takenFor(item)
-    if ((item.assignee ?? '') !== '' && item.assignee !== as) return []
+    if ((item.assignee ?? '') !== '' && !isAssignedTo(item.assignee, as)) return []
     const priority = effectivePriority(item, itemOf)
     if (isHeldByPriority(priority, item.status === config.statuses.backlog && (item.assignee ?? '') === '', config)) return []
     const found = resolveTicket(config, ticket, `${item.repo}#${item.number}`, sessions)
