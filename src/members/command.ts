@@ -1,3 +1,4 @@
+import { memberHomes } from './other-teams.ts'
 import type { Config } from '../config.ts'
 import { shortError } from '../error-text.ts'
 import type { Ports } from '../ports/index.ts'
@@ -181,7 +182,7 @@ function listCommand(config: Config, ports: Ports, flags: Flags, watchdogDeps: W
   if (flags.json === true) return JSON.stringify(memberEntries(config, report, sources, standby, mcp), null, 2)
   const session = config.launch?.tmuxSession
   const waiting = waitingQuestions(report, (name) => (session === undefined ? null : ports.members.screen(session, name)))
-  return formatReport(report, sources, runningVersions(report, signals, ports.sessions), waiting, standby, mcp, config.launchProblems ?? [], config.launch !== undefined, answeredNotes(watchdogDeps))
+  return formatReport(report, sources, runningVersions(report, signals, ports.sessions), waiting, standby, mcp, config.launchProblems ?? [], config.launch !== undefined, answeredNotes(watchdogDeps), watchdogDeps?.paths === undefined ? new Map() : memberHomes(watchdogDeps.paths.dir))
 }
 
 /** `scrum member ...`. Returns the text to print. */
