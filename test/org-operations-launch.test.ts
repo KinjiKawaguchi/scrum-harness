@@ -72,6 +72,16 @@ describe('the launch section', () => {
     for (const launch of refused) assert.ok(isRefused(launch), JSON.stringify(launch))
   })
 
+  it('keeps names short, and takes the edges of the numbers it allows and none beyond them', () => {
+    const long = 'a'.repeat(101)
+    for (const launch of [{ members: { SWE1: { model: long } } }, { members: { SWE1: { effort: long } } }, { defaults: { model: long } }, { ticket: { branchPrefix: `${'a'.repeat(50)}/${'b'.repeat(50)}/` } }, { members: { SWE1: { startupSeconds: 601 } } }, { ticket: { remoteReportMinutes: 1441 } }]) {
+      assert.ok(isRefused(launch), JSON.stringify(launch).slice(0, 80))
+    }
+    const edges = take({ members: { SWE1: { model: 'a'.repeat(100), effort: 'b'.repeat(100), startupSeconds: 5, startupRetries: 0 }, SWE2: { startupSeconds: 600, startupRetries: 5 } }, ticket: { maxSessions: 50, branchPrefix: `${'a'.repeat(49)}/`.repeat(2), remoteReportMinutes: 1440 } })
+    assert.deepEqual(edges.orgOperations?.taken, ['launch'])
+    assert.equal(take({ ticket: { maxSessions: 1, remoteReportMinutes: 1, branchPrefix: '', handoffLabel: 'x' } }).orgOperations?.taken.join(), 'launch')
+  })
+
   it('has nothing to lay a section over when the file has no launch, or no ticket for a ticket key', () => {
     const bare = parseConfig({ ...baseConfig }) as Config
     assert.deepEqual(take({ defaults: { model: 'm' } }, bare).orgOperations?.unread, ['launch'])

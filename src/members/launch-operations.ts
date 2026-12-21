@@ -20,11 +20,15 @@ const TICKET_RULES: Readonly<Record<'maxSessions' | 'branchPrefix' | 'handoffLab
   remoteReportMinutes: (value) => isReportMinutes(value),
 }
 
+/** The most characters of a name the definition gives: it is put on a command line and typed into a window, so it is kept short as well as plain. */
+const MOST_NAME = 100
+const isShort = (value: unknown): boolean => typeof value !== 'string' || value.length <= MOST_NAME
+
 const onlyKeys = (raw: Record<string, unknown>, allowed: readonly string[]): boolean => Object.keys(raw).every((key) => allowed.includes(key))
 
 /** One member's settings (or the defaults) with the definition's keys laid over them; undefined when a key is not one it may give or the result is not a valid entry. */
 function overlaySpec(base: MemberSpec, raw: unknown): MemberSpec | undefined {
-  if (!isObject(raw) || !onlyKeys(raw, SPEC_KEYS)) return undefined
+  if (!isObject(raw) || !onlyKeys(raw, SPEC_KEYS) || !isShort(raw.model) || !isShort(raw.effort)) return undefined
   const merged = { ...base, ...raw }
   return specProblems(merged, '').length === 0 ? (merged as MemberSpec) : undefined
 }
@@ -43,7 +47,7 @@ function overlayMembers(base: Readonly<Record<string, MemberSpec>>, raw: unknown
 
 function overlayTicket(base: TicketConfig | undefined, raw: unknown): TicketConfig | undefined {
   if (base === undefined || !isObject(raw) || !onlyKeys(raw, Object.keys(TICKET_RULES))) return undefined
-  const isValid = Object.entries(raw).every(([key, value]) => TICKET_RULES[key as keyof typeof TICKET_RULES](value))
+  const isValid = isShort(raw.branchPrefix) && Object.entries(raw).every(([key, value]) => TICKET_RULES[key as keyof typeof TICKET_RULES](value))
   return isValid ? { ...base, ...raw } : undefined
 }
 
