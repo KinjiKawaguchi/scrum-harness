@@ -7,7 +7,7 @@ import { watchedIssues } from '../../board/off-board-scope.ts'
 import { scopeToTeam } from '../../board/team-scope.ts'
 import type { BoardItem, OpenIssue, Snapshot } from '../../board/types.ts'
 import type { GhRun } from './gh.ts'
-import { itemNodeSelection, normalizeNodes, type RawNode } from './item-node.ts'
+import { itemNodeSelection, normalizeNodes, teamFieldOf, type RawNode } from './item-node.ts'
 import { readMissingItems } from './off-board.ts'
 import { canTakeFinished, filteredItemsQuery, readPartly } from './partial-read.ts'
 import { assertTeamValue } from './team-field.ts'
@@ -185,11 +185,11 @@ export function shareKeyParts(config: Config): Readonly<Record<string, string>> 
     alerts: yes(alertsOf(config).enabled),
     activity: yes(config.runtime?.activity === true),
     areas: yes(config.launch?.ticket?.areas !== undefined),
-    teamField: yes(config.team !== undefined),
+    teamField: yes(teamFieldOf(config) !== undefined),
     workType: yes(config.fields.workType !== undefined),
     sprint: yes(config.sprint !== undefined),
     points: yes(config.fields.points !== undefined),
-    fieldNames: short(JSON.stringify([config.fields, config.team?.field ?? null, config.sprint?.pointsField ?? null, config.sprint?.overrunField ?? null, config.dispatch?.enabled === true ? config.dispatch.orderField : null])),
+    fieldNames: short(JSON.stringify([config.fields, teamFieldOf(config) ?? null, config.sprint?.pointsField ?? null, config.sprint?.overrunField ?? null, config.dispatch?.enabled === true ? config.dispatch.orderField : null])),
   }
 }
 

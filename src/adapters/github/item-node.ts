@@ -134,6 +134,9 @@ function dispatchItemFields(config: Config): string {
   return field === undefined ? '' : `order: fieldValueByName(name:"${field}"){ ... on ProjectV2ItemFieldNumberValue{ number } }`
 }
 
+/** The board's team field that is read into each item: the team's own (`team.field`), else `boardTeamField`, which a team that owns no part of the board sets to read the same copy as the others. */
+export const teamFieldOf = (config: Config): string | undefined => config.team?.field ?? config.boardTeamField
+
 /**
  * The fields read for one board item (ProjectV2Item). The query that counts the whole board (itemsQuery) and the query that reads items one by one
  * (off-board.ts) read the same fields, so they are placed in one spot here.
@@ -155,7 +158,7 @@ export function itemNodeSelection(config: Config): string {
     ${single('status', config.fields.status)} ${single('reason', config.fields.reason)}
     ${single('owner', config.fields.owner)} ${single('assignee', config.fields.assignee)}
     ${single('priority', config.fields.priority ?? 'Priority')}
-    ${config.team === undefined ? '' : single('team', config.team.field)} ${config.fields.workType === undefined ? '' : single('workType', config.fields.workType)}
+    ${teamFieldOf(config) === undefined ? '' : single('team', teamFieldOf(config) as string)} ${config.fields.workType === undefined ? '' : single('workType', config.fields.workType)}
     since: fieldValueByName(name:"${config.fields.since}"){ ... on ProjectV2ItemFieldDateValue{ date } }
     ${sprintFields(config)} ${dispatchItemFields(config)}
     content{ ... on Issue{ ${issueContent}${issueExtra} } ... on PullRequest{ ${content} createdAt mergedAt ${wantsFamily || config.host === undefined ? 'updatedAt ' : ''}closingIssuesReferences(first:3){ nodes{ number repository{ nameWithOwner } } } } ... on DraftIssue{ title } }`
