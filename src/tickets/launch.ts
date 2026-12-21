@@ -12,6 +12,8 @@ import { expandHome } from '../paths.ts'
 import type { Ports, TicketRead } from '../ports/index.ts'
 import { areaBriefsOf } from './areas.ts'
 import type { TicketConfig } from './config.ts'
+import { estimateGuide } from '../sprint/estimate-guide.ts'
+import { loadCompletions } from '../sprint/completion.ts'
 import { setPointsUsage } from '../sprint/set-points.ts'
 import { firstPrompt, type PromptFacts } from './first-prompt.ts'
 import { approveTrustedImports } from './import-trust.ts'
@@ -59,6 +61,12 @@ export type SessionRequest = {
 const message = (error: unknown): string => shortError(error)
 
 /** What the session is told about handing its pull request over: nothing when the team names no label. */
+/** What a session is told of estimating: the command, the field, and what the finished issues took when the team has a record of them. */
+function estimateOf(config: Config, deps: TicketDeps): NonNullable<PromptFacts['estimate']> {
+  const guide = deps.paths === undefined ? null : estimateGuide(loadCompletions(deps.paths))
+  return { command: setPointsUsage(config), field: config.sprint?.pointsField ?? '', ...(guide === null ? {} : { guide }) }
+}
+
 const handoffOf = (ticket: TicketConfig): PromptFacts['handoff'] => (ticket.handoffLabel === undefined ? undefined : { label: ticket.handoffLabel, requiredChecks: ticket.requiredChecks })
 
 /** Starts the session: the funding pick and the budget gate as for a member, the worktree (kept as it is when it is already there), the window, and the record. */
@@ -87,7 +95,7 @@ export function launchSession(config: Config, ports: Ports, deps: TicketDeps, re
   const makePlan = () => planMember(config, name, stateDir(), process.env.PATH, ports.launchers, {
     pickedEnv: outcome.kind === 'picked' ? outcome.pick.env : {},
     ...(gate.model === undefined ? {} : { model: gate.model }),
-    ticket: { dir, agent: ticket.agent, ...(user === undefined ? {} : { user }), ...(member === undefined ? {} : { member }), message: firstPrompt({ ticket: { ref, title: read.title, body: read.body, comments, othersLeftOut: others }, branch, base, handoff: handoffOf(ticket), ...(config.sprint === undefined ? {} : { estimate: { command: setPointsUsage(config), field: config.sprint.pointsField } }), ...(areas.length === 0 ? {} : { areas }), ...(returned === undefined ? {} : { returned }), ...(restarted === true ? { restarted } : {}) }), denied: deniedToolsOf(keyScopeOf(config), state, projectHookFilesOf(dir)), kept: keptPathsOf(keyScopeOf(config), state, projectHookFilesOf(dir)), env: envOf(ticket.env, found.repo, name) },
+    ticket: { dir, agent: ticket.agent, ...(user === undefined ? {} : { user }), ...(member === undefined ? {} : { member }), message: firstPrompt({ ticket: { ref, title: read.title, body: read.body, comments, othersLeftOut: others }, branch, base, handoff: handoffOf(ticket), ...(config.sprint === undefined ? {} : { estimate: estimateOf(config, deps) }), ...(areas.length === 0 ? {} : { areas }), ...(returned === undefined ? {} : { returned }), ...(restarted === true ? { restarted } : {}) }), denied: deniedToolsOf(keyScopeOf(config), state, projectHookFilesOf(dir)), kept: keptPathsOf(keyScopeOf(config), state, projectHookFilesOf(dir)), env: envOf(ticket.env, found.repo, name) },
   })
   const account = outcome.kind === 'picked' ? `\n${name}: ${describePick(outcome.pick)}` : outcome.kind === 'failed' ? `\n${name}: the account could not be picked (${outcome.reason}); it starts on its own settings` : ''
   if (isDryRun) return `${name}: would start in ${dir} on ${branch} from ${from}, on ${spec.product ?? 'claude-code'}${member === undefined ? '' : ` as the launch entry of ${member}`}${account}`

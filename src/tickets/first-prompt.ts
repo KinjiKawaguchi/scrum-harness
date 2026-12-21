@@ -24,7 +24,7 @@ export type PromptFacts = {
   /** How the session hands its pull request over, from the team's configuration: none when the team names no label */
   readonly handoff?: { readonly label: string; readonly requiredChecks: readonly string[] }
   /** Set when the team estimates its tickets (it has a `sprint` section): how the session gives this ticket its story points, as the command to run */
-  readonly estimate?: { readonly command: string; readonly field: string }
+  readonly estimate?: { readonly command: string; readonly field: string; /** What the team's finished issues took by their points (`estimateGuide`), when there are enough of them */ readonly guide?: string }
   /** The briefs of the ticket's areas, from the team's configuration (`launch.ticket.areas`), in the order of the list: none when its areas give none */
   readonly areas?: readonly AreaBrief[]
 }
@@ -49,7 +49,7 @@ function endingOf(handoff: PromptFacts['handoff']): string {
  * those commands until the ticket has points, so the instruction is also the way out of the refusal.
  */
 const estimateText = (estimate: NonNullable<PromptFacts['estimate']>): string =>
-  `Before you commit, push or open a pull request, estimate this ticket: read it and the code it touches, choose the story points the work needs, and give them with one line of reason: ${estimate.command}. It writes the board's ${estimate.field} field and a comment on the issue with the reason. Your commit, push, pull request and hand-over are refused until the ticket has points. Give the size you find, with what makes it that size (what you read, what must change, what is uncertain); a number taken for lack of a reason, or the middle one by habit, is not an estimate. If the ticket has points already, leave them.`
+  `Before you commit, push or open a pull request, estimate this ticket: read it and the code it touches, choose the story points the work needs, and give them with one line of reason: ${estimate.command}. It writes the board's ${estimate.field} field and a comment on the issue with the reason. Your commit, push, pull request and hand-over are refused until the ticket has points. Give the size you find, with what makes it that size (what you read, what must change, what is uncertain); a number taken for lack of a reason, or the middle one by habit, is not an estimate. If the ticket has points already, leave them.${estimate.guide === undefined ? '' : `\n${estimate.guide}`}`
 
 /** The team's brief for the ticket's area: the team's own words, which the session follows like the rest of this message (unlike the ticket's text). */
 const areaText = (area: AreaBrief): string =>

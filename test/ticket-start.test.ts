@@ -241,6 +241,18 @@ describe('the first message of a start', () => {
     const x = world()
     startTicket(sprinting, x.ports, depsOf(q), 'app#42', false)
     assert.match(JSON.stringify(x.started[0]), /estimate this ticket.*points set <repo>#<number> <points> --basis .*points: one of 1, 2, 3/)
+    assert.doesNotMatch(JSON.stringify(x.started[0]), /issues this team finished took/)
+  })
+
+  it('gives it what the team\'s finished issues took when the record has enough of them', () => {
+    const sprinting = { ...config, sprint: { checkpoints: ['10:00'], utcOffset: '+09:00', pointsField: 'Points', pointBudgets: { '1': 1, '2': 1, '3': 2 } } } as Config
+    const p = state()
+    const finished = [1, 2, 3, 4, 5].map((n) => JSON.stringify({ label: `app#${n}`, points: n < 4 ? 3 : 1, budget: 2, effort: 2, detectedAt: '2026-12-01T00:00:00.000Z', status: 'Done', exact: true }))
+    mkdirSync(dirname(p.completions), { recursive: true })
+    writeFileSync(p.completions, `${finished.join('\n')}\n`)
+    const w = world()
+    startTicket(sprinting, w.ports, depsOf(p), 'app#42', false)
+    assert.match(JSON.stringify(w.started[0]), /What the 5 issues this team finished took.*3 points: 3 issues \(60%\)/)
   })
 })
 
