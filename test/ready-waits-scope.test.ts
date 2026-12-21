@@ -70,15 +70,6 @@ describe('T-READY-WAITS counts only the work a member of the team could be hande
     assert.match(rules(configOf(), own, { snapshot: snapshot([next(50)]), ticketSessions: [session({ deadSince: minutesAgo(10) })] })[0] ?? '', /app#50/)
   })
 
-  it('does not ask a reader on standby to take a ticket, and still asks a reader that is not, and a member on standby who is no reader', () => {
-    const own = machine({})
-    const config = configOf({ readerGate: { repos: ['example-org/app'], readers: ['Red'], minutes: 30 } })
-    const found = (names: readonly string[], onStandby: readonly string[]) =>
-      lintAll({ snapshot: snapshot([next(50)]), members: names.map(idle), standby: standby(...onStandby), acks: [], config, now: NOW, stateDir: own }).active.filter((one) => one.rule === 'T-READY-WAITS').map((one) => one.subject)
-    assert.deepEqual(found(['Alice', 'Red'], ['Alice', 'Red']), ['Alice'])
-    assert.deepEqual(found(['Red'], []).length, 0, 'a reader that is not on standby is reported by T-IDLE, as any member is')
-  })
-
   it('sees no team in a folder that holds a crowd of folders, which is no folder of teams', () => {
     const own = machine({ 'epic-1': 'example-org/app#1' })
     assert.equal(rules(configOf(), own).length, 1)

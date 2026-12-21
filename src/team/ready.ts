@@ -6,7 +6,6 @@ import { SCRUM_CLI } from '../cli-path.ts'
 import { candidatesFor } from '../dispatch/choose.ts'
 import { makeFinding, type Finding } from '../findings/types.ts'
 import type { Standby } from '../members/standby.ts'
-import { isReader } from '../readergate/rules.ts'
 import type { TicketScope } from '../tickets/scope.ts'
 import type { MemberState } from './types.ts'
 
@@ -47,20 +46,18 @@ export function readyNamed(snapshot: Snapshot, ready: readonly Snapshot['items']
  * that member: open, not blocked, not an epic's release or skipped by label, in Next and assigned to it or unassigned (or in Backlog and assigned to it), not
  * deferred, on the team's part of the board; they are named in the board's order (the highest priority first). Medium: the lead either gives the member work
  * or states why not, and a standby's reason (the budget, the order of reviews) is shown next to the work so that it is a stated choice and not a silence.
- * Work that is not the team's to hand out is not counted (`workScope`: another team's Epic, an item a running session works on). A reader (`readerGate.readers`) on standby is
- * not reported: its standby is the lead's word that it reads and does not take tickets, and a reader that is no longer on standby is asked as any member is.
+ * Work that is not the team's to hand out is not counted (`workScope`: another team's Epic, an item a running session works on).
  * It is the finding of a member whose T-IDLE is not raised (on standby, or acknowledged); `skip` holds the names of members that have one, or are stuck, or are held.
  */
 export function lintReadyWaits(members: readonly MemberState[], standby: readonly Standby[], snapshot: Snapshot | null, config: Config, scope: TicketScope, now: Date, skip: ReadonlySet<string>): readonly Finding[] {
   if (snapshot === null) return []
   return members.flatMap((member): readonly Finding[] => {
     if (member.state !== 'idle' || member.since === null || skip.has(member.name)) return []
-    const reason = standby.find((one) => one.name === member.name)?.reason
-    if (reason !== undefined && isReader(config, member.name)) return []
     const minutes = minutesSince(member.since, now)
     if (minutes < READY_IDLE_MINUTES) return []
     const ready = readyFor(snapshot, member.name, config, scope)
     if (ready.length === 0) return []
+    const reason = standby.find((one) => one.name === member.name)?.reason
     return [
       makeFinding({
         rule: 'T-READY-WAITS',
