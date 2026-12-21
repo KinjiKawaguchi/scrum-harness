@@ -74,6 +74,9 @@
     "epicPushMinutes": 1440,
     "emptyPushMinutes": 60
   },
+  "otherTeams": {
+    "enabled": false
+  },
   "readerGate": {
     "repos": ["example-org/app"],
     "readers": ["bob", "carol"],

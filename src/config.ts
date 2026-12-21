@@ -6,6 +6,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { parseLinks, type LinksConfig } from './links/config.ts'
 import { parseAlerts, type AlertsConfig } from './alerts/config.ts'
+import { parseOtherTeams, type OtherTeamsConfig } from './otherteams/config.ts'
 import { readRuntime, type RuntimeConfig } from './agency-runtime/config.ts'
 import { parseAdapterModule, type AdaptersConfig } from './adapter-module.ts'
 import { parseOffBoardScope, type OffBoardScope } from './board/off-board-scope.ts'
@@ -148,7 +149,7 @@ export const DEFAULT_DISPATCH: DispatchConfig = { enabled: false, baseBranch: 'm
 
 export type Config = ProjectConfig &
   Tuning &
-  Adapters & { readonly sprint?: SprintConfig; readonly dispatch?: DispatchConfig; readonly links?: LinksConfig; readonly alerts?: AlertsConfig; readonly runtime?: RuntimeConfig; /** What the runtime section holds that is not read (M-RUNTIME-UNREAD) */ readonly runtimeProblems?: readonly string[]; readonly readerGate?: ReaderGateConfig; readonly team?: TeamScope; /** Who may freeze this team besides its lead (see freeze/leads.ts) */ readonly freeze?: FreezeConfig; readonly mergeNotice?: MergeNoticeConfig; readonly host?: string; /** The lead of the unit above this team, told by agent message when this team's lead has stood at a permission prompt for `waitingMinutes` (see team/lead-wait.ts) */ readonly upperLead?: PromptLead; /** How long ready work may wait unassigned with no member idle before the lead is told to add members (`waitHours`, 24 when absent, 0 for never; see team/staffing.ts) */ readonly staffing?: { readonly waitHours?: number }; /** The unit of the org definition this team is (`orgUnit`), when the unit's id is not the team's name in `runtime.talk.team` */ readonly orgUnit?: string; readonly claudeConfigDirs?: readonly string[]; readonly offBoard?: OffBoardScope; readonly launch?: LaunchConfig; readonly launchProblems?: readonly LaunchProblem[]; readonly adapters?: AdaptersConfig; readonly hookTools?: readonly string[] }
+  Adapters & { readonly sprint?: SprintConfig; readonly dispatch?: DispatchConfig; readonly links?: LinksConfig; readonly alerts?: AlertsConfig; /** The lead of other teams on this machine reads their findings (see `otherteams/`) */ readonly otherTeams?: OtherTeamsConfig; readonly runtime?: RuntimeConfig; /** What the runtime section holds that is not read (M-RUNTIME-UNREAD) */ readonly runtimeProblems?: readonly string[]; readonly readerGate?: ReaderGateConfig; readonly team?: TeamScope; /** Who may freeze this team besides its lead (see freeze/leads.ts) */ readonly freeze?: FreezeConfig; readonly mergeNotice?: MergeNoticeConfig; readonly host?: string; /** The lead of the unit above this team, told by agent message when this team's lead has stood at a permission prompt for `waitingMinutes` (see team/lead-wait.ts) */ readonly upperLead?: PromptLead; /** How long ready work may wait unassigned with no member idle before the lead is told to add members (`waitHours`, 24 when absent, 0 for never; see team/staffing.ts) */ readonly staffing?: { readonly waitHours?: number }; /** The unit of the org definition this team is (`orgUnit`), when the unit's id is not the team's name in `runtime.talk.team` */ readonly orgUnit?: string; readonly claudeConfigDirs?: readonly string[]; readonly offBoard?: OffBoardScope; readonly launch?: LaunchConfig; readonly launchProblems?: readonly LaunchProblem[]; readonly adapters?: AdaptersConfig; readonly hookTools?: readonly string[] }
 
 /** The lead and the members, each name once (the lead may also be listed in `members`). */
 export const teamNamesOf = (config: Config): readonly string[] => [...new Set([config.techlead, ...config.members])]
@@ -269,11 +270,12 @@ export function parseConfig(raw: unknown): Config | null {
     REQUIRED_OBJECTS.every((key) => typeof record[key] === 'object' && record[key] !== null) &&
     isValidWorkTypeField(record.fields)
   if (!isValid || (record.host !== undefined && !isHostName(record.host)) || (record.orgUnit !== undefined && !isOrgUnitId(record.orgUnit)) || (record.upperLead !== undefined && !isPromptLead(record.upperLead)) || !isValidConfigDirs(record.claudeConfigDirs) || !isValidHookTools(record.hookTools)) return null
-  const { sprint: rawSprint, dispatch: rawDispatch, links: rawLinks, alerts: rawAlerts, runtime: rawRuntime, team: rawTeam, freeze: rawFreeze, mergeNotice: rawMergeNotice, launch: rawLaunch, offBoard: rawOffBoard, readerGate: rawReaderGate, adapters: rawAdapters, ...rest } = record
+  const { sprint: rawSprint, dispatch: rawDispatch, links: rawLinks, alerts: rawAlerts, otherTeams: rawOtherTeams, runtime: rawRuntime, team: rawTeam, freeze: rawFreeze, mergeNotice: rawMergeNotice, launch: rawLaunch, offBoard: rawOffBoard, readerGate: rawReaderGate, adapters: rawAdapters, ...rest } = record
   const sprint = parseSprint(rawSprint)
   const dispatch = parseDispatch(rawDispatch)
   const links = parseLinks(rawLinks)
   const alerts = parseAlerts(rawAlerts)
+  const otherTeams = parseOtherTeams(rawOtherTeams)
   const { runtime, problems: runtimeProblems } = readRuntime(rawRuntime)
   const team = parseTeamScope(rawTeam)
   const freeze = parseFreeze(rawFreeze)
@@ -295,6 +297,7 @@ export function parseConfig(raw: unknown): Config | null {
     ...(dispatch === undefined ? {} : { dispatch }),
     ...(links === undefined ? {} : { links }),
     ...(alerts === undefined ? {} : { alerts }),
+    ...(otherTeams === undefined ? {} : { otherTeams }),
     ...(runtime === undefined ? {} : { runtime }),
     ...(runtimeProblems.length === 0 ? {} : { runtimeProblems }),
     ...(team === undefined ? {} : { team }),
