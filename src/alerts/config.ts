@@ -1,4 +1,5 @@
 import type { Config } from '../config.ts'
+import type { TeamContext } from '../config-operations.ts'
 import { parseMainWatch, type MainWatchConfig } from '../mainwatch/config.ts'
 
 /**
@@ -70,15 +71,21 @@ export function parseAlerts(raw: unknown): AlertsConfig | undefined {
   }
 }
 
+const isWithinRepos = (watch: MainWatchConfig | undefined, team: TeamContext): boolean => {
+  const own = new Set(team.repos.map((repo) => repo.toLowerCase()))
+  return (watch?.repos ?? []).every((repo) => own.has(repo.toLowerCase()))
+}
+
 /**
  * The alerts section as the org's definition gives it, or undefined for a shape it does not have. `isDesktopEnabled` is a setting of the machine the harness runs on
  * (whether it can show a desktop notification), so the definition does not give it: a section that holds it is refused, and the value in use is the configuration file's
- * (`own`), or the default when the file has none.
+ * (`own`), or the default when the file has none. The repositories it watches (`mainWatch.repos`) must be among the team's own (`team.repos`, where the team's board is
+ * connected): a repository outside them refuses the section, so a definition cannot make the harness read, or run again, the checks of a repository that is not the team's.
  */
-export function parseAlertsFromDefinition(raw: unknown, own: unknown): AlertsConfig | undefined {
+export function parseAlertsFromDefinition(raw: unknown, own: unknown, team: TeamContext): AlertsConfig | undefined {
   if (typeof raw !== 'object' || raw === null || 'isDesktopEnabled' in raw) return undefined
   const parsed = parseAlerts(raw)
-  if (parsed === undefined) return undefined
+  if (parsed === undefined || !isWithinRepos(parsed.mainWatch, team)) return undefined
   const ownDesktop = typeof own === 'object' && own !== null ? (own as Partial<AlertsConfig>).isDesktopEnabled : undefined
   return { ...parsed, isDesktopEnabled: typeof ownDesktop === 'boolean' ? ownDesktop : DEFAULT_ALERTS.isDesktopEnabled }
 }

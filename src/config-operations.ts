@@ -23,8 +23,14 @@ export type OrgOperations = {
   readonly skippedAgents?: readonly SkippedAgent[]
 }
 
-/** The sections that can be taken from the definition, each with the reader that checks its shape (the one the file's section goes through), undefined for a shape it refuses. */
-export type SectionReaders = Readonly<Record<string, (raw: unknown, own: unknown) => unknown>>
+/** What a reader may check a section against: what the team is, by the configuration file (the repositories the team's board is connected to). */
+export type TeamContext = { readonly repos: readonly string[] }
+
+/**
+ * The sections that can be taken from the definition, each with the reader that checks its shape (the one the file's section goes through), undefined for a shape it refuses.
+ * A reader is also given the file's own section and what the team is (`TeamContext`), so that a section can keep a value of the file's or be refused for naming what is not the team's.
+ */
+export type SectionReaders = Readonly<Record<string, (raw: unknown, own: unknown, team: TeamContext) => unknown>>
 
 const isSame = (a: unknown, b: unknown): boolean => {
   try {
@@ -42,7 +48,7 @@ function readSections(config: Config, operations: Readonly<Record<string, unknow
   const sections: Record<string, unknown> = {}
   for (const [name, raw] of Object.entries(operations)) {
     const own = (config as Record<string, unknown>)[name]
-    const value = Object.hasOwn(readers, name) ? readers[name]?.(raw, own) : undefined
+    const value = Object.hasOwn(readers, name) ? readers[name]?.(raw, own, { repos: config.repos }) : undefined
     if (value === undefined) {
       unread.push(name)
       continue

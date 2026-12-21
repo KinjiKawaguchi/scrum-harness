@@ -392,6 +392,19 @@ describe('the alerts section', () => {
     assert.deepEqual(taken.orgOperations?.differs, ['alerts'])
   })
 
+  it('watches only repositories of the team: one outside the file\'s repos refuses the section, whatever the case of the name', () => {
+    const inside = withOperations(file, applied({ alerts: { enabled: true, mainWatch: { repos: ['EXAMPLE-ORG/App', 'example-org/app-mobile'] } } }), SECTION_READERS)
+    assert.deepEqual(inside.alerts?.mainWatch?.repos, ['EXAMPLE-ORG/App', 'example-org/app-mobile'])
+    for (const repos of [['example-org/app', 'example-org/elsewhere'], ['other-org/app'], ['example-org/app-mobile2']]) {
+      const taken = withOperations(file, applied({ alerts: { enabled: true, mainWatch: { repos } } }), SECTION_READERS)
+      assert.deepEqual(taken.alerts, file.alerts, JSON.stringify(repos))
+      assert.deepEqual(taken.orgOperations?.unread, ['alerts'], JSON.stringify(repos))
+    }
+    assert.deepEqual(withOperations(file, applied({ alerts: { enabled: true } }), SECTION_READERS).orgOperations?.taken, ['alerts'])
+    const mixed = parseConfig({ ...baseConfig, repos: ['Example-Org/App'] }) as Config
+    assert.deepEqual(withOperations(mixed, applied({ alerts: { enabled: true, mainWatch: { repos: ['example-org/app'] } } }), SECTION_READERS).orgOperations?.taken, ['alerts'])
+  })
+
   it('leaves the desktop notification to the machine: the file\'s value stays, and the default is used when the file has none', () => {
     assert.equal(withOperations(file, applied({ alerts: ALERTS }), SECTION_READERS).alerts?.isDesktopEnabled, false)
     const bare = parseConfig({ ...baseConfig }) as Config
