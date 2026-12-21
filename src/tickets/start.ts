@@ -2,6 +2,7 @@ import { hostname } from 'node:os'
 import type { Config } from '../config.ts'
 import type { Ports } from '../ports/index.ts'
 import { claimItem, claimProblem } from './claim.ts'
+import { freshBranchOf } from './fresh-branch.ts'
 import { launchSession, type TicketDeps } from './launch.ts'
 import { isHere, placementOf, type Placement } from './machines.ts'
 import { labelOf } from './ref.ts'
@@ -57,7 +58,9 @@ export function startTicket(config: Config, ports: Ports, deps: TicketDeps, text
   const claiming = deps.starter === undefined && ticket.dispatch !== undefined ? { ...deps, starter: ticket.dispatch.as } : deps
   const taken = claimProblem(config, claiming, repo, ref)
   if (taken !== null) return `${name}: not started: ${taken}`
-  const launched = launchSession(config, ports, deps, { found, branch: found.branch, read, base: base.branch, from: base.branch, ...(deps.starter === undefined ? {} : { member: deps.starter }), isDryRun })
+  const branch = freshBranchOf(ports, repo, found.branch)
+  if (typeof branch !== 'string') return `${name}: not started: ${branch.problem}`
+  const launched = launchSession(config, ports, deps, { found, branch, read, base: base.branch, from: base.branch, ...(deps.starter === undefined ? {} : { member: deps.starter }), isDryRun })
   const note = isDryRun || launched.includes(': not started') ? null : claimItem(config, ports, claiming, repo, ref)
   return note === null ? launched : `${launched}\n${name}: ${note}`
 }
