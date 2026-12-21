@@ -238,6 +238,18 @@ function parseDispatch(raw: unknown): DispatchConfig | undefined {
   }
 }
 
+/**
+ * The dispatch section as the org's definition gives it, or undefined for a shape it does not have. `scriptDir` names a folder of programs that are run, so it is a setting of
+ * the machine: a section that holds it is refused, and the value in use is the configuration file's (`own`), or none.
+ */
+export function parseDispatchFromDefinition(raw: unknown, own: unknown): DispatchConfig | undefined {
+  if (typeof raw !== 'object' || raw === null || 'scriptDir' in raw) return undefined
+  const parsed = parseDispatch(raw)
+  const ownDir = typeof own === 'object' && own !== null ? (own as Partial<DispatchConfig>).scriptDir : undefined
+  if (parsed === undefined) return undefined
+  return typeof ownDir === 'string' ? { ...parsed, scriptDir: ownDir } : parsed
+}
+
 /** The name of the work type field, when given, is text; it goes into a query. */
 const isValidWorkTypeField = (fields: unknown): boolean => {
   const name = (fields as { readonly workType?: unknown }).workType
@@ -320,7 +332,7 @@ export function configPath(dir: string = stateDir()): string {
 
 /** null if the config is absent or broken. The hook finishes without doing anything. */
 /** The sections of the configuration that can be taken from the org's definition, each with the reader its own text goes through. A section is one more entry here. */
-export const SECTION_READERS = { sprint: parseSprint, staffing: parseStaffing, readerGate: (raw: unknown) => parseReaderGate(raw) ?? undefined, alerts: parseAlertsFromDefinition, otherTeams: parseOtherTeamsFromDefinition, upperLead: parseUpperLeadFromDefinition } satisfies SectionReaders
+export const SECTION_READERS = { sprint: parseSprint, staffing: parseStaffing, readerGate: (raw: unknown) => parseReaderGate(raw) ?? undefined, alerts: parseAlertsFromDefinition, otherTeams: parseOtherTeamsFromDefinition, upperLead: parseUpperLeadFromDefinition, dispatch: parseDispatchFromDefinition } satisfies SectionReaders
 
 export function loadConfig(dir: string = stateDir()): Config | null {
   try {
