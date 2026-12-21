@@ -1,4 +1,4 @@
-import { appendFileSync, linkSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, closeSync, existsSync, constants, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { randomBytes } from 'node:crypto'
 import { dirname, join } from 'node:path'
 import { stateDir } from './config.ts'
@@ -6,9 +6,24 @@ import { stateDir } from './config.ts'
 export type Paths = ReturnType<typeof paths>
 
 /** Locations inside the state directory (~/.claude/scrum). */
-export function paths(dir: string = stateDir()) {
+export function paths(dir: string = stateDir(), drop: string | undefined = process.env.SCRUM_DROP_DIR) {
+  // A session that runs as another operating-system user (see tickets/machines.ts) writes what its hooks report under `drop` and nowhere else of the state directory.
+  const dropped = (...parts: readonly string[]): string => join(drop ?? dir, ...(drop === undefined ? ['cache'] : []), ...parts)
   return {
     dir,
+    /** Where the sessions of a team's operating-system user report: the harness's own user writes nothing here and reads it as data (see store.ts `readDropJson`) */
+    dropDir: join(dir, 'drop'),
+    /** Whether this process runs as the team's operating-system user, which writes only into the drop folders and not into the harness's stores */
+    isDropUser: drop !== undefined,
+    dropShellRuns: join(dir, 'drop', 'shell-runs'),
+    dropAuthRefusals: join(dir, 'drop', 'auth-refusals'),
+    /** The user id of the team's operating-system user, written by the setup script: a note in a drop folder counts only when that user's account wrote it */
+    dropTeamUid: join(dir, 'drop', 'team-uid'),
+    /** What a member's session of the team's user leaves for the harness's user (`sessions`: that it is there; `shown`: the frames it took; `replies`: what it said last), and what the harness's user leaves for it (`inbox`: the frames of messages, in a folder only the harness's user can write; see talk/drop-session.ts) */
+    dropSessions: join(dir, 'drop', 'sessions'),
+    dropShown: join(dir, 'drop', 'shown'),
+    dropReplies: join(dir, 'drop', 'replies'),
+    dropInbox: join(dir, 'drop', 'inbox'),
     snapshot: join(dir, 'cache', 'board.json'),
     /** A copy of the board copy from the last successful re-fetch. Only the re-fetch writes it (it does not change even when a hook or dispatch corrects Status and rewrites board.json) */
     fetchedSnapshot: join(dir, 'cache', 'board-fetched.json'),
@@ -36,6 +51,16 @@ export function paths(dir: string = stateDir()) {
     startFailures: join(dir, 'cache', 'member-start-failed.json'),
     /** The account each member started on, or why its start was refused (see members/funding.ts) */
     memberSources: join(dir, 'cache', 'member-source.json'),
+    /** The ids of the proofs of the node that were taken, one empty file each, kept for as long as a proof can still pass (see agency-runtime/node-proof.ts) */
+    nodeProofIds: join(dir, 'cache', 'node-proof-ids'),
+    /** When the last call that changes work was taken without a proof of the node, and how many were (the mode `warn`) */
+    nodeProofUnsigned: join(dir, 'cache', 'node-proof-unsigned.json'),
+    /** The latest figures of the KPIs the team's plan aims at, as the last `view` call that carried them handed them (see agency-runtime/figures.ts) */
+    kpiFigures: join(dir, 'cache', 'kpi-figures.json'),
+    /** The teams below this team's unit that the node last said need members, as the last `view` call handed them (see agency-runtime/needs-members.ts) */
+    needsBelow: join(dir, 'cache', 'needs-below.json'),
+    /** The members the harness started as the team's operating-system user, and as which user (see members/user-members.ts) */
+    memberUsers: join(dir, 'cache', 'member-users.json'),
     /** The login directories of the node's funding sources (see members/funding-dirs.ts) */
     fundingDirs: join(dir, 'cache', 'funding-dirs.json'),
     /** When a move of each member was last tried (see members/move.ts) */
@@ -65,6 +90,19 @@ export function paths(dir: string = stateDir()) {
     agentGrants: join(dir, 'cache', 'agent-grants.json'),
     /** What the last refresh found of the watched main branches (see mainwatch/refresh.ts) */
     mainChecks: join(dir, 'cache', 'main-checks.json'),
+    /** The pull requests that wait for the reader's PASS, as the last refresh found them (see readergate/record.ts) */
+    readerGate: join(dir, 'cache', 'reader-gate.json'),
+    passPosts: join(dir, 'cache', 'pass-posts.jsonl'),
+    otherTeams: join(dir, 'cache', 'other-teams.json'),
+    otherTold: join(dir, 'cache', 'other-told.json'),
+    /** The sessions whose login was refused and have not worked since, one file per session (see team/auth-refusal.ts) */
+    authRefusals: dropped('auth-refusals'),
+    /** The shell commands each session is still waiting for, one file per session (see team/shell-wait.ts) */
+    shellRuns: dropped('shell-runs'),
+    /** When the team's lead began to wait at a permission prompt, and whether the lead above was told of it (see team/lead-wait.ts) */
+    leadWait: join(dir, 'cache', 'lead-wait.json'),
+    readySince: join(dir, 'cache', 'ready-since.json'),
+    blockedByUnread: join(dir, 'cache', 'blocked-by-unread.json'),
     heartbeats: join(dir, 'team'),
     /** Each session's state changes, one per line, for the time a member was busy or idle (see team/state-log.ts) */
     memberStates: join(dir, 'log', 'member-states.jsonl'),
@@ -76,7 +114,7 @@ export function paths(dir: string = stateDir()) {
     notices: join(dir, 'notices'),
     /** What each write an agent made through the node was answered, by its `writeId` (see agency-runtime/write-id.ts). Only the harness's user reads it */
     writes: join(dir, 'writes'),
-    identity: join(dir, 'identity'),
+    identity: drop === undefined ? join(dir, 'identity') : join(drop, 'identity'),
     acks: join(dir, 'acks.json'),
     notified: join(dir, 'notify', 'notified.json'),
     blocked: join(dir, 'notify', 'blocked.json'),
@@ -110,6 +148,8 @@ export function paths(dir: string = stateDir()) {
     /** A lock held while reading, correcting, and writing the detection state. So that watch processes do not notify twice */
     alertsLock: join(dir, 'cache', 'alerts.lock'),
     /** The lock of each member's watch process */
+    /** A lock held while a ticket session's worktree is looked for and made, so that two starts of the same ticket do not both find it missing */
+    ticketStartLock: (name: string) => join(dir, 'cache', 'ticket-start', `${name}.lock`),
     memberWatchLock: (name: string) => join(dir, 'cache', `dispatch-watch-${name}.lock`),
   }
 }
@@ -122,6 +162,98 @@ export function readJson<T>(path: string, fallback: T): T {
   }
 }
 
+/** The most a file of a drop folder may hold: what a session reports is short. */
+export const DROP_FILE_MAX = 64 * 1024
+
+/**
+ * The text of an open file, at most `max` bytes of it: one byte more is asked for, so a file that grew after it was measured (or one that is longer than said) is
+ * told by a buffer that fills. null when it does.
+ */
+export function readBounded(descriptor: number, max: number): string | null {
+  const buffer = Buffer.alloc(max + 1)
+  let length = 0
+  while (length < buffer.length) {
+    const count = readSync(descriptor, buffer, length, buffer.length - length, null)
+    if (count === 0) return buffer.toString('utf8', 0, length)
+    length += count
+  }
+  return null
+}
+
+/**
+ * Reads JSON that a session of another user left in a drop folder, as data and nothing else: the file is opened without following a link and without waiting
+ * (a pipe that no one writes would hold the reader), and it must be a plain file with one name (a second name is a hard link, which can be to a file of the
+ * harness user's), not the harness user's own, and no longer than `DROP_FILE_MAX` as read. `fallback` when it is none of that or is not JSON.
+ * `teamUid`, when it is known, is the only user whose files are taken: the account that the setup made for the team, so that what another account left in the folder (the team's
+ * state moved from one user to another, a file of a former user) is not taken for it. `ownUid` is the user whose files are not taken; a test gives one that no file has to set a check apart from the rest. `afterMeasured` is called between the
+ * measuring of the file and its reading, which is where the user can make the file longer; a test does that there.
+ * The checks of the kind and of the size at the measuring give the same result as the bounded read for a folder, a pipe and a long file, and are kept as the plain
+ * statement of what is taken.
+ */
+export function readDropJson<T>(path: string, fallback: T, ownUid: number | undefined = process.getuid?.(), afterMeasured: (descriptor: number) => void = () => undefined, teamUid?: number): T {
+  let descriptor: number | null = null
+  try {
+    descriptor = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+    const stat = fstatSync(descriptor)
+    if (!stat.isFile() || stat.nlink !== 1 || stat.size > DROP_FILE_MAX || stat.uid === ownUid || (teamUid !== undefined && stat.uid !== teamUid)) return fallback
+    afterMeasured(descriptor)
+    const text = readBounded(descriptor, DROP_FILE_MAX)
+    return text === null ? fallback : (JSON.parse(text) as T)
+  } catch {
+    return fallback
+  } finally {
+    if (descriptor !== null) closeSync(descriptor)
+  }
+}
+
+/**
+ * JSON from a file that only the harness's user is to have made, and that decides something: opened without following a link and checked on the descriptor (a plain file
+ * with one name, owned by `owner`, no longer than `max` as read), else `fallback`. `owner` is the harness's user; a test gives another.
+ */
+export function readOwnJson<T>(path: string, fallback: T, max: number, owner: number | undefined = process.getuid?.()): T {
+  let descriptor: number | null = null
+  try {
+    descriptor = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+    const stat = fstatSync(descriptor)
+    if (!stat.isFile() || stat.nlink !== 1 || stat.size > max || (owner !== undefined && stat.uid !== owner)) return fallback
+    const text = readBounded(descriptor, max)
+    return text === null ? fallback : (JSON.parse(text) as T)
+  } catch {
+    return fallback
+  } finally {
+    if (descriptor !== null) closeSync(descriptor)
+  }
+}
+
+/**
+ * The user id the setup script wrote for the team's user, or undefined when there is none (a state folder set up before it was written) or it is not a number. The file
+ * is the harness user's: it is opened without following a link and checked on the descriptor, so a link, a folder, a file of another owner and one with a second name
+ * are none (`owner` is the user it must belong to; a test gives another).
+ */
+export function readTeamUid(path: string, owner: number | undefined = process.getuid?.()): number | undefined {
+  let descriptor: number | null = null
+  try {
+    descriptor = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+    const stat = fstatSync(descriptor)
+    if (!stat.isFile() || stat.nlink !== 1 || (owner !== undefined && stat.uid !== owner)) return undefined
+    const text = readBounded(descriptor, 64)?.trim()
+    return text !== undefined && /^[0-9]{1,10}$/.test(text) ? Number(text) : undefined
+  } catch {
+    return undefined
+  } finally {
+    if (descriptor !== null) closeSync(descriptor)
+  }
+}
+
+/** Removes a name from a drop folder, a plain file or a link and nothing below it (a folder put there stays), and never fails: a session can put anything there. */
+export function removeDropEntry(path: string): void {
+  try {
+    unlinkSync(path)
+  } catch {
+    // A folder, or a name that is gone: left as it is.
+  }
+}
+
 export function readText(path: string): string {
   try {
     return readFileSync(path, 'utf8')
@@ -131,16 +263,27 @@ export function readText(path: string): string {
 }
 
 /** Writes to a temporary file and then replaces, so that a reader does not see a half-written file. */
+/**
+ * The mode of a file the harness makes in its state folder, whatever the umask of the process says: the owner writes it and the group of the folder reads it. The
+ * setup script makes the state folder's group the team's operating-system user's (with the group bit set on the folder, so a file made in it has that group),
+ * which is how that user reads the records its hook needs. The folder closes it to everyone else.
+ */
+const STATE_FILE_MODE = 0o640
+
 export function writeJson(path: string, value: unknown): void {
   mkdirSync(dirname(path), { recursive: true })
   const tmp = `${path}.${process.pid}.tmp`
   writeFileSync(tmp, `${JSON.stringify(value, null, 1)}\n`)
+  // A mode given to the write is cut by the umask; setting it after is not.
+  chmodSync(tmp, STATE_FILE_MODE)
   renameSync(tmp, path)
 }
 
 export function appendLine(path: string, line: string): void {
   mkdirSync(dirname(path), { recursive: true })
+  const isNew = !existsSync(path)
   appendFileSync(path, `${line}\n`)
+  if (isNew) chmodSync(path, STATE_FILE_MODE)
 }
 
 export function isPidAlive(pid: number): boolean {
@@ -175,6 +318,12 @@ function isOwnPidAlive(pid: number): boolean {
   } catch {
     return false
   }
+}
+
+/** Whether a process that is alive holds the lock at `path`; nothing is taken or changed. */
+export function isLockHeld(path: string): boolean {
+  const owner = holderOf(path)
+  return Number.isInteger(owner) && owner > 0 && isOwnPidAlive(owner)
 }
 
 /** What `tryLock` asks of the process it runs in: whose pid it writes, and how it tells a process of this user from one that is gone. A test plays two processes with them. */
@@ -305,6 +454,21 @@ export function withLock<T>(path: string, waitMs: number, work: () => T): { read
     return { value: work() }
   } finally {
     releaseLock(path)
+  }
+}
+
+/**
+ * Runs `work`, which reads a record, sends a notice and writes the record, while holding a lock of the record's own (`<record>.lock`), so that two refreshes that run at the
+ * same instant do not both read the record before either has written it and so tell the same thing twice. When another process holds the lock, `work` does not run and
+ * null is returned: that process is telling it, and the next refresh sees the record it wrote.
+ */
+export function onceUnderLock<T>(recordPath: string, work: () => T): T | null {
+  const lock = `${recordPath}.lock`
+  if (!tryLock(lock)) return null
+  try {
+    return work()
+  } finally {
+    releaseLock(lock)
   }
 }
 

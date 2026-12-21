@@ -32,12 +32,28 @@ describe('chooseNext categories', () => {
     assert.equal(pickedNumber([next(10, { assignee: 'SWE2' }), issue(11, { assignee: 'SWE2' })]), 'no-candidate')
   })
 
-  it('does not hand over an unassigned Backlog item (only Next)', () => {
-    assert.equal(pickedNumber([issue(11)]), 'no-candidate')
+  it('hands over an unassigned, prioritized Backlog issue when Next has none ready, as the last category', () => {
+    const backlog = issue(40, { priority: 'high' })
+    assert.equal(pickedNumber([backlog]), 40)
+    const result = chooseNext(snapshot([backlog]), 'SWE1', dispatchConfig)
+    assert.equal(result.kind === 'chosen' ? result.tier : null, 4)
+    assert.equal(pickedNumber([backlog, next(30, { priority: 'low' })]), 30)
+    assert.equal(pickedNumber([issue(40, { priority: 'highest' }), next(30, { priority: 'high' })]), 30)
   })
-})
 
-describe('what chooseNext skips', () => {
+  it('does not hand over a Backlog issue that is blocked, deferred, unprioritized, assigned to another, or an epic', () => {
+    const blockedByRequest = issue(41, { priority: 'high', reason: 'Needs decision' })
+    const deferred = issue(42, { priority: 'deferred' })
+    const unprioritized = issue(43)
+    const assigned = issue(44, { priority: 'high', assignee: 'SWE2' })
+    const epic = issue(45, { priority: 'high', subIssues: 3 })
+    assert.equal(pickedNumber([blockedByRequest, deferred, unprioritized, assigned, epic]), 'no-candidate')
+  })
+
+  it('does not hand over an epic of sub-issues from Next either', () => {
+    assert.equal(pickedNumber([next(46, { priority: 'high', subIssues: 2 })]), 'no-candidate')
+  })
+
   it('does not hand over an item whose blocked reason is anything other than none', () => {
     assert.equal(pickedNumber([next(10, { assignee: 'SWE1', reason: 'Needs decision' }), next(11, { reason: 'Waiting on previous' })]), 'no-candidate')
   })

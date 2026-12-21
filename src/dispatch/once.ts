@@ -1,3 +1,4 @@
+import { memberHomes } from '../members/other-teams.ts'
 import type { Config } from '../config.ts'
 import { dispatchOf } from '../config.ts'
 import { loadContext } from '../findings/lint.ts'
@@ -26,6 +27,12 @@ const ACTION_REASON: Readonly<Record<string, string>> = {
   'already-dispatched': 'has not moved since the last hand-over',
 }
 
+/** Why a name has no activity to read here: it is a member of another team on this machine, whose lead hands it work, or it is outside the team or has no heartbeat. */
+function outsideReason(p: Paths, member: string): string {
+  const team = memberHomes(p.dir).get(member)
+  return team === undefined ? 'cannot read the session activity (a name outside the team, or no heartbeat)' : `a member of the team ${team}, not of this one: its lead hands it work, and its activity is read there`
+}
+
 /**
  * Selects and hands over to a member exactly once, from outside the watch. The watch process starts only at a member's Stop and SessionStart,
  * so a member who is already free when dispatch is enabled is not handed anything until the next Stop. This is the means of moving that member exactly once.
@@ -40,7 +47,7 @@ export function dispatchOnce(p: Paths, config: Config, now: Date, ports: Dispatc
     if (outcome !== null) return { member, outcome, reason: '' }
     const ctx = loadContext(p, config, now, ports.sessions)
     const state = ctx.members.find((one) => one.name === member)
-    if (state === undefined) return { member, outcome: null, reason: 'cannot read the session activity (a name outside the team, or no heartbeat)' }
+    if (state === undefined) return { member, outcome: null, reason: outsideReason(p, member) }
     const gate = idleGate(state, ctx.acks, config, now)
     if (!gate.isDue) return { member, outcome: null, reason: GATE_REASON[gate.reason] ?? gate.reason }
     if (ctx.snapshot === null) return { member, outcome: null, reason: 'no board copy' }

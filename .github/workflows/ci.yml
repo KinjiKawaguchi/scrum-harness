@@ -34,3 +34,47 @@ jobs:
       - run: pnpm run check:english
       - run: pnpm run typecheck
       - run: pnpm test
+
+  team-user:
+    # Two real accounts: the setup script makes the team's user and its folders (with `--apply`), and the test shows what that user can and cannot reach.
+    name: a team's user on a machine
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 12
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Make the team's user
+        run: |
+          # What the team's user runs is in a folder that user reaches and the harness's user fills, outside the home folder of the harness's user, which that user cannot enter.
+          lead="$(id -un)"
+          sudo sh scripts/setup-team-user.sh --user team-app --lead-user "$lead" --state-dir /srv/app-state --tools-dir /srv/scrum-tools --checkout /srv/scrum-tools/scrum-harness --apply
+          sh scripts/publish-team-tools.sh --tools-dir /srv/scrum-tools --tool "node=$(command -v node)" --apply
+          sudo sh scripts/setup-team-user.sh --user team-app --lead-user "$lead" --state-dir /srv/app-state --tools-dir /srv/scrum-tools --checkout /srv/scrum-tools/scrum-harness --apply
+      - name: Refuse a sudo configuration that does not parse, before anything is made
+        run: |
+          # A visudo that always fails stands in for a broken configuration; the machine's own sudoers is not touched.
+          fake="$(mktemp -d)"
+          printf '#!/bin/sh\nexit 1\n' > "$fake/visudo"
+          chmod 755 "$fake/visudo"
+          lead="$(id -un)"
+          if sudo env "PATH=$fake:$PATH" sh scripts/setup-team-user.sh --user team-two --lead-user "$lead" --state-dir /srv/two-state --apply 2> "$fake/err"; then
+            echo "the setup went on with a sudo configuration that does not parse" >&2
+            exit 1
+          fi
+          cat "$fake/err"
+          grep -q 'the sudo configuration does not parse before this run' "$fake/err"
+          if id team-two 2>/dev/null; then echo "the account was made" >&2; exit 1; fi
+          if test -e /etc/sudoers.d/scrum-team-team-two; then echo "the rule was written" >&2; exit 1; fi
+      - name: Show what the user can and cannot reach
+        env:
+          SCRUM_TWO_ACCOUNTS_STATE: /srv/app-state
+          SCRUM_TWO_ACCOUNTS_CHECKOUT: /srv/scrum-tools/scrum-harness
+          SCRUM_TWO_ACCOUNTS_TOOLS: /srv/scrum-tools
+        run: |
+          SCRUM_TWO_ACCOUNTS="$(id -un):team-app" node --no-warnings --test test/two-accounts.test.ts

@@ -10,7 +10,7 @@ import { selfGuardReason } from '../src/hooks/self-guard.ts'
 import { saveTicketSessions } from '../src/tickets/sessions.ts'
 import { fakePorts } from './fake-ports.ts'
 import { paths } from '../src/store.ts'
-import { deniedToolsOf, keyScopeOf } from '../src/tickets/key-scope.ts'
+import { deniedToolsOf, keptPathsOf, keyScopeOf } from '../src/tickets/key-scope.ts'
 import { config as base } from './helpers.ts'
 
 const HOME = mkdtempSync(join(tmpdir(), 'scrum-keyguard-home-'))
@@ -114,6 +114,13 @@ describe('the tools a ticket session is started without', () => {
     assert.equal(argv[argv.indexOf('-n') - 1]?.startsWith('Bash('), true, 'the last rule is followed by an option, not by the brief')
     assert.equal(claudeCodeLauncher({ name: 'a', spec: {}, brief: 'go' }).includes('--disallowedTools'), false)
   })
+
+  it("keep the session's file tools off the harness's message store and its cache, where the definition and the session records are", () => {
+    const denied = deniedToolsOf(scope, p.dir)
+    assert.ok(denied.includes(`Edit(/${join(p.dir, 'talk')}/**)`), denied.join(' '))
+    assert.ok(denied.includes(`Edit(/${join(p.dir, 'cache')}/**)`), denied.join(' '))
+    assert.equal(deniedToolsOf(scope).some((rule) => rule.includes(p.dir)), false)
+  })
 })
 
 describe('the guard in the PreToolUse hook', () => {
@@ -131,5 +138,28 @@ describe('the guard in the PreToolUse hook', () => {
     assert.equal(decision(handleHook('PreToolUse', call('ls'), deps('app-1'))), undefined)
     assert.equal(decision(handleHook('PreToolUse', call('agency agent-key list'), deps('app-2'))), undefined, 'a session with no record is not a ticket session')
     assert.equal(decision(handleHook('PreToolUse', call('agency agent-key list'), deps(null))), undefined)
+  })
+
+  it("refuses a ticket session a write of its worktree's project hooks, settings and MCP servers, and no other session", () => {
+    saveTicketSessions(p.ticketSessions, [{ name: 'app-1', ticket: { repo: 'app', number: 1 }, branch: 'ticket/app-1', base: 'main', worktree: '/w/app-1', startedAt: new Date().toISOString() }])
+    assert.equal(decision(handleHook('PreToolUse', call('echo {} > .claude/settings.json'), deps('app-1'))), 'deny')
+    assert.equal(decision(handleHook('PreToolUse', { tool_name: 'Write', tool_input: { file_path: '/w/app-1/.codex/hooks.json' } }, deps('app-1'))), 'deny')
+    assert.equal(decision(handleHook('PreToolUse', { tool_name: 'Write', tool_input: { file_path: '/w/app-1/src/a.ts' } }, deps('app-1'))), undefined)
+    assert.equal(decision(handleHook('PreToolUse', call('echo {} > .claude/settings.json'), deps('app-2'))), undefined)
+  })
+
+  it('refuses a ticket session a write of the harness\'s store, and of its record of the sessions, without the owner\'s messages being on, and no other session', () => {
+    saveTicketSessions(p.ticketSessions, [{ name: 'app-1', ticket: { repo: 'app', number: 1 }, branch: 'ticket/app-1', base: 'main', worktree: '/w/app-1', startedAt: new Date().toISOString() }])
+    for (const command of [`echo x > ${p.ticketSessions}`, `rm ${p.ticketSessions}`, `cp /tmp/x ${p.ticketSessions}`]) {
+      assert.equal(decision(handleHook('PreToolUse', call(command), deps('app-1'))), 'deny', command)
+      assert.equal(decision(handleHook('PreToolUse', call(command), deps('app-2'))), undefined, `${command}: a session with no record`)
+    }
+    assert.equal(decision(handleHook('PreToolUse', { tool_name: 'Write', tool_input: { file_path: p.ticketSessions } }, deps('app-1'))), 'deny')
+    assert.equal(decision(handleHook('PreToolUse', call(`cat ${p.ticketSessions}`), deps('app-1'))), undefined, 'reading it stays open')
+  })
+
+  it('are the same limits as paths for a product whose rules name no tools: the key folders hidden, the store and cache read-only', () => {
+    assert.deepEqual(keptPathsOf(scope), { hidden: scope.dirs, readOnly: [] })
+    assert.deepEqual(keptPathsOf(scope, p.dir), { hidden: scope.dirs, readOnly: [join(p.dir, 'talk'), join(p.dir, 'cache')] })
   })
 })

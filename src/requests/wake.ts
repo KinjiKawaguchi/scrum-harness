@@ -1,6 +1,6 @@
 import type { Config } from '../config.ts'
 import { loadSnapshot } from '../board/snapshot.ts'
-import { isOnBudgetHold, pruneStandby, readStandby } from '../members/standby.ts'
+import { isOnHold, pruneStandby, readStandby } from '../members/standby.ts'
 import { readJson, writeJson, type Paths } from '../store.ts'
 import type { Inbox } from '../talk/wait.ts'
 import { answeredWaiting, latestAnswers } from './answered.ts'
@@ -29,8 +29,8 @@ export function answeredInbox(p: Paths, config: Config, member: string, clock: (
     const answered = answeredWaiting(requests).filter((wait) => wait.member === member)
     if (answered.length === 0) return null
     const snapshot = loadSnapshot(p)
-    pruneStandby(p.memberStandby, snapshot, config, now, latestAnswers(requests))
-    if (isOnBudgetHold(readStandby(p.memberStandby), snapshot, config, member, now)) return null
+    pruneStandby(p.memberStandby, snapshot, config, now, latestAnswers(requests), requests)
+    if (isOnHold(readStandby(p.memberStandby), snapshot, config, member, now)) return null
     const told = readJson<Told>(p.requestsTold, {})
     const fresh = answered.filter((wait) => told[wait.id] !== wait.answeredAt)
     if (fresh.length === 0) return null

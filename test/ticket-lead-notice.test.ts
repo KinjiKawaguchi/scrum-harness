@@ -46,7 +46,7 @@ function world(cfg: Config, answers: readonly AgentMessageOutcome[], machine = '
   const deps: TicketDeps = { startFailuresPath: p.startFailures, paths: p, now: () => new Date(time), sleep: () => undefined, signals: () => [], machine }
   const ports = fakePorts({
     members: { windows: () => ['app-42'], holdsMember: () => true, start: () => undefined, stop: () => undefined, screen: () => screen, say: () => undefined, press: () => undefined },
-    tickets: { read: () => open, pullRequestOf: () => 'none' },
+    tickets: { baseCommitOf: () => 'a'.repeat(40), read: () => open, pullRequestOf: () => 'none' },
     agentMessages: { send: (message) => (sent.push(message), answers[sent.length - 1] ?? { kind: 'unreachable', reason: 'no answer left' }) },
   })
   return {
@@ -146,6 +146,15 @@ describe('the agent messages of agency', () => {
     assert.deepEqual(agencyAgentMessages(fake.run).send(message), { kind: 'taken', id: 'm-9', state: 'queued' })
     assert.deepEqual(fake.calls, [['/opt/agency', sendWordsOf(message)]])
     assert.deepEqual(sendWordsOf(message), ['agent-key', 'send-message', '--org', 'acme', '--team', 'app', '--as', 'AppWorker', '--key', '/keys/k.key', '--to-team', 'core', '--to', 'CoreLead', '--text', 'Could you look; it waits.'])
+  })
+
+  it('names the data directory of the node when the machine has one, and does not when it has none', () => {
+    const there: AgentMessageSend = { ...message, key: { ...message.key, nodeDir: '/srv/node/data' } }
+    assert.deepEqual(sendWordsOf(there).slice(0, 4), ['agent-key', 'send-message', '--dir', '/srv/node/data'])
+    const fake = runWith(0, '{"id":"m-9","state":"queued"}\n')
+    agencyAgentMessages(fake.run).send(there)
+    assert.equal(fake.calls[0]?.[1].includes('--dir'), true, 'the call that is made carries it')
+    assert.equal(sendWordsOf(message).includes('--dir'), false)
   })
 
   it('tells a refusal (exit 1) from a node that cannot be reached (exit 2, a timeout), and takes an odd success as taken', () => {

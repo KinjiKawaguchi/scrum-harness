@@ -1,3 +1,4 @@
+import { defaultBranchOf } from './default-branch.ts'
 import type { MainCheck, MainChecks, MainRead } from '../../ports/main-checks.ts'
 import type { GhRun } from './gh.ts'
 
@@ -34,7 +35,7 @@ export function githubMainChecks(run: GhRun): MainChecks {
   return {
     read: (repo): MainRead | null => {
       try {
-        const branch = run(['repo', 'view', repo, '--json', 'defaultBranchRef', '--jq', '.defaultBranchRef.name']).trim()
+        const branch = defaultBranchOf(run, repo)
         const sha = run(['api', `repos/${repo}/commits/${branch}`, '--jq', '.sha']).trim()
         if (branch === '' || !/^[0-9a-f]{7,64}$/.test(sha)) return null
         const text = run(['api', `repos/${repo}/commits/${sha}/check-runs`, '--paginate', '--jq', '.check_runs[]'])

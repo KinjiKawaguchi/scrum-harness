@@ -41,7 +41,7 @@ export function spawnCheckpoint(): void {
 }
 
 export function hookDeps(p: Paths, config: Config, identity: Identity | null, now: Date, ports: Ports): HookDeps {
-  return { p, config, now, identity, ports, spawnRefresh, spawnCheckpoint, spawnMoveRefused }
+  return { p, config, now, identity, ports, spawnRefresh, spawnCheckpoint, spawnMoveRefused, ...(process.env.CLAUDE_CONFIG_DIR === undefined || process.env.CLAUDE_CONFIG_DIR === '' ? {} : { login: process.env.CLAUDE_CONFIG_DIR }) }
 }
 
 export async function readStdin(): Promise<string> {

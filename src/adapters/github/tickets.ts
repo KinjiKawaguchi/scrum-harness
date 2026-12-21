@@ -1,3 +1,4 @@
+import { defaultBranchOf } from './default-branch.ts'
 import type { PullRequestRead, TicketRead, TicketSource } from '../../ports/index.ts'
 import type { GhRun } from './gh.ts'
 
@@ -22,23 +23,32 @@ export function githubTicketSource(run: GhRun): TicketSource {
   return {
     read: (repo, number): TicketRead | null => {
       try {
-        const issue = JSON.parse(run(['issue', 'view', String(number), '-R', repo, '--json', 'title,body,state,comments'])) as { title?: unknown; body?: unknown; state?: unknown; comments?: unknown }
+        const issue = JSON.parse(run(['issue', 'view', String(number), '-R', repo, '--json', 'title,body,state,comments,labels'])) as { title?: unknown; body?: unknown; state?: unknown; comments?: unknown; labels?: unknown }
         // `gh issue view` has no field for the issue's own author association (its comments have one); the REST API names it.
         const association = run(['api', `repos/${repo}/issues/${number}`, '--jq', '.author_association']).trim()
-        const defaultBranch = run(['repo', 'view', repo, '--json', 'defaultBranchRef', '--jq', '.defaultBranchRef.name']).trim()
+        const defaultBranch = defaultBranchOf(run, repo)
         if (typeof issue.title !== 'string' || defaultBranch === '') return null
         const comments = (Array.isArray(issue.comments) ? (issue.comments as readonly RawComment[]) : []).flatMap((comment) =>
           typeof comment.body === 'string' && typeof comment.createdAt === 'string' ? [{ body: comment.body, createdAt: comment.createdAt, authorAssociation: typeof comment.authorAssociation === 'string' ? comment.authorAssociation : '', ...(typeof comment.url === 'string' ? { url: comment.url } : {}) }] : [],
         )
-        return { title: issue.title, body: typeof issue.body === 'string' ? issue.body : '', isOpen: issue.state === 'OPEN', authorAssociation: association, comments, defaultBranch }
+        const labels = (Array.isArray(issue.labels) ? (issue.labels as readonly { name?: unknown }[]) : []).flatMap((one) => (typeof one?.name === 'string' ? [one.name] : []))
+        return { title: issue.title, body: typeof issue.body === 'string' ? issue.body : '', isOpen: issue.state === 'OPEN', authorAssociation: association, comments, defaultBranch, labels }
+      } catch {
+        return null
+      }
+    },
+    baseCommitOf: (repo, branch) => {
+      try {
+        const commit = run(['api', `repos/${repo}/commits/${branch}`, '--jq', '.sha']).trim()
+        return /^[0-9a-f]{40}$/.test(commit) ? commit : null
       } catch {
         return null
       }
     },
     pullRequestOf: (repo, branch) => {
       try {
-        const list = JSON.parse(run(['pr', 'list', '-R', repo, '--head', branch, '--state', 'all', '--limit', '1', '--json', 'number,state,labels,statusCheckRollup,comments,headRefOid'])) as readonly {
-          number?: unknown; state?: unknown; labels?: unknown; statusCheckRollup?: unknown; comments?: unknown; headRefOid?: unknown
+        const list = JSON.parse(run(['pr', 'list', '-R', repo, '--head', branch, '--state', 'all', '--limit', '1', '--json', 'number,state,labels,statusCheckRollup,comments,headRefOid,body'])) as readonly {
+          number?: unknown; state?: unknown; labels?: unknown; statusCheckRollup?: unknown; comments?: unknown; headRefOid?: unknown; body?: unknown
         }[]
         const found = list[0]
         if (found === undefined) return 'none'
@@ -48,7 +58,7 @@ export function githubTicketSource(run: GhRun): TicketSource {
         const comments = (Array.isArray(found.comments) ? (found.comments as readonly RawComment[]) : []).flatMap((comment) =>
           typeof comment.body === 'string' ? [{ author: typeof comment.author?.login === 'string' ? comment.author.login : '', body: comment.body }] : [],
         )
-        return { number: found.number, state, labels, checks: checksOf(found.statusCheckRollup), comments, ...(typeof found.headRefOid === 'string' && found.headRefOid !== '' ? { headSha: found.headRefOid } : {}) }
+        return { number: found.number, state, labels, checks: checksOf(found.statusCheckRollup), comments, ...(typeof found.headRefOid === 'string' && found.headRefOid !== '' ? { headSha: found.headRefOid } : {}), ...(typeof found.body === 'string' ? { body: found.body } : {}) }
       } catch {
         return null
       }

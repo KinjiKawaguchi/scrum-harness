@@ -1,4 +1,5 @@
 import { talkOf } from '../agency-runtime/config.ts'
+import { offersWorkOps } from '../agency-runtime/work-ops.ts'
 import { checkGuard } from '../board/commands.ts'
 import { loadSnapshot } from '../board/snapshot.ts'
 import type { Config } from '../config.ts'
@@ -7,16 +8,22 @@ import { logError, type Paths } from '../store.ts'
 import { dueCheckpoint, loadRecords } from '../sprint/record.ts'
 import { writeHeartbeat } from '../team/heartbeat.ts'
 import { deliverFor } from '../talk/agent-deliver.ts'
+import { noteDropSession, ownSessionNote, takeDropFrames, writeDropReply } from '../talk/drop-session.ts'
 import { captureReply } from '../talk/reply.ts'
 import { talkWithFor } from '../talk/target.ts'
 import { baseName } from '../usage/attribution.ts'
 import { openedPullRequest, recordPrAuthor } from '../team/pr-authors.ts'
 import { roleOf, type Identity } from '../team/identity.ts'
 import type { ActivityState } from '../team/types.ts'
-import { specOf } from '../members/plan.ts'
 import { askingSentence, chatAskReason } from './ask-owner.ts'
-import { keyScopeOf, noticeKeyScopeOf } from '../tickets/key-scope.ts'
-import { readTicketSessions } from '../tickets/sessions.ts'
+import { keyScopeOf, noticeKeyScopeOf, projectHookFilesOf } from '../tickets/key-scope.ts'
+import { readTicketSessions, type TicketSession } from '../tickets/sessions.ts'
+import { pointsGateReason } from './points-gate.ts'
+import { productOf } from './product.ts'
+import { promptLineOf } from './prompt-line.ts'
+import { isAuthRefusal, noteAuthRefusal } from '../team/auth-refusal.ts'
+import { noteShellRun } from '../team/shell-wait.ts'
+import { isUnreadable } from './command-reach.ts'
 import { selfGuardReason } from './self-guard.ts'
 import { takeNotices } from '../notices/mailbox.ts'
 import { prOwnerReason } from './pr-owner-guard.ts'
@@ -29,13 +36,15 @@ export type HookDeps = {
   readonly now: Date
   readonly identity: Identity | null
   /** Uses the reading of operations (actions), the issues that a PR touches (code), and activity (sessions) */
-  readonly ports: Pick<Ports, 'actions' | 'code' | 'sessions'> & Partial<Pick<Ports, 'board' | 'issues' | 'transcripts' | 'agentRecords'>>
+  readonly ports: Pick<Ports, 'actions' | 'code' | 'sessions'> & Partial<Pick<Ports, 'board' | 'issues' | 'transcripts' | 'agentRecords' | 'writer' | 'ticketMaker'>>
   /** Starts the board re-fetch in the background */
   readonly spawnRefresh: () => void
   /** Starts the checkpoint recording in the background */
   readonly spawnCheckpoint: () => void
   /** Moves a member that its source refused to another login, in a process of its own */
   readonly spawnMoveRefused: (name: string) => void
+  /** The configuration directory of the login this session runs under (`CLAUDE_CONFIG_DIR`), when it names one */
+  readonly login?: string
 }
 
 export type HookInput = Record<string, unknown>
@@ -88,21 +97,56 @@ function deny(reason: string): HookResult {
 function selfGuard(input: HookInput, deps: HookDeps): HookResult | null {
   const { identity, config } = deps
   if (identity === null) return null
-  const isTicketSession = config.launch?.ticket !== undefined && readTicketSessions(deps.p.ticketSessions).some((one) => one.name === identity.name)
-  const isStoreGuarded = (talkOf(config) !== null || config.mergeNotice !== undefined) && (roleOf(identity.name, config) !== null || isTicketSession)
-  if (!isStoreGuarded && !isTicketSession) return null
+  const ticketSession = config.launch?.ticket === undefined ? undefined : readTicketSessions(deps.p.ticketSessions).find((one) => one.name === identity.name)
+  const isTicketSession = ticketSession !== undefined
+  const isTeamAgent = roleOf(identity.name, config) !== null || isTicketSession
+  // A ticket session is kept from the harness's store whether or not the owner's messages are on: the store holds the records the harness starts sessions by.
+  const isStoreGuarded = ((talkOf(config) !== null || config.mergeNotice !== undefined) && isTeamAgent) || isTicketSession
+  // The runtime's ops that change the team's work trust their caller as the node, so no agent of the team calls the runtime by hand while one is offered, messages or not.
+  const isRuntimeGuarded = isStoreGuarded || (isTeamAgent && offersWorkOps(config, deps.ports))
+  if (!isRuntimeGuarded && !isTicketSession) return null
   const keys = isTicketSession ? keyScopeOf(config) : isStoreGuarded ? noticeKeyScopeOf(config) : null
-  const reason = selfGuardReason(input, deps.p, { isStoreGuarded, keys })
+  const project = ticketSession === undefined ? undefined : { root: ticketSession.worktree, files: projectHookFilesOf(ticketSession.worktree) }
+  const reason = selfGuardReason(input, deps.p, { isStoreGuarded, keys, isRuntimeGuarded, refusesUnknownTargets: (talkOf(config) !== null && isTeamAgent) || isTicketSession, ...(project === undefined ? {} : { project }) })
   return reason === null ? null : deny(`this is refused to an agent of the team: ${reason}. The owner's messages and decisions reach the team through the node; if the owner wants this done, they do it at their terminal.`)
 }
 
+/**
+ * A line the reader of command words gave up on (it goes deeper than the reader reads) is refused to every session of the team, before any guard reads words: a guard
+ * that sees only the part that was read would let the rest through, and so would every guard added later.
+ */
+function unreadableLine(input: HookInput, deps: HookDeps): HookResult | null {
+  const command = bashCommand(input)
+  if (deps.identity === null || command === null) return null
+  return isUnreadable(command) ? deny('it is a command line that the guard cannot read: write the command itself in the string, or put it in a script file') : null
+}
+
+/** The ticket session this hook runs in, by its name, when the team makes ticket sessions and the record is there. */
+function ticketSessionOf(deps: HookDeps): TicketSession | undefined {
+  const { identity, config } = deps
+  if (identity === null || config.launch?.ticket === undefined) return undefined
+  return readTicketSessions(deps.p.ticketSessions).find((one) => one.name === identity.name)
+}
+
+/** Whether the session is the lead, a member or a ticket session of the team: the sessions whose waits are watched. */
+function isTeamSession(deps: HookDeps): boolean {
+  const { identity, config } = deps
+  if (identity === null) return false
+  if (roleOf(identity.name, config) !== null) return true
+  return config.launch?.ticket !== undefined && readTicketSessions(deps.p.ticketSessions).some((one) => one.name === identity.name)
+}
+
 function guard(input: HookInput, deps: HookDeps): HookResult {
+  const unreadable = unreadableLine(input, deps)
+  if (unreadable !== null) return unreadable
   const own = selfGuard(input, deps)
   if (own !== null) return own
   const ownerLine = prOwnerReason(input, deps.config, deps.identity?.name ?? null)
   if (ownerLine !== null) return deny(ownerLine)
   const call = toolCall(input)
   const snapshot = loadSnapshot(deps.p)
+  const unestimated = pointsGateReason(bashCommand(input) ?? '', ticketSessionOf(deps), snapshot, deps.config)
+  if (unestimated !== null) return deny(unestimated)
   if (call === null || snapshot === null) return NOTHING
   // The escape `SCRUM_GUARD=off` is a word in a Bash command; no other tool has one.
   const reason = checkGuard(snapshot, deps.ports.actions.actionsOf(call), deps.config, bashCommand(input) ?? '')
@@ -177,7 +221,8 @@ function withMessages(result: HookResult, event: string, identity: Identity, dep
   const member = baseName(identity.name)
   if (!DELIVERS_ON.has(event) || talkOf(deps.config) === null || talkWithFor(deps.config, member) === null) return result
   try {
-    const frames = deliverFor(deps.p.talk, deps.config, member, deps.now, identity.sessionId, deps.ports.agentRecords ?? null)
+    // A session of the team's user prints what the harness's user left for it, and takes nothing from the stores, which are closed to it (talk/drop-session.ts).
+    const frames = deps.p.isDropUser ? takeDropFrames(deps.p, member, identity.sessionId, deps.now) : deliverFor(deps.p.talk, deps.config, member, deps.now, identity.sessionId, deps.ports.agentRecords ?? null)
     if (frames === null) return result
     const before = contextOf(result)
     return inject(event, before === '' ? frames : `${before}\n\n${frames}`)
@@ -237,13 +282,27 @@ function replyFromTranscript(input: HookInput, sessionId: string, deps: HookDeps
 function lastWords(input: HookInput, sessionId: string, member: string | null, deps: HookDeps, since: Date): string | null {
   const given = typeof input.last_assistant_message === 'string' && input.last_assistant_message.trim() !== '' ? input.last_assistant_message : null
   // Only the Stop that takes the reply to a delivered message is measured (`member` is null for the lead's check of its chat).
-  const isMeasuring = member !== null && !hasStopMeasure(deps.p.talk, member)
+  const isMeasuring = member !== null && !deps.p.isDropUser && !hasStopMeasure(deps.p.talk, member)
   if (given !== null && !isMeasuring) return given
   const read = replyFromTranscript(input, sessionId, deps, since)
   if (member !== null && isMeasuring && read !== null) {
-    noteStopMeasure(deps.p.talk, { member, product: specOf(deps.config, member).product ?? 'claude-code', measuredAt: deps.now.toISOString(), payloadHasLastMessage: given !== null, payloadKeys: Object.keys(input), transcriptReadyAfterMs: read.readyAfterMs, waitedMs: read.waitedMs })
+    noteStopMeasure(deps.p.talk, { member, product: productOf(deps, member), measuredAt: deps.now.toISOString(), payloadHasLastMessage: given !== null, payloadKeys: Object.keys(input), transcriptReadyAfterMs: read.readyAfterMs, waitedMs: read.waitedMs })
   }
   return given ?? read?.text ?? null
+}
+
+/**
+ * At `Stop` in a session of the team's user: what the agent said last is left for the harness's user, who takes it as the reply to the frames this session printed. Only a
+ * session that has printed one leaves it. Never fails the hook.
+ */
+function leaveReply(input: HookInput, identity: Identity, member: string, deps: HookDeps): void {
+  try {
+    if (talkWithFor(deps.config, member) === null || ownSessionNote(deps.p, member, identity.sessionId)?.takenAt === undefined) return
+    const text = lastWords(input, identity.sessionId, member, deps, new Date(deps.now.getTime() - CHAT_LOOKBACK_MS))
+    if (text !== null) writeDropReply(deps.p, identity.sessionId, text, deps.now)
+  } catch (error) {
+    logError(deps.p, 'talk reply', error)
+  }
 }
 
 /**
@@ -254,6 +313,10 @@ function withReply(result: HookResult, input: HookInput, identity: Identity, dep
   const member = baseName(identity.name)
   if ((result.stdout as { decision?: unknown } | undefined)?.decision === 'block') return
   if (talkOf(deps.config) === null) return
+  if (deps.p.isDropUser) {
+    leaveReply(input, identity, member, deps)
+    return
+  }
   try {
     captureReply(deps.p.talk, deps.config, member, identity.sessionId, deps.now, (since) => lastWords(input, identity.sessionId, member, deps, since))
   } catch (error) {
@@ -267,15 +330,67 @@ function withReply(result: HookResult, input: HookInput, identity: Identity, dep
  * Injects findings only to the TechLead. The write guard applies regardless of role.
  */
 export function handleHook(event: string, input: HookInput, deps: HookDeps): HookResult {
+  const result = handleEvent(event, input, deps)
+  if (!isRefusal(result)) noteSessionSigns(event, input, deps)
+  return result
+}
+
+const isRefusal = (result: HookResult): boolean => (result.stdout as { hookSpecificOutput?: { permissionDecision?: unknown } } | undefined)?.hookSpecificOutput?.permissionDecision === 'deny'
+
+/**
+ * What the hooks note of a session for the findings (a refused login, the shell call it waits for). It is done after the guard has spoken, and a failure of it (a full disk, a folder that
+ * is a file) is logged and goes no further: a note that cannot be made must never take the place of a refusal, nor stop the hook. A call the guard refused is not noted, since it does not run.
+ */
+function noteSessionSigns(event: string, input: HookInput, deps: HookDeps): void {
+  const { identity } = deps
+  if (identity === null || !isTeamSession(deps)) return
+  const notes = [
+    () => noteAuthRefusal(deps.p.authRefusals, identity, event, input, deps.login ?? '~/.claude', deps.now),
+    () => noteShellRun(deps.p.shellRuns, identity, event, input, deps.now),
+  ]
+  // Each note stands on its own: one that cannot be made does not keep the others from being made.
+  for (const note of notes) {
+    try {
+      note()
+    } catch (error) {
+      logError(deps.p, 'hook note', error)
+    }
+  }
+}
+
+/** A member's session of the team's user tells the harness's user that it is there, so that its messages are left for it. Never fails the hook. */
+function noteDropSessionOf(identity: Identity, deps: HookDeps): void {
+  const member = baseName(identity.name)
+  if (talkOf(deps.config) === null || talkWithFor(deps.config, member) === null) return
+  try {
+    noteDropSession(deps.p, member, identity.sessionId, deps.now)
+  } catch (error) {
+    logError(deps.p, 'talk session note', error)
+  }
+}
+
+/**
+ * What a session's event leaves in the harness's stores: its heartbeat, the pull requests it opened, a refused login, a checkpoint that is due. A session of a
+ * team's operating-system user writes none of it: the harness's stores are closed to that user, and its hook reports only through the drop folders.
+ */
+function noteSession(event: string, input: HookInput, identity: Identity, deps: HookDeps): void {
+  if (deps.p.isDropUser) {
+    noteDropSessionOf(identity, deps)
+    return
+  }
+  const state = heartbeatState(event, input)
+  if (state !== null) writeHeartbeat(deps.p, identity, state, deps.now, deps.now, false, event === 'Notification' ? (promptLineOf(input) ?? undefined) : undefined)
+  if (event === 'PostToolUse') notePullRequest(identity, input, deps)
+  if ((isUsageRefusal(input) || isAuthRefusal(event, input)) && deps.config.launch?.funding?.autoMove === true) deps.spawnMoveRefused(baseName(identity.name))
+  if (dueCheckpoint(loadRecords(deps.p), deps.config, deps.now) !== null) deps.spawnCheckpoint()
+}
+
+function handleEvent(event: string, input: HookInput, deps: HookDeps): HookResult {
   if (event === 'PreToolUse') return guard(input, deps)
   const identity = deps.identity
   const role = identity === null ? null : roleOf(identity.name, deps.config)
   if (identity === null || role === null) return NOTHING
-  const state = heartbeatState(event, input)
-  if (state !== null) writeHeartbeat(deps.p, identity, state, deps.now)
-  if (event === 'PostToolUse') notePullRequest(identity, input, deps)
-  if (event === 'StopFailure' && isUsageRefusal(input) && deps.config.launch?.funding?.autoMove === true) deps.spawnMoveRefused(baseName(identity.name))
-  if (dueCheckpoint(loadRecords(deps.p), deps.config, deps.now) !== null) deps.spawnCheckpoint()
+  noteSession(event, input, identity, deps)
   const result = withNotices(withMessages(role === 'techlead' ? techlead(event, input, deps) : NOTHING, event, identity, deps), event, identity, deps)
   if (event === 'Stop') withReply(result, input, identity, deps)
   return result

@@ -1,3 +1,4 @@
+import type { WorkStatus } from './bindings/WorkStatus.js'
 /**
  * Agency's TeamView and agency-runtime/1 types. They are generated from Agency's Rust types and copied unchanged to ./bindings
  * (`scripts/agency-contract.sh update`); contract/agency.lock pins them, and `pnpm run check:agency` reports when Agency has moved on.
@@ -127,6 +128,9 @@ export type MembersRequest = { readonly runtime: string; readonly org: string; r
 /** One member of the answer of `members`: only these four fields, names and times and never the content of a session. */
 export type MemberFact = { readonly name: string; readonly running: boolean; readonly source: string | null; readonly standby: { readonly reason: string; readonly since: string } | null }
 
+/** A ticket session of the team that runs on this machine: its name, its ticket (`app#42`), the member it runs as, and the funding source it runs on */
+export type TicketSessionFact = { readonly name: string; readonly ticket: string; readonly member: string; readonly source: string | null }
+
 export type TicketsRequest = { readonly runtime: string; readonly org: string; readonly team: string; readonly op: 'tickets' }
 
 export type PrioritizeRequest = {
@@ -156,7 +160,7 @@ export type MessageRequest = {
 }
 
 /** The call `view` with the node's current root-signed org definition, which a harness that takes messages reads to learn the highest version there is. */
-export type ViewRequest = { readonly runtime: string; readonly org: string; readonly team: string; readonly op: 'view'; readonly definition?: unknown; readonly teamTurn?: boolean }
+export type ViewRequest = { readonly runtime: string; readonly org: string; readonly team: string; readonly op: 'view'; readonly definition?: unknown; readonly teamTurn?: boolean; readonly figures?: unknown; readonly asOf?: unknown; readonly needsMembersBelow?: unknown }
 
 export const MAX_CONVERSATION_LIMIT = 500
 
@@ -233,5 +237,19 @@ export type AgentMessageRequest = { readonly runtime: string; readonly org: stri
  */
 export type CreateTicketRequest = { readonly runtime: string; readonly org: string; readonly team: string; readonly op: 'createTicket'; readonly id: string; readonly target: string; readonly title: string; readonly priority?: string; readonly by: string; readonly byParticipant?: string }
 
-/** `applySettings` is left out: the harness does not offer it, so the request reader never yields it. */
-export type RuntimeInput = Exclude<RuntimeRequest, { readonly op: 'ask' } | { readonly op: 'agentMessage' } | { readonly op: 'applySettings' }> | AgentMessageRequest | CreateTicketRequest | AskRequest | CloseRequest | TokenUsageRequest | ActivityRequest | ParticipantMetricsRequest | MembersRequest | TicketsRequest | PrioritizeRequest | MessageRequest | ConversationRequest | ViewRequest | TalkSettingsRequest
+/**
+ * The optional op `applySettings` (agency#4218, #4633): the settings the node worked out for the team and the signed definition they come from. The generated
+ * type has them typed; the harness reads both as they came and checks them itself against the definition (settings/check.ts), so its own type stands in for it.
+ */
+export type ApplySettingsRequest = { readonly runtime: string; readonly org: string; readonly team: string; readonly op: 'applySettings'; readonly settings: Readonly<Record<string, unknown>>; readonly definition: unknown }
+
+/** The board Statuses of the contract's `WorkStatus`, as `moveTicket` names them. */
+export const MOVE_STATUSES = ['backlog', 'next', 'inProgress', 'release', 'done'] as const satisfies readonly WorkStatus[]
+
+/**
+ * The optional op `moveTicket` (agency#4632): an agent that `root.agentDelegations` of the signed definition gives the team's unit (by its reach) moves a ticket. `target` is a `moveWith` the runtime gave in
+ * `tickets`, `status` is one of the five work statuses, `from` is the participant the node has checked; answers `{}`. It is the contract's own request.
+ */
+export type MoveTicketRequest = Extract<RuntimeRequest, { readonly op: 'moveTicket' }>
+
+export type RuntimeInput = Exclude<RuntimeRequest, { readonly op: 'ask' } | { readonly op: 'agentMessage' } | { readonly op: 'applySettings' }> | ApplySettingsRequest | AgentMessageRequest | CreateTicketRequest | AskRequest | CloseRequest | TokenUsageRequest | ActivityRequest | ParticipantMetricsRequest | MembersRequest | TicketsRequest | PrioritizeRequest | MessageRequest | ConversationRequest | ViewRequest | TalkSettingsRequest

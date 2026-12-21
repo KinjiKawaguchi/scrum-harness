@@ -1,7 +1,7 @@
 import { label } from '../board/rules.ts'
 import { SCRUM_CLI } from '../cli-path.ts'
 import type { Snapshot } from '../board/types.ts'
-import type { Config } from '../config.ts'
+import { isAssignedTo, type Config } from '../config.ts'
 import { makeFinding, type Finding } from '../findings/types.ts'
 import type { MemberState } from './types.ts'
 
@@ -20,7 +20,7 @@ function openIssues(snapshot: Snapshot, config: Config, status: string) {
 }
 
 function idleFinding(member: MemberState, minutes: number, snapshot: Snapshot, config: Config): Finding {
-  const doing = openIssues(snapshot, config, config.statuses.doing).filter((item) => item.assignee === member.name)
+  const doing = openIssues(snapshot, config, config.statuses.doing).filter((item) => isAssignedTo(item.assignee, member.name))
   const next = openIssues(snapshot, config, config.statuses.next)
   const doingText = doing.length > 0 ? doing.map((item) => `${label(item)} (${item.reason ?? 'no reason'})`).join(' ') : 'none'
   const nextText = next.length > 0 ? next.map(label).join(' ') : 'none'
@@ -42,7 +42,7 @@ function waitingFinding(member: MemberState, minutes: number, config: Config): F
     keySuffix: member.since ?? '',
     severity: 'high',
     minutes,
-    message: `${member.name} has been stopped at a permission prompt for ${minutes} minutes`,
+    message: `${member.name} has been stopped at a permission prompt for ${minutes} minutes${member.prompt === undefined ? '' : `: ${member.prompt}`}`,
     fix: `Tell ${config.ownerLabel} (PushNotification). Do not approve on their behalf from the TechLead`,
   })
 }
@@ -68,7 +68,7 @@ function lintMember(member: MemberState, snapshot: Snapshot, config: Config, now
   }
   if (member.state === 'waiting' && minutes >= config.waitingMinutes) return [waitingFinding(member, minutes, config)]
   if (member.state !== 'busy' || minutes < config.untrackedMinutes) return []
-  const hasDoing = openIssues(snapshot, config, config.statuses.doing).some((item) => item.assignee === member.name)
+  const hasDoing = openIssues(snapshot, config, config.statuses.doing).some((item) => isAssignedTo(item.assignee, member.name))
   return hasDoing ? [] : [untrackedFinding(member, minutes, config)]
 }
 

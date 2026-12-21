@@ -8,7 +8,15 @@ import { readJson, releaseLock, tryLock } from '../store.ts'
  */
 
 /** One GraphQL call of the harness: when, which team, what it asked, and the points it cost (a call that does not say what it cost is a small query, and counts as `SMALL_QUERY_POINTS`). */
-export type UseEntry = { readonly at: string; readonly team: string; readonly what: string; readonly points: number }
+export type UseEntry = {
+  readonly at: string
+  /** The team's value on the board, which `B-TEAM-VALUE-UNKNOWN` checks against the board's options: nothing else may be written here */
+  readonly team: string
+  /** The team's unit in the org: only the report uses it, to name a team that has no value on the board */
+  readonly unit?: string
+  readonly what: string
+  readonly points: number
+}
 
 const HOUR_MS = 60 * 60_000
 
@@ -26,7 +34,7 @@ export const backoffPath = (directory: string): string => join(directory, 'githu
 
 const isEntry = (value: unknown): value is UseEntry => {
   const entry = value as Partial<UseEntry> | null
-  return typeof entry === 'object' && entry !== null && typeof entry.at === 'string' && typeof entry.team === 'string' && typeof entry.what === 'string' && typeof entry.points === 'number'
+  return typeof entry === 'object' && entry !== null && typeof entry.at === 'string' && typeof entry.team === 'string' && (entry.unit === undefined || typeof entry.unit === 'string') && typeof entry.what === 'string' && typeof entry.points === 'number'
 }
 
 /** Every entry the ledger holds, oldest first. A line that is not an entry is left out. */
@@ -95,7 +103,7 @@ export function summarizeUse(entries: readonly UseEntry[], now: Date, from: Date
     points: recent.reduce((sum, entry) => sum + entry.points, 0),
     calls: recent.length,
     byWhat: [...group((entry) => entry.what)].map(([what, sum]) => ({ what, ...sum })).toSorted(byPoints),
-    byTeam: [...group((entry) => entry.team)].map(([team, sum]) => ({ team, ...sum })).toSorted(byPoints),
+    byTeam: [...group((entry) => (entry.team !== '' ? entry.team : (entry.unit ?? '')))].map(([team, sum]) => ({ team, ...sum })).toSorted(byPoints),
   }
 }
 

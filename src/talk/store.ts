@@ -188,13 +188,16 @@ export const readHighestVersion = (dir: string): number => {
   }
 }
 
+/** Raises the highest version; the caller holds the store's lock (`withStoreLock`). */
+export function raiseHighestVersionLocked(dir: string, version: number): void {
+  if (version <= readHighestVersion(dir)) return
+  const path = join(dir, 'definition-version')
+  writeFileSync(`${path}.tmp`, `${version}\n`, { mode: 0o600 })
+  renameSync(`${path}.tmp`, path)
+}
+
 export function raiseHighestVersion(dir: string, version: number): void {
-  withStoreLock(dir, () => {
-    if (version <= readHighestVersion(dir)) return
-    const path = join(dir, 'definition-version')
-    writeFileSync(`${path}.tmp`, `${version}\n`, { mode: 0o600 })
-    renameSync(`${path}.tmp`, path)
-  })
+  withStoreLock(dir, () => raiseHighestVersionLocked(dir, version))
 }
 
 /** The most versions kept from the newest one the root key signed. */
@@ -202,26 +205,49 @@ export const MAX_KEPT_VERSIONS = 100
 
 const definitionsDir = (dir: string): string => join(dir, 'definitions')
 
+/** Keeps a version; the caller holds the store's lock (`withStoreLock`). */
+export function writeDefinitionLocked(dir: string, version: number, signed: unknown, now: Date = new Date()): void {
+  const folder = definitionsDir(dir)
+  ensure(folder)
+  const path = join(folder, `${version}.json`)
+  const text = `${JSON.stringify(signed)}\n`
+  // The node hands the definition with every view, so the same version comes again and again: a file that holds it already is left as it is (one that holds anything else is written).
+  if (!existsSync(path) || readFileSync(path, 'utf8') !== text) {
+    writeFileSync(`${path}.tmp`, text, { mode: 0o600 })
+    renameSync(`${path}.tmp`, path)
+  }
+  writeConfirmedAt(folder, now)
+  // Versions that a delegated key signed are checked against the ones before them, back to the newest one the root key signed: that one and everything after it stays.
+  const kept = definitionFiles(folder)
+  const anchor = kept.findLast((file) => file.version <= version && !isDelegatedVersion(file.signed))?.version ?? version
+  kept.filter((file) => file.version < anchor).forEach((file) => rmSync(file.path, { force: true }))
+  // The org's own signatures make each version after the anchor, so the chain grows only as fast as the org writes; past the bound the oldest go, the chain
+  // no longer reaches the root, and the harness stays on the version it has until the root key signs one.
+  kept.filter((file) => file.version >= anchor).slice(0, -MAX_KEPT_VERSIONS).forEach((file) => rmSync(file.path, { force: true }))
+}
+
 /** The org definition versions the harness has verified, as the node passed them, kept so that delivery can check a message again. The newest is kept, and with it the versions it is checked from (see `writeDefinition`). */
-export function writeDefinition(dir: string, version: number, signed: unknown): void {
-  withStoreLock(dir, () => {
-    const folder = definitionsDir(dir)
-    ensure(folder)
-    const path = join(folder, `${version}.json`)
-    const text = `${JSON.stringify(signed)}\n`
-    // The node hands the definition with every view, so the same version comes again and again: a file that holds it already is left as it is (one that holds anything else is written).
-    if (!existsSync(path) || readFileSync(path, 'utf8') !== text) {
-      writeFileSync(`${path}.tmp`, text, { mode: 0o600 })
-      renameSync(`${path}.tmp`, path)
-    }
-    // Versions that a delegated key signed are checked against the ones before them, back to the newest one the root key signed: that one and everything after it stays.
-    const kept = definitionFiles(folder)
-    const anchor = kept.findLast((file) => file.version <= version && !isDelegatedVersion(file.signed))?.version ?? version
-    kept.filter((file) => file.version < anchor).forEach((file) => rmSync(file.path, { force: true }))
-    // The org's own signatures make each version after the anchor, so the chain grows only as fast as the org writes; past the bound the oldest go, the chain
-    // no longer reaches the root, and the harness stays on the version it has until the root key signs one.
-    kept.filter((file) => file.version >= anchor).slice(0, -MAX_KEPT_VERSIONS).forEach((file) => rmSync(file.path, { force: true }))
-  })
+export function writeDefinition(dir: string, version: number, signed: unknown, now: Date = new Date()): void {
+  withStoreLock(dir, () => writeDefinitionLocked(dir, version, signed, now))
+}
+
+const CONFIRMED_FILE = 'confirmed-at'
+
+/** Notes when the node last handed the harness the newest definition, whether or not it had changed: a definition speaks only for what happened before that time. */
+function writeConfirmedAt(folder: string, now: Date): void {
+  const path = join(folder, CONFIRMED_FILE)
+  writeFileSync(`${path}.tmp`, `${now.toISOString()}\n`, { mode: 0o600 })
+  renameSync(`${path}.tmp`, path)
+}
+
+/** When the node last handed the harness the newest definition kept; null when none is noted (nothing was kept, or it was kept before the time was noted). */
+export function readDefinitionConfirmedAt(dir: string): Date | null {
+  try {
+    const at = new Date(readFileSync(join(definitionsDir(dir), CONFIRMED_FILE), 'utf8').trim())
+    return Number.isNaN(at.getTime()) ? null : at
+  } catch {
+    return null
+  }
 }
 
 type DefinitionFile = { readonly version: number; readonly path: string; readonly signed: unknown }

@@ -26,13 +26,17 @@ describe('M-TICKET-STATE', () => {
     assert.equal(found.length, 1)
     assert.equal(found[0]?.subject, 'app-42')
     assert.match(found[0]?.message ?? '', /The session app-42 is running for app#42, but its item is Next, not In Progress/)
-    assert.match(found[0]?.fix ?? '', /board take app#42 --as <the member who works on it>/)
+    assert.match(found[0]?.fix ?? '', /board take app#42 --as <the member who works on it> --status-only/)
+    assert.match(lint([session(42, { member: 'AppWorker' })], [issue(42, { status: 'Backlog' })])[0]?.fix ?? '', /board take app#42 --as AppWorker --status-only/)
     assert.match(lint([session(42)], [issue(42, { status: null })])[0]?.message ?? '', /its item is without a Status/)
   })
 
   it('names a running session whose item is held by someone who is no member, or by nobody', () => {
     assert.match(lint([session(42)], [issue(42, { status: 'In Progress', assignee: 'someone-login' })])[0]?.message ?? '', /assigned to someone-login, who is no member of the team/)
-    assert.match(lint([session(42)], [issue(42, { status: 'In Progress', assignee: null })])[0]?.message ?? '', /assigned to nobody/)
+    assert.match(lint([session(42)], [issue(42, { status: 'In Progress', assignee: null })])[0]?.message ?? '', /has no assignee on the board/)
+    const noOption = lint([session(42, { member: 'AppWorker' })], [issue(42, { status: 'In Progress', assignee: null })])[0]?.fix ?? ''
+    assert.doesNotMatch(noOption, /--status-only/)
+    assert.match(noOption, /add the option for AppWorker to the board's Assigned to field.*, then .*board take app#42 --as AppWorker/)
   })
 
   it('leaves alone a session that has stopped, ended or been handed over, an item that is closed, and an item that is not on the board', () => {

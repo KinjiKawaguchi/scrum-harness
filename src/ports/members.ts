@@ -12,6 +12,11 @@ export type MemberHost = {
    * sidebar or a shell is all that is left of it), null when there is no such window (or no session), or when the host could not read the window's panes (a failed or slow call). Only false means the member is gone: a caller that closes a window does so on false and on nothing else. A host that cannot tell leaves the method out, and a window is then taken to hold the member.
    */
   readonly holdsMember?: (session: string, name: string) => boolean | null
+  /**
+   * Whether the host's server passes what a program writes to its terminal on to the clipboard of the terminal it is shown on (tmux `set-clipboard on`): true when it does,
+   * false when it does not, null when that could not be read. The harness only reads it; the setting is the owner's.
+   */
+  readonly clipboardAcceptsPrograms?: () => boolean | null
   /** The last lines on the screen of the window named `name`, or null when there is no such window. For a person (or a watchdog) to see what a member is waiting at. */
   readonly screen: (session: string, name: string) => string | null
   /**
@@ -31,4 +36,6 @@ export type LaunchPlan = {
   readonly dir: string
   readonly env: Readonly<Record<string, string>>
   readonly argv: readonly string[]
+  /** The operating-system user the window's program runs as (through `sudo`, in that user's home, with nothing of the harness's own environment); none: the harness's own user */
+  readonly asUser?: string
 }

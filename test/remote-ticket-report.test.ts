@@ -119,7 +119,7 @@ describe('ticketWorkerOf with sessions on another machine', () => {
   it('is away when the machine reported no session, however old the report', () => {
     const worker = ticketWorkerOf('AppWorker', [], [], remote([report([], 600)]))
     assert.equal(worker.state, 'away')
-    assert.equal(worker.status, 'No live session')
+    assert.equal(worker.status, 'No ticket session running')
   })
 
   it('is away when every remote session reports itself as unknown', () => {

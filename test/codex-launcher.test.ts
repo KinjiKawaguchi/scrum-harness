@@ -96,8 +96,30 @@ describe('a Codex member in the launch section', () => {
     const config: Config = { ...base, members: ['CodexA', 'ClaudeB'], launch: parseLaunch({ tmuxSession: 'team', members: { CodexA: { dir, brief, product: 'codex', model: 'gpt-x' }, ClaudeB: { dir, brief } } }) }
     const ports = fakePorts({ members: { windows: () => ['home'], start: () => undefined, stop: () => undefined, screen: () => null, say: () => undefined, press: () => undefined }, launchers: { 'claude-code': claudeCodeLauncher, codex: codexLauncher } })
     const text = memberCommand(config, ports, ['start', 'CodexA', 'ClaudeB'], { 'dry-run': true })
-    assert.match(text, /CodexA: in .*\n  env SCRUM_STATE_DIR=\S+ SCRUM_NAME=CodexA PATH=<this process's PATH> codex --dangerously-bypass-hook-trust -m gpt-x -c 'hooks\.SessionStart=.*<brief: 15 characters>/)
+    assert.match(text, /CodexA: in .*\n  env SCRUM_STATE_DIR=\S+ SCRUM_NAME=CodexA CARGO_TARGET_DIR=\S+ CARGO_INCREMENTAL=0 PATH=<this process's PATH> codex --dangerously-bypass-hook-trust -m gpt-x -c 'hooks\.SessionStart=.*<brief: 15 characters>/)
     assert.match(text, /ClaudeB: in .*\n  env .* claude -n ClaudeB/)
     assert.equal(text.includes('You are CodexA'), false)
+  })
+})
+
+describe('the Codex launcher with paths to keep a session from', () => {
+  const kept = { hidden: ['/keys/a', '/keys/b'], readOnly: ['/state/talk'] }
+  const withKept = (spec: MemberSpec) => codexLauncher({ name: 'CodexA', spec, brief: 'Do the work', kept }, SCRUM)
+
+  it('runs the session under a permission profile that hides the one set of paths and makes the other read-only', () => {
+    const settings = settingsOf(withKept({}))
+    assert.deepEqual(settings.find(([key]) => key === 'default_permissions'), ['default_permissions', '"scrum-ticket"'])
+    assert.deepEqual(settings.find(([key]) => key === 'permissions.scrum-ticket'), ['permissions.scrum-ticket', '{extends=":workspace",filesystem={"/keys/a"="none","/keys/b"="none","/state/talk"="read"}}'])
+  })
+
+  it('leaves the sandbox to that profile, so it does not also pass one', () => {
+    assert.equal(withKept({ sandbox: 'read-only' }).includes('-s'), false)
+    assert.deepEqual(argvOf({ sandbox: 'read-only' }).slice(1, 3), ['-s', 'read-only'])
+  })
+
+  it('adds nothing when there is nothing to keep it from', () => {
+    for (const none of [undefined, { hidden: [], readOnly: [] }]) {
+      assert.deepEqual(codexLauncher({ name: 'CodexA', spec: {}, brief: 'x', ...(none === undefined ? {} : { kept: none }) }, SCRUM), argvOf({}, 'x'))
+    }
   })
 })

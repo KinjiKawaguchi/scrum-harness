@@ -74,6 +74,17 @@
     "epicPushMinutes": 1440,
     "emptyPushMinutes": 60
   },
+  "otherTeams": {
+    "enabled": false,
+    "tell": false
+  },
+  "readerGate": {
+    "repos": ["example-org/app"],
+    "readers": ["bob", "carol"],
+    "check": "pr-result",
+    "minutes": 30,
+    "everyMinutes": 10
+  },
   "runtime": {
     "label": "App",
     "utcOffset": "+09:00",

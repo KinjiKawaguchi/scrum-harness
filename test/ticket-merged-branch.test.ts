@@ -29,7 +29,7 @@ function refresh(pr: PullRequestRead | 'none', outcome: BranchRemoval, worktree:
   const asked: string[][] = []
   const ports = fakePorts({
     members: { windows: () => [], start: () => undefined, stop: () => undefined, screen: () => null, say: () => undefined, press: () => undefined },
-    tickets: { read: () => ({ title: 't', body: '', isOpen: true, authorAssociation: 'OWNER', comments: [], defaultBranch: 'main' }), pullRequestOf: () => pr },
+    tickets: { baseCommitOf: () => 'a'.repeat(40), read: () => ({ title: 't', body: '', isOpen: true, authorAssociation: 'OWNER', comments: [], defaultBranch: 'main' }), pullRequestOf: () => pr },
     worktrees: fakeWorktrees({ state: () => worktree, removeMergedBranch: (_r: string, branch: string, head: string) => { asked.push([branch, head]); return outcome } }),
   })
   const deps: TicketDeps = { startFailuresPath: p.startFailures, paths: p, now: () => NOW, sleep: () => undefined, signals: () => [], machine: 'box' }
@@ -65,7 +65,7 @@ describe('the local branch of a session whose pull request merged', () => {
     const asked: string[] = []
     const ports = fakePorts({
       members: { windows: () => [], start: () => undefined, stop: () => undefined, screen: () => null, say: () => undefined, press: () => undefined },
-      tickets: { read: () => ({ title: 't', body: '', isOpen: true, authorAssociation: 'OWNER', comments: [], defaultBranch: 'main' }), pullRequestOf: () => merged },
+      tickets: { baseCommitOf: () => 'a'.repeat(40), read: () => ({ title: 't', body: '', isOpen: true, authorAssociation: 'OWNER', comments: [], defaultBranch: 'main' }), pullRequestOf: () => merged },
       worktrees: fakeWorktrees({ remove: () => { throw new Error('busy') }, state: () => 'clean', removeMergedBranch: (_r: string, branch: string) => { asked.push(branch); return 'removed' } }),
     })
     const deps: TicketDeps = { startFailuresPath: p.startFailures, paths: p, now: () => NOW, sleep: () => undefined, signals: () => [], machine: 'box' }

@@ -39,7 +39,7 @@ function world(pr: PullRequestRead | 'none' = 'none', windows: readonly string[]
   const ports = fakePorts({
     launchers: { 'claude-code': claudeCodeLauncher, codex: codexLauncher },
     members: { windows: () => windows, start: (_s: string, plan: LaunchPlan) => void started.push(plan), stop: () => undefined, screen: () => null, say: () => undefined, press: () => undefined },
-    tickets: { read: () => open, pullRequestOf: () => pr },
+    tickets: { baseCommitOf: () => 'a'.repeat(40), read: () => open, pullRequestOf: () => pr },
     worktrees: fakeWorktrees({ add: (request) => { mkdirSync(request.dir, { recursive: true }); made.add(request.dir) }, state: (d) => (made.has(d) ? 'clean' : null), remove: (_r, d) => void made.delete(d), removeScratch: (path) => (scratch.push(path), [path]) }),
   })
   return { p, deps, ports, started, scratch }

@@ -54,6 +54,7 @@ function writerOf(spec: AdapterCommandConfig): BoardWriter {
     assign: write ? (item, member) => set(itemOf(item), 'assignee', member) : unavailable('assigning', 'write'),
     setStatus: write ? (item, status) => set(itemOf(item), 'status', status) : unavailable('setting a Status', 'write'),
     setReason: write ? (item, reason) => set(itemOf(item), 'reason', reason) : unavailable('setting a blocked reason', 'write'),
+    ...(write ? { setPoints: (item: BoardItem, points: number) => set(itemOf(item), 'points', points) } : {}),
     writeOverrun: (marks) => {
       if (marks.length === 0) return []
       if (!write) return [`writing the overrun is not available: the board program does not list "write" in its capabilities`]

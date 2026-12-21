@@ -20,9 +20,21 @@ function scriptPath(config: Config, script: string): string {
   return join(dir.startsWith('~/') ? join(homedir(), dir.slice(2)) : dir, script)
 }
 
+/** What a script said on its standard error, in one line that fits a message: the reason the script gives for failing. Empty when it said nothing. */
+const reasonOf = (error: unknown): string => {
+  const said = (error as { readonly stderr?: unknown }).stderr
+  const first = (typeof said === 'string' ? said : Buffer.isBuffer(said) ? said.toString('utf8') : '').split('\n').find((line) => line.trim() !== '')
+  return first === undefined ? '' : first.trim().slice(0, 200)
+}
+
 export function realExec(config: Config): Exec {
   return (script, args) => {
-    execFileSync(scriptPath(config, script), [...args], { timeout: SCRIPT_TIMEOUT_MS, stdio: 'ignore', env: ghEnv(config.host) })
+    try {
+      execFileSync(scriptPath(config, script), [...args], { timeout: SCRIPT_TIMEOUT_MS, stdio: ['ignore', 'ignore', 'pipe'], env: ghEnv(config.host) })
+    } catch (error) {
+      const reason = reasonOf(error)
+      throw new Error(`${error instanceof Error ? error.message.split('\n')[0] : String(error)}${reason === '' ? '' : `: ${reason}`}`, { cause: error })
+    }
   }
 }
 
@@ -50,6 +62,13 @@ export function applyMarks(run: GhRun, marks: readonly Mark[], config: Config): 
   })
 }
 
+/** Writes an item's story points into the board's points field. Throws when the board has no such field or the write fails. */
+function writePoints(run: GhRun, config: Config, item: BoardItem, points: number): void {
+  const fieldName = config.sprint?.pointsField
+  if (fieldName === undefined) throw new Error('there is no sprint section in the configuration, so there is no points field')
+  run(['project', 'item-edit', '--project-id', config.projectId, '--id', item.itemId, '--field-id', fieldId(run, config, fieldName), '--number', String(points)])
+}
+
 /**
  * The item as the configured scripts take it. A bare number is only an item of the repository the script defaults to (`defaultRepo`), and the same number exists in
  * the other repositories of a shared board, so a script that takes only numbers is never given the number of an item of another repository: it would write to the
@@ -71,6 +90,7 @@ export function githubBoardWriter(config: Config, exec: Exec, run: GhRun): Board
   const { setStatus, setAssignee, setReason } = config.scripts
   return {
     canAssign: setStatus !== undefined && setAssignee !== undefined,
+    canSetStatus: setStatus !== undefined,
     assign: (item, member) => {
       if (setAssignee === undefined) throw new Error('scripts.setAssignee is not configured')
       exec(setAssignee, [itemArgument(config, item), member])
@@ -88,6 +108,7 @@ export function githubBoardWriter(config: Config, exec: Exec, run: GhRun): Board
     addNewToBoard: (repo, number) => addNewIssueToBoard(run, config, repo, number),
     setTeam: (item, team) => setItemTeam(run, config, item, team),
     setPriority: (item, priority) => setItemPriority(run, config, item, priority),
+    ...(config.sprint === undefined ? {} : { setPoints: (item: BoardItem, points: number) => writePoints(run, config, item, points) }),
     writeOverrun: (marks) => applyMarks(run, marks, config),
   }
 }

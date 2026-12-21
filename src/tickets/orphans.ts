@@ -14,18 +14,19 @@ export const readOrphans = (path: string): Orphans => readJson<Orphans>(path, {}
 export const ORPHAN_MINUTES = 60
 
 /**
- * The items In Progress for the member the team's sessions are started for, of a repository of the team, that have neither a session record nor a window: work that
+ * The items In Progress for a member the team's sessions are started for (`dispatch.as`, and the members its areas name), of a repository of the team, that have neither a session record nor a window: work that
  * a session was started for and that nothing carries on. Keeps the time each was first seen so, and drops those that are not so any more.
  */
 export function watchOrphans(config: Config, snapshot: Snapshot, sessions: readonly TicketSession[], windows: readonly string[], path: string, now: Date): void {
   const ticket = config.launch?.ticket
   const member = ticket?.dispatch?.as
   if (ticket === undefined || member === undefined) return
+  const members = new Set([member, ...(ticket.areas ?? []).flatMap((area) => (area.as === undefined ? [] : [area.as]))])
   const previous = readOrphans(path)
   const next: Record<string, string> = {}
   for (const item of snapshot.items) {
-    if (!isOpenIssue(item, config) || item.status !== config.statuses.doing || item.assignee !== member) continue
-    const found = resolveTicket(config, ticket, `${item.repo}#${item.number}`)
+    if (!isOpenIssue(item, config) || item.status !== config.statuses.doing || !members.has(item.assignee ?? '')) continue
+    const found = resolveTicket(config, ticket, `${item.repo}#${item.number}`, sessions)
     if ('problem' in found || sessions.some((one) => one.name === found.name) || windows.includes(found.name)) continue
     const ref = `${found.ref.repo}#${found.ref.number}`
     next[ref] = previous[ref] ?? now.toISOString()

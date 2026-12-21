@@ -15,13 +15,29 @@ export function parsePriority(name: string | null | undefined): Priority | null 
 export const priorityRank = (priority: Priority | null): number => (priority === null ? PRIORITIES.indexOf('low') + 1 : PRIORITIES.indexOf(priority))
 
 /**
- * What an item's work is ordered by: its own priority, else its epic's. The one place that says so: the dispatch orders work by it and the `tickets`
- * answer reports it. `itemOf` finds an item by its reference; an epic that is not on the board has no priority to give.
+ * The items an item sits under, nearest first and top-most last: its epic, that item's epic, and so on, as far as the board has them. There is no fixed depth. The
+ * chain ends at a parent the board does not have, and at a link that leads back to the item itself or to an item already in the chain, so a loop never hangs it.
+ */
+export function parentChain(item: BoardItem, itemOf: (ref: string) => BoardItem | undefined): readonly BoardItem[] {
+  const chain: BoardItem[] = []
+  const seen = new Set<string>([label(item)])
+  for (let ref = item.epic; ref !== undefined && ref !== null && !seen.has(ref); ) {
+    const parent = itemOf(ref)
+    if (parent === undefined) break
+    seen.add(ref)
+    chain.push(parent)
+    ref = parent.epic
+  }
+  return chain
+}
+
+/**
+ * What an item's work is ordered by: its own priority, else that of its nearest parent that has one, however far up. The one place that says so: the dispatch orders
+ * work by it, and the `tickets` and `view` answers report it. `itemOf` finds an item by its reference; a parent that is not on the board has no priority to give.
  */
 export function effectivePriority(item: BoardItem, itemOf: (ref: string) => BoardItem | undefined): Priority | null {
   if (item.priority !== undefined && item.priority !== null) return item.priority
-  const parent = item.epic === undefined || item.epic === null ? undefined : itemOf(item.epic)
-  return parent?.priority ?? null
+  return parentChain(item, itemOf).find((parent) => parent.priority !== undefined && parent.priority !== null)?.priority ?? null
 }
 
 /** A lookup of the board's items by their reference. */

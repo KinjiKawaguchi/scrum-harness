@@ -1,11 +1,10 @@
-import { label } from '../board/rules.ts'
 import { patchWholeCopy, readWholeCopy } from '../board/shared.ts'
 import { loadSnapshot, saveSnapshot } from '../board/snapshot.ts'
 import type { BoardItem } from '../board/types.ts'
 import type { Priority } from '../board/priority.ts'
 import type { RuntimeDeps } from './handle.ts'
 import { OWNER_ID } from './people.ts'
-import { ticketsOf } from './tickets.ts'
+import { itemNamed, ticketsOf } from './tickets.ts'
 import type { PrioritizeRequest, RuntimeError } from './types.ts'
 
 const refusal = (status: number, message: string): RuntimeError => ({ status, message })
@@ -38,7 +37,7 @@ export function prioritize(request: PrioritizeRequest, deps: RuntimeDeps): { rea
   const listed = ticketsOf(board.items, config, request.org, request.team, board.generatedAt, true)
   if ('status' in listed) return { error: listed }
   const found = [...listed.epics, ...listed.epics.flatMap((epic) => epic.children), ...listed.withoutEpic].find((ticket) => ticket.prioritizeWith === request.target)
-  const item = found === undefined ? undefined : board.items.find((one) => label(one) === found.ref)
+  const item = found === undefined ? undefined : itemNamed(board.items, found.ref)
   if (item === undefined) return { error: refusal(404, unknown) }
   const priority = request.priority === 'none' ? null : request.priority
   if ((item.priority ?? null) !== priority) {

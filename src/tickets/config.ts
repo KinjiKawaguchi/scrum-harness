@@ -4,6 +4,7 @@ import { DISPATCH_WORDS, parseTicketDispatch, type TicketDispatch } from './disp
 import { LIVENESS_WORDS, parseLiveness, type TicketLiveness } from './liveness-config.ts'
 import { EPICS_WORDS, parseEpics, type EpicsConfig } from './epics.ts'
 import { isCommandWords, MACHINE_WORDS, parseMachines, type Machines } from './machines.ts'
+import { AREAS_WORDS, parseAreas, type TicketArea } from './areas.ts'
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
 
@@ -43,6 +44,8 @@ export type TicketConfig = {
   readonly nodeMachine?: string
   /** Starts sessions for the tickets that are ready, by itself, within the limits of this machine. None: sessions are started by hand (`scrum ticket start`) */
   readonly dispatch?: TicketDispatch
+  /** The areas of the team's work, by a label of the ticket: whom the dispatch takes a ticket of the area for, and the brief its session is given. None: every ticket is taken for `dispatch.as`, with no brief */
+  readonly areas?: readonly TicketArea[]
   /** How a window that shows a question is dealt with. None: the defaults (10 minutes, and the questions the harness knows) */
   readonly liveness?: TicketLiveness
   /** The environment a session is started with, by repository (`*` for all): where a build puts its files, how much debug information it keeps */
@@ -55,7 +58,7 @@ export const DEFAULT_MAX_TICKET_SESSIONS = 6
 export const DEFAULT_BRANCH_PREFIX = 'ticket/'
 export const DEFAULT_REMOTE_REPORT_MINUTES = 10
 
-const KEYS = ['worktrees', 'repos', 'agent', 'branchPrefix', 'daemonLogins', 'maxSessions', 'handoffLabel', 'requiredChecks', 'daemonStart', 'machines', 'epics', 'grants', 'epic', 'trustedImports', 'remoteReportMinutes', 'nodeMachine', 'dispatch', 'liveness', 'env', 'scratch']
+const KEYS = ['worktrees', 'repos', 'agent', 'branchPrefix', 'daemonLogins', 'maxSessions', 'handoffLabel', 'requiredChecks', 'daemonStart', 'machines', 'epics', 'grants', 'epic', 'trustedImports', 'remoteReportMinutes', 'nodeMachine', 'dispatch', 'areas', 'liveness', 'env', 'scratch']
 export const AGENT = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
 const PREFIX = /^(?:[A-Za-z0-9][A-Za-z0-9._-]*\/)*$/
 const LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38}[A-Za-z0-9])?(?:\[bot\])?$/
@@ -67,17 +70,23 @@ export const EPIC_REF = /^[A-Za-z0-9][A-Za-z0-9_.-]*\/[A-Za-z0-9][A-Za-z0-9_.-]*
 const REPO = /^(?:[A-Za-z0-9][A-Za-z0-9_.-]*\/)?[A-Za-z0-9][A-Za-z0-9_.-]*$/
 
 export const TICKET_WORDS =
-  'it takes worktrees (an absolute path), repos (an object of repository name to an absolute path), agent (a name), and optionally branchPrefix (folders ending in a slash, ticket/ by default), daemonLogins (a list of logins), maxSessions (1 to 50), handoffLabel (a label), requiredChecks (a list of check names), daemonStart (what the merge daemon\'s comment starts with) machines (' + MACHINE_WORDS + ') epics (' + EPICS_WORDS + ') and grants (an object with command: a list of words, the first an absolute path, that prints the keys granted on the node) trustedImports (a list of absolute folders whose files a session may import from outside its worktree) and remoteReportMinutes (1 to 1440, how long a report of another machine counts, 10 by default) nodeMachine (a name of machines that has an ssh: the machine whose node serves the team, which the other machines tell of their ticket sessions) dispatch (' + DISPATCH_WORDS + ') and liveness (' + LIVENESS_WORDS + ') ' + BUILD_WORDS
+  'it takes worktrees (an absolute path), repos (an object of repository name to an absolute path), agent (a name), and optionally branchPrefix (folders ending in a slash, ticket/ by default), daemonLogins (a list of logins), maxSessions (1 to 50), handoffLabel (a label), requiredChecks (a list of check names), daemonStart (what the merge daemon\'s comment starts with) machines (' + MACHINE_WORDS + ') epics (' + EPICS_WORDS + ') and grants (an object with command: a list of words, the first an absolute path, that prints the keys granted on the node) trustedImports (a list of absolute folders whose files a session may import from outside its worktree) and remoteReportMinutes (1 to 1440, how long a report of another machine counts, 10 by default) nodeMachine (a name of machines that has an ssh: the machine whose node serves the team, which the other machines tell of their ticket sessions) dispatch (' + DISPATCH_WORDS + ') ' + AREAS_WORDS + ' and liveness (' + LIVENESS_WORDS + ') ' + BUILD_WORDS
+
+/** What the settings a team's definition may give are, each as the section itself takes it. */
+export const isBranchPrefix = (value: unknown): value is string => typeof value === 'string' && PREFIX.test(value) && !value.includes('..') && !value.endsWith('.lock/')
+export const isMaxSessions = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 50
+export const isHandoffLabel = (value: unknown): value is string => typeof value === 'string' && LABEL.test(value)
+export const isReportMinutes = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 1440
 
 /** The section as a value of its own type, or null when a key is not known or a value is of the wrong shape. */
 export function parseTicket(raw: unknown): TicketConfig | null {
   if (!isObject(raw) || Object.keys(raw).some((key) => !KEYS.includes(key))) return null
-  const { worktrees, repos, agent, branchPrefix, daemonLogins, maxSessions, handoffLabel, requiredChecks, daemonStart, machines, epics, grants, epic, trustedImports, remoteReportMinutes, nodeMachine, dispatch, liveness, env, scratch } = raw
+  const { worktrees, repos, agent, branchPrefix, daemonLogins, maxSessions, handoffLabel, requiredChecks, daemonStart, machines, epics, grants, epic, trustedImports, remoteReportMinutes, nodeMachine, dispatch, areas, liveness, env, scratch } = raw
   if (!isPath(worktrees) || typeof agent !== 'string' || !AGENT.test(agent)) return null
   if (!isObject(repos) || Object.keys(repos).length === 0 || !Object.entries(repos).every(([name, path]) => REPO.test(name) && isPath(path))) return null
-  if (branchPrefix !== undefined && !(typeof branchPrefix === 'string' && PREFIX.test(branchPrefix) && !branchPrefix.includes('..') && !branchPrefix.endsWith('.lock/'))) return null
-  if (maxSessions !== undefined && !(typeof maxSessions === 'number' && Number.isInteger(maxSessions) && maxSessions >= 1 && maxSessions <= 50)) return null
-  if (handoffLabel !== undefined && !(typeof handoffLabel === 'string' && LABEL.test(handoffLabel))) return null
+  if (branchPrefix !== undefined && !isBranchPrefix(branchPrefix)) return null
+  if (maxSessions !== undefined && !isMaxSessions(maxSessions)) return null
+  if (handoffLabel !== undefined && !isHandoffLabel(handoffLabel)) return null
   const logins = daemonLogins ?? []
   if (!Array.isArray(logins) || !logins.every((login) => typeof login === 'string' && LOGIN.test(login))) return null
   if (daemonStart !== undefined && !(typeof daemonStart === 'string' && START.test(daemonStart.trim()) && daemonStart.trim() !== '')) return null
@@ -89,10 +98,12 @@ export function parseTicket(raw: unknown): TicketConfig | null {
   if (!isGrants) return null
   if (epic !== undefined && !(typeof epic === 'string' && EPIC_REF.test(epic))) return null
   if (trustedImports !== undefined && !(Array.isArray(trustedImports) && trustedImports.every((path) => isPath(path) && path !== '/' && path !== '~/'))) return null
-  if (remoteReportMinutes !== undefined && !(typeof remoteReportMinutes === 'number' && Number.isInteger(remoteReportMinutes) && remoteReportMinutes >= 1 && remoteReportMinutes <= 1440)) return null
+  if (remoteReportMinutes !== undefined && !isReportMinutes(remoteReportMinutes)) return null
   if (nodeMachine !== undefined && !(typeof nodeMachine === 'string' && parsedMachines !== undefined && Object.hasOwn(parsedMachines, nodeMachine) && parsedMachines[nodeMachine]?.ssh !== undefined)) return null
   const parsedDispatch = dispatch === undefined ? undefined : parseTicketDispatch(dispatch)
   if (parsedDispatch === null) return null
+  const parsedAreas = areas === undefined ? undefined : parseAreas(areas)
+  if (parsedAreas === null) return null
   const parsedLiveness = liveness === undefined ? undefined : parseLiveness(liveness)
   if (parsedLiveness === null) return null
   const parsedEnv = env === undefined ? undefined : parseSessionEnv(env)
@@ -117,6 +128,7 @@ export function parseTicket(raw: unknown): TicketConfig | null {
     ...(trustedImports === undefined ? {} : { trustedImports: trustedImports as readonly string[] }),
     ...(epic === undefined ? {} : { epic: epic as string }),
     ...(parsedDispatch === undefined ? {} : { dispatch: parsedDispatch }),
+    ...(parsedAreas === undefined ? {} : { areas: parsedAreas }),
     ...(parsedLiveness === undefined ? {} : { liveness: parsedLiveness }),
     ...(parsedEnv === undefined ? {} : { env: parsedEnv }),
     ...(parsedScratch === undefined ? {} : { scratch: parsedScratch }),

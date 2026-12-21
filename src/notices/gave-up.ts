@@ -4,7 +4,7 @@ import type { MergeNoticeConfig } from './config.ts'
 export type OpenPullView = { readonly repo: string; readonly number: number; readonly body: string; readonly labels: readonly string[]; readonly headSha: string; readonly isSameRepo: boolean }
 
 /** What the harness reads of an issue comment on a pull request. */
-export type CommentView = { readonly id: number; readonly repo: string; readonly number: number; readonly author: string; readonly authorId: number; readonly body: string; readonly createdAt: string }
+export type CommentView = { readonly id: number; readonly repo: string; readonly number: number; readonly author: string; readonly authorId: number; /** The kind of account the code host says wrote it (`User`, `Bot`); absent when the host did not say */ readonly authorType?: string; readonly body: string; readonly createdAt: string }
 
 /** A pull request that lost the handoff label, for the member who owns the change. */
 export type MergeNotice = { readonly key: string; readonly repo: string; readonly number: number; readonly sha: string; readonly reason: string; readonly member: string; readonly commentId: number }
@@ -58,7 +58,7 @@ export function ownerOf(pullBody: string): string | null {
 const firstLine = (text: string): string => (text.split('\n')[0] ?? '').replace(/\r$/, '')
 
 /** Whether a comment is from a configured account: by id alone when the configuration has ids, else by the whole login, without case (a login that differs in any character is another account). */
-function isFromTrain(comment: CommentView, config: MergeNoticeConfig): boolean {
+export function isFromTrain(comment: Pick<CommentView, 'author' | 'authorId'>, config: MergeNoticeConfig): boolean {
   return config.ids.length > 0 ? config.ids.includes(comment.authorId) : config.logins.some((login) => login.toLowerCase() === comment.author.toLowerCase())
 }
 

@@ -12,6 +12,7 @@ import { paths } from '../src/store.ts'
 import { parseTicket } from '../src/tickets/config.ts'
 import type { TicketDeps } from '../src/tickets/launch.ts'
 import { isHere, parseMachines, placementOf } from '../src/tickets/machines.ts'
+import { readTicketSessions } from '../src/tickets/sessions.ts'
 import { startTicket } from '../src/tickets/start.ts'
 import { fakePorts, fakeWorktrees } from './fake-ports.ts'
 import { config as base, NOW } from './helpers.ts'
@@ -72,7 +73,7 @@ function world(body: string, remote: { isOk: boolean; output: string } = { isOk:
   const ports = fakePorts({
     launchers: LAUNCHERS,
     members: { windows: () => ['home'], start: (_s: string, plan: LaunchPlan) => void started.push(plan), stop: () => undefined, screen: () => null, say: () => undefined, press: () => undefined },
-    tickets: { read: () => bodyOf(body), pullRequestOf: () => 'none' },
+    tickets: { baseCommitOf: () => 'a'.repeat(40), read: () => bodyOf(body), pullRequestOf: () => 'none' },
     worktrees: fakeWorktrees({ add: (request) => { mkdirSync(request.dir, { recursive: true }); made.add(request.dir) }, state: (d) => (made.has(d) ? 'clean' : null) }),
     remote: { run: (destination, command) => { calls.push({ destination, command }); return remote } },
   })
@@ -165,5 +166,43 @@ describe('the standard error of the other machine', () => {
   it('says only why the program failed', () => {
     const failed = sshRemote(() => ({ status: 1, stdout: '', stderr: `${noise}${noise}/tmp/x has a configuration already\n` }))
     assert.deepEqual(failed.run('h', ['x']), { isOk: false, output: '/tmp/x has a configuration already' })
+  })
+})
+
+describe('a ticket that starts on a machine with a user for the team', () => {
+  const asUser = parseConfig({ ...base, techlead: 'Lead', members: ['Alice'], launch: { ...launch, ticket: { ...ticket, machines: { ...MACHINES, desk: { hostname: 'box', user: 'team-app' } } } } }) as Config
+
+  it('starts the window as that user, with no account or PATH of the harness\'s own', () => {
+    const w = world('')
+    assert.match(startTicket(asUser, w.ports, depsOf(state()), 'app#42', false), /^app-42: started/)
+    assert.equal(w.started.length, 1)
+    assert.equal(w.started[0]?.asUser, 'team-app')
+    assert.equal(w.started[0]?.env.PATH, undefined)
+    assert.equal(w.started[0]?.env.CLAUDE_CONFIG_DIR, undefined)
+  })
+
+  it('records the user in the session, so that the notes of that user are believed only for that session, and records none for a machine that names none', () => {
+    const own = state()
+    assert.match(startTicket(asUser, world('').ports, depsOf(own), 'app#42', false), /^app-42: started/)
+    assert.equal(readTicketSessions(own.ticketSessions).find((one) => one.name === 'app-42')?.user, 'team-app')
+    const plain = state()
+    assert.match(startTicket(config, world('').ports, depsOf(plain), 'app#42', false), /^app-42: started/)
+    assert.equal('user' in (readTicketSessions(plain.ticketSessions).find((one) => one.name === 'app-42') ?? {}), false)
+  })
+
+  it('starts it as the harness\'s own user on a machine that names none', () => {
+    const w = world('')
+    assert.match(startTicket(config, w.ports, depsOf(state()), 'app#42', false), /^app-42: started/)
+    assert.equal(w.started[0]?.asUser, undefined)
+  })
+
+  it('does not write the trust answers of the harness\'s own login for it, and does not read its own login\'s configuration folder for the session', () => {
+    const trusting = parseConfig({ ...base, techlead: 'Lead', members: ['Alice'], launch: { ...launch, members: { ...launch.members, Alice: { dir, configDir: '/lead/.claude-a' } }, ticket: { ...ticket, trustedImports: ['/rules'], machines: { desk: { hostname: 'box', user: 'team-app' } } } } }) as Config
+    const approvals: string[] = []
+    const w = world('')
+    const ports = { ...w.ports, projectTrust: { ...w.ports.projectTrust, outsideImports: () => ['/rules/x.md'], approveImports: (...args: unknown[]) => void approvals.push(String(args[1])) } }
+    assert.match(startTicket(trusting, ports, depsOf(state(), { starter: 'Alice' }), 'app#42', false), /^app-42: started/)
+    assert.deepEqual(approvals, [])
+    assert.equal(w.started[0]?.env.CLAUDE_CONFIG_DIR, undefined)
   })
 })

@@ -145,7 +145,7 @@ describe('a board module that cannot be used, on the command line', () => {
   it('lets a hook finish without stopping the session, and records the reason', () => {
     const { result, state } = runWith(['hook', 'Stop'], '{"session_id":"abc"}')
     assert.equal(result.status, 0)
-    assert.match(spawnSync('cat', [join(state, 'log', 'errors.log')], { encoding: 'utf8' }).stdout, /hook: the board module does not exist/)
+    assert.match(spawnSync('cat', [join(state, 'log', 'errors.log')], { encoding: 'utf8' }).stdout, /hook Stop.*the board module does not exist/s)
   })
 })
 

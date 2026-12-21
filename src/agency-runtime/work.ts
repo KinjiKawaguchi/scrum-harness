@@ -1,6 +1,8 @@
+import { effectivePriority, parentChain } from '../board/priority.ts'
 import { label } from '../board/rules.ts'
 import type { BoardItem } from '../board/types.ts'
 import type { Config } from '../config.ts'
+import { WAITING_ON_PREVIOUS } from '../board/derived-block.ts'
 import { doneAtOf, EMPTY_DONE_TIMES, type DoneTimes } from './done-at.ts'
 import { runtimeOf } from './config.ts'
 import type { BlockedReason, WorkItem, WorkStatus } from './types.ts'
@@ -22,7 +24,7 @@ export function blockedReasonOf(item: BoardItem, config: Config): BlockedReason 
   if (item.reason === null || item.reason === config.reasonNone) return null
   if (item.reason === config.reasonJudge) return 'needsDecision'
   const names = runtimeOf(config).blockedReasons ?? {}
-  if (item.reason === names.waitingOnPrevious) return 'waitingOnPrevious'
+  if (item.reason === names.waitingOnPrevious || (item.derived !== undefined && item.reason === WAITING_ON_PREVIOUS)) return 'waitingOnPrevious'
   if (item.reason === names.timeOrEquipment) return 'timeOrEquipment'
   return 'external'
 }
@@ -34,7 +36,7 @@ export const blockedSince = (item: BoardItem, fetchedAt: string): string =>
   item.since !== null && /^\d{4}-\d{2}-\d{2}$/.test(item.since) ? item.since : fetchedAt.slice(0, 10)
 
 /** Open issues of the team, without the parents of other items (those are reported as epics). */
-export function workItems(items: readonly BoardItem[], config: Config, fetchedAt: string, epicRefs: ReadonlySet<string>, times: DoneTimes = EMPTY_DONE_TIMES): WorkItem[] {
+export function workItems(items: readonly BoardItem[], config: Config, fetchedAt: string, epicRefs: ReadonlySet<string>, times: DoneTimes = EMPTY_DONE_TIMES, itemOf: (ref: string) => BoardItem | undefined = () => undefined): WorkItem[] {
   return items
     .filter((item) => item.kind === 'issue' && item.state === 'OPEN' && !config.excludeAuthors.includes(item.author ?? '') && !epicRefs.has(label(item)))
     .flatMap((item): readonly WorkItem[] => {
@@ -42,6 +44,8 @@ export function workItems(items: readonly BoardItem[], config: Config, fetchedAt
       if (status === null) return []
       const reason = blockedReasonOf(item, config)
       const doneAt = doneAtOf(item, times, config)
+      const parents = parentChain(item, itemOf).map((parent) => ({ ref: label(parent), title: parent.title }))
+      const effective = effectivePriority(item, itemOf)
       const hasPoints = typeof item.points === 'number' && Number.isInteger(item.points) && item.points >= 0
       return [
         {
@@ -51,6 +55,9 @@ export function workItems(items: readonly BoardItem[], config: Config, fetchedAt
           ...(item.assignee === null || item.assignee === '' ? {} : { assignee: item.assignee }),
           ...(reason === null ? {} : { blocked: { reason, since: blockedSince(item, fetchedAt) } }),
           ...(item.epic === null || item.epic === undefined ? {} : { epic: item.epic }),
+          ...(parents.length === 0 ? {} : { parents }),
+          ...(item.priority === undefined || item.priority === null ? {} : { priority: item.priority }),
+          ...(effective === null ? {} : { effectivePriority: effective }),
           ...(hasPoints ? { points: item.points as number } : {}),
           ...(doneAt === undefined ? {} : { doneAt: new Date(doneAt).toISOString() }),
         },

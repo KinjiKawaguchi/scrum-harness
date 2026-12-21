@@ -19,7 +19,7 @@ export type TicketDispatch = {
   readonly minFreeDiskMB: number
   /** The folders whose disks are measured against `minFreeDiskMB`: the disk each holds, so a session's builds, which may go to another disk than the worktrees, are watched too. None: the folder of the worktrees */
   readonly diskPaths?: readonly string[]
-  /** No session is started while the load of the last minute per CPU is above this */
+  /** No session is started while the processes of the user the harness runs as that are running or waiting on the disk, per CPU, are more than this (the load of what other users run on a shared machine does not count) */
   readonly maxLoadPerCpu: number
 }
 
@@ -37,16 +37,19 @@ export const DISPATCH_WORDS =
 
 const isWhole = (value: unknown, least: number, most: number): value is number => typeof value === 'number' && Number.isInteger(value) && value >= least && value <= most
 
+export const isStallMinutes = (value: unknown): value is number => isWhole(value, 1, 10_080)
+export const isDispatchAs = (value: unknown): value is string => typeof value === 'string' && NAME.test(value)
+
 /** The section as a value of its own type, or null when a key is not known or a value is of the wrong shape. */
 export function parseTicketDispatch(raw: unknown): TicketDispatch | null {
   if (!isObject(raw) || Object.keys(raw).some((key) => !KEYS.includes(key))) return null
   const { machine, as, minFreeMemoryMB, minFreeDiskMB, maxLoadPerCpu, diskPaths, stallLeadMinutes, stallOwnerMinutes } = raw
-  if (typeof machine !== 'string' || !NAME.test(machine) || typeof as !== 'string' || !NAME.test(as)) return null
+  if (typeof machine !== 'string' || !NAME.test(machine) || !isDispatchAs(as)) return null
   if (minFreeMemoryMB !== undefined && !isWhole(minFreeMemoryMB, 0, 1_048_576)) return null
   if (minFreeDiskMB !== undefined && !isWhole(minFreeDiskMB, 0, 1_073_741_824)) return null
   if (maxLoadPerCpu !== undefined && !(typeof maxLoadPerCpu === 'number' && maxLoadPerCpu > 0 && maxLoadPerCpu <= 1000)) return null
   if (diskPaths !== undefined && !(Array.isArray(diskPaths) && diskPaths.length >= 1 && diskPaths.length <= MOST_DISK_PATHS && diskPaths.every(isConfigPath) && new Set(diskPaths).size === diskPaths.length)) return null
-  if ((stallLeadMinutes !== undefined && !isWhole(stallLeadMinutes, 1, 10_080)) || (stallOwnerMinutes !== undefined && !isWhole(stallOwnerMinutes, 1, 10_080))) return null
+  if ((stallLeadMinutes !== undefined && !isStallMinutes(stallLeadMinutes)) || (stallOwnerMinutes !== undefined && !isStallMinutes(stallOwnerMinutes))) return null
   const lead = stallLeadMinutes ?? DEFAULT_STALL_LEAD_MINUTES
   const owner = stallOwnerMinutes ?? DEFAULT_STALL_OWNER_MINUTES
   if (owner < lead) return null

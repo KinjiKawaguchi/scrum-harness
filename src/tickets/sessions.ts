@@ -3,14 +3,20 @@ import type { TicketRef } from './ref.ts'
 
 /** A session made for one ticket, as `scrum ticket start` kept it. */
 export type TicketSession = {
-  /** `app-42`: the window, `SCRUM_NAME`, and the key of this record */
+  /** `app-42`: the window, `SCRUM_NAME`, and the key of this record (made by `sessionNameFor`) */
   readonly name: string
   readonly ticket: TicketRef
+  /** The full name of the repository the ticket is of (`owner/name`), as it was resolved when the session was made. A record made before this was kept has none until a refresh writes it (see repo-names.ts) */
+  readonly repo?: string
   /** The branch the session works on, and the one it was made from */
   readonly branch: string
   readonly base: string
   /** The worktree the harness made for it, which it removes when the session ends */
   readonly worktree: string
+  /** The member it works for (who started it: `--as`, the dispatch's `as`), when one was named; the org chart shows the session under it */
+  readonly member?: string
+  /** The operating-system user it runs as, when it is not the harness's own: what that user wrote in the drop folders counts for this session and no other */
+  readonly user?: string
   /** The funding source it runs on, when the node named one */
   readonly source?: string
   readonly startedAt: string

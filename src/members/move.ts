@@ -5,12 +5,13 @@ import { DEFAULT_CLAUDE_CONFIG_DIR, expandHome } from '../paths.ts'
 import type { FundingPick, FundingSource, Ports } from '../ports/index.ts'
 import type { SessionSignal } from '../team/types.ts'
 import { baseName } from '../usage/attribution.ts'
-import { readJson, writeJson } from '../store.ts'
+import { readJson, writeJson, type Paths } from '../store.ts'
 import { writeOver, type LeftOver } from './over-threshold.ts'
 import { missingHooksReason, readMemberSources, recordMemberSource, type MemberSource } from './funding.ts'
 import { finishExit, startWatched, type WatchdogDeps } from './lifecycle.ts'
 import { memberReport, type MemberRow } from './list.ts'
 import { planMember, specOf, type Planned } from './plan.ts'
+import { readTicketSessions } from '../tickets/sessions.ts'
 import { watchdogOf } from './watchdog.ts'
 
 /** A member has to have been idle this long before it is restarted: a turn that ended a moment ago may be followed by the next one. */
@@ -33,6 +34,8 @@ type Facts = {
   readonly now: Date
   /** Names of the members that were refused by their source (a usage-limit refusal): their source counts as blocked and they need not have been idle */
   readonly refused: ReadonlySet<string>
+  /** Names of the ticket sessions: a session made for one ticket is started again by its own refresh, which compares its worktree with GitHub's base first, so a move never restarts it */
+  readonly ticketSessions: ReadonlySet<string>
 }
 
 /** The live session of a member, the latest when several answer to the name. */
@@ -59,6 +62,7 @@ function sourceVerdict(facts: Facts, name: string): { readonly stay: string } | 
 function judge(facts: Facts, row: MemberRow | undefined, name: string): Judgement {
   const spec = specOf(facts.config, name)
   const stay = (reason: string): Judgement => ({ name, reason })
+  if (facts.ticketSessions.has(name)) return stay('a ticket session is started again by its own refresh, with the check of its worktree; it is not moved')
   if (row === undefined || !row.isRunning) return stay('does not run')
   if (spec.product === 'codex') return stay('a Codex member is not moved (its sessions are under CODEX_HOME)')
   if (spec.configDir !== undefined) return stay(`it is pinned to ${spec.configDir}`)
@@ -154,7 +158,7 @@ function runMove(config: Config, ports: Ports, positional: readonly string[], fl
   if (unknown.length > 0) return say(`not in the configuration (the lead, the members, or the liaison): ${unknown.join(', ')}`)
   let facts: Facts
   try {
-    facts = { config, ports, pick: ports.funding('claude'), sources: ports.fundingSources(), recorded: deps?.memberSourcesPath === undefined ? [] : readMemberSources(deps.memberSourcesPath), signals: ports.sessions.signals(), now: deps?.now() ?? new Date(), refused: new Set(flags.refused === true ? named : []) }
+    facts = { config, ports, pick: ports.funding('claude'), sources: ports.fundingSources(), recorded: deps?.memberSourcesPath === undefined ? [] : readMemberSources(deps.memberSourcesPath), signals: ports.sessions.signals(), now: deps?.now() ?? new Date(), refused: new Set(flags.refused === true ? named : []), ticketSessions: new Set(deps?.paths === undefined ? [] : readTicketSessions(deps.paths.ticketSessions).map((session) => session.name)) }
   } catch (error) {
     return say(`the node cannot be asked, so nothing is moved: ${(error instanceof Error ? error.message : String(error)).slice(0, 300)}`)
   }
@@ -208,7 +212,8 @@ function runMove(config: Config, ports: Ports, positional: readonly string[], fl
  * left on a source past its threshold, with the time since it was first seen so, is kept for the finding M-OVER-THRESHOLD, also when autoMove is off.
  * Returns the text to print, or null when there was nothing to move or say.
  */
-export function autoMove(config: Config, ports: Ports, deps: WatchdogDeps): string | null {
+/** `paths` is needed, not optional: it is where the ticket sessions are read from, which no move restarts. */
+export function autoMove(config: Config, ports: Ports, deps: WatchdogDeps & { readonly paths: Paths }): string | null {
   if (config.launch?.funding === undefined) return null
   const run = runMove(config, ports, ['move'], config.launch.funding.autoMove === true ? {} : { 'dry-run': true }, deps, { isGuarded: true })
   if (run.isKnown && deps.memberOverPath !== undefined) writeOver(deps.memberOverPath, run.left, deps.now())

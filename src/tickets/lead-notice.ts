@@ -1,3 +1,4 @@
+import { sendProblemOf } from '../talk/send-problem.ts'
 import type { Config } from '../config.ts'
 import type { AgentMessageOutcome, Ports, WorkerKeyPlan } from '../ports/index.ts'
 import { orgUnitOf } from '../members/org-check.ts'
@@ -26,7 +27,7 @@ export function leadText(config: Config, session: TicketSession, minutes: number
 }
 
 const problemOf = (outcome: AgentMessageOutcome): string | null =>
-  outcome.kind === 'taken' ? null : outcome.kind === 'refused' ? `the node refused it: ${outcome.reason}` : `the node could not be reached: ${outcome.reason}`
+  outcome.kind === 'taken' ? null : sendProblemOf(outcome)
 
 /** The wait with the outcome of a try, and the line to tell: the message taken, or a reason that differs from the last one. */
 function settled(wait: SessionWait, label: string, lead: PromptLead, problem: string | null): { readonly wait: SessionWait; readonly line: string | null } {

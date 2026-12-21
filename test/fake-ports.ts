@@ -39,9 +39,12 @@ export function fakePorts(overrides: Partial<Ports> = {}): Ports {
     hasHooksIn: () => true,
     hasTranscriptIn: () => true,
     launchers: { 'claude-code': () => ['claude'], codex: () => ['codex'] },
-    tickets: { read: () => null, pullRequestOf: () => 'none' },
+    tickets: { baseCommitOf: () => 'a'.repeat(40), read: () => null, pullRequestOf: () => 'none' },
     ticketTree: { parentOf: () => 'none' },
     mainChecks: { read: () => null, rerunFailed: () => false },
+    readerGate: { openPulls: () => null, checkAt: () => null, issueNeedsReader: () => null, hasPass: () => null },
+    passPoster: { pull: () => null, post: () => undefined },
+    passCheck: { pull: () => null, commits: () => null, events: () => null, comments: () => null, isOnBranch: () => null, issueBody: () => null },
     worktrees: fakeWorktrees(),
     grants: null,
     projectTrust: { outsideImports: () => [], approveImports: () => undefined, realPathOf: (path: string) => path },
@@ -59,7 +62,7 @@ export function fakePorts(overrides: Partial<Ports> = {}): Ports {
 
 /** Worktrees that make and remove nothing and are clean, and answer nothing for what is left behind or running; a test gives what it looks at. */
 export function fakeWorktrees(overrides: Partial<Worktrees> = {}): Worktrees {
-  return { add: () => undefined, remove: () => undefined, state: () => 'clean', removeLeftover: () => false, removeScratch: () => [], stopProcessesIn: () => [], removeMergedBranch: () => 'none', ...overrides }
+  return { add: () => undefined, remove: () => undefined, changedFrom: () => [], fetchCommit: () => true, state: () => 'clean', removeLeftover: () => false, removeScratch: () => [], stopProcessesIn: () => [], removeMergedBranch: () => 'none', ...overrides }
 }
 
 /**

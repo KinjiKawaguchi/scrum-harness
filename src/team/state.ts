@@ -20,7 +20,7 @@ function canonical(sessions: readonly SessionSignal[]): SessionSignal | undefine
 function memberState(name: string, sessions: readonly SessionSignal[]): MemberState {
   const session = canonical(sessions)
   if (session === undefined || session.state === 'ended') return { name, state: 'unknown', since: null }
-  return { name, state: session.state, since: session.since }
+  return { name, state: session.state, since: session.since, ...(session.state === 'waiting' && session.prompt !== undefined ? { prompt: session.prompt } : {}) }
 }
 
 /**

@@ -26,7 +26,7 @@ export const KNOWN_ANSWERS: readonly PromptAnswer[] = [{ contains: 'Teach auto m
 
 const KEYS = ['promptMinutes', 'ownerMinutes', 'answers', 'lead']
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
-const isLead = (raw: unknown): raw is PromptLead => isObject(raw) && Object.keys(raw).sort().join() === 'name,team' && [raw.team, raw.name].every((one) => typeof one === 'string' && NAME.test(one))
+export const isPromptLead = (raw: unknown): raw is PromptLead => isObject(raw) && Object.keys(raw).sort().join() === 'name,team' && [raw.team, raw.name].every((one) => typeof one === 'string' && NAME.test(one))
 const isMinutes = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 1440
 const KEY = /^(?:Enter|Escape|Tab|Up|Down|Space|[A-Za-z0-9])$/
 const MOST_ANSWERS = 20
@@ -39,7 +39,7 @@ export const LIVENESS_WORDS =
 export function parseLiveness(raw: unknown): TicketLiveness | null {
   if (!isObject(raw) || Object.keys(raw).some((key) => !KEYS.includes(key))) return null
   const { promptMinutes, ownerMinutes, answers, lead } = raw
-  if (lead !== undefined && !isLead(lead)) return null
+  if (lead !== undefined && !isPromptLead(lead)) return null
   if (promptMinutes !== undefined && !isMinutes(promptMinutes)) return null
   if (ownerMinutes !== undefined && !isMinutes(ownerMinutes)) return null
   if (answers !== undefined) {

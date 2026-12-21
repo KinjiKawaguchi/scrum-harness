@@ -29,6 +29,12 @@ const config = parseConfig({ ...base, techlead: 'Lead', members: ['Alice'], laun
 const open: TicketRead = { title: 'Speed up the list', body: 'It is slow.', isOpen: true, authorAssociation: 'OWNER', comments: [], defaultBranch: 'main' }
 const merged: PullRequestRead = { number: 9, state: 'merged', labels: [], checks: {} }
 
+/** No pull request until the session has started, and the merged one after: the pull request the session itself made. */
+function mergedLater(): { readonly read: () => PullRequestRead | 'none'; readonly merge: () => void } {
+  let isMerged = false
+  return { read: () => (isMerged ? merged : 'none'), merge: () => void (isMerged = true) }
+}
+
 /** A host with one window per started session, a worktree that exists once added, and the ticket and pull request the test sets. */
 function host(pullRequest: PullRequestRead | 'none' | (() => PullRequestRead | 'none'), holdsMember?: () => boolean | null) {
   const windows = new Set<string>(['home'])
@@ -46,7 +52,7 @@ function host(pullRequest: PullRequestRead | 'none' | (() => PullRequestRead | '
       say: () => undefined,
       press: () => undefined,
     },
-    tickets: { read: () => open, pullRequestOf: () => (typeof pullRequest === 'function' ? pullRequest() : pullRequest) },
+    tickets: { baseCommitOf: () => 'a'.repeat(40), read: () => open, pullRequestOf: () => (typeof pullRequest === 'function' ? pullRequest() : pullRequest) },
     worktrees: fakeWorktrees({ add: (request) => { mkdirSync(request.dir, { recursive: true }); made.add(request.dir) }, remove: (_repo: string, path: string) => void removed.push(path), state: (path) => (made.has(path) ? 'clean' : null) }),
   })
   return { ports, windows, stopped, removed }
@@ -61,10 +67,12 @@ function depsOf(p: ReturnType<typeof paths>): TicketDeps {
 describe('a ticket session from its start to its end', () => {
   it('is started from an issue, and ended when the issue\'s pull request is merged: asked to exit, then its worktree and record removed once its window is gone', () => {
     const p = paths(mkdtempSync(join(tmpdir(), 'scrum-lifecycle-state-')))
-    const world = host(merged)
+    const later = mergedLater()
+    const world = host(later.read)
     assert.match(startTicket(config, world.ports, depsOf(p), 'app#42', false), /^app-42: started/)
     assert.ok(world.windows.has('app-42'))
     assert.deepEqual(readTicketSessions(p.ticketSessions).map((one) => one.name), ['app-42'])
+    later.merge()
 
     assert.match(endTicketSessions(config, world.ports, depsOf(p))[0] ?? '', /app-42: app#42 is over \(merged\); the session is asked to exit/)
     assert.deepEqual(world.stopped, ['app-42'])
@@ -112,8 +120,10 @@ describe('a ticket session that ended on its own', () => {
   it('is asked to exit, and its window kept, while the window still holds the session or the host cannot tell', () => {
     for (const holds of [() => true, () => null, undefined]) {
       const p = paths(mkdtempSync(join(tmpdir(), 'scrum-lifecycle-state-')))
-      const world = host(merged, holds)
+      const later = mergedLater()
+      const world = host(later.read, holds)
       startTicket(config, world.ports, depsOf(p), 'app#42', false)
+      later.merge()
       assert.match(endTicketSessions(config, world.ports, depsOf(p))[0] ?? '', /the session is asked to exit/)
     }
   })

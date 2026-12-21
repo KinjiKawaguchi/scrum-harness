@@ -58,6 +58,14 @@ export type MemberSpec = {
   readonly startupRetries?: number
   /** The Claude Code configuration directory (`CLAUDE_CONFIG_DIR`) the member runs under, for a team that uses more than one subscription */
   readonly configDir?: string
+  /** The operating-system user the member runs as, in that user's home and under that user's own login (see docs/team-os-user.md); none: it runs as the harness's user */
+  readonly user?: string
+  /**
+   * Where the member's Rust builds put their output (`CARGO_TARGET_DIR`): one directory for all its branches, so that the members' builds together stay within the
+   * disk of a shared build machine. Absent: `cargo-target/<member>` of the state directory. `false` sets neither this nor `CARGO_INCREMENTAL`, and leaves cargo's own
+   * choice (`target/` beside each project, with incremental data) to the member.
+   */
+  readonly cargoTarget?: string | false
 }
 
 /**
@@ -108,7 +116,10 @@ const SETTING = /^[A-Za-z0-9][A-Za-z0-9._:-]*$/
 const PRODUCTS: readonly Product[] = ['claude-code', 'codex']
 const SANDBOXES: readonly Sandbox[] = ['read-only', 'workspace-write', 'danger-full-access']
 const PERMISSIONS: readonly Permissions[] = ['ask', 'skip']
-const KEYS = ['dir', 'brief', 'product', 'model', 'effort', 'permissions', 'sandbox', 'configDir', 'startupSeconds', 'startupRetries', 'trustDirectory', 'warningModel', 'continuation', 'handoff'] as const
+const KEYS = ['dir', 'brief', 'product', 'model', 'effort', 'permissions', 'sandbox', 'configDir', 'user', 'cargoTarget', 'startupSeconds', 'startupRetries', 'trustDirectory', 'warningModel', 'continuation', 'handoff'] as const
+
+/** An account name of a Linux machine: what `useradd` takes, in lower case. */
+export const OS_USER = /^[a-z_][a-z0-9_-]{0,31}$/
 
 export const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
 export const isPath = (value: unknown): value is string => typeof value === 'string' && (value.startsWith('/') || value.startsWith('~/')) && value.length > 1
@@ -135,6 +146,8 @@ const SETTING_WORDS = 'letters, digits and . _ : - only, starting with a letter 
 const SPEC_RULES: Readonly<Record<Exclude<(typeof KEYS)[number], 'continuation'>, SpecRule>> = {
   dir: { isValid: isPath, expected: PATH_WORDS },
   configDir: { isValid: isPath, expected: PATH_WORDS },
+  user: { isValid: (value) => typeof value === 'string' && OS_USER.test(value) && value !== 'root', expected: 'an account name of the machine (lower case letters, digits, _ and -; not root)' },
+  cargoTarget: { isValid: (value) => value === false || isPath(value), expected: `false, or ${PATH_WORDS}` },
   brief: { isValid: isPath, expected: PATH_WORDS },
   handoff: { isValid: isPath, expected: PATH_WORDS },
   product: { isValid: (value) => PRODUCTS.includes(value as Product), expected: `one of ${PRODUCTS.join(', ')}` },
@@ -173,10 +186,10 @@ export function specProblems(raw: unknown, path: string): readonly string[] {
 function parseSpec(raw: unknown): MemberSpec | null {
   if (specProblems(raw, '').length > 0 || !isObject(raw)) return null
   // The values are checked by specProblems above; here they are only given their types.
-  const { dir, brief, handoff, model, effort, configDir, warningModel } = raw as Readonly<Record<'dir' | 'brief' | 'handoff' | 'model' | 'effort' | 'configDir' | 'warningModel', string | undefined>>
-  const { product, permissions, sandbox, startupSeconds, startupRetries, trustDirectory, continuation } = raw
+  const { dir, brief, handoff, model, effort, configDir, warningModel, user } = raw as Readonly<Record<'dir' | 'brief' | 'handoff' | 'model' | 'effort' | 'configDir' | 'warningModel' | 'user', string | undefined>>
+  const { product, permissions, sandbox, startupSeconds, startupRetries, trustDirectory, continuation, cargoTarget } = raw
   const parsedContinuation = continuation === undefined ? undefined : parseContinuation(continuation)
-  return { ...(dir === undefined ? {} : { dir }), ...(brief === undefined ? {} : { brief }), ...(handoff === undefined ? {} : { handoff }), ...(product === undefined ? {} : { product: product as Product }), ...(model === undefined ? {} : { model }), ...(warningModel === undefined ? {} : { warningModel }), ...(effort === undefined ? {} : { effort }), ...(permissions === undefined ? {} : { permissions: permissions as Permissions }), ...(sandbox === undefined ? {} : { sandbox: sandbox as Sandbox }), ...(configDir === undefined ? {} : { configDir }), ...(startupSeconds === undefined ? {} : { startupSeconds: startupSeconds as number }), ...(startupRetries === undefined ? {} : { startupRetries: startupRetries as number }), ...(trustDirectory === undefined ? {} : { trustDirectory: trustDirectory as boolean }), ...(parsedContinuation === undefined || parsedContinuation === null ? {} : { continuation: parsedContinuation }) }
+  return { ...(dir === undefined ? {} : { dir }), ...(brief === undefined ? {} : { brief }), ...(handoff === undefined ? {} : { handoff }), ...(product === undefined ? {} : { product: product as Product }), ...(model === undefined ? {} : { model }), ...(warningModel === undefined ? {} : { warningModel }), ...(effort === undefined ? {} : { effort }), ...(permissions === undefined ? {} : { permissions: permissions as Permissions }), ...(sandbox === undefined ? {} : { sandbox: sandbox as Sandbox }), ...(configDir === undefined ? {} : { configDir }), ...(user === undefined ? {} : { user }), ...(cargoTarget === undefined ? {} : { cargoTarget: cargoTarget as string | false }), ...(startupSeconds === undefined ? {} : { startupSeconds: startupSeconds as number }), ...(startupRetries === undefined ? {} : { startupRetries: startupRetries as number }), ...(trustDirectory === undefined ? {} : { trustDirectory: trustDirectory as boolean }), ...(parsedContinuation === undefined || parsedContinuation === null ? {} : { continuation: parsedContinuation }) }
 }
 
 /** Agency's rule for an org or a team id. */

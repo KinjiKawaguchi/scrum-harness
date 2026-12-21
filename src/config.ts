@@ -1,17 +1,24 @@
+import { parseReaderGate, type ReaderGateConfig } from './readergate/config.ts'
 import { parseFreeze, type FreezeConfig } from './freeze/leads.ts'
 import { parseMergeNotice, type MergeNoticeConfig } from './notices/config.ts'
+import { withOperations, type OrgOperations, type SectionReaders, type TeamContext } from './config-operations.ts'
+import { parseStaffing, type StaffingConfig } from './team/staffing-config.ts'
+import { readAppliedState } from './settings/applied.ts'
 import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { parseLinks, type LinksConfig } from './links/config.ts'
-import { parseAlerts, type AlertsConfig } from './alerts/config.ts'
-import { parseRuntime, type RuntimeConfig } from './agency-runtime/config.ts'
+import { parseAlerts, parseAlertsFromDefinition, type AlertsConfig } from './alerts/config.ts'
+import { readRuntime, type RuntimeConfig } from './agency-runtime/config.ts'
 import { parseAdapterModule, type AdaptersConfig } from './adapter-module.ts'
 import { parseOffBoardScope, type OffBoardScope } from './board/off-board-scope.ts'
 import { parseTeamScope, type TeamScope } from './board/team-scope.ts'
 import { readLaunch, type LaunchConfig, type LaunchProblem } from './members/config.ts'
+import { launchFromDefinition } from './members/launch-operations.ts'
+import { parseOtherTeams, parseOtherTeamsFromDefinition, parseUpperLeadFromDefinition, type OtherTeamsConfig } from './otherteams/config.ts'
 import { isConfigPath } from './paths.ts'
 import { withConfigAliases } from './compat.ts'
+import { isPromptLead, type PromptLead } from './tickets/liveness-config.ts'
 
 export type StatusNames = {
   readonly backlog: string
@@ -146,10 +153,19 @@ export const DEFAULT_DISPATCH: DispatchConfig = { enabled: false, baseBranch: 'm
 
 export type Config = ProjectConfig &
   Tuning &
-  Adapters & { readonly sprint?: SprintConfig; readonly dispatch?: DispatchConfig; readonly links?: LinksConfig; readonly alerts?: AlertsConfig; readonly runtime?: RuntimeConfig; readonly team?: TeamScope; /** Who may freeze this team besides its lead (see freeze/leads.ts) */ readonly freeze?: FreezeConfig; readonly mergeNotice?: MergeNoticeConfig; readonly host?: string; /** The unit of the org definition this team is (`orgUnit`), when the unit's id is not the team's name in `runtime.talk.team` */ readonly orgUnit?: string; readonly claudeConfigDirs?: readonly string[]; readonly offBoard?: OffBoardScope; readonly launch?: LaunchConfig; readonly launchProblems?: readonly LaunchProblem[]; readonly adapters?: AdaptersConfig; readonly hookTools?: readonly string[] }
+  Adapters & { /** The board's team field, read into each item (`item.team`) by a team that has no `team` section, so that it reads the same board copy as the teams that have one; it scopes nothing */ readonly boardTeamField?: string; readonly sprint?: SprintConfig; readonly dispatch?: DispatchConfig; readonly links?: LinksConfig; readonly alerts?: AlertsConfig; /** The lead of other teams on this machine reads their findings (see `otherteams/`) */ readonly otherTeams?: OtherTeamsConfig; readonly runtime?: RuntimeConfig; /** What the runtime section holds that is not read (M-RUNTIME-UNREAD) */ readonly runtimeProblems?: readonly string[]; readonly readerGate?: ReaderGateConfig; readonly team?: TeamScope; /** Who may freeze this team besides its lead (see freeze/leads.ts) */ readonly freeze?: FreezeConfig; readonly mergeNotice?: MergeNoticeConfig; readonly host?: string; /** The lead of the unit above this team, told by agent message when this team's lead has stood at a permission prompt for `waitingMinutes` (see team/lead-wait.ts) */ readonly upperLead?: PromptLead; /** How long ready work may wait unassigned with no member idle before the lead is told to add members (`waitHours`, 24 when absent, 0 for never; see team/staffing.ts) */ readonly staffing?: StaffingConfig; /** The unit of the org definition this team is (`orgUnit`), when the unit's id is not the team's name in `runtime.talk.team` */ readonly orgUnit?: string; /** What the org's definition gave this team to run with (`withOperations`); absent when it gave none */ readonly orgOperations?: OrgOperations; readonly claudeConfigDirs?: readonly string[]; readonly offBoard?: OffBoardScope; readonly launch?: LaunchConfig; readonly launchProblems?: readonly LaunchProblem[]; readonly adapters?: AdaptersConfig; readonly hookTools?: readonly string[] }
 
 /** The lead and the members, each name once (the lead may also be listed in `members`). */
 export const teamNamesOf = (config: Config): readonly string[] => [...new Set([config.techlead, ...config.members])]
+
+/** A name the harness writes (`AliceBot`) and an id or login another system writes (`alicebot`) are the same one. */
+export const isSameName = (left: string, right: string): boolean => left.toLowerCase() === right.toLowerCase()
+
+/** Whether a board item's assignee (absent, empty, or a name as the board spells it) is the person `name`. */
+export const isAssignedTo = (assignee: string | null | undefined, name: string | undefined): boolean => assignee !== null && assignee !== undefined && name !== undefined && isSameName(assignee, name)
+
+/** The name the configuration gives to the lead or member that `name` is, ignoring case (the board's assignee may be spelled `swe1` for the member `SWE1`); undefined when it is neither. */
+export const teamMemberNamed = (config: Config, name: string): string | undefined => teamNamesOf(config).find((one) => isSameName(one, name))
 
 export function dispatchOf(config: Config): DispatchConfig {
   return config.dispatch ?? DEFAULT_DISPATCH
@@ -182,7 +198,7 @@ const CLOCK = /^([01]\d|2[0-3]):[0-5]\d$/
 const OFFSET = /^[+-]\d{2}:\d{2}$/
 
 /** Validates the sprint config. If the shape differs, only this feature is stopped (undefined). */
-function parseSprint(raw: unknown): SprintConfig | undefined {
+export function parseSprint(raw: unknown): SprintConfig | undefined {
   if (typeof raw !== 'object' || raw === null) return undefined
   const record = raw as Record<string, unknown>
   const { checkpoints, utcOffset, pointsField, overrunField, pointBudgets } = record
@@ -232,6 +248,30 @@ function parseDispatch(raw: unknown): DispatchConfig | undefined {
   }
 }
 
+/**
+ * The dispatch section as the org's definition gives it, or undefined for a shape it does not have. `scriptDir` names a folder of programs that are run, so it is a setting of
+ * the machine: a section that holds it is refused, and the value in use is the configuration file's (`own`), or none. The members it hands to must be members of the team
+ * (`team.members`): a name outside the team refuses the section, so a handover cannot be pointed at someone who is not on the team.
+ * What the handover says and does with a branch is limited to a plain branch name (`baseBranch`, `linkedBranchPrefix`: no leading `-` or `.`, no spaces, no control characters).
+ * What stops work from being handed over is never given up by the definition: it keeps every label of the file's `skipLabels`, and a file that does not hand over work with no
+ * priority (`unprioritized: skip`) keeps it so.
+ */
+export function parseDispatchFromDefinition(raw: unknown, own: unknown, team: TeamContext): DispatchConfig | undefined {
+  if (typeof raw !== 'object' || raw === null || 'scriptDir' in raw) return undefined
+  const parsed = parseDispatch(raw)
+  const ownDispatch = typeof own === 'object' && own !== null ? (own as Partial<DispatchConfig>) : {}
+  if (parsed === undefined || !(parsed.members ?? []).every((name) => team.members.includes(name))) return undefined
+  if (!isBranchName(parsed.baseBranch) || !(parsed.linkedBranchPrefix === undefined || isBranchName(parsed.linkedBranchPrefix))) return undefined
+  if (!(ownDispatch.skipLabels ?? []).every((label) => parsed.skipLabels.includes(label))) return undefined
+  if (ownDispatch.unprioritized === 'skip' && parsed.unprioritized !== 'skip') return undefined
+  return typeof ownDispatch.scriptDir === 'string' ? { ...parsed, scriptDir: ownDispatch.scriptDir } : parsed
+}
+
+/** A branch name that is safe to say in a handover and to pass on: starts with a letter or digit, and holds only letters, digits and . _ - / with no empty or dotted part. */
+function isBranchName(value: string): boolean {
+  return /^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$/.test(value) && !value.includes('..') && !value.includes('//') && !value.includes('/.') && !/[/.]$/.test(value) && !value.endsWith('.lock')
+}
+
 /** The name of the work type field, when given, is text; it goes into a query. */
 const isValidWorkTypeField = (fields: unknown): boolean => {
   const name = (fields as { readonly workType?: unknown }).workType
@@ -266,13 +306,14 @@ export function parseConfig(raw: unknown): Config | null {
     REQUIRED_LISTS.every((key) => Array.isArray(record[key])) &&
     REQUIRED_OBJECTS.every((key) => typeof record[key] === 'object' && record[key] !== null) &&
     isValidWorkTypeField(record.fields)
-  if (!isValid || (record.host !== undefined && !isHostName(record.host)) || (record.orgUnit !== undefined && !isOrgUnitId(record.orgUnit)) || !isValidConfigDirs(record.claudeConfigDirs) || !isValidHookTools(record.hookTools)) return null
-  const { sprint: rawSprint, dispatch: rawDispatch, links: rawLinks, alerts: rawAlerts, runtime: rawRuntime, team: rawTeam, freeze: rawFreeze, mergeNotice: rawMergeNotice, launch: rawLaunch, offBoard: rawOffBoard, adapters: rawAdapters, ...rest } = record
+  if (!isValid || (record.boardTeamField !== undefined && (typeof record.boardTeamField !== 'string' || record.boardTeamField.trim() === '')) || (record.host !== undefined && !isHostName(record.host)) || (record.orgUnit !== undefined && !isOrgUnitId(record.orgUnit)) || (record.upperLead !== undefined && !isPromptLead(record.upperLead)) || !isValidConfigDirs(record.claudeConfigDirs) || !isValidHookTools(record.hookTools)) return null
+  const { sprint: rawSprint, dispatch: rawDispatch, links: rawLinks, alerts: rawAlerts, otherTeams: rawOtherTeams, runtime: rawRuntime, team: rawTeam, freeze: rawFreeze, mergeNotice: rawMergeNotice, launch: rawLaunch, offBoard: rawOffBoard, readerGate: rawReaderGate, adapters: rawAdapters, ...rest } = record
   const sprint = parseSprint(rawSprint)
   const dispatch = parseDispatch(rawDispatch)
   const links = parseLinks(rawLinks)
   const alerts = parseAlerts(rawAlerts)
-  const runtime = parseRuntime(rawRuntime)
+  const otherTeams = parseOtherTeams(rawOtherTeams)
+  const { runtime, problems: runtimeProblems } = readRuntime(rawRuntime)
   const team = parseTeamScope(rawTeam)
   const freeze = parseFreeze(rawFreeze)
   const mergeNotice = parseMergeNotice(rawMergeNotice)
@@ -280,6 +321,8 @@ export function parseConfig(raw: unknown): Config | null {
   if (team === null) return null
   const offBoard = parseOffBoardScope(rawOffBoard)
   if (offBoard === null) return null
+  const readerGate = rawReaderGate === undefined ? undefined : parseReaderGate(rawReaderGate)
+  if (readerGate === null) return null
   const adapters = parseAdapterModule(rawAdapters)
   if (adapters === null) return null
   return {
@@ -291,11 +334,14 @@ export function parseConfig(raw: unknown): Config | null {
     ...(dispatch === undefined ? {} : { dispatch }),
     ...(links === undefined ? {} : { links }),
     ...(alerts === undefined ? {} : { alerts }),
+    ...(otherTeams === undefined ? {} : { otherTeams }),
     ...(runtime === undefined ? {} : { runtime }),
+    ...(runtimeProblems.length === 0 ? {} : { runtimeProblems }),
     ...(team === undefined ? {} : { team }),
     ...(freeze === undefined ? {} : { freeze }),
     ...(mergeNotice === undefined ? {} : { mergeNotice }),
     ...(offBoard === undefined ? {} : { offBoard }),
+    ...(readerGate === undefined ? {} : { readerGate }),
     ...(adapters === undefined ? {} : { adapters }),
     ...(launch === undefined ? {} : { launch }),
     ...(launchProblems.length === 0 ? {} : { launchProblems }),
@@ -307,9 +353,13 @@ export function configPath(dir: string = stateDir()): string {
 }
 
 /** null if the config is absent or broken. The hook finishes without doing anything. */
+/** The sections of the configuration that can be taken from the org's definition, each with the reader its own text goes through. A section is one more entry here. */
+export const SECTION_READERS = { sprint: parseSprint, staffing: parseStaffing, readerGate: (raw: unknown) => parseReaderGate(raw) ?? undefined, alerts: parseAlertsFromDefinition, otherTeams: parseOtherTeamsFromDefinition, upperLead: parseUpperLeadFromDefinition, dispatch: parseDispatchFromDefinition, launch: launchFromDefinition } satisfies SectionReaders
+
 export function loadConfig(dir: string = stateDir()): Config | null {
   try {
-    return parseConfig(JSON.parse(readFileSync(configPath(dir), 'utf8')))
+    const config = parseConfig(JSON.parse(readFileSync(configPath(dir), 'utf8')))
+    return config === null ? null : withOperations(config, readAppliedState(join(dir, 'talk')), SECTION_READERS)
   } catch {
     return null
   }

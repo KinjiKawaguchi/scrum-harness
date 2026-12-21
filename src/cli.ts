@@ -1,10 +1,11 @@
+import { setPointsCommand } from './sprint/set-points.ts'
 import { existsSync, readFileSync } from 'node:fs'
 import { freezeCommand } from './freeze/freeze.ts'
 import { homedir, hostname } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describeCost, describeUse } from './board/allowance.ts'
-import { isRefreshDue, refreshSnapshot } from './board/snapshot.ts'
+import { isRefreshDue, loadSnapshot, refreshSnapshot } from './board/snapshot.ts'
 import { readCostRecord } from './board/shared.ts'
 import {
   ackCommand,
@@ -23,8 +24,12 @@ import {
   type Flags,
 } from './cli-commands.ts'
 import { alertsCommand } from './alerts/command.ts'
-import { configPath, dispatchOf, loadConfig, stateDir, type Config } from './config.ts'
+import { scheduleOfTeam, type TeamSchedule } from './schedule/team.ts'
+import { tellLeadOfFindings } from './otherteams/tell.ts'
+import { passCheckCommand, passCommand } from './readergate/pass-command.ts'
+import { configPath, dispatchOf, loadConfig, stateDir, teamNamesOf, type Config } from './config.ts'
 import { dispatchOnce, formatOnce } from './dispatch/once.ts'
+import { guarded } from './hooks/fail-closed.ts'
 import { handleHook } from './hooks/handlers.ts'
 import { linkPullRequests, type LinkPlan } from './links/run.ts'
 import { hookDeps, parseInput, readStdin, runtimeSocketPath, sourceRoot, spawnRefresh, spawnUsageIndex } from './runtime.ts'
@@ -35,6 +40,7 @@ import { jobsOf, scheduleCommand } from './schedule/command.ts'
 import { scheduleSetup } from './schedule/setup.ts'
 import { SCRUM_CLI } from './cli-path.ts'
 import { appendLine, logError, paths, type Paths } from './store.ts'
+import { aimsOfState } from './team/aims.ts'
 import { resolveIdentity } from './team/identity.ts'
 import type { Ports } from './ports/index.ts'
 import { watchFor } from './watch-role.ts'
@@ -42,6 +48,7 @@ import { SOURCE_DIR } from './code-change.ts'
 import { endWatch } from './watch-exit.ts'
 import { noticeStep } from './notices/run.ts'
 import { watchMaxMsOf, watchTimeoutSecondsOf, WATCH_INTERVAL_MS } from './talk/wait.ts'
+import { serveDropSessions } from './talk/drop-serve.ts'
 import { boardCommand } from './board/board-command.ts'
 import { collectSignals, graphqlUseOf } from './findings/lint.ts'
 import { memberCommand } from './members/command.ts'
@@ -53,14 +60,17 @@ import { currentBudget, readBudgetRecord, refreshBudget } from './budget/record.
 import { refreshFundingDirs } from './members/funding-dirs.ts'
 import { continueIdle } from './members/continue.ts'
 import { checkStuck } from './members/stuck.ts'
-import { dispatchTicket } from './tickets/dispatch.ts'
-import { endTicketSessions } from './tickets/refresh.ts'
+import { turnOverTickets } from './tickets/turnover.ts'
 import { refreshMainWatch } from './mainwatch/refresh.ts'
+import { refreshReaderGate } from './readergate/record.ts'
 import { receiveRemoteReport } from './tickets/remote-report.ts'
-import { sendRemoteReport } from './tickets/remote-send.ts'
+import { noteOfThisMachine, sendRemoteReport } from './tickets/remote-send.ts'
 import { refreshGrants } from './tickets/grants.ts'
 import { createEpicTeam, makeKeyHere, removeTeamConfig, writeTeamConfig } from './tickets/epic-team.ts'
+import { rotateKeyCommand } from './tickets/rotate-key-command.ts'
 import { startRouted } from './tickets/route-start.ts'
+import { tellUpperLead } from './team/lead-wait.ts'
+import { aggregateMembers } from './team/state.ts'
 import { localMachine } from './tickets/start.ts'
 import { autoMove } from './members/move.ts'
 import { buildPorts, buildScheduler, buildWorkerKeys, checkBoardModule, settingsTargets } from './wiring.ts'
@@ -81,14 +91,19 @@ const USAGE = `scrum: check the GitHub Project board and member activity
                                     (lead only) Stop new work for the team: idle members are not flagged (T-IDLE) and nothing new is handed out; no argument shows it
   scrum acks                        acknowledged exceptions
   scrum report [--since YYYY-MM-DD] summary for the sprint review
+  scrum aims                        the epics the team's plan aims at a KPI, the unit's target and deadline for it, and that no reading of it is held; the open epics that aim at none (from the org definition the node last passed)
   scrum points                      points, budget, effort, and overrun of In Progress issues
+  scrum points set <repo#N> <points> --basis "<one line>"  give an issue its story points (a tier of sprint.pointBudgets) and write the basis on the issue
   scrum link-prs [--dry-run]        list open PRs between the markers in the body of the issue each one points to (the watch runs it too when links.enabled; --dry-run only shows the plan)
+  scrum pass post <repo#N> --file <verdict>  post the PASS in a reviewer's verdict file on the pull request as a comment: only a first line "PASS (<reader>) at <sha>" of a reader of the readerGate section, for the pull request's head, once
   scrum alerts                      advance the stall detection (E-STALL, Q-EMPTY) once; the scheduler (scrum schedule) runs it every 5 minutes
   scrum dispatch --once [<name>...] for idle members, pick the next work once, write it to the board, and print the text to send (for members already idle right after enabling dispatch)
   scrum checkpoint                  record the last checkpoint not yet recorded (the watch also records it)
   scrum board <add|move|take|release>  Add an issue to the board, or hand an item to another team (when the board is shared); take an item to work on (In Progress, assigned to you) or give it back. Run it with no arguments for the shape
   scrum epic-team create <repo>#<n> --template <file> [--parent <unit>]
                                     the team of an Epic (its state directory and configuration, from the template), here and on every machine the template reaches over ssh; stops, and writes what to add, when the org lacks its unit or worker
+  scrum epic-team rotate-key <team> --from <address>[,<address>...] [--machine <name>]
+                                    print the bash steps that replace the key of the team's Worker on this machine (a new key and its grant, the configuration pointed at it, a test message, the old grant ended); it runs none of them
   scrum epic-team write|key|remove  what create runs on the other machines: the configuration on standard input into the SCRUM_STATE_DIR given; the Worker's key made (key --machine <name>); that directory taken away (remove [--machine <name>] takes the key away too)
   scrum ticket report               keeps the report of another machine's ticket sessions (JSON on stdin; what that machine's refresh sends)
   scrum ticket start <repo>#<n>     a session for one ticket, in its own worktree on its own branch (the launch.ticket section); --dry-run shows what would start; --as <member> is who works on it (its board item is taken for them, or refused when it is another's)
@@ -111,19 +126,32 @@ function identityOf(p: Paths, input: Record<string, unknown>, now: Date, config:
   return sessionId === '' ? null : resolveIdentity(p, sessionId, now, config, ports.sessions)
 }
 
-/** A hook does not stop the session even on failure. The error is only recorded, and it exits with 0. */
+/** The words the hook script of `bin/scrum` asks node about are kept up to date; a file that cannot be written is recorded, and does not change what the hook decides. */
+function keepShellPatterns(p: Paths, config: Config, ports: Ports): void {
+  try {
+    writeShellPatterns(p, config, ports.actions)
+  } catch (error) {
+    logError(p, 'shell patterns', error)
+  }
+}
+
+/**
+ * A hook does not stop the session even on failure: the error is recorded and it exits with 0 (see `guarded`), except that a `PreToolUse` that fails before it has decided
+ * refuses the call. That holds for a configuration that cannot be read as well, when its file is there; with no file there is no team and nothing is done.
+ */
 async function runHook(p: Paths, event: string): Promise<number> {
   const config = loadConfig()
-  if (config === null) return 0
-  try {
-    const input = parseInput(await readStdin())
+  if (config === null && !existsSync(configPath())) return 0
+  const raw = await readStdin().catch(() => '')
+  const result = guarded(event, p, () => {
+    if (config === null) throw new Error('the configuration cannot be read')
+    const input = parseInput(raw)
     const now = new Date()
     const ports = buildPorts(config)
-    const result = handleHook(event, input, hookDeps(p, config, identityOf(p, input, now, config, ports), now, ports))
-    if (result.stdout !== undefined) process.stdout.write(JSON.stringify(result.stdout))
-  } catch (error) {
-    logError(p, `hook ${event}`, error)
-  }
+    keepShellPatterns(p, config, ports)
+    return handleHook(event, input, hookDeps(p, config, identityOf(p, input, now, config, ports), now, ports))
+  })
+  if (result.stdout !== undefined) process.stdout.write(JSON.stringify(result.stdout))
   return 0
 }
 
@@ -189,6 +217,9 @@ async function runRuntimeStop(): Promise<number> {
   if (!(await requestStop(runtimeSocketPath()))) process.stdout.write('no runtime server runs (one that is starting ends when it is up)\n')
   return 0
 }
+
+/** What puts a team's schedule under this machine's scheduler (`epic-team create` and `remove` use it). */
+const scheduleHere = (): TeamSchedule => scheduleOfTeam(buildScheduler(), { home: homedir(), scrumDir: fileURLToPath(new URL('..', import.meta.url)).replace(/\/$/, ''), defaultStateDir: DEFAULT_STATE_DIR, nodePath: process.execPath, shellPath: process.env.PATH ?? '' })
 
 /** `scrum schedule`: a failure of the system's scheduler is shown with its own message and exit code 1. */
 function runSchedule(action: string, instance: string): number {
@@ -272,6 +303,8 @@ async function main(argv: readonly string[]): Promise<number> {
   if (command === 'runtime-serve') return runRuntimeServe()
   if (command === 'runtime-stop') return runRuntimeStop()
   if (command === 'runtime-socket') return runRuntimeSocket()
+  // Before the configuration is read and the ports are built: a hook decides for itself what a failure of either means (see runHook).
+  if (command === 'hook') return runHook(p, positional[0] ?? '')
   const config = loadConfig()
   // Before the ports are built: the check is for a module that cannot be loaded, and it says why.
   if (command === 'adapter') return runAdapterCheck(positional, flags, config)
@@ -283,14 +316,12 @@ async function main(argv: readonly string[]): Promise<number> {
   const needConfig = (run: (config: Config, ports: Ports) => string) =>
     print(config === null || ports === null ? `There is no configuration, or a value is missing: ${configPath()} (copy config.example.json and edit it)` : run(config, ports))
   switch (command) {
-    case 'hook':
-      return runHook(p, positional[0] ?? '')
     case 'watch':
       return runWatchCommand(p)
     case 'board':
       return needConfig((cfg, prt) => boardCommand(p, cfg, prt, positional, flags))
     case 'member':
-      return needConfig((cfg, prt) => memberCommand(cfg, prt, positional, flags, { startFailuresPath: p.startFailures, memberSourcesPath: p.memberSources, fundingDirsPath: p.fundingDirs, budgetPath: p.budget, memberMovesPath: p.memberMoves, memberOverPath: p.memberOver, paths: p, now: () => new Date(), sleep: sleepSync, signals: () => collectSignals(p, cfg, new Date(), prt.sessions) }))
+      return needConfig((cfg, prt) => memberCommand(cfg, prt, positional, flags, { startFailuresPath: p.startFailures, memberSourcesPath: p.memberSources, memberUsersPath: p.memberUsers, fundingDirsPath: p.fundingDirs, budgetPath: p.budget, memberMovesPath: p.memberMoves, memberOverPath: p.memberOver, paths: p, now: () => new Date(), sleep: sleepSync, signals: () => collectSignals(p, cfg, new Date(), prt.sessions) }))
     case 'ticket':
       if (positional[0] === 'report') {
         const kept = receiveRemoteReport(p.remoteTicketSessions, await readStdin())
@@ -299,15 +330,20 @@ async function main(argv: readonly string[]): Promise<number> {
       }
       return needConfig((cfg, prt) =>
         positional[0] === 'start' && positional[1] !== undefined
-          ? startRouted(cfg, prt, { startFailuresPath: p.startFailures, memberSourcesPath: p.memberSources, fundingDirsPath: p.fundingDirs, budgetPath: p.budget, paths: p, now: () => new Date(), sleep: sleepSync, signals: () => collectSignals(p, cfg, new Date(), prt.sessions), machine: localMachine(), isForwarded: flags['no-forward'] === true, isRouted: flags['routed'] === true, ...starterFlag(flags) }, positional[1], flags['dry-run'] === true)
+          ? startRouted(cfg, prt, { startFailuresPath: p.startFailures, memberSourcesPath: p.memberSources, memberUsersPath: p.memberUsers, fundingDirsPath: p.fundingDirs, budgetPath: p.budget, paths: p, now: () => new Date(), sleep: sleepSync, signals: () => collectSignals(p, cfg, new Date(), prt.sessions), machine: localMachine(), isForwarded: flags['no-forward'] === true, isRouted: flags['routed'] === true, ...starterFlag(flags) }, positional[1], flags['dry-run'] === true)
           : 'usage: scrum ticket start <repo>#<n> [--dry-run] [--as <member>]',
       )
     case 'epic-team':
       if (positional[0] === 'write' || positional[0] === 'remove') {
         const machine = typeof flags['machine'] === 'string' ? flags['machine'] : undefined
-        const done = positional[0] === 'write' ? writeTeamConfig(process.env.SCRUM_STATE_DIR, await readStdin()) : removeTeamConfig(process.env.SCRUM_STATE_DIR, buildWorkerKeys(), machine)
+        const done = positional[0] === 'write' ? writeTeamConfig(process.env.SCRUM_STATE_DIR, await readStdin()) : removeTeamConfig(process.env.SCRUM_STATE_DIR, buildWorkerKeys(), machine, scheduleHere())
         ;(done.isOk ? process.stdout : process.stderr).write(`${done.text}\n`)
         return done.isOk ? 0 : 1
+      }
+      if (positional[0] === 'rotate-key') {
+        const rotated = rotateKeyCommand(p, positional, flags, localMachine(), new Date())
+        ;(rotated.isOk ? process.stdout : process.stderr).write(`${rotated.text}\n`)
+        return rotated.isOk ? 0 : 1
       }
       if (positional[0] === 'key') {
         const made = config === null || typeof flags['machine'] !== 'string' ? { isOk: false, text: 'usage: scrum epic-team key --machine <name> (with SCRUM_STATE_DIR naming the new team)' } : makeKeyHere(config, flags['machine'], buildWorkerKeys())
@@ -321,7 +357,7 @@ async function main(argv: readonly string[]): Promise<number> {
         if (epics === undefined) return 'launch.ticket.epics is not set: it says where the teams of the Epics are'
         if (!existsSync(template)) return `the template ${template} is not a file`
         const parentUnit = typeof flags['parent'] === 'string' ? flags['parent'] : undefined
-        return createEpicTeam({ epics, template: readFileSync(template, 'utf8'), talkDir: p.talk, remote: prt.remote, localMachine: localMachine(), keys: prt.workerKeys, repos: cfg.repos, ...(parentUnit === undefined ? {} : { parentUnit }) }, positional[1]).text
+        return createEpicTeam({ epics, template: readFileSync(template, 'utf8'), talkDir: p.talk, remote: prt.remote, localMachine: localMachine(), keys: prt.workerKeys, schedule: scheduleHere(), repos: cfg.repos, ...(parentUnit === undefined ? {} : { parentUnit }) }, positional[1]).text
       })
     case 'request':
       return print(requestCli(p, positional, flags, positional[0] === 'add' ? await readStdin() : '', new Date(), addresseeCheckOf(p, config)))
@@ -340,12 +376,14 @@ async function main(argv: readonly string[]): Promise<number> {
         const budgetProblem = refreshBudget(ports, p.budget, new Date())
         const grantsProblem = refreshGrants(ports, p.agentGrants, new Date())
         const mainProblem = refreshMainWatch(c, ports, p.mainChecks, new Date())
+        const readerProblem = refreshReaderGate(c, ports, p.readerGate, new Date())
         noticeStep(p, c, new Date(), ports)
+        serveDropSessions(p, c, new Date(), ports.agentRecords ?? null)
         const asked = askOwnerWhenOver(p, currentBudget(readBudgetRecord(p.budget), new Date()), new Date())
-        const moved = snapshot === null ? null : autoMove(c, ports, { startFailuresPath: p.startFailures, memberSourcesPath: p.memberSources, memberMovesPath: p.memberMoves, memberOverPath: p.memberOver, now: () => new Date(), sleep: sleepSync, signals: () => collectSignals(p, c, new Date(), ports.sessions) })
+        const moved = snapshot === null ? null : autoMove(c, ports, { startFailuresPath: p.startFailures, memberSourcesPath: p.memberSources, memberMovesPath: p.memberMoves, memberOverPath: p.memberOver, paths: p, now: () => new Date(), sleep: sleepSync, signals: () => collectSignals(p, c, new Date(), ports.sessions) })
         const watchdog = { startFailuresPath: p.startFailures, paths: p, now: () => new Date(), sleep: sleepSync, signals: () => collectSignals(p, c, new Date(), ports.sessions) }
-        const told = [...dropFinishedCiAcks(p, ports, snapshot, new Date()), ...continueIdle(c, ports, watchdog), ...checkStuck(c, ports, watchdog), ...endTicketSessions(c, ports, { ...watchdog, machine: localMachine() }), ...(snapshot === null ? [] : dispatchTicket(c, ports, { ...watchdog, machine: localMachine() }, snapshot, existsSync)), ...[sendRemoteReport(c, ports, { machine: localMachine(), now: () => new Date(), signals: watchdog.signals, ticketSessionsPath: p.ticketSessions })].filter((line) => line !== null)]
-        const note = `${told.map((line) => `\n${line}`).join('')}${fundingProblem === null ? '' : ` (the funding sources could not be read: ${fundingProblem})`}${budgetProblem === null ? '' : ` (the weekly budget could not be read: ${budgetProblem})`}${grantsProblem === null ? '' : ` (the grants of agent keys could not be read: ${grantsProblem})`}${mainProblem === null ? '' : ` (${mainProblem})`}${moved === null ? '' : `\n${moved}`}${asked === null ? '' : `\n${asked}`}`
+        const told = [...dropFinishedCiAcks(p, ports, snapshot, new Date()), ...continueIdle(c, ports, watchdog), ...checkStuck(c, ports, watchdog), ...turnOverTickets(c, ports, { ...watchdog, machine: localMachine() }, snapshot, existsSync), ...[tellLeadOfFindings(p, c, ports, new Date(), localMachine()), sendRemoteReport(c, ports, { machine: localMachine(), now: () => new Date(), signals: watchdog.signals, ticketSessionsPath: p.ticketSessions, noted: () => noteOfThisMachine(p) }), tellUpperLead(c, ports, p.leadWait, aggregateMembers(watchdog.signals(), teamNamesOf(c)), new Date(), localMachine())].filter((line) => line !== null)]
+        const note = `${told.map((line) => `\n${line}`).join('')}${fundingProblem === null ? '' : ` (the funding sources could not be read: ${fundingProblem})`}${budgetProblem === null ? '' : ` (the weekly budget could not be read: ${budgetProblem})`}${grantsProblem === null ? '' : ` (the grants of agent keys could not be read: ${grantsProblem})`}${mainProblem === null ? '' : ` (${mainProblem})`}${readerProblem === null ? '' : ` (${readerProblem})`}${moved === null ? '' : `\n${moved}`}${asked === null ? '' : `\n${asked}`}`
         const cost = snapshot === null ? '' : [describeCost(readCostRecord(p.graphqlCost), new Date()), describeUse(graphqlUseOf(new Date()))].filter((part) => part !== '').join('; ')
         return snapshot === null ? `Could not refresh (another process is refreshing, or an error; see ${p.errors})${note}` : `Refreshed ${snapshot.items.length} items${cost === '' ? '' : ` (${cost})`}${note}`
       })
@@ -354,6 +392,8 @@ async function main(argv: readonly string[]): Promise<number> {
       return needConfig((c, ports) => lintCommand(p, c, flags, ports))
     case 'team':
       return needConfig((c, ports) => teamCommand(p, c, ports.sessions))
+    case 'aims':
+      return needConfig((c) => aimsOfState(p, c, loadSnapshot(p)?.items ?? [], new Date()))
     case 'graphql':
       return needConfig((_c, ports) => graphqlCommand(ports.board, new Date()))
     case 'freeze':
@@ -373,6 +413,18 @@ async function main(argv: readonly string[]): Promise<number> {
         const broken = result.broken.map((one) => `${one.repo}#${one.issue}: the markers are broken (only one of them, two or more pairs, or in reverse order). Not rewritten`)
         return [...lines, ...broken, `${result.planned.length} planned, ${result.applied.length} rewritten, ${result.skipped.length} skipped, ${result.broken.length} with broken markers`].join('\n')
       })
+    case 'pass': {
+      if (positional[0] === 'check') {
+        if (config === null || ports === null) {
+          print(`There is no configuration, or a value is missing: ${configPath()} (copy config.example.json and edit it)`)
+          return 2
+        }
+        const checked = passCheckCommand(config, ports, positional, flags)
+        print(checked.line)
+        return checked.code
+      }
+      return needConfig((c, prt) => passCommand(p, c, prt, positional, flags, new Date()))
+    }
     case 'alerts':
       return needConfig((c, ports) => alertsCommand(p, c, new Date(), ports))
     case 'dispatch':
@@ -394,7 +446,7 @@ async function main(argv: readonly string[]): Promise<number> {
     case 'checkpoint':
       return needConfig((c, ports) => checkpointCommand(p, c, ports))
     case 'points':
-      return needConfig((c) => pointsCommand(p, c))
+      return needConfig((c, prt) => (positional[0] === 'set' ? setPointsCommand(p, c, prt, positional, flags, new Date()) : pointsCommand(p, c)))
     case 'statusline': {
       const input = parseInput(await readStdin())
       return config === null || ports === null ? 0 : print(statuslineCommand(p, config, input, ports.sessions))

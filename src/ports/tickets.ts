@@ -14,6 +14,8 @@ export type TicketRead = {
   readonly comments: readonly TicketComment[]
   /** The branch the repository's work builds on when the ticket names no other */
   readonly defaultBranch: string
+  /** The names of the ticket's labels; absent when the tracker did not say */
+  readonly labels?: readonly string[]
 }
 
 /** A pull request as the code host holds it. `checks` is the result of each check by name, at the head. */
@@ -24,6 +26,8 @@ export type PullRequestRead = {
   readonly checks: Readonly<Record<string, 'success' | 'failure' | 'pending'>>
   /** The commit at the head of the branch when it was read (for a merged pull request: the last one that was merged) */
   readonly headSha?: string
+  /** Its words, as its author wrote them (`Closes #N`, `Part of #N`); absent when the host did not say */
+  readonly body?: string
   /** Its comments, oldest first, with their authors: where the merge daemon says why it gave the pull request back */
   readonly comments?: readonly PullRequestComment[]
 }
@@ -40,6 +44,8 @@ export type TicketSource = {
   readonly read: (repo: string, number: number) => TicketRead | null
   /** The newest pull request whose head is the branch: 'none' when there is none, null when it cannot be read */
   readonly pullRequestOf: (repo: string, branch: string) => PullRequestRead | 'none' | null
+  /** The commit that GitHub says the branch of the repository ends at (40 hexadecimal characters), or null when it cannot be read */
+  readonly baseCommitOf: (repo: string, branch: string) => string | null
 }
 
 /** The other teams of this machine, each with a state directory of its own. */
@@ -58,7 +64,17 @@ export type AgentGrants = {
 }
 
 /** What it takes to make the key of a team's ticket Worker on one machine. */
-export type WorkerKeyPlan = { readonly agency: string; readonly file: string; readonly org: string; readonly team: string; readonly worker: string }
+export type WorkerKeyPlan = {
+  readonly agency: string
+  /** The node's data directory on that machine, passed as `--dir`; none: the node's own default */
+  readonly nodeDir?: string
+  readonly file: string
+  readonly org: string
+  readonly team: string
+  readonly worker: string
+  /** The operating-system user that makes and owns the key file (through `sudo`); none: the harness's own user */
+  readonly user?: string
+}
 
 /** The key of a Worker on this machine: the private half in a file, the public half given back. */
 export type WorkerKeys = {
@@ -94,10 +110,24 @@ export type StoppedProcess = { readonly pid: number; readonly name: string }
 
 /** The worktrees of ticket sessions, in the clones of their repositories. */
 export type Worktrees = {
-  /** Makes `dir` a worktree of the clone at `repoPath` on `branch`: made from `base` when the branch is new, as it is when it exists. Throws when it cannot. */
-  readonly add: (request: { readonly repoPath: string; readonly dir: string; readonly branch: string; readonly base: string }) => void
+  /**
+   * Makes `dir` a worktree of the clone at `repoPath` on `branch`: as it is when the branch exists, else made from `startAt` when given (a commit that GitHub
+   * named, so no ref of the clone decides what the worktree starts from), else from `base`, which is fetched by the address of `repo` when it is named. Throws when it cannot, and when the clone's git configuration runs a program.
+   */
+  readonly add: (request: { readonly repoPath: string; readonly dir: string; readonly branch: string; readonly base: string; readonly startAt?: string; readonly repo?: string }) => void
   /** Removes the worktree. Throws when it holds changes: removing never loses work. */
   readonly remove: (repoPath: string, dir: string) => void
+  /**
+   * The files and links of the worktree under `names` (folders and files, as paths from `dir`) that the common ancestor of the worktree's HEAD and the commit
+   * `baseCommit` (one GitHub named) does not have as they are: whichever way they came to be there. An ancestor of a commit named by its hash is what it is, whatever
+   * a session wrote in the clone. Empty when there are none; null when the commit, the ancestor or a file cannot be read.
+   */
+  readonly changedFrom: (dir: string, baseCommit: string, names: readonly string[]) => readonly string[] | null
+  /**
+   * Makes sure the clone at `repoPath` has the commit `commit` of the repository `repo` (`owner/name`): it fetches it from the repository's own https address, never
+   * from a remote of the clone's configuration, when the clone does not have it. A commit is its hash, so one that is there is the one GitHub named. False when it cannot.
+   */
+  readonly fetchCommit: (repoPath: string, repo: string, commit: string) => boolean
   /** null when it cannot be read */
   readonly state: (dir: string) => WorktreeState | null
   /**

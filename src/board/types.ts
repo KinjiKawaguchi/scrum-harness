@@ -57,6 +57,26 @@ export type BoardItem = {
   readonly partOf?: string | null
   /** How many sub-issues an issue has (fetched from github.com, and elsewhere with a dispatch, alerts, or activity config). An issue with some is an epic: nobody works on it itself */
   readonly subIssues?: number
+  /** How many of its sub-issues are closed (read with their number) */
+  readonly subIssuesCompleted?: number
+  /** The issues that block it (GitHub's "blocked by") that were open when the tracker was asked, as `<repo>#<number>`; absent while they have not been read (board/derived-block.ts) */
+  readonly blockedBy?: readonly string[]
+  /** When `blockedBy` was read (ISO 8601) */
+  readonly blockedByAt?: string
+  /** Only in memory, never saved: what blocks the item that the board's reason does not say, and what the board said (board/derived-block.ts) */
+  readonly derived?: DerivedBlock
+}
+
+/**
+ * What stops an item that the board's own reason (`boardReason`) does not say: the open issues that block it and the unanswered requests that name it in `blocks`
+ * (`by`: an issue as `<repo>#<number>`, a request as its id). `isStale` says the issues' state is
+ * from an earlier read than the last one. The reason of the item is the one this stands for; `boardReason` and `boardSince` are what the board holds.
+ */
+export type DerivedBlock = {
+  readonly by: readonly string[]
+  readonly isStale: boolean
+  readonly boardReason: string | null
+  readonly boardSince: string | null
 }
 
 /** Open issues of the target repositories, including those outside the board. */

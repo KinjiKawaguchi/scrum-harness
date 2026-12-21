@@ -53,6 +53,17 @@ describe('the GitHub host', () => {
     assert.equal(readFileSync(out, 'utf8'), HOST)
   })
 
+  it('says in its error what the script said on its standard error, in one line, and nothing of a script that said nothing', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'scrum-fake-script-'))
+    writeFileSync(join(dir, 'set-assignee'), '#!/bin/sh\n\necho "no such option: None" >&2\necho "second line" >&2\nexit 1\n')
+    writeFileSync(join(dir, 'set-silent'), '#!/bin/sh\nexit 1\n')
+    chmodSync(join(dir, 'set-assignee'), 0o755)
+    chmodSync(join(dir, 'set-silent'), 0o755)
+    const exec = realExec({ ...base, dispatch: { enabled: false, baseBranch: 'main', skipLabels: [], utcOffset: '+09:00', notes: [], scriptDir: dir } })
+    assert.throws(() => exec('set-assignee', ['1', 'None']), (error: Error) => /: no such option: None$/.test(error.message) && !error.message.includes('second line') && !error.message.includes('\n'))
+    assert.throws(() => exec('set-silent', ['1']), (error: Error) => /^Command failed: [^:]*set-silent 1$/.test(error.message))
+  })
+
   it('reads a board command typed with GH_HOST in front and a repository that names the host', () => {
     const commands = parseBoardCommands(`GH_HOST=${HOST} gh pr merge 12 -R ${HOST}/example-org/app`, base)
     assert.deepEqual(commands, [{ kind: 'merge-pr', label: 'app#12', repo: `${HOST}/example-org/app` }])

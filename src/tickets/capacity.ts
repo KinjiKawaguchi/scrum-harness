@@ -27,11 +27,20 @@ export const readCapacity = (path: string): Capacity | null => {
   return isOk ? (one as Capacity) : null
 }
 
-export type Observation = { readonly machine: string; readonly startable: number; readonly working: number; readonly capacity: number; readonly why: string | null; readonly hasStarted: boolean }
+export type Observation = {
+  readonly machine: string
+  readonly startable: number
+  readonly working: number
+  readonly capacity: number
+  readonly why: string | null
+  readonly hasStarted: boolean
+  /** A rule of the team held the starts back (its In Progress limit): the work waits by the team's own choice, which is not a stall */
+  readonly isHeld?: boolean
+}
 
-/** The record after a look: stalled while a ticket could start and there is room, and since the later of the first such look and the last start. */
+/** The record after a look: stalled while a ticket could start, there is room, and no rule of the team holds it back; since the later of the first such look and the last start. */
 export function nextCapacity(previous: Capacity | null, seen: Observation, now: Date): Capacity {
-  const isStalled = seen.startable > 0 && seen.working < seen.capacity
+  const isStalled = seen.startable > 0 && seen.working < seen.capacity && seen.isHeld !== true
   const since = !isStalled ? null : seen.hasStarted ? now.toISOString() : (previous?.since ?? now.toISOString())
   return { at: now.toISOString(), machine: seen.machine, since, startable: seen.startable, working: seen.working, capacity: seen.capacity, why: seen.why }
 }

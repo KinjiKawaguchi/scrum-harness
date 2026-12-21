@@ -1,3 +1,5 @@
+import { OS_USER } from '../members/config.ts'
+
 /**
  * The machines a team's tickets can run on: the name a ticket's `Runs on:` line uses, the name the machine's own hostname has when it differs, and (for a machine
  * other than the one that starts the ticket) how to reach it. A name that is not listed is taken as a hostname, and a ticket for it is refused when it is not this machine.
@@ -12,7 +14,9 @@ export type Machine = {
   /** The program and the words that come before `ticket start` there: an absolute path or a bare word, then its arguments (`env SCRUM_STATE_DIR=… /path/scrum`). Default: `scrum` */
   readonly command?: readonly string[]
   /** Where the Worker's key is made on this machine: the `agency` program (an absolute path, a version whose `mcp` takes --key) and the folder of key files (outside any git work tree) */
-  readonly keys?: { readonly agency: string; readonly dir: string }
+  readonly keys?: { readonly agency: string; readonly dir: string; /** The node's data directory, for `--dir`, when the node there does not use its default */ readonly nodeDir?: string }
+  /** The operating-system user the team's ticket sessions run as on this machine (and whose home they run in, with that user's own login); none: they run as the user of the harness */
+  readonly user?: string
   /** What is laid over the team's configuration where `epic-team create` makes it on this machine (paths and programs that differ from machine to machine); objects are merged, other values replaced */
   readonly config?: Readonly<Record<string, unknown>>
 }
@@ -20,7 +24,7 @@ export type Machine = {
 export type Machines = Readonly<Record<string, Machine>>
 
 export const MACHINE_WORDS =
-  'it takes names of machines (letters, digits and . _ -, up to 40) and for each hostname (the first label of its hostname), ssh (a host or user@host, not starting with -) command (a list of words, the first an absolute path or a bare word) config (an object laid over the configuration made there) and keys (agency: the absolute path of the agency program, dir: the absolute path of the folder of key files)'
+  'it takes names of machines (letters, digits and . _ -, up to 40) and for each hostname (the first label of its hostname), ssh (a host or user@host, not starting with -) command (a list of words, the first an absolute path or a bare word) config (an object laid over the configuration made there) keys (agency: the absolute path of the agency program, dir: the absolute path of the folder of key files) and user (the name of an operating-system account, not root)'
 
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$/
 const SSH = /^[A-Za-z0-9_][A-Za-z0-9._@:-]{0,99}$/
@@ -36,14 +40,15 @@ export function isCommandWords(raw: unknown, isPathOnly = false): raw is readonl
 }
 
 function parseMachine(raw: unknown): Machine | null {
-  if (!isObject(raw) || Object.keys(raw).some((key) => !['hostname', 'ssh', 'command', 'keys', 'config'].includes(key))) return null
-  const { hostname, ssh, command, keys, config } = raw
+  if (!isObject(raw) || Object.keys(raw).some((key) => !['hostname', 'ssh', 'command', 'keys', 'config', 'user'].includes(key))) return null
+  const { hostname, ssh, command, keys, config, user } = raw
+  if (user !== undefined && !(typeof user === 'string' && OS_USER.test(user) && user !== 'root')) return null
   if (config !== undefined && !isObject(config)) return null
   if (hostname !== undefined && !(typeof hostname === 'string' && NAME.test(hostname))) return null
   if (ssh !== undefined && !(typeof ssh === 'string' && SSH.test(ssh))) return null
   if (command !== undefined && !isCommandWords(command)) return null
-  if (keys !== undefined && !(isObject(keys) && Object.keys(keys).sort().join() === 'agency,dir' && [keys.agency, keys.dir].every((path) => typeof path === 'string' && path.startsWith('/') && WORD.test(path) && !path.includes('..')))) return null
-  return { ...(hostname === undefined ? {} : { hostname: hostname as string }), ...(ssh === undefined ? {} : { ssh: ssh as string }), ...(command === undefined ? {} : { command: command as readonly string[] }), ...(keys === undefined ? {} : { keys: keys as Machine['keys'] }), ...(config === undefined ? {} : { config: config as Machine['config'] }) }
+  if (keys !== undefined && !(isObject(keys) && Object.keys(keys).every((name) => ['agency', 'dir', 'nodeDir'].includes(name)) && [keys.agency, keys.dir, ...(keys.nodeDir === undefined ? [] : [keys.nodeDir])].every((path) => typeof path === 'string' && path.startsWith('/') && WORD.test(path) && !path.includes('..')))) return null
+  return { ...(hostname === undefined ? {} : { hostname: hostname as string }), ...(ssh === undefined ? {} : { ssh: ssh as string }), ...(command === undefined ? {} : { command: command as readonly string[] }), ...(keys === undefined ? {} : { keys: keys as Machine['keys'] }), ...(config === undefined ? {} : { config: config as Machine['config'] }), ...(user === undefined ? {} : { user: user as string }) }
 }
 
 /** The machines as a value of their own type, or null when a name is not allowed or an entry is of the wrong shape. */
