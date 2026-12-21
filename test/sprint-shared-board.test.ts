@@ -59,17 +59,30 @@ describe('writeOncePerBoard', () => {
     const path = join(shared, 'checkpoint-key.json')
     const writes: string[] = []
     const first = jst('2026-10-30T13:00:00')
-    assert.equal(writeOncePerBoard(path, first, first, () => void writes.push('a')), 'written')
-    assert.equal(writeOncePerBoard(path, first, first, () => void writes.push('b')), 'skipped')
-    assert.equal(writeOncePerBoard(path, jst('2026-10-30T21:00:00'), first, () => void writes.push('c')), 'written')
+    assert.equal(writeOncePerBoard(path, first, first, () => (writes.push('a'), true)), 'written')
+    assert.equal(writeOncePerBoard(path, first, first, () => (writes.push('b'), true)), 'skipped')
+    assert.equal(writeOncePerBoard(path, jst('2026-10-30T21:00:00'), first, () => (writes.push('c'), true)), 'written')
     assert.deepEqual(writes, ['a', 'c'])
+  })
+
+  it('claims nothing when the write failed in full, so that the next team tries again', () => {
+    const path = join(shared, 'checkpoint-key.json')
+    const at = jst('2026-10-30T13:00:00')
+    assert.equal(writeOncePerBoard(path, at, at, () => false), 'failed')
+    assert.equal(writeOncePerBoard(path, at, at, () => true), 'written')
+    assert.equal(writeOncePerBoard(path, at, at, () => true), 'skipped')
+  })
+
+  it('has a board that is not shared say that its write failed', () => {
+    const at = jst('2026-10-30T13:00:00')
+    assert.equal(writeOncePerBoard(null, at, at, () => false), 'failed')
   })
 
   it('writes every time when the board is not shared', () => {
     const writes: string[] = []
     const at = jst('2026-10-30T13:00:00')
-    writeOncePerBoard(null, at, at, () => void writes.push('a'))
-    writeOncePerBoard(null, at, at, () => void writes.push('b'))
+    writeOncePerBoard(null, at, at, () => (writes.push('a'), true))
+    writeOncePerBoard(null, at, at, () => (writes.push('b'), true))
     assert.deepEqual(writes, ['a', 'b'])
   })
 
@@ -77,7 +90,7 @@ describe('writeOncePerBoard', () => {
     const path = join(shared, 'checkpoint-key.json')
     writeFileSync(`${path}.lock`, String(process.ppid))
     const at = jst('2026-10-30T13:00:00')
-    assert.equal(writeOncePerBoard(path, at, at, () => assert.fail('must not write')), 'skipped')
+    assert.equal(writeOncePerBoard(path, at, at, () => (assert.fail('must not write'), true)), 'skipped')
   })
 
   it('names its file by the key of the shared board, and has none for a board that is not shared', () => {
@@ -92,13 +105,19 @@ describe('the checkpoint of teams that read one board copy', () => {
   const board = { ...snapshot([issue(1, { status: 'In Progress', points: 3, statusEvents: doingSince, overrun: null })]), fetchedAt: jst('2026-10-30T13:01:00').toISOString() }
 
   /** A team of its own folder on the board copy `key`: its own record, and what it wrote to the board in `written`. */
-  function team(name: string, key: string | null, written: string[]) {
+  function team(name: string, key: string | null, written: string[], fails: { mode: 'none' | 'all' | 'throw' | 'some' } = { mode: 'none' }) {
     const dir = join(mkdtempSync(join(tmpdir(), 'scrum-cp-teams-')), name)
     mkdirSync(dir, { recursive: true })
     const p = paths(dir)
     saveSnapshot(p, board)
     const unused = fakePorts()
-    const ports = { board: { ...unused.board, ...(key === null ? {} : { shared: { key } }) } as unknown as BoardSource, writer: { ...unused.writer, writeOverrun: (marks: readonly { label: string; value: number | null }[]) => (written.push(...marks.map((mark) => `${name} ${mark.label} ${mark.value}`)), []) } }
+    const ports = { board: { ...unused.board, ...(key === null ? {} : { shared: { key } }) } as unknown as BoardSource, writer: { ...unused.writer, writeOverrun: (marks: readonly { label: string; value: number | null }[]) => {
+      if (fails.mode === 'throw') throw new Error('board unreachable')
+      if (fails.mode === 'all') return marks.map((mark) => mark.label)
+      const failed = fails.mode === 'some' ? marks.slice(0, 1).map((mark) => mark.label) : []
+      written.push(...marks.filter((mark) => !failed.includes(mark.label)).map((mark) => `${name} ${mark.label} ${mark.value}`))
+      return failed
+    } } }
     return { p, run: (at: string) => runCheckpoint(p, config, jst(at), ports) }
   }
 
@@ -128,5 +147,34 @@ describe('the checkpoint of teams that read one board copy', () => {
     a.run('2026-10-30T21:05:00')
     b.run('2026-10-30T21:06:00')
     assert.equal(written.length, 2)
+  })
+
+  it('is not claimed when every write failed, whether the writer says so or throws, so that the next team writes it', () => {
+    for (const mode of ['all', 'throw'] as const) {
+      const written: string[] = []
+      const fails = { mode }
+      const a = team(`epic-1-${mode}`, `k-${mode}`, written, fails)
+      const b = team(`epic-2-${mode}`, `k-${mode}`, written, fails)
+      a.run('2026-10-30T13:05:00')
+      assert.deepEqual(written, [], mode)
+      fails.mode = 'none' as never
+      b.run('2026-10-30T13:06:00')
+      assert.deepEqual(written, [`epic-2-${mode} app#1 2`], mode)
+      assert.deepEqual([a, b].map((one) => loadRecords(one.p).length), [1, 1], mode)
+    }
+  })
+
+  it('is claimed when only some of the writes failed: the rest are written, and the others do not write again', () => {
+    const written: string[] = []
+    const fails = { mode: 'some' as const }
+    const second = { ...board, items: [...board.items, issue(2, { status: 'In Progress', points: 3, statusEvents: doingSince, overrun: null })] }
+    const a = team('epic-1', 'k-some', written, fails)
+    saveSnapshot(a.p, second)
+    const b = team('epic-2', 'k-some', written)
+    saveSnapshot(b.p, second)
+    a.run('2026-10-30T13:05:00')
+    b.run('2026-10-30T13:06:00')
+    assert.equal(written.length, 1)
+    assert.match(written[0] ?? '', /^epic-1 /)
   })
 })

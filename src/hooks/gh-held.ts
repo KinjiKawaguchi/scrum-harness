@@ -37,18 +37,26 @@ function methodOf(words: readonly string[]): string {
   return words.some((word) => API_FIELDS.has(word) || /^(--(raw-)?field|--input)=/.test(word) || /^-[fF]./.test(word)) ? 'POST' : 'GET'
 }
 
+/** Whether the body `gh api` sends is in a file the line does not show: `--input`, or a typed field (`-F`, `--field`) whose value is `@file`. */
+function isBodyUnread(words: readonly string[]): boolean {
+  return words.some((word, index) => {
+    if (word === '--input' || word.startsWith('--input=')) return true
+    if (word.startsWith('--field=')) return /^[^=]*=@/.test(word.slice('--field='.length))
+    return (word === '-F' || word === '--field') && /^[^=]*=@/.test(words[index + 1] ?? '')
+  })
+}
+
 const mentions = (words: readonly string[], text: string): boolean => words.some((word) => word.toLowerCase().includes(text.toLowerCase()))
 
 /** What a `gh api` line does that is held: a pull request created, or the hand-over label put on an issue or a pull request, or a body that cannot be read for it. */
 function heldApi(words: readonly string[], handoffLabel: string | undefined): string | null {
   const endpoint = endpointOf(words)
   const method = methodOf(words)
-  if (endpoint === 'graphql') return mentions(words, 'createPullRequest') ? 'gh api graphql createPullRequest' : null
+  if (endpoint === 'graphql') return mentions(words, 'createPullRequest') ? 'gh api graphql createPullRequest' : isBodyUnread(words) ? 'gh api graphql with a body that is read from a file' : null
   if (method === 'GET' || method === 'HEAD') return null
   if (method === 'POST' && /(^|\/)pulls$/.test(endpoint)) return 'gh api POST pulls'
   if (handoffLabel === undefined || !/(^|\/)(issues|pulls)\/\d+(\/labels)?$/.test(endpoint)) return null
-  const isBodyUnread = words.some((word) => word === '--input' || word.startsWith('--input='))
-  return isBodyUnread || mentions(words, handoffLabel) ? `gh api ${method} ${endpoint.replace(/^.*\/((issues|pulls)\/)/, '$1')} with the ${handoffLabel} label` : null
+  return isBodyUnread(words) || mentions(words, handoffLabel) ? `gh api ${method} ${endpoint.replace(/^.*\/((issues|pulls)\/)/, '$1')} with the ${handoffLabel} label` : null
 }
 
 /** Whether a value of `--add-label` names the label: gh takes a comma-separated list, and GitHub does not tell upper from lower case in a label's name. */

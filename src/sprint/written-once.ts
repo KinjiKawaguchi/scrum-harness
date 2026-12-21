@@ -13,18 +13,16 @@ export const checkpointWrittenPath = (board: BoardSource, directory: string | nu
 /**
  * Runs `write` for a checkpoint unless a team that reads the same board copy wrote the Overrun of that checkpoint already (or is writing it now): the teams see the same
  * issues, so one write does for all. Under a lock, so two teams that record at once do not both write. `'written'` when this call wrote, `'skipped'` when another team did
- * (or holds the lock). A board that is not shared is always written.
+ * (or holds the lock). A board that is not shared is always written. `write` says whether it wrote anything: a write that failed in full claims nothing, so that the
+ * next team to record the checkpoint tries again (`'failed'`).
  */
-export function writeOncePerBoard(path: string | null, checkpoint: Date, now: Date, write: () => void): 'written' | 'skipped' {
-  if (path === null) {
-    write()
-    return 'written'
-  }
-  const done = onceUnderLock(path, () => {
-    if (readJson<Written>(path, {}).checkpoint === checkpoint.toISOString()) return false
-    write()
+export function writeOncePerBoard(path: string | null, checkpoint: Date, now: Date, write: () => boolean): 'written' | 'skipped' | 'failed' {
+  if (path === null) return write() ? 'written' : 'failed'
+  const done = onceUnderLock(path, (): 'written' | 'skipped' | 'failed' => {
+    if (readJson<Written>(path, {}).checkpoint === checkpoint.toISOString()) return 'skipped'
+    if (!write()) return 'failed'
     writeJson(path, { checkpoint: checkpoint.toISOString(), at: now.toISOString() })
-    return true
+    return 'written'
   })
-  return done === true ? 'written' : 'skipped'
+  return done ?? 'skipped'
 }
