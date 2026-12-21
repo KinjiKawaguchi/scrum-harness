@@ -68,6 +68,7 @@ import { readMainRecord, type MainRecord } from '../mainwatch/record.ts'
 import { readReaderRecord, type ReaderRecord } from '../readergate/record.ts'
 import { lintReaderWaits } from '../readergate/rules.ts'
 import { lintOrphanGrants, lintWorkerKeys, readGrantRecord, type GrantRecord } from '../tickets/grants.ts'
+import { readOtherTeams } from '../otherteams/read.ts'
 import { epicTeamNames } from '../tickets/epics.ts'
 import { lintRemovedAgents } from '../requests/removed-agents.ts'
 import { readBackgrounds, withBackgroundWork } from '../members/background.ts'
@@ -129,6 +130,8 @@ export type LintContext = {
   readonly ticketSessions?: readonly TicketSession[]
   /** The team's state directory (the folders next to it hold the other teams of the machine) */
   readonly stateDir?: string
+  /** The high and medium findings of the other teams on this machine that this team's lead reads (`otherTeams`), each named with its team */
+  readonly otherTeams?: readonly Finding[]
   /** The state changes of every session of the team (the state log), for the time since a member was last busy */
   readonly stateMarks?: readonly StateMark[]
   /** The items In Progress that no ticket session works on (M-TICKET-ORPHAN) */
@@ -246,6 +249,7 @@ export function lintAll(ctx: LintContext): LintResult {
     ...lintOrphanGrants(ctx.grants ?? null, ctx.config, ctx.epicTeams ?? null),
     ...lintUnitSplit(ctx.config),
     ...(ctx.org === undefined ? [] : [...lintOrg(ctx.org, ctx.config), ...lintRemovedAgents(ctx.requests ?? [], ctx.org)]),
+    ...(ctx.otherTeams ?? []),
   ]
   // While the weekly budget is used the harness holds back new work on purpose, so an idle member is no finding.
   // The lead's freeze of new work holds work back in the same way: members that are idle under it are idle on purpose.
@@ -263,9 +267,9 @@ export function lintAll(ctx: LintContext): LintResult {
 }
 
 /** Combines the hook heartbeat and the session records. A member without a heartbeat is also known to be free. */
-export function collectSignals(p: Paths, config: Config, now: Date, sessions: SessionDirectory): readonly SessionSignal[] {
+export function collectSignals(p: Paths, config: Config, now: Date, sessions: SessionDirectory, isReadOnly = false): readonly SessionSignal[] {
   const observed = sessions.signals()
-  recordSessionStates(p, observed, new Set(teamNamesOf(config)), now)
+  if (!isReadOnly) recordSessionStates(p, observed, new Set(teamNamesOf(config)), now)
   return withBackgroundWork([...observed, ...readHeartbeats(p, now)], readBackgrounds(p.memberBackground), now)
 }
 
@@ -295,9 +299,10 @@ const modifiedAt = (path: string): Date | null => {
   }
 }
 
-export function loadContext(p: Paths, config: Config, now: Date, sessions: SessionDirectory, snapshot?: Snapshot | null, dropOwnUid: number | undefined = process.getuid?.()): LintContext {
+/** `isReadOnly`: the context of a folder that is another team's, which is read and never written to (the activity of its sessions is not noted there). */
+export function loadContext(p: Paths, config: Config, now: Date, sessions: SessionDirectory, snapshot?: Snapshot | null, dropOwnUid: number | undefined = process.getuid?.(), isReadOnly = false): LintContext {
   const names = teamNamesOf(config)
-  const signals = collectSignals(p, config, now, sessions)
+  const signals = collectSignals(p, config, now, sessions, isReadOnly)
   const machines = config.launch?.ticket?.machines ?? {}
   const remote = remoteNotes(readRemoteReports(p.remoteTicketSessions), now, (config.launch?.ticket?.remoteReportMinutes ?? DEFAULT_REMOTE_REPORT_MINUTES) * 60_000, (machine) => placementOf(machine, machines).machine?.user)
   // What a team's user wrote in a drop folder counts only for a ticket session of this machine, and the finding names that user.
@@ -354,5 +359,6 @@ export function loadContext(p: Paths, config: Config, now: Date, sessions: Sessi
     talkDefinitionRefusal: readDefinitionRefusal(p.talk),
     refreshFailure: readRefreshFailure(p.refreshFailure),
     teamsInUse: teamsInUseOf(now),
+    otherTeams: isReadOnly ? [] : readOtherTeams(p, config, now, sessions),
   }
 }

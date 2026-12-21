@@ -92,6 +92,7 @@ export function paths(dir: string = stateDir(), drop: string | undefined = proce
     mainChecks: join(dir, 'cache', 'main-checks.json'),
     /** The pull requests that wait for the reader's PASS, as the last refresh found them (see readergate/record.ts) */
     readerGate: join(dir, 'cache', 'reader-gate.json'),
+    otherTeams: join(dir, 'cache', 'other-teams.json'),
     /** The sessions whose login was refused and have not worked since, one file per session (see team/auth-refusal.ts) */
     authRefusals: dropped('auth-refusals'),
     /** The shell commands each session is still waiting for, one file per session (see team/shell-wait.ts) */
@@ -315,6 +316,12 @@ function isOwnPidAlive(pid: number): boolean {
   } catch {
     return false
   }
+}
+
+/** Whether a process that is alive holds the lock at `path`; nothing is taken or changed. */
+export function isLockHeld(path: string): boolean {
+  const owner = holderOf(path)
+  return Number.isInteger(owner) && owner > 0 && isOwnPidAlive(owner)
 }
 
 /** What `tryLock` asks of the process it runs in: whose pid it writes, and how it tells a process of this user from one that is gone. A test plays two processes with them. */
