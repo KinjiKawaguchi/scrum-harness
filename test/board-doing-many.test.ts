@@ -58,4 +58,12 @@ describe('B-DOING-MANY', () => {
     const widened = { ...config, members: [...config.members, 'OtherTeamLead'] }
     assert.deepEqual(lintBoard(snapshot(items), widened, NOW).filter((finding) => finding.rule === 'B-DOING-MANY').map((one) => one.subject), ['OtherTeamLead'])
   })
+
+  it('takes an assignee spelled in another case for the same member, and counts the spellings as one person', () => {
+    const found = doingMany([doing(1, 'swe1'), doing(2, 'SWE1'), doing(3, 'Swe1')])
+    assert.equal(found.length, 1)
+    assert.equal(found[0]?.subject, 'SWE1')
+    assert.match(found[0]?.message ?? '', /SWE1 holds 3 In Progress items: app#1 app#2 app#3/)
+    assert.equal(doingMany([doing(1, 'swe1'), doing(2, 'swe2')]).length, 0)
+  })
 })
