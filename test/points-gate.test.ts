@@ -32,6 +32,41 @@ describe('pointsGateReason', () => {
     }
   })
 
+  it('reads the subcommand past every global option that takes a value, in both forms', () => {
+    for (const command of ['git --git-dir /w/g commit -m x', 'git --work-tree /w/app-42 push', 'git --namespace n commit -m x', 'git --attr-source HEAD commit -m x', 'git --super-prefix p push', 'git --config-env core.x=VAR commit -m x', 'git --git-dir=/w/g --no-pager -c a.b=c -C /w commit -m x', 'git -C /w --git-dir /g --work-tree /w commit -m x']) {
+      assert.match(held(command) ?? '', /^git (commit|push) is held/, command)
+    }
+    for (const command of ['git --git-dir /w/g status', 'git --work-tree /w/commit log', 'git --git-dir commit status', 'git -C push status']) assert.equal(held(command), null, command)
+  })
+
+  it('holds the opening of a pull request through gh api, and the hand-over label put on one that way', () => {
+    for (const command of [
+      'gh api repos/example-org/app/pulls -f title=t -f head=h -f base=main',
+      'gh api /repos/example-org/app/pulls/ --method POST --input body.json',
+      'gh api repos/{owner}/{repo}/pulls -XPOST -F title=t',
+      'gh api --method=post repos/example-org/app/pulls',
+      'gh api repos/example-org/app/pulls?draft=true -f title=t',
+      'gh api graphql -f query="mutation { createPullRequest(input: {}) { pullRequest { id } } }"',
+      'gh api repos/example-org/app/issues/9/labels -f "labels[]=merge-ready"',
+      'gh api repos/example-org/app/issues/9/labels -f "labels[]=Merge-Ready"',
+      'gh api -X PATCH repos/example-org/app/issues/9 -f "labels[]=merge-ready"',
+      'gh api repos/example-org/app/issues/9/labels --input labels.json',
+    ]) assert.match(held(command) ?? '', /^gh api .* is held|^gh api .*is held/, command)
+  })
+
+  it('leaves reading through gh api, and other writes, alone', () => {
+    for (const command of ['gh api repos/example-org/app/pulls', 'gh api repos/example-org/app/pulls -X GET -f state=open', 'gh api repos/example-org/app/pulls/9', 'gh api repos/example-org/app/issues/9/comments -f body=x', 'gh api repos/example-org/app/issues/9/labels -f "labels[]=bug"', 'gh api graphql -f query="query { viewer { login } }"', 'gh api repos/example-org/app/issues/9/labels']) {
+      assert.equal(held(command), null, command)
+    }
+  })
+
+  it('compares the hand-over label as GitHub does: without case, and inside a comma-separated list', () => {
+    for (const command of ['gh pr edit 9 --add-label Merge-Ready', 'gh pr edit 9 --add-label=MERGE-READY', 'gh pr edit 9 --add-label bug,merge-ready', 'gh pr edit 9 --add-label "bug, Merge-Ready"', 'gh pr edit 9 --add-label=bug,merge-ready,docs']) {
+      assert.match(held(command) ?? '', /is held/, command)
+    }
+    for (const command of ['gh pr edit 9 --add-label merge-ready-not', 'gh pr edit 9 --add-label bug,docs', 'gh pr edit 9 --remove-label merge-ready']) assert.equal(held(command), null, command)
+  })
+
   it('says how to set the points: the command, the tiers and the basis', () => {
     const reason = held('git commit -m x') ?? ''
     assert.match(reason, /points set <repo>#<number> <points> --basis "<one line: why this number>" \(points: one of 1, 2, 3, 5, 8\)/)
