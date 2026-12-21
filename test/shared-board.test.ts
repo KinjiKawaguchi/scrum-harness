@@ -231,6 +231,18 @@ describe('the shared copies of boards that are not read any more', () => {
     assert.deepEqual(readdirSync(directory).toSorted(), ['board-bbbb1111.json', 'graphql-use.jsonl', 'notes.json'])
   })
 
+  it('leave no half-done write behind after an hour, for any shared file, and keep one a write may still be making', () => {
+    const directory = mkdtempSync(join(tmpdir(), 'scrum-prune-'))
+    touch(directory, 'board-aaaa0000.json.3227108.tmp', 20)
+    touch(directory, 'graphql-use.jsonl.4242.tmp', 2)
+    touch(directory, 'github-backoff.json.77.tmp', 2)
+    touch(directory, 'board-bbbb1111.json.99.tmp', 0.2)
+    touch(directory, 'notes.json.5.tmp', 20)
+    touch(directory, 'board-bbbb1111.json', 0.2)
+    pruneSharedCopies(directory, new Date())
+    assert.deepEqual(readdirSync(directory).toSorted(), ['board-bbbb1111.json', 'board-bbbb1111.json.99.tmp', 'notes.json.5.tmp'])
+  })
+
   it('go when a team reads the board again, and the read does not fail for a missing directory', () => {
     const directory = mkdtempSync(join(tmpdir(), 'scrum-prune-'))
     touch(directory, 'board-old00000.json', 48)
