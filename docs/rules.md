@@ -275,6 +275,22 @@ After the time of a checkpoint has passed, a hook of any session of the team sta
 
 To exceed the limit on purpose, add `SCRUM_GUARD=off` to the command and leave the reason in the sprint record.
 
+## Where the configuration comes from
+
+Every process that reads the configuration (`loadConfig`) starts from `~/.claude/scrum/config.json` and then takes, from the org's signed definition (`units[].team.workingSettings`, kept by `applySettings` when `runtime.talk` is on), the sections and keys below. A section the definition gives is the one the team runs with; the file's own is the fallback for a team the definition gives none. A section that differs from the file's is named by M-ORG-OPERATIONS-DIFF, and one the harness cannot take (an unknown name, a shape it does not have, or a key the definition may not give) by M-ORG-OPERATIONS-UNREAD; the file's is then in use.
+
+| Part of the configuration | Comes from | What the definition may give |
+|---|---|---|
+| `sprint`, `staffing`, `readerGate`, `upperLead` | The definition, else the file | The whole section (`upperLead` only when it names an agent of the unit above the team's) |
+| `alerts` | The definition, else the file | The whole section, except `isDesktopEnabled` (a setting of the machine); `mainWatch.repos` must be among the team's `repos` |
+| `otherTeams` | The definition, else the file | `tell` only; `enabled` (which folders this machine reads) stays the file's |
+| `dispatch` | The definition, else the file | The whole section, except `scriptDir`; `members` must be members of the team, `baseBranch` and `linkedBranchPrefix` plain branch names, and `skipLabels` and `unprioritized: skip` of the file are kept |
+| `launch` | The file, with the definition laid over it key by key | `product`, `model`, `effort`, `startupSeconds` and `startupRetries` of `defaults` and of a member the file has; `ticket.maxSessions`, `branchPrefix`, `handoffLabel`, `remoteReportMinutes`; of the file's `ticket.dispatch`: `as` (a member of the team), `stallLeadMinutes` and `stallOwnerMinutes` |
+| The members | The definition's agent participants (their labels), else the file's `members` | The roles the file names (`techlead`, `alerts.liaison`, `launch.ticket.agent`) are not members |
+| Everything else: `repos`, `projectId`, `statuses`, `scripts`, `adapters`, `dispatch.scriptDir`, the places, programs and identities of `launch` (`dir`, `brief`, `configDir`, `user`, `funding`, `mcp`, `budget`, `ticket.worktrees`, `repos`, `agent`, `daemonLogins`, `requiredChecks`, `machines`, `areas`, ...), `permissions`, `sandbox`, `trustDirectory`, `continuation`, `runtime`, `host`, `team` | The file only | Nothing |
+
+The reason for the line between them: the definition gives values (numbers, names, labels, switches that only narrow or keep what the file has); what names a program, a path, a command, a URL, a tool or a key, what widens what a session may do, what is typed into a window, and what a check lets through stay in the file, which only the people at the machine change.
+
 ## Intended exceptions
 
 `scrum ack <rule> <subject> (--for 2h | --until <time>) --reason "<reason>"` silences a finding until its end (a T-IDLE acknowledgement lasts at most 1 hour, and its reason is chosen from fixed words; see the T-IDLE row above). `scrum acks` lists them, and they appear in the summary `scrum report` makes for the sprint review.
