@@ -1,5 +1,7 @@
 import type { Config } from './config.ts'
+import { membersFromAgents, type SkippedAgent } from './config-members.ts'
 import type { AppliedState } from './settings/applied.ts'
+import type { AppliedAgent } from './settings/check.ts'
 import { canonicalJson } from './talk/canonical.ts'
 
 /**
@@ -17,6 +19,8 @@ export type OrgOperations = {
   readonly taken: readonly string[]
   readonly unread: readonly string[]
   readonly differs: readonly string[]
+  /** Agents of the definition that were not taken as members: a label that cannot be a member's name, or one that another agent has too */
+  readonly skippedAgents?: readonly SkippedAgent[]
 }
 
 /** The sections that can be taken from the definition, each with the reader that checks its shape (the one the file's section goes through), undefined for a shape it refuses. */
@@ -30,23 +34,14 @@ const isSame = (a: unknown, b: unknown): boolean => {
   }
 }
 
-/** The configuration the team runs with: `config` with each section the definition gives taken from it. The same configuration when the definition gives none. */
-export function withOperations(config: Config, state: AppliedState, readers: SectionReaders): Config {
-  if (state.kind === 'unreadable') return { ...config, orgOperations: { version: null, isUnreadable: true, taken: [], unread: [], differs: [] } }
-  if (state.kind === 'absent') return config
-  const applied = state.record
-  const operations = applied.settings.operations
-  if (operations === undefined || Object.keys(operations).length === 0) return config
+/** The sections the definition gives, as the configuration reads each: the ones taken, the ones that were not, and the ones whose value differs from the file's. */
+function readSections(config: Config, operations: Readonly<Record<string, unknown>>, readers: SectionReaders): { readonly sections: { sprint?: Config['sprint'] }; readonly taken: string[]; readonly unread: string[]; readonly differs: string[] } {
   const taken: string[] = []
   const unread: string[] = []
   const differs: string[] = []
   const sections: { sprint?: Config['sprint'] } = {}
   for (const [name, raw] of Object.entries(operations)) {
-    if (name !== 'sprint') {
-      unread.push(name)
-      continue
-    }
-    const value = readers.sprint(raw)
+    const value = name === 'sprint' ? readers.sprint(raw) : undefined
     if (value === undefined) {
       unread.push(name)
       continue
@@ -55,5 +50,44 @@ export function withOperations(config: Config, state: AppliedState, readers: Sec
     sections.sprint = value
     if (config.sprint !== undefined && !isSame(config.sprint, value)) differs.push(name)
   }
-  return { ...config, ...sections, orgOperations: { version: applied.version, taken, unread, differs } }
+  return { sections, taken, unread, differs }
+}
+
+const sameNames = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((name) => b.some((other) => other.toLowerCase() === name.toLowerCase()))
+
+/**
+ * The members the definition names (`membersFromAgents`), and whether they replace the file's: they do when it names at least one, and the file's stay when it names none
+ * (a definition that lists no agent must not stop every member). The roles the file names are not members.
+ */
+function readMembers(config: Config, agents: readonly AppliedAgent[]): { readonly names: readonly string[]; readonly skipped: readonly SkippedAgent[]; readonly differs: boolean } | null {
+  if (agents.length === 0) return null
+  const { names, skipped } = membersFromAgents(agents, [config.techlead, config.alerts?.liaison, config.launch?.ticket?.agent])
+  return { names, skipped, differs: names.length > 0 && config.members.length > 0 && !sameNames(config.members, names) }
+}
+
+/**
+ * The configuration the team runs with: `config` with each section the definition gives taken from it, and the members its agent participants name. The same
+ * configuration when the definition gives neither.
+ */
+export function withOperations(config: Config, state: AppliedState, readers: SectionReaders): Config {
+  if (state.kind === 'unreadable') return { ...config, orgOperations: { version: null, isUnreadable: true, taken: [], unread: [], differs: [] } }
+  if (state.kind === 'absent') return config
+  const applied = state.record
+  const operations = applied.settings.operations ?? {}
+  const members = readMembers(config, applied.settings.agents ?? [])
+  if (Object.keys(operations).length === 0 && members === null) return config
+  const { sections, taken, unread, differs } = readSections(config, operations, readers)
+  const isMembersTaken = members !== null && members.names.length > 0
+  return {
+    ...config,
+    ...sections,
+    ...(isMembersTaken ? { members: members.names } : {}),
+    orgOperations: {
+      version: applied.version,
+      taken: [...taken, ...(isMembersTaken ? ['members'] : [])],
+      unread,
+      differs: [...differs, ...(members?.differs === true ? ['members'] : [])],
+      ...(members === null || members.skipped.length === 0 ? {} : { skippedAgents: members.skipped }),
+    },
+  }
 }
