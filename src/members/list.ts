@@ -7,6 +7,7 @@ import { aggregateMembers } from '../team/state.ts'
 import type { MemberSource } from './funding.ts'
 import type { LaunchProblem } from './config.ts'
 import { problemLines } from './launch-check.ts'
+import { homeNote } from './other-teams.ts'
 import { standbyNote, type Standby } from './standby.ts'
 import { questionOf } from './trust.ts'
 
@@ -103,10 +104,10 @@ export function waitingQuestions(report: MemberReport, screenOf: (name: string) 
 /** What `scrum member list` says of the node's MCP entry: nothing when it cannot be told. */
 const mcpNote = (has: boolean | undefined): string => (has === undefined ? '' : has ? ' [agency mcp]' : ' [no agency mcp]')
 
-export function formatReport(report: MemberReport, sources: readonly MemberSource[] = [], versions: ReadonlyMap<string, string> = new Map(), waiting: ReadonlyMap<string, string> = new Map(), standby: readonly Standby[] = [], mcp: ReadonlyMap<string, boolean> = new Map(), problems: readonly LaunchProblem[] = [], hasLaunch = true, answered: ReadonlyMap<string, string> = new Map()): string {
+export function formatReport(report: MemberReport, sources: readonly MemberSource[] = [], versions: ReadonlyMap<string, string> = new Map(), waiting: ReadonlyMap<string, string> = new Map(), standby: readonly Standby[] = [], mcp: ReadonlyMap<string, boolean> = new Map(), problems: readonly LaunchProblem[] = [], hasLaunch = true, answered: ReadonlyMap<string, string> = new Map(), homes: ReadonlyMap<string, string> = new Map()): string {
   const lines = report.rows.map((row) => `${row.name.padEnd(20)} ${row.role.padEnd(8)} ${row.isRunning ? `running (${row.state}${waiting.has(row.name) ? `, waiting at ${waiting.get(row.name)}` : ''})` : 'not running'}${row.hasWindow ? '' : report.isHostKnown ? ' [no window]' : ''}${sourceNote(row, sources)}${versions.has(row.name) ? ` [claude ${versions.get(row.name)}]` : ''}${mcpNote(mcp.get(row.name))}${standbyNote(standby.find((one) => one.name === row.name))}${answered.get(row.name) ?? ''}`)
   const drift = [
-    ...report.unlisted.map((window) => `running but not in the configuration: ${window}`),
+    ...report.unlisted.map((window) => `running but not in the configuration: ${window}${homeNote(homes, window)}`),
     ...report.rows.filter((row) => row.isWindowEmpty).map((row) => `a window named ${row.name} holds no session the harness started for it (a sidebar or a shell is all that is left): \`scrum member stop ${row.name}\` closes it`),
     ...report.rows.filter((row) => !row.isRunning).map((row) => `listed but not running: ${row.name}`),
   ]

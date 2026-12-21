@@ -1,3 +1,4 @@
+import { ackNoSession } from './ack-no-session.ts'
 import { beforeEach, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, utimesSync, writeFileSync } from 'node:fs'
@@ -33,6 +34,7 @@ const dispatchOff: Config = { ...enabled, dispatch: { ...enabled.dispatch!, enab
 beforeEach(() => {
   p = paths(mkdtempSync(join(tmpdir(), 'scrum-follow-')))
   later = 1
+  ackNoSession(p, enabled.members)
   saveSnapshot(p, { ...snapshot([epic(), child(101, { status: 'Next' })]), fetchedAt: new Date().toISOString() })
   writeHeartbeat(p, { sessionId: 'session-SWE2', name: 'SWE2', pid: null }, 'idle', new Date(Date.now() - 20 * 60_000))
 })

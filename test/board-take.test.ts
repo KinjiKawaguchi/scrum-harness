@@ -28,6 +28,7 @@ const ports = (failOn?: string) => {
         written.push(`assign ${item.number} ${who}`)
       },
       setStatus: (item: BoardItem, status: string) => void written.push(`status ${item.number} ${status}`),
+      canSetStatus: true,
     },
   }
 }
@@ -275,6 +276,28 @@ describe('take and release name the repository', () => {
   it('accepts a bare number only when the team has one repository', () => {
     const single = { ...config, repos: [config.repos[0] as string] } as Config
     assert.equal(boardCommand(p, single, ports(), ['take', '1'], { as: 'Alice' }), 'app#1: In Progress, assigned to Alice')
+  })
+})
+
+describe('scrum board take --status-only', () => {
+  const only = { as: 'Zed', 'status-only': true as const }
+
+  it('writes the Status alone, for a member the Assigned to field has no option for, and leaves the assignee', () => {
+    assert.equal(run(['take', 'app#1'], only), 'app#1: In Progress, assignee left as it is')
+    assert.deepEqual(written, ['status 1 In Progress'])
+    assert.deepEqual([itemOf(1)?.status, itemOf(1)?.assignee], ['In Progress', null])
+  })
+
+  it('writes nothing for an item that is In Progress already', () => {
+    assert.match(run(['take', 'app#5'], { as: 'Bob', 'status-only': true }), /^app#5: In Progress/)
+    assert.deepEqual(written, [])
+  })
+
+  it('follows the rule of take: not an item of someone else, a closed issue, a blocked one, or a pull request', () => {
+    for (const [ref, why] of [['app#2', /assigned to Bob/], ['app#6', /not an open issue/], ['app#4', /blocked/], ['app#7', /pull request/]] as const) {
+      assert.match(run(['take', ref], only), new RegExp(`^not taken: .*${why.source}`), ref)
+    }
+    assert.deepEqual(written, [])
   })
 })
 

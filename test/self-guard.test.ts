@@ -189,6 +189,20 @@ describe('what the guard keeps an agent from while the owner\'s messages are on'
       assert.notEqual(selfGuardReason(bash(command), p), null, command)
   })
 
+  it('refuses a write of the settings the org\'s definition gave (`talk/applied-settings.json`), as it does of the configuration they replace', () => {
+    const applied = `${p.dir}/talk/applied-settings.json`
+    for (const command of [
+      `echo '{}' > ${applied}`, `cp /tmp/x ${applied}`, `sed -i s/a/b/ ${applied}`, `mv /tmp/x ${applied}`, `ln -sf /tmp/evil ${applied}`,
+      'echo x > "$SCRUM_STATE_DIR/talk/applied-settings.json"', 'echo x > ${SCRUM_STATE_DIR}/talk/applied-settings.json', 'echo x > ${base}/talk/applied-settings.json', 'echo x > "$dir/applied-settings.json"',
+      `cd ${p.dir}/talk && echo x > applied-settings.json`, `cd ${p.dir} && cp x talk/applied-settings.json`, 'cd "$SCRUM_STATE_DIR" && cp x talk/applied-settings.json', 'cd $SOMEWHERE && echo x > applied-settings.json',
+      `python3 -c "open('${applied}','w').write('{}')"`,
+    ])
+      assert.notEqual(selfGuardReason(bash(command), p), null, command)
+    for (const tool of ['Edit', 'Write']) assert.notEqual(selfGuardReason(file(tool, applied), p), null, tool)
+    for (const command of [`cat ${applied}`, `cd ${p.dir}/talk && cat applied-settings.json`, 'cd /tmp && echo x > applied-settings.json', `echo x > ${p.dir}/log/applied-settings.json`])
+      assert.equal(selfGuardReason(bash(command), p), null, command)
+  })
+
   it('follows a cd into the state directory or the store, so a relative write after it is the file it names, and reads find -exec as a command start', () => {
     const state = p.dir
     for (const command of [

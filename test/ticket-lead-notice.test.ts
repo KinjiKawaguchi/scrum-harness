@@ -148,6 +148,15 @@ describe('the agent messages of agency', () => {
     assert.deepEqual(sendWordsOf(message), ['agent-key', 'send-message', '--org', 'acme', '--team', 'app', '--as', 'AppWorker', '--key', '/keys/k.key', '--to-team', 'core', '--to', 'CoreLead', '--text', 'Could you look; it waits.'])
   })
 
+  it('names the data directory of the node when the machine has one, and does not when it has none', () => {
+    const there: AgentMessageSend = { ...message, key: { ...message.key, nodeDir: '/srv/node/data' } }
+    assert.deepEqual(sendWordsOf(there).slice(0, 4), ['agent-key', 'send-message', '--dir', '/srv/node/data'])
+    const fake = runWith(0, '{"id":"m-9","state":"queued"}\n')
+    agencyAgentMessages(fake.run).send(there)
+    assert.equal(fake.calls[0]?.[1].includes('--dir'), true, 'the call that is made carries it')
+    assert.equal(sendWordsOf(message).includes('--dir'), false)
+  })
+
   it('tells a refusal (exit 1) from a node that cannot be reached (exit 2, a timeout), and takes an odd success as taken', () => {
     assert.deepEqual(agencyAgentMessages(runWith(1, '', 'refused: no such agent\n').run).send(message), { kind: 'refused', reason: 'refused: no such agent' })
     assert.deepEqual(agencyAgentMessages(runWith(2, '', 'unreachable').run).send(message), { kind: 'unreachable', reason: 'unreachable' })

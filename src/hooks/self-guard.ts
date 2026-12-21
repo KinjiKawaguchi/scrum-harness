@@ -6,6 +6,8 @@ import type { Paths } from '../store.ts'
 import type { KeyScope } from '../tickets/key-scope.ts'
 import { KEY_REASON, keysReason, type KeyTools } from './key-guard.ts'
 import { allCommands, effective, executedByFind, SHELLS, TEXT_TOOLS, unwrap, WRITES_ANY, WRITES_LAST } from './command-reach.ts'
+import { gitSubcommand } from './git-commands.ts'
+import { setsCodeLoading } from './loading-variables.ts'
 import { isSubstituted, type SimpleCommand } from './shell-words.ts'
 
 /**
@@ -86,8 +88,11 @@ function guardInputs(p: Paths): readonly string[] {
   return [p.shellPatterns, dirname(p.shellPatterns), p.dir, ...above]
 }
 
-/** The names that only the guard's own files have, whatever folder a variable stands for in front of them. */
-const PROTECTED_FILES = ['config.json', 'shell-patterns']
+/** The names that only the guard's own files have, whatever folder a variable stands for in front of them: the configuration, the settings the org's definition gave it (`talk/applied-settings.json`), and the file of patterns. */
+const PROTECTED_FILES = ['config.json', 'applied-settings.json', 'shell-patterns']
+
+/** The files that make up the configuration a team runs with: the file, and the settings the org's definition gave. */
+const CONFIGURATION_FILES = ['config.json', 'applied-settings.json']
 
 /** Whether the parts of a path that are written out (what is not a variable or a substitution) name a protected file: `$dir/config.json`, `${base}/talk/inbox/x`. */
 function namesProtected(path: string): boolean {
@@ -133,7 +138,7 @@ function isProtectedWord(word: string, p: Paths, cwd: string | null = null, refu
   const path = expanded(word.replace(/^of=/, ''), p, cwd, reassigned)
   if (path.includes('$')) return namesProtected(path) || refusesUnknownTargets
   if (path.startsWith('/')) return isProtected(path, p) || namesStoreFile(path)
-  if (cwd === UNTRACED) return !path.startsWith('-') && (namesStoreFile(path) || path.split('/').includes('config.json'))
+  if (cwd === UNTRACED) return !path.startsWith('-') && (namesStoreFile(path) || path.split('/').some((segment) => CONFIGURATION_FILES.includes(segment)))
   if (cwd !== null && !path.startsWith('-') && isProtected(resolve(cwd, path), p)) return true
   return namesStoreFile(path)
 }
@@ -150,7 +155,22 @@ const movesFolderUntraceably = (command: SimpleCommand): boolean => FOLDER_MOVER
  * The variables that make a shell run a file or a command line of its own accord, or that name the command another program runs (its pager, its editor, its
  * ssh program, its diff program, a program a pager reads through), which a line that sets one is refused for: they are not used in ordinary work.
  */
-const PLANTED_VARIABLES = ['BASH_ENV', 'ENV', 'PROMPT_COMMAND', 'PAGER', 'MANPAGER', 'GIT_PAGER', 'EDITOR', 'VISUAL', 'GIT_EDITOR', 'GIT_SSH_COMMAND', 'GIT_SSH', 'GIT_EXTERNAL_DIFF', 'GIT_PROXY_COMMAND', 'GIT_ASKPASS', 'SSH_ASKPASS', 'GIT_SEQUENCE_EDITOR', 'LESSOPEN', 'LESSCLOSE']
+const PLANTED_VARIABLES = ['BASH_ENV', 'ENV', 'PROMPT_COMMAND', 'PAGER', 'MANPAGER', 'GIT_PAGER', 'EDITOR', 'VISUAL', 'GIT_EDITOR', 'GIT_SSH_COMMAND', 'GIT_SSH', 'GIT_EXTERNAL_DIFF', 'GIT_PROXY_COMMAND', 'GIT_ASKPASS', 'SSH_ASKPASS', 'GIT_SEQUENCE_EDITOR', 'LESSOPEN', 'LESSCLOSE', 'SUDO_ASKPASS', 'BROWSER', 'GIT_BROWSER', 'GIT_CONFIG_COUNT', 'GIT_CONFIG_PARAMETERS', 'GIT_CONFIG', 'LD_PRELOAD', 'LD_AUDIT', 'LD_LIBRARY_PATH']
+
+/** The variables that hand git a configuration file or a folder to run programs from; a line that sets one is refused unless it is set to the empty device, which is how a line leaves git's configuration out. */
+const PLANTED_FILE_VARIABLES = ['GIT_CONFIG_GLOBAL', 'GIT_CONFIG_SYSTEM', 'GIT_EXEC_PATH', 'GIT_TEMPLATE_DIR']
+
+/** The variables that carry the settings of `GIT_CONFIG_COUNT`, one pair for each number. */
+const PLANTED_NUMBERED_VARIABLES = /^GIT_CONFIG_(KEY|VALUE)_\d+\+?=/
+
+/** The variables of the dynamic loader of macOS, which name libraries to load into any program (`DYLD_INSERT_LIBRARIES`, `DYLD_LIBRARY_PATH`, and the others of the family). */
+const LOADER_VARIABLES = /^DYLD_[A-Z_]+\+?=/
+
+/** Whether a word sets `LESS` to options that make the pager run a command (`+!command`, `+|command`). */
+const setsPagerCommand = (word: string): boolean => /^LESS\+?=.*[!|]/.test(word)
+
+/** Whether a word sets one of the variables that plant a configuration file or a folder of programs. */
+const plantsFile = (word: string): boolean => PLANTED_FILE_VARIABLES.some((variable) => word.startsWith(`${variable}+=`) || (word.startsWith(`${variable}=`) && word !== `${variable}=/dev/null`))
 
 /** The programs whose subcommand is the runtime's or a signing call: handed an argument by `xargs` from its input, with none written, the subcommand cannot be told. */
 const SUBCOMMAND_PROGRAMS = new Set(['scrum', 'scrum.sh', 'cli.ts', 'agency'])
@@ -169,7 +189,7 @@ export function retargetsCommands(all: readonly string[]): boolean {
   if (name === 'hash') return rest.some((word) => /^-[A-Za-z]*p/.test(word))
   if (name === 'enable') return rest.some((word) => /^-[A-Za-z]*f/.test(word))
   if (name === 'shopt') return rest.includes('expand_aliases') && rest.some((word) => /^-[A-Za-z]*s/.test(word))
-  return all.some((word) => PLANTED_VARIABLES.some((variable) => word.startsWith(`${variable}=`) || word.startsWith(`${variable}+=`)))
+  return all.some((word) => PLANTED_VARIABLES.some((variable) => word.startsWith(`${variable}=`) || word.startsWith(`${variable}+=`)) || plantsFile(word) || PLANTED_NUMBERED_VARIABLES.test(word) || LOADER_VARIABLES.test(word) || setsCodeLoading(word) || setsPagerCommand(word))
 }
 
 /** Whether a `cd`, `pushd` or `popd` goes where the line does not say: back (`cd -`, `popd`), to a place of the stack (`pushd +1`), or by a search path the line sets. */
@@ -270,16 +290,6 @@ function projectTarget(project: ProjectFiles, p: Paths, cwd: string | null): Tar
     return isInside(absolute) || isInside(canonical(absolute))
   }
   return { isWord, spellings: project.files }
-}
-
-/** The `git` subcommand of a command line, after the options that take a directory or a setting. */
-function gitSubcommand(rest: readonly string[]): { readonly name: string; readonly after: readonly string[] } | null {
-  for (let index = 0; index < rest.length; index += 1) {
-    const word = rest[index] as string
-    if (word === '-C' || word === '-c') index += 1
-    else if (!word.startsWith('-')) return { name: word, after: rest.slice(index + 1) }
-  }
-  return null
 }
 
 /** Whether a word is the option of `tar` that extracts: `-x…`, `--extract`, or the old form `xzf` with no dash. */

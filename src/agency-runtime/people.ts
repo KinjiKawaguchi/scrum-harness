@@ -1,6 +1,6 @@
 import { label } from '../board/rules.ts'
 import type { BoardItem } from '../board/types.ts'
-import type { Config } from '../config.ts'
+import { isAssignedTo, type Config } from '../config.ts'
 import { OWNER } from '../requests/types.ts'
 import type { MemberState } from '../team/types.ts'
 import { isFinished, workStatusOf } from './work.ts'
@@ -17,7 +17,7 @@ const plural = (count: number, one: string, many: string): string => `${count} $
 /** Refs of the open items assigned to a person that are not finished. */
 function holdingOf(name: string, items: readonly BoardItem[], config: Config): string[] {
   return items
-    .filter((item) => item.kind === 'issue' && item.state === 'OPEN' && item.assignee === name && !isFinished(workStatusOf(item, config)) && workStatusOf(item, config) !== null)
+    .filter((item) => item.kind === 'issue' && item.state === 'OPEN' && isAssignedTo(item.assignee, name) && !isFinished(workStatusOf(item, config)) && workStatusOf(item, config) !== null)
     .map(label)
 }
 
@@ -48,10 +48,16 @@ function stateOf(member: MemberState, role: 'lead' | 'member', holding: readonly
   return { state: 'away', status: 'No live session' }
 }
 
-/** The lead and the members as agents, then `extra` (the team's ticket worker), then the owner as a human. */
+/**
+ * The lead and the members as agents, then `extra` (the team's ticket worker), then the owner as a human. An entry of `extra` that has the name of a member stands for it: a
+ * member that is a ticket Worker has no resident session, and what its tickets' sessions do is told of it.
+ */
 export function peopleOf(members: readonly MemberState[], items: readonly BoardItem[], requests: readonly Request[], config: Config, now: Date, extra: readonly PersonStatus[] = []): PersonStatus[] {
   const isTalking = talkOf(config) !== null
+  const standing = new Map(extra.map((person) => [person.id, person]))
   const agents = members.map((member): PersonStatus => {
+    const worker = standing.get(member.name)
+    if (worker !== undefined) return worker
     const role = member.name === config.techlead ? 'lead' : 'member'
     const holding = holdingOf(member.name, items, config)
     // `talkWith` is the target a message to this agent names (agency#808); Agency's generated types do not have it yet, and an older reader ignores it.
@@ -60,5 +66,6 @@ export function peopleOf(members: readonly MemberState[], items: readonly BoardI
   })
   const waiting = requests.length === 0 ? 'No requests are waiting for an answer' : `${plural(requests.length, 'request is', 'requests are')} waiting for an answer`
   const owner: PersonStatus = { id: OWNER_ID, label: config.ownerLabel, kind: 'human', role: 'member', state: 'unknown', status: waiting, holding: [] }
-  return [...agents, ...extra, owner]
+  const names = new Set(members.map((member) => member.name))
+  return [...agents, ...extra.filter((person) => !names.has(person.id)), owner]
 }

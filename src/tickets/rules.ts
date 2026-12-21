@@ -1,6 +1,7 @@
+import { label } from '../board/rules.ts'
 import type { BoardItem, Snapshot } from '../board/types.ts'
 import { SCRUM_CLI } from '../cli-path.ts'
-import { shortRepo, teamNamesOf, type Config } from '../config.ts'
+import { shortRepo, teamMemberNamed, type Config } from '../config.ts'
 import { makeFinding, type Finding } from '../findings/types.ts'
 import { ORPHAN_MINUTES, type Orphans } from './orphans.ts'
 import { labelOf } from './ref.ts'
@@ -103,13 +104,24 @@ function itemOf(session: TicketSession, items: readonly BoardItem[]): BoardItem 
 }
 
 /**
+ * The way out of M-TICKET-STATE, as commands that run: an item that is not In Progress is moved with `--status-only` (it writes the Status alone, so it works for a Worker the
+ * Assigned to field has no option for); one that is In Progress without an assignee needs the option in the field, and then `take`.
+ */
+function fixOf(ref: string, kind: 'status' | 'no-assignee' | 'other-assignee', member: string | undefined): string {
+  const who = member ?? '<the member who works on it>'
+  const option = `add its option to the board's Assigned to field (and its id where the scripts keep one)`
+  if (kind === 'status') return `${SCRUM_CLI} board take ${ref} --as ${who} --status-only: it sets In Progress and leaves the assignee. To have the member as assignee too, ${option}, then ${SCRUM_CLI} board take ${ref} --as ${who}`
+  if (kind === 'no-assignee') return `add the option for ${who} to the board's Assigned to field (and its id where the scripts keep one), then ${SCRUM_CLI} board take ${ref} --as ${who}: it sets the assignee`
+  return `${SCRUM_CLI} board take ${ref} --as ${who}: it sets In Progress and the assignee. If the board has no option for the member in its Assigned to field, ${option}`
+}
+
+/**
  * M-TICKET-STATE: a session made for a ticket is running (it has not stopped, ended, or been handed over), and its board item is not In Progress, or is
  * assigned to someone who is no member of the team (a login of GitHub, nobody). Work in progress has one owner who is working on it, and the session is that
  * work. It goes away when the item is In Progress and a member of the team holds it. A closed issue is left to end.
  */
 export function lintTicketState(sessions: readonly TicketSession[], snapshot: Snapshot | null, config: Config): readonly Finding[] {
   const items = snapshot?.items ?? []
-  const members = new Set(teamNamesOf(config))
   return sessions.filter(isRunning).flatMap((session) => {
     const item = itemOf(session, items)
     if (item === undefined || item.state === 'CLOSED') return []
@@ -117,9 +129,11 @@ export function lintTicketState(sessions: readonly TicketSession[], snapshot: Sn
     const problem =
       item.status !== config.statuses.doing
         ? `its item is ${item.status ?? 'without a Status'}, not ${config.statuses.doing}`
-        : item.assignee === null || !members.has(item.assignee)
-          ? `its item is assigned to ${item.assignee ?? 'nobody'}, who is no member of the team`
-          : null
+        : item.assignee === null
+          ? `its item has no assignee on the board${session.member === undefined ? '' : `: the Assigned to field probably has no option named ${session.member}`}`
+          : teamMemberNamed(config, item.assignee) === undefined
+            ? `its item is assigned to ${item.assignee}, who is no member of the team`
+            : null
     if (problem === null) return []
     return [
       makeFinding({
@@ -127,8 +141,17 @@ export function lintTicketState(sessions: readonly TicketSession[], snapshot: Sn
         subject: session.name,
         severity: 'medium',
         message: `The session ${session.name} is running for ${ref}, but ${problem}`,
-        fix: `${SCRUM_CLI} board take ${ref} --as <the member who works on it>: it sets In Progress and the assignee`,
+        fix: fixOf(ref, item.status !== config.statuses.doing ? 'status' : item.assignee === null ? 'no-assignee' : 'other-assignee', session.member),
       }),
     ]
   })
+}
+
+/**
+ * The labels of the items a running ticket session works on. An item In Progress with no assignee that one of them holds is said by M-TICKET-STATE (with what to do about
+ * the board's field), so B-DOING-NO-ASSIGNEE does not say it a second time, at a higher severity.
+ */
+export function itemsHeldBySession(sessions: readonly TicketSession[], snapshot: Snapshot | null): ReadonlySet<string> {
+  const items = snapshot?.items ?? []
+  return new Set(sessions.filter(isRunning).flatMap((session) => itemOf(session, items) ?? []).map(label))
 }

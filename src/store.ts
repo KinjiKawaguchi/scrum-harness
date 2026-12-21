@@ -57,6 +57,8 @@ export function paths(dir: string = stateDir(), drop: string | undefined = proce
     nodeProofUnsigned: join(dir, 'cache', 'node-proof-unsigned.json'),
     /** The latest figures of the KPIs the team's plan aims at, as the last `view` call that carried them handed them (see agency-runtime/figures.ts) */
     kpiFigures: join(dir, 'cache', 'kpi-figures.json'),
+    /** The teams below this team's unit that the node last said need members, as the last `view` call handed them (see agency-runtime/needs-members.ts) */
+    needsBelow: join(dir, 'cache', 'needs-below.json'),
     /** The members the harness started as the team's operating-system user, and as which user (see members/user-members.ts) */
     memberUsers: join(dir, 'cache', 'member-users.json'),
     /** The login directories of the node's funding sources (see members/funding-dirs.ts) */
@@ -90,12 +92,17 @@ export function paths(dir: string = stateDir(), drop: string | undefined = proce
     mainChecks: join(dir, 'cache', 'main-checks.json'),
     /** The pull requests that wait for the reader's PASS, as the last refresh found them (see readergate/record.ts) */
     readerGate: join(dir, 'cache', 'reader-gate.json'),
+    passPosts: join(dir, 'cache', 'pass-posts.jsonl'),
+    otherTeams: join(dir, 'cache', 'other-teams.json'),
+    otherTold: join(dir, 'cache', 'other-told.json'),
     /** The sessions whose login was refused and have not worked since, one file per session (see team/auth-refusal.ts) */
     authRefusals: dropped('auth-refusals'),
     /** The shell commands each session is still waiting for, one file per session (see team/shell-wait.ts) */
     shellRuns: dropped('shell-runs'),
     /** When the team's lead began to wait at a permission prompt, and whether the lead above was told of it (see team/lead-wait.ts) */
     leadWait: join(dir, 'cache', 'lead-wait.json'),
+    readySince: join(dir, 'cache', 'ready-since.json'),
+    blockedByUnread: join(dir, 'cache', 'blocked-by-unread.json'),
     heartbeats: join(dir, 'team'),
     /** Each session's state changes, one per line, for the time a member was busy or idle (see team/state-log.ts) */
     memberStates: join(dir, 'log', 'member-states.jsonl'),
@@ -313,6 +320,12 @@ function isOwnPidAlive(pid: number): boolean {
   }
 }
 
+/** Whether a process that is alive holds the lock at `path`; nothing is taken or changed. */
+export function isLockHeld(path: string): boolean {
+  const owner = holderOf(path)
+  return Number.isInteger(owner) && owner > 0 && isOwnPidAlive(owner)
+}
+
 /** What `tryLock` asks of the process it runs in: whose pid it writes, and how it tells a process of this user from one that is gone. A test plays two processes with them. */
 export type LockSelf = {
   readonly pid?: number
@@ -441,6 +454,21 @@ export function withLock<T>(path: string, waitMs: number, work: () => T): { read
     return { value: work() }
   } finally {
     releaseLock(path)
+  }
+}
+
+/**
+ * Runs `work`, which reads a record, sends a notice and writes the record, while holding a lock of the record's own (`<record>.lock`), so that two refreshes that run at the
+ * same instant do not both read the record before either has written it and so tell the same thing twice. When another process holds the lock, `work` does not run and
+ * null is returned: that process is telling it, and the next refresh sees the record it wrote.
+ */
+export function onceUnderLock<T>(recordPath: string, work: () => T): T | null {
+  const lock = `${recordPath}.lock`
+  if (!tryLock(lock)) return null
+  try {
+    return work()
+  } finally {
+    releaseLock(lock)
   }
 }
 

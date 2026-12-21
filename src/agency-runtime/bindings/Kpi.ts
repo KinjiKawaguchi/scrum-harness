@@ -7,4 +7,10 @@ import type { KpiKind } from "./KpiKind.js";
 /**
  * A measure the org states. It holds no number.
  */
-export type Kpi = { id: Id, label: string, kind: KpiKind, goodWhen: GoodWhen, } & ({ "unit": "money", currency: Currency, } | { "unit": "percent" } | { "unit": "count" } | { "unit": "ratio" } | { "unit": "seconds" });
+export type Kpi = { id: Id, label: string, kind: KpiKind, goodWhen: GoodWhen, 
+/**
+ * Whether a team whose plan aims at this KPI may be shown its latest number (`figures` of the runtime's `view`).
+ * Left out when false, so a definition that never sets it keeps its canonical JSON and its signature. Without the
+ * mark no team sees a number; the mark is a person's decision, signed by the root with the rest of the definition.
+ */
+shownToTeams?: boolean, } & ({ "unit": "money", currency: Currency, } | { "unit": "percent" } | { "unit": "count" } | { "unit": "ratio" } | { "unit": "seconds" });

@@ -10,7 +10,7 @@ export const publicKeyOf = (output: string): string | null => /Its public key: (
 export function agencyWorkerKeys(run: Run = realRun): WorkerKeys {
   return {
     make: (plan) => {
-      const words = ['agent-key', 'new', '--org', plan.org, '--team', plan.team, '--as', plan.worker, '--out', plan.file]
+      const words = ['agent-key', 'new', ...(plan.nodeDir === undefined ? [] : ['--dir', plan.nodeDir]), '--org', plan.org, '--team', plan.team, '--as', plan.worker, '--out', plan.file]
       const [program = plan.agency, ...args] = plan.user === undefined ? [plan.agency, ...words] : asUserArgv(plan.user, [plan.agency, ...words])
       const result = run(program, args)
       const publicKey = result.status === 0 ? publicKeyOf(result.stdout) : null

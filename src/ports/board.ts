@@ -44,6 +44,8 @@ export type BoardSource = {
    */
   readonly shared?: {
     readonly key: string
+    /** Optional. What the key is made of, each input by a short hash of its value and the choices that shape what is asked, so that two teams that do not share can be compared without their values. */
+    readonly keyParts?: Readonly<Record<string, string>>
     readonly readWhole: (now: Date, earlier?: EarlierRead) => WholeBoard
     /** Optional (a tracker may not say). What is left of the hour's points; null when it cannot be asked. It costs nothing, and is asked only before a read that would be made. */
     readonly allowance?: () => GraphqlAllowance | null
@@ -93,6 +95,8 @@ export type BoardWriter = {
   readonly setTeam?: (item: BoardItem, team: string) => void
   /** Optional (a tracker may have no priority field). Sets the item's own priority on the board, or clears it with null so that the item takes its epic's again. Throws when the board has no such option. */
   readonly setPriority?: (item: BoardItem, priority: Priority | null) => void
+  /** Optional (a tracker may have no points field, or a board with no `sprint` section has none to write). Sets the item's story points, the number in the board's points field. Throws when it cannot. */
+  readonly setPoints?: (item: BoardItem, points: number) => void
   /** Writes the number of exceeded checkpoints. A single failure does not stop it; returns descriptions of the ones that failed */
   readonly writeOverrun: (marks: readonly Mark[]) => readonly string[]
 }

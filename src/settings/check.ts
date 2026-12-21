@@ -1,3 +1,4 @@
+import { canonicalJson } from '../talk/canonical.ts'
 import type { Definition } from '../talk/definition.ts'
 import { readHanded, type Participant } from './handed.ts'
 
@@ -5,10 +6,10 @@ import { readHanded, type Participant } from './handed.ts'
  * Settings a node hands (`applySettings`) checked against the signed definition they come with. The harness takes nothing that decides from the node's word:
  * the team must be one the definition describes (it names an owner): owner and participants are worked out from the definition and settings that differ are
  * refused, so that a node that hands another party makes no one a member who decides. For a team it does not describe the harness takes nothing and refuses
- * (`owner`). A team's practices and each agent's job, brief and what it runs on are always the definition's.
+ * (`owner`). A team's practices and workingSettings and each agent's job, brief and what it runs on are always the definition's.
  */
 
-export type SettingsRefusal = 'malformed' | 'owner' | 'participants' | 'agents' | 'practices' | 'custody'
+export type SettingsRefusal = 'malformed' | 'owner' | 'participants' | 'agents' | 'practices' | 'workingSettings' | 'custody'
 
 /** What the harness keeps once it has applied settings: the definition's own values, never the handed ones where they could differ. */
 export type AppliedSettings = {
@@ -16,7 +17,18 @@ export type AppliedSettings = {
   readonly participants: readonly Participant[]
   readonly talkCustody: readonly string[]
   readonly practices?: string
+  readonly workingSettings?: Readonly<Record<string, unknown>>
+  /** The agents among the participants, with the label the definition gives each (what the harness runs it under); left out when there is none */
+  readonly agents?: readonly AppliedAgent[]
+  /** The unit above the team's unit, with its agents (what the definition says of it, never handed); left out for a unit at the top */
+  readonly upper?: AppliedUpper
 }
+
+/** An agent participant: its name in the harness's participants, its id in the org, and the definition's label for it. */
+export type AppliedAgent = { readonly participant: string; readonly id: string; readonly label: string | null }
+
+/** The unit above the team's, and the agents of that unit by their id in the org and the label the definition gives each. */
+export type AppliedUpper = { readonly unit: string; readonly agents: readonly { readonly id: string; readonly label: string | null }[] }
 
 export type Checked = { readonly ok: true; readonly settings: AppliedSettings } | { readonly ok: false; readonly reason: SettingsRefusal }
 
@@ -40,6 +52,15 @@ export function participantOf(definition: Definition, name: string, id: string):
   if (agent === undefined) return null
   const { job, brief, runsOn } = agent.settings
   return { name, kind: 'agent', id, ...(job === null ? {} : { job }), ...(brief === null ? {} : { brief }), ...(runsOn === null ? {} : { runsOn }) }
+}
+
+/** Whether two JSON values are the same one in the canonical form the definition is signed in; a value that has none (a fraction) is not the definition's. */
+function isSameValue(handed: unknown, defined: unknown): boolean {
+  try {
+    return canonicalJson(handed) === canonicalJson(defined)
+  } catch {
+    return false
+  }
 }
 
 const isSameParticipant = (a: Participant, b: Participant): boolean => JSON.stringify(a) === JSON.stringify(b)
@@ -85,7 +106,17 @@ export function checkSettings(raw: unknown, definition: Definition, team: string
   const problem = participantsProblem(handed.participants, definedParticipants(definition, entry?.participants ?? {}))
   if (problem !== null) return refuse(problem)
   if ((handed.practices ?? null) !== (entry?.practices ?? null)) return refuse('practices')
+  const workingSettings = entry?.workingSettings ?? null
+  if (!isSameValue(handed.workingSettings ?? null, workingSettings)) return refuse('workingSettings')
   if (custodyProblem(handed.talkCustody, unit?.talkCustody ?? null)) return refuse('custody')
   const talkCustody = [...new Set(handed.talkCustody)].toSorted()
-  return { ok: true, settings: { owner, participants: handed.participants, talkCustody, ...(handed.practices === undefined ? {} : { practices: handed.practices }) } }
+  const agents = handed.participants.filter((one) => one.kind === 'agent').map((one): AppliedAgent => ({ participant: one.name, id: one.id, label: definition.agents.find((agent) => agent.id === one.id)?.label ?? null }))
+  const upper = upperOf(definition, unit?.parent ?? null)
+  return { ok: true, settings: { owner, participants: handed.participants, talkCustody, ...(handed.practices === undefined ? {} : { practices: handed.practices }), ...(workingSettings === null ? {} : { workingSettings }), ...(agents.length === 0 ? {} : { agents }), ...(upper === null ? {} : { upper }) } }
+}
+
+/** The unit above the team's unit and its agents, from the definition; null for a unit at the top. */
+function upperOf(definition: Definition, parent: string | null): AppliedUpper | null {
+  if (parent === null) return null
+  return { unit: parent, agents: definition.agents.filter((agent) => agent.unit === parent).map((agent) => ({ id: agent.id, label: agent.label })) }
 }

@@ -1,3 +1,4 @@
+import { memberHomes } from './other-teams.ts'
 import type { Config } from '../config.ts'
 import { shortError } from '../error-text.ts'
 import type { Ports } from '../ports/index.ts'
@@ -33,7 +34,7 @@ export const MEMBER_USAGE = `scrum member: the members of this team and where th
   scrum member stop <name...> [--force]              Ask an idle member to exit. A busy member, or one at a permission prompt, only with --force, which closes its window
   scrum member adopt <name...> | --all [--source <name>]   Record members that already run (started some other way) as on the default login, or on the source named, without restarting them; needed by "member move"
   scrum member move [<name>...] [--dry-run]          With launch.funding: restart every idle member (the lead too) that runs on a source past its threshold on the source the node picks, continuing its conversation. Without names, the members (not the lead)
-  scrum member standby <name> [--until <17:30|4h|time>] [--budget | --hold] --reason <text> | --off   (lead only) Keep an idle member running on purpose: T-IDLE is not raised for it. It ends when the member gets an item, at --until, or with --off. With --budget (a hold to save the week's usage) it holds while the member keeps an item In Progress: no continuation text, hand-over or nudge reaches it until --until or --off. With --hold (a member that holds an issue In Progress and waits for something outside its work, such as a commit signature; --until is needed) it holds in the same way and T-IDLE is back when --until passes
+  scrum member standby <name> [--until <17:30|4h|time>] [--budget | --hold] --reason <text> | --off   (lead only) Keep an idle member running on purpose: T-IDLE is not raised for it. It ends when the member gets an item, at --until, or with --off. With the reason "waits for <request id | repo#n>" the member is handed other work meanwhile and the standby ends when that is answered, closed or merged. With --budget (a hold to save the week's usage) it holds while the member keeps an item In Progress: no continuation text, hand-over or nudge reaches it until --until or --off. With --hold (a member that holds an issue In Progress and waits for something outside its work, such as a commit signature; --until is needed) it holds in the same way and T-IDLE is back when --until passes
   scrum member continue [--dry-run]                  Type the continuation text of a Codex member into its window when it has been idle at its prompt for its afterMinutes (once for each stretch of idleness, not while an acknowledgement of its idleness is in force); scrum refresh does this too
   scrum member mcp <name>                            With launch.mcp: the one line a session that was not started by this command (a lead's) runs, in its own directory, to add the node's MCP server for <name> to itself. Members started by member start have it already
   scrum member stuck [--dry-run]                     Look at each member's window for a member that is stuck (an error that stopped its turn, text left in its input line, a folder that is gone, a busy window that does not change), act as each case says (tell it to go on once; press Enter once) and report what stays (the finding M-STUCK); scrum refresh does this too
@@ -181,7 +182,7 @@ function listCommand(config: Config, ports: Ports, flags: Flags, watchdogDeps: W
   if (flags.json === true) return JSON.stringify(memberEntries(config, report, sources, standby, mcp), null, 2)
   const session = config.launch?.tmuxSession
   const waiting = waitingQuestions(report, (name) => (session === undefined ? null : ports.members.screen(session, name)))
-  return formatReport(report, sources, runningVersions(report, signals, ports.sessions), waiting, standby, mcp, config.launchProblems ?? [], config.launch !== undefined, answeredNotes(watchdogDeps))
+  return formatReport(report, sources, runningVersions(report, signals, ports.sessions), waiting, standby, mcp, config.launchProblems ?? [], config.launch !== undefined, answeredNotes(watchdogDeps), watchdogDeps?.paths === undefined ? new Map() : memberHomes(watchdogDeps.paths.dir))
 }
 
 /** `scrum member ...`. Returns the text to print. */

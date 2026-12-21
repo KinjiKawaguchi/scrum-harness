@@ -17,7 +17,8 @@ import { roleOf, type Identity } from '../team/identity.ts'
 import type { ActivityState } from '../team/types.ts'
 import { askingSentence, chatAskReason } from './ask-owner.ts'
 import { keyScopeOf, noticeKeyScopeOf, projectHookFilesOf } from '../tickets/key-scope.ts'
-import { readTicketSessions } from '../tickets/sessions.ts'
+import { readTicketSessions, type TicketSession } from '../tickets/sessions.ts'
+import { pointsGateReason } from './points-gate.ts'
 import { productOf } from './product.ts'
 import { promptLineOf } from './prompt-line.ts'
 import { isAuthRefusal, noteAuthRefusal } from '../team/auth-refusal.ts'
@@ -120,6 +121,13 @@ function unreadableLine(input: HookInput, deps: HookDeps): HookResult | null {
   return isUnreadable(command) ? deny('it is a command line that the guard cannot read: write the command itself in the string, or put it in a script file') : null
 }
 
+/** The ticket session this hook runs in, by its name, when the team makes ticket sessions and the record is there. */
+function ticketSessionOf(deps: HookDeps): TicketSession | undefined {
+  const { identity, config } = deps
+  if (identity === null || config.launch?.ticket === undefined) return undefined
+  return readTicketSessions(deps.p.ticketSessions).find((one) => one.name === identity.name)
+}
+
 /** Whether the session is the lead, a member or a ticket session of the team: the sessions whose waits are watched. */
 function isTeamSession(deps: HookDeps): boolean {
   const { identity, config } = deps
@@ -137,6 +145,8 @@ function guard(input: HookInput, deps: HookDeps): HookResult {
   if (ownerLine !== null) return deny(ownerLine)
   const call = toolCall(input)
   const snapshot = loadSnapshot(deps.p)
+  const unestimated = pointsGateReason(bashCommand(input) ?? '', ticketSessionOf(deps), snapshot, deps.config)
+  if (unestimated !== null) return deny(unestimated)
   if (call === null || snapshot === null) return NOTHING
   // The escape `SCRUM_GUARD=off` is a word in a Bash command; no other tool has one.
   const reason = checkGuard(snapshot, deps.ports.actions.actionsOf(call), deps.config, bashCommand(input) ?? '')

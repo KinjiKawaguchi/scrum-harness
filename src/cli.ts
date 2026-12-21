@@ -1,3 +1,4 @@
+import { setPointsCommand } from './sprint/set-points.ts'
 import { existsSync, readFileSync } from 'node:fs'
 import { freezeCommand } from './freeze/freeze.ts'
 import { homedir, hostname } from 'node:os'
@@ -23,6 +24,9 @@ import {
   type Flags,
 } from './cli-commands.ts'
 import { alertsCommand } from './alerts/command.ts'
+import { scheduleOfTeam, type TeamSchedule } from './schedule/team.ts'
+import { tellLeadOfFindings } from './otherteams/tell.ts'
+import { passCheckCommand, passCommand } from './readergate/pass-command.ts'
 import { configPath, dispatchOf, loadConfig, stateDir, teamNamesOf, type Config } from './config.ts'
 import { dispatchOnce, formatOnce } from './dispatch/once.ts'
 import { guarded } from './hooks/fail-closed.ts'
@@ -64,6 +68,7 @@ import { receiveRemoteReport } from './tickets/remote-report.ts'
 import { noteOfThisMachine, sendRemoteReport } from './tickets/remote-send.ts'
 import { refreshGrants } from './tickets/grants.ts'
 import { createEpicTeam, makeKeyHere, removeTeamConfig, writeTeamConfig } from './tickets/epic-team.ts'
+import { rotateKeyCommand } from './tickets/rotate-key-command.ts'
 import { startRouted } from './tickets/route-start.ts'
 import { tellUpperLead } from './team/lead-wait.ts'
 import { aggregateMembers } from './team/state.ts'
@@ -89,13 +94,17 @@ const USAGE = `scrum: check the GitHub Project board and member activity
   scrum report [--since YYYY-MM-DD] summary for the sprint review
   scrum aims                        the epics the team's plan aims at a KPI, the unit's target and deadline for it, and that no reading of it is held; the open epics that aim at none (from the org definition the node last passed)
   scrum points                      points, budget, effort, and overrun of In Progress issues
+  scrum points set <repo#N> <points> --basis "<one line>"  give an issue its story points (a tier of sprint.pointBudgets) and write the basis on the issue
   scrum link-prs [--dry-run]        list open PRs between the markers in the body of the issue each one points to (the watch runs it too when links.enabled; --dry-run only shows the plan)
+  scrum pass post <repo#N> --file <verdict>  post the PASS in a reviewer's verdict file on the pull request as a comment: only a first line "PASS (<reader>) at <sha>" of a reader of the readerGate section, for the pull request's head, once
   scrum alerts                      advance the stall detection (E-STALL, Q-EMPTY) once; the scheduler (scrum schedule) runs it every 5 minutes
   scrum dispatch --once [<name>...] for idle members, pick the next work once, write it to the board, and print the text to send (for members already idle right after enabling dispatch)
   scrum checkpoint                  record the last checkpoint not yet recorded (the watch also records it)
   scrum board <add|move|take|release>  Add an issue to the board, or hand an item to another team (when the board is shared); take an item to work on (In Progress, assigned to you) or give it back. Run it with no arguments for the shape
   scrum epic-team create <repo>#<n> --template <file> [--parent <unit>]
                                     the team of an Epic (its state directory and configuration, from the template), here and on every machine the template reaches over ssh; stops, and writes what to add, when the org lacks its unit or worker
+  scrum epic-team rotate-key <team> --from <address>[,<address>...] [--machine <name>]
+                                    print the bash steps that replace the key of the team's Worker on this machine (a new key and its grant, the configuration pointed at it, a test message, the old grant ended); it runs none of them
   scrum epic-team write|key|remove  what create runs on the other machines: the configuration on standard input into the SCRUM_STATE_DIR given; the Worker's key made (key --machine <name>); that directory taken away (remove [--machine <name>] takes the key away too)
   scrum ticket report               keeps the report of another machine's ticket sessions (JSON on stdin; what that machine's refresh sends)
   scrum ticket start <repo>#<n>     a session for one ticket, in its own worktree on its own branch (the launch.ticket section); --dry-run shows what would start; --as <member> is who works on it (its board item is taken for them, or refused when it is another's)
@@ -209,6 +218,9 @@ async function runRuntimeStop(): Promise<number> {
   if (!(await requestStop(runtimeSocketPath()))) process.stdout.write('no runtime server runs (one that is starting ends when it is up)\n')
   return 0
 }
+
+/** What puts a team's schedule under this machine's scheduler (`epic-team create` and `remove` use it). */
+const scheduleHere = (): TeamSchedule => scheduleOfTeam(buildScheduler(), { home: homedir(), scrumDir: fileURLToPath(new URL('..', import.meta.url)).replace(/\/$/, ''), defaultStateDir: DEFAULT_STATE_DIR, nodePath: process.execPath, shellPath: process.env.PATH ?? '' })
 
 /** `scrum schedule`: a failure of the system's scheduler is shown with its own message and exit code 1. */
 function runSchedule(action: string, instance: string): number {
@@ -325,9 +337,14 @@ async function main(argv: readonly string[]): Promise<number> {
     case 'epic-team':
       if (positional[0] === 'write' || positional[0] === 'remove') {
         const machine = typeof flags['machine'] === 'string' ? flags['machine'] : undefined
-        const done = positional[0] === 'write' ? writeTeamConfig(process.env.SCRUM_STATE_DIR, await readStdin()) : removeTeamConfig(process.env.SCRUM_STATE_DIR, buildWorkerKeys(), machine)
+        const done = positional[0] === 'write' ? writeTeamConfig(process.env.SCRUM_STATE_DIR, await readStdin()) : removeTeamConfig(process.env.SCRUM_STATE_DIR, buildWorkerKeys(), machine, scheduleHere())
         ;(done.isOk ? process.stdout : process.stderr).write(`${done.text}\n`)
         return done.isOk ? 0 : 1
+      }
+      if (positional[0] === 'rotate-key') {
+        const rotated = rotateKeyCommand(p, positional, flags, localMachine(), new Date())
+        ;(rotated.isOk ? process.stdout : process.stderr).write(`${rotated.text}\n`)
+        return rotated.isOk ? 0 : 1
       }
       if (positional[0] === 'key') {
         const made = config === null || typeof flags['machine'] !== 'string' ? { isOk: false, text: 'usage: scrum epic-team key --machine <name> (with SCRUM_STATE_DIR naming the new team)' } : makeKeyHere(config, flags['machine'], buildWorkerKeys())
@@ -341,7 +358,7 @@ async function main(argv: readonly string[]): Promise<number> {
         if (epics === undefined) return 'launch.ticket.epics is not set: it says where the teams of the Epics are'
         if (!existsSync(template)) return `the template ${template} is not a file`
         const parentUnit = typeof flags['parent'] === 'string' ? flags['parent'] : undefined
-        return createEpicTeam({ epics, template: readFileSync(template, 'utf8'), talkDir: p.talk, remote: prt.remote, localMachine: localMachine(), keys: prt.workerKeys, repos: cfg.repos, ...(parentUnit === undefined ? {} : { parentUnit }) }, positional[1]).text
+        return createEpicTeam({ epics, template: readFileSync(template, 'utf8'), talkDir: p.talk, remote: prt.remote, localMachine: localMachine(), keys: prt.workerKeys, schedule: scheduleHere(), repos: cfg.repos, ...(parentUnit === undefined ? {} : { parentUnit }) }, positional[1]).text
       })
     case 'request':
       return print(requestCli(p, positional, flags, positional[0] === 'add' ? await readStdin() : '', new Date(), addresseeCheckOf(p, config)))
@@ -366,7 +383,7 @@ async function main(argv: readonly string[]): Promise<number> {
         const asked = askOwnerWhenOver(p, currentBudget(readBudgetRecord(p.budget), new Date()), new Date())
         const moved = snapshot === null ? null : autoMove(c, ports, { startFailuresPath: p.startFailures, memberSourcesPath: p.memberSources, memberMovesPath: p.memberMoves, memberOverPath: p.memberOver, paths: p, now: () => new Date(), sleep: sleepSync, signals: () => collectSignals(p, c, new Date(), ports.sessions) })
         const watchdog = { startFailuresPath: p.startFailures, paths: p, now: () => new Date(), sleep: sleepSync, signals: () => collectSignals(p, c, new Date(), ports.sessions) }
-        const told = [...dropFinishedCiAcks(p, ports, snapshot, new Date()), ...continueIdle(c, ports, watchdog), ...checkStuck(c, ports, watchdog), ...turnOverTickets(c, ports, { ...watchdog, machine: localMachine() }, snapshot, existsSync), ...[sendRemoteReport(c, ports, { machine: localMachine(), now: () => new Date(), signals: watchdog.signals, ticketSessionsPath: p.ticketSessions, noted: () => noteOfThisMachine(p), usage: () => ticketUsageOfThisMachine(p, c, ports.transcripts, new Date(), spawnUsageIndex) }), tellUpperLead(c, ports, p.leadWait, aggregateMembers(watchdog.signals(), teamNamesOf(c)), new Date(), localMachine())].filter((line) => line !== null)]
+        const told = [...dropFinishedCiAcks(p, ports, snapshot, new Date()), ...continueIdle(c, ports, watchdog), ...checkStuck(c, ports, watchdog), ...turnOverTickets(c, ports, { ...watchdog, machine: localMachine() }, snapshot, existsSync), ...[tellLeadOfFindings(p, c, ports, new Date(), localMachine()), sendRemoteReport(c, ports, { machine: localMachine(), now: () => new Date(), signals: watchdog.signals, ticketSessionsPath: p.ticketSessions, noted: () => noteOfThisMachine(p), usage: () => ticketUsageOfThisMachine(p, c, ports.transcripts, new Date(), spawnUsageIndex) }), tellUpperLead(c, ports, p.leadWait, aggregateMembers(watchdog.signals(), teamNamesOf(c)), new Date(), localMachine())].filter((line) => line !== null)]
         const note = `${told.map((line) => `\n${line}`).join('')}${fundingProblem === null ? '' : ` (the funding sources could not be read: ${fundingProblem})`}${budgetProblem === null ? '' : ` (the weekly budget could not be read: ${budgetProblem})`}${grantsProblem === null ? '' : ` (the grants of agent keys could not be read: ${grantsProblem})`}${mainProblem === null ? '' : ` (${mainProblem})`}${readerProblem === null ? '' : ` (${readerProblem})`}${moved === null ? '' : `\n${moved}`}${asked === null ? '' : `\n${asked}`}`
         const cost = snapshot === null ? '' : [describeCost(readCostRecord(p.graphqlCost), new Date()), describeUse(graphqlUseOf(new Date()))].filter((part) => part !== '').join('; ')
         return snapshot === null ? `Could not refresh (another process is refreshing, or an error; see ${p.errors})${note}` : `Refreshed ${snapshot.items.length} items${cost === '' ? '' : ` (${cost})`}${note}`
@@ -397,6 +414,18 @@ async function main(argv: readonly string[]): Promise<number> {
         const broken = result.broken.map((one) => `${one.repo}#${one.issue}: the markers are broken (only one of them, two or more pairs, or in reverse order). Not rewritten`)
         return [...lines, ...broken, `${result.planned.length} planned, ${result.applied.length} rewritten, ${result.skipped.length} skipped, ${result.broken.length} with broken markers`].join('\n')
       })
+    case 'pass': {
+      if (positional[0] === 'check') {
+        if (config === null || ports === null) {
+          print(`There is no configuration, or a value is missing: ${configPath()} (copy config.example.json and edit it)`)
+          return 2
+        }
+        const checked = passCheckCommand(config, ports, positional, flags)
+        print(checked.line)
+        return checked.code
+      }
+      return needConfig((c, prt) => passCommand(p, c, prt, positional, flags, new Date()))
+    }
     case 'alerts':
       return needConfig((c, ports) => alertsCommand(p, c, new Date(), ports))
     case 'dispatch':
@@ -418,7 +447,7 @@ async function main(argv: readonly string[]): Promise<number> {
     case 'checkpoint':
       return needConfig((c, ports) => checkpointCommand(p, c, ports))
     case 'points':
-      return needConfig((c) => pointsCommand(p, c))
+      return needConfig((c, prt) => (positional[0] === 'set' ? setPointsCommand(p, c, prt, positional, flags, new Date()) : pointsCommand(p, c)))
     case 'statusline': {
       const input = parseInput(await readStdin())
       return config === null || ports === null ? 0 : print(statuslineCommand(p, config, input, ports.sessions))

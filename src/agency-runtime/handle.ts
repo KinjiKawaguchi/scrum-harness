@@ -3,7 +3,8 @@ import { teamNamesOf, type Config } from '../config.ts'
 import { collectSignals } from '../findings/lint.ts'
 import type { Ports } from '../ports/index.ts'
 import { readRequests } from '../requests/store.ts'
-import { logError, type Paths } from '../store.ts'
+import { logError, readJson, type Paths } from '../store.ts'
+import type { ReadySince } from '../team/staffing.ts'
 import { serveDropSessions } from '../talk/drop-serve.ts'
 import { aggregateMembers } from '../team/state.ts'
 import { runtimeOf } from './config.ts'
@@ -20,6 +21,8 @@ import { prioritize } from './prioritize.ts'
 import { applySettings } from './apply-settings.ts'
 import { conversation, message, noteDefinition } from './talk.ts'
 import { noteFigures } from './figures.ts'
+import { ticketScope } from '../tickets/scope.ts'
+import { needsMembersOf, noteNeedsBelow } from './needs-members.ts'
 import { agentMessage } from './agent-message.ts'
 import { createTicket } from './create-ticket.ts'
 import { talkReply } from './talk-reply.ts'
@@ -33,7 +36,8 @@ import { tokenUsage } from './token-usage.ts'
 import { RUNTIME_VERSION, type Describe, type RuntimeError, type RuntimeInput, type RuntimeResponse } from './types.ts'
 import { teamViewProblem } from './validate.ts'
 import { buildTeamView } from './view.ts'
-import { ticketWorkerOf } from './ticket-worker.ts'
+import { ticketWorkerNames } from '../tickets/worker-names.ts'
+import { memberWorkerOf, ticketWorkerOf } from './ticket-worker.ts'
 import { DEFAULT_REMOTE_REPORT_MINUTES } from '../tickets/config.ts'
 import { readRemoteReports } from '../tickets/remote-report.ts'
 import { readTicketSessions } from '../tickets/sessions.ts'
@@ -85,10 +89,17 @@ function view(request: RuntimeInput, deps: RuntimeDeps): RuntimeResponse<unknown
   const signals = collectSignals(p, config, now, ports.sessions)
   const members = aggregateMembers(signals, names)
   const ticket = config.launch?.ticket
-  const ticketWorker = ticket === undefined ? undefined : ticketWorkerOf(ticket.agent, readTicketSessions(p.ticketSessions), signals, { reports: readRemoteReports(p.remoteTicketSessions), now, staleMs: (ticket.remoteReportMinutes ?? DEFAULT_REMOTE_REPORT_MINUTES) * 60_000 })
-  const teamView = buildTeamView({ org: request.org, team: request.team, label: labelOf(request, config), config, snapshot, members, ...(ticketWorker === undefined ? {} : { ticketWorker }), stored: readRequests(p), now, doneTimes: readDoneTimes(p.doneTimes), teamTurn: request.op === 'view' && request.teamTurn === true })
+  const sessions = readTicketSessions(p.ticketSessions)
+  const remote = ticket === undefined ? undefined : { reports: readRemoteReports(p.remoteTicketSessions), now, staleMs: (ticket.remoteReportMinutes ?? DEFAULT_REMOTE_REPORT_MINUTES) * 60_000 }
+  const ticketWorker = ticket === undefined ? undefined : ticketWorkerOf(ticket.agent, sessions, signals, remote)
+  const workerNames = ticketWorkerNames(config)
+  const workers = ticket === undefined ? [] : members.filter((member) => member.state === 'unknown' && workerNames.has(member.name)).map((member) => memberWorkerOf(member.name, sessions, signals, remote))
+  const teamView = buildTeamView({ org: request.org, team: request.team, label: labelOf(request, config), config, snapshot, members, ...(ticketWorker === undefined ? {} : { ticketWorker }), workers, stored: readRequests(p), now, doneTimes: readDoneTimes(p.doneTimes), teamTurn: request.op === 'view' && request.teamTurn === true })
   const problem = teamViewProblem(teamView)
-  return problem === null ? { result: teamView } : fail(503, `the team view is not valid: ${problem}`)
+  const needs = needsMembersOf(snapshot, members, config, ticketScope(config.launch?.ticket, p.dir), readJson<ReadySince>(p.readySince, {}), now)
+  const answered = needs === null ? teamView : { ...teamView, needsMembers: needs }
+  const wrong = problem ?? teamViewProblem(answered)
+  return wrong === null ? { result: answered } : fail(503, `the team view is not valid: ${wrong}`)
 }
 
 /** After a message was stored, what a session of the team's user is to print of it is left for that session; the answer to the node does not wait for it and does not change. */
@@ -105,12 +116,13 @@ function serving<T>(answer: RuntimeResponse<T>, deps: RuntimeDeps): RuntimeRespo
 function handle(request: RuntimeInput, deps: RuntimeDeps, trust: FiguresTrust): RuntimeResponse<unknown> {
   if (request.op === 'describe') {
     const version = harnessRelease()
-    const description: Describe & { readonly features: readonly string[] } = { features: ['writeId', ...(offersNodeProof(deps.config) ? ['nodeProof'] : []), 'figures'], runtimes: [RUNTIME_VERSION], ops: opsOf(deps), label: labelOf(request, deps.config), ...(version === null ? {} : { version }) }
+    const description: Describe & { readonly features: readonly string[] } = { features: ['writeId', ...(offersNodeProof(deps.config) ? ['nodeProof'] : []), 'figures', 'needsMembers', 'needsMembersBelow', 'workingSettings'], runtimes: [RUNTIME_VERSION], ops: opsOf(deps), label: labelOf(request, deps.config), ...(version === null ? {} : { version }) }
     return { result: description }
   }
   if (request.op === 'view') {
     noteDefinition(request, deps)
     noteFigures(request, deps, trust)
+    noteNeedsBelow(request, deps, trust)
     return view(request, deps)
   }
   if (request.op === 'tokenUsage') return tokenUsage(request, deps)

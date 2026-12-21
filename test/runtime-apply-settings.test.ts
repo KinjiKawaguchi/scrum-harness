@@ -71,7 +71,7 @@ describe('the applySettings op', () => {
     assert.deepEqual(apply(), { result: { applied: 5 } })
     const kept = readApplied(talkDir())
     assert.equal(kept?.version, 5)
-    assert.deepEqual(kept?.settings, { owner: 'owner', participants: GOOD.participants, talkCustody: ['hardware'], practices: 'Take the top ticket.' })
+    assert.deepEqual(kept?.settings, { owner: 'owner', participants: GOOD.participants, talkCustody: ['hardware'], practices: 'Take the top ticket.', agents: [{ participant: 'lead', id: 'lead', label: 'Lead' }, { participant: 'worker', id: 'worker', label: 'Worker' }] })
     assert.equal(readHighestVersion(talkDir()), 5)
   })
 

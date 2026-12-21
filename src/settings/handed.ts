@@ -19,12 +19,14 @@ export type HandedSettings = {
   readonly participants: readonly Participant[]
   readonly talkCustody: readonly string[]
   readonly practices?: string
+  /** How the team runs, by section (`units[].team.workingSettings`); left out when the definition says none */
+  readonly workingSettings?: Readonly<Record<string, unknown>>
 }
 
 /** The most participants a team's definition holds. */
 const MOST_PARTICIPANTS = 500
 const ID = /^[a-z0-9][a-z0-9-]{0,39}$/
-const SETTINGS_FIELDS = new Set(['owner', 'participants', 'talkCustody', 'plan', 'practices'])
+const SETTINGS_FIELDS = new Set(['owner', 'participants', 'talkCustody', 'plan', 'practices', 'workingSettings'])
 const PARTICIPANT_FIELDS = new Set(['name', 'kind', 'id', 'job', 'brief', 'runsOn'])
 const RUNS_ON_FIELDS = new Set(['product', 'model', 'effort'])
 
@@ -58,10 +60,11 @@ export function readHanded(value: unknown): HandedSettings | null {
   if (!isRecord(value) || !hasOnly(value, SETTINGS_FIELDS)) return null
   const { owner, participants, talkCustody } = value
   const practices = optionalText(value.practices)
-  if (!isId(owner) || practices === null) return null
+  const workingSettings = value.workingSettings === undefined || value.workingSettings === null ? undefined : isRecord(value.workingSettings) ? value.workingSettings : null
+  if (!isId(owner) || practices === null || workingSettings === null) return null
   if (!Array.isArray(participants) || participants.length > MOST_PARTICIPANTS) return null
   if (!Array.isArray(talkCustody) || !talkCustody.every((word): word is string => typeof word === 'string')) return null
   const read = participants.map(participantOf)
   if (read.includes(null)) return null
-  return { owner, participants: read.filter((one): one is Participant => one !== null), talkCustody, ...(practices === undefined ? {} : { practices }) }
+  return { owner, participants: read.filter((one): one is Participant => one !== null), talkCustody, ...(practices === undefined ? {} : { practices }), ...(workingSettings === undefined ? {} : { workingSettings }) }
 }

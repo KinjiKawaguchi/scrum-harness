@@ -36,14 +36,14 @@ function depsOf(p: ReturnType<typeof state>, isAlive = true): TicketDeps {
   return { startFailuresPath: p.startFailures, paths: p, now: () => new Date(time), sleep: (milliseconds) => void (time += milliseconds), signals: () => (isAlive ? ['app-1', 'app-2', 'app-3', 'app-5', 'app-42'].map(signal) : []), machine: 'box' }
 }
 
-function world(read: TicketRead | null = open, windows: readonly string[] = ['home']) {
+function world(read: TicketRead | null = open, windows: readonly string[] = ['home'], pullRequestOf: (repo: string, branch: string) => PullRequestRead | 'none' | null = () => 'none') {
   const started: LaunchPlan[] = []
   const added: { dir: string; branch: string; base: string }[] = []
   const made = new Set<string>()
   const ports = fakePorts({
     launchers: LAUNCHERS,
     members: { windows: () => windows, start: (_s: string, plan: LaunchPlan) => void started.push(plan), stop: () => undefined, screen: () => null, say: () => undefined, press: () => undefined },
-    tickets: { baseCommitOf: () => 'a'.repeat(40), read: () => read, pullRequestOf: () => 'none' },
+    tickets: { baseCommitOf: () => 'a'.repeat(40), read: () => read, pullRequestOf },
     worktrees: fakeWorktrees({ add: (request) => { mkdirSync(request.dir, { recursive: true }); made.add(request.dir); added.push(request) }, state: (d) => (made.has(d) ? 'clean' : null) }),
   })
   return { started, added, ports }
@@ -230,6 +230,74 @@ describe('scrum ticket start', () => {
   })
 })
 
+describe('the first message of a start', () => {
+  it('tells the session to estimate the ticket when the team has a sprint section, and not otherwise', () => {
+    const p = state()
+    const w = world()
+    startTicket(config, w.ports, depsOf(p), 'app#42', false)
+    assert.doesNotMatch(JSON.stringify(w.started[0]), /estimate this ticket/)
+    const sprinting = { ...config, sprint: { checkpoints: ['10:00'], utcOffset: '+09:00', pointsField: 'Points', pointBudgets: { '1': 1, '2': 1, '3': 2 } } } as Config
+    const q = state()
+    const x = world()
+    startTicket(sprinting, x.ports, depsOf(q), 'app#42', false)
+    assert.match(JSON.stringify(x.started[0]), /estimate this ticket.*points set <repo>#<number> <points> --basis .*points: one of 1, 2, 3/)
+    assert.doesNotMatch(JSON.stringify(x.started[0]), /issues this team finished took/)
+  })
+
+  it('gives it what the team\'s finished issues took when the record has enough of them', () => {
+    const sprinting = { ...config, sprint: { checkpoints: ['10:00'], utcOffset: '+09:00', pointsField: 'Points', pointBudgets: { '1': 1, '2': 1, '3': 2 } } } as Config
+    const p = state()
+    const finished = [1, 2, 3, 4, 5].map((n) => JSON.stringify({ label: `app#${n}`, points: n < 4 ? 3 : 1, budget: 2, effort: 2, detectedAt: '2026-12-01T00:00:00.000Z', status: 'Done', exact: true }))
+    mkdirSync(dirname(p.completions), { recursive: true })
+    writeFileSync(p.completions, `${finished.join('\n')}\n`)
+    const w = world()
+    startTicket(sprinting, w.ports, depsOf(p), 'app#42', false)
+    assert.match(JSON.stringify(w.started[0]), /What the 5 issues this team finished took.*3 points: 3 issues \(60%\)/)
+  })
+})
+
+describe('the branch of a start', () => {
+  const ended = (state: 'merged' | 'closed' | 'open'): PullRequestRead => ({ number: 4612, state, labels: [], checks: {}, body: 'First step of #42' })
+  const branchOf = (pullRequestOf: (repo: string, branch: string) => PullRequestRead | 'none' | null): string | undefined => {
+    const p = state()
+    const w = world(open, ['home'], pullRequestOf)
+    startTicket(config, w.ports, depsOf(p), 'app#42', false)
+    return readTicketSessions(p.ticketSessions)[0]?.branch
+  }
+
+  it('takes the ticket\'s own branch when no pull request of it ended: none, or an open one', () => {
+    assert.equal(branchOf(() => 'none'), 'ticket/app-42')
+    assert.equal(branchOf(() => ended('open')), 'ticket/app-42')
+  })
+
+  it('takes the next name without a pull request when the pull request of the branch is merged or closed', () => {
+    assert.equal(branchOf((_repo, branch) => (branch === 'ticket/app-42' ? ended('merged') : 'none')), 'ticket/app-42-2')
+    assert.equal(branchOf((_repo, branch) => (branch === 'ticket/app-42' ? ended('closed') : 'none')), 'ticket/app-42-2')
+    assert.equal(branchOf((_repo, branch) => (branch === 'ticket/app-42' || branch === 'ticket/app-42-2' ? ended('merged') : 'none')), 'ticket/app-42-3')
+  })
+
+  it('makes the worktree on the new branch and keeps it in the record, so that a refresh reads that branch\'s pull request', () => {
+    const p = state()
+    const w = world(open, ['home'], (_repo, branch) => (branch === 'ticket/app-42' ? ended('merged') : 'none'))
+    assert.match(startTicket(config, w.ports, depsOf(p), 'app#42', false), /^app-42: started/)
+    assert.equal(w.added[0]?.branch, 'ticket/app-42-2')
+    assert.match(JSON.stringify(w.started[0]), /on the branch ticket\/app-42-2/)
+  })
+
+  it('does not start when a name it would take cannot be read, or every name has a pull request', () => {
+    const p = state()
+    const unread = world(open, ['home'], (_repo, branch) => (branch === 'ticket/app-42' ? ended('merged') : null))
+    assert.match(startTicket(config, unread.ports, depsOf(p), 'app#42', false), /app-42: not started: the pull request of the branch ticket\/app-42-2 could not be read/)
+    const all = world(open, ['home'], () => ended('merged'))
+    assert.match(startTicket(config, all.ports, depsOf(p), 'app#42', false), /app-42: not started: ticket\/app-42 has a pull request that is merged, and so has each of the names up to ticket\/app-42-20/)
+    assert.deepEqual([...unread.added, ...all.added], [])
+  })
+
+  it('takes the branch as it is when the pull request cannot be read', () => {
+    assert.equal(branchOf(() => null), 'ticket/app-42')
+  })
+})
+
 describe('the end of a ticket session at a refresh', () => {
   const session = (name: string, number: number): TicketSession => ({ name, ticket: { repo: 'app', number }, branch: name, base: 'main', worktree: join(worktrees, name), startedAt: '2026-12-05T00:00:00.000Z' })
   const merged: PullRequestRead = { number: 9, state: 'merged', labels: [], checks: {} }
@@ -251,6 +319,18 @@ describe('the end of a ticket session at a refresh', () => {
     assert.match(w.lines()[0] ?? '', /app-1: app#1 is over \(merged\); the session is asked to exit/)
     assert.deepEqual(w.stopped, ['app-1'])
     assert.equal(readTicketSessions(w.p.ticketSessions).length, 1)
+  })
+
+  it('does not end a session for a merged pull request whose words do not close the ticket, and ends it for one that does', () => {
+    const step = (body: string): PullRequestRead => ({ ...merged, body })
+    assert.deepEqual(setup(open, step('First step of #1'), ['app-1']).lines(), [])
+    assert.deepEqual(setup(open, step('Why\n\nFollows #1.'), ['app-1']).lines(), [])
+    assert.match(setup(open, step('Why\n\nCloses #1'), ['app-1']).lines()[0] ?? '', /is over \(merged\)/)
+    assert.match(setup(open, step('Why\n\nFixes example-org/app#1'), ['app-1']).lines()[0] ?? '', /is over \(merged\)/)
+  })
+
+  it('ends a session for its ticket being closed, whatever its merged pull request says', () => {
+    assert.match(setup({ ...open, isOpen: false }, { ...merged, body: 'First step of #1' }, ['app-1']).lines()[0] ?? '', /is over \(ticket closed\)/)
   })
 
   it('writes the full repository name into a record that has none, whatever else it finds', () => {
@@ -367,6 +447,19 @@ describe('scrum ticket start and the board', () => {
     assert.deepEqual(b.written, [])
     assert.match(startFor(b, 'Alice'), /^app-42: started/)
     assert.deepEqual(b.written, ['assign 42 Alice', 'status 42 In Progress'])
+  })
+
+  it('takes the item for the member the team dispatches for when no member is named, as a started one is', () => {
+    const dispatching = parseConfig({ ...base, techlead: 'Lead', members: ['Alice'], launch: { ...launch, ticket: { ...ticket, dispatch: { machine: 'box', as: 'Alice' } } } }) as Config
+    const b = boardWorld({ status: 'Next' })
+    assert.match(startTicket(dispatching, b.ports, depsOf(b.p), 'app#42', false), /^app-42: started/)
+    assert.deepEqual(b.written, ['assign 42 Alice', 'status 42 In Progress'])
+    const taken = boardWorld({ assignee: 'Bob', status: 'In Progress' })
+    assert.match(startTicket(dispatching, taken.ports, depsOf(taken.p), 'app#42', false), /not started: app#42 is assigned to Bob/)
+    assert.deepEqual(taken.written, [])
+    const named = boardWorld({ status: 'Next' })
+    assert.match(startTicket(dispatching, named.ports, { ...depsOf(named.p), starter: 'Bob' }, 'app#42', false), /^app-42: started/)
+    assert.deepEqual(named.written, ['assign 42 Bob', 'status 42 In Progress'])
   })
 
   it('does not take it when the launch refused after the ticket was found fit', () => {

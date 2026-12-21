@@ -4,7 +4,7 @@ export type MachineLoad = {
   readonly freeMemoryMB: number
   /** Space left on the disk that holds the path asked about (MiB) */
   readonly freeDiskMB: number
-  /** The load average of the last minute, per CPU */
+  /** The load per CPU: the runnable processes of the user the harness runs as, and when they cannot be listed the load average of the last minute of the whole machine */
   readonly loadPerCpu: number
 }
 

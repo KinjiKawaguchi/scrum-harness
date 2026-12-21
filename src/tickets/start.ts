@@ -2,6 +2,7 @@ import { hostname } from 'node:os'
 import type { Config } from '../config.ts'
 import type { Ports } from '../ports/index.ts'
 import { claimItem, claimProblem } from './claim.ts'
+import { freshBranchOf } from './fresh-branch.ts'
 import { launchSession, type TicketDeps } from './launch.ts'
 import { isHere, placementOf, type Placement } from './machines.ts'
 import { labelOf } from './ref.ts'
@@ -53,9 +54,13 @@ export function startTicket(config: Config, ports: Ports, deps: TicketDeps, text
   const base = baseOf(read.body, read.defaultBranch)
   if ('problem' in base) return `${name}: not started: ${base.problem}`
   // The board says who works on the ticket: one that is another member's is not started, and the item is taken for the member who starts it once the session has.
-  const taken = claimProblem(config, deps, repo, ref)
+  // With no member named (`--as`, `SCRUM_NAME`) the item is taken for the member the team's dispatch takes items for, so that a start by hand leaves the board as a started one does.
+  const claiming = deps.starter === undefined && ticket.dispatch !== undefined ? { ...deps, starter: ticket.dispatch.as } : deps
+  const taken = claimProblem(config, claiming, repo, ref)
   if (taken !== null) return `${name}: not started: ${taken}`
-  const launched = launchSession(config, ports, deps, { found, branch: found.branch, read, base: base.branch, from: base.branch, ...(deps.starter === undefined ? {} : { member: deps.starter }), isDryRun })
-  const note = isDryRun || launched.includes(': not started') ? null : claimItem(config, ports, deps, repo, ref)
+  const branch = freshBranchOf(ports, repo, found.branch)
+  if (typeof branch !== 'string') return `${name}: not started: ${branch.problem}`
+  const launched = launchSession(config, ports, deps, { found, branch, read, base: base.branch, from: base.branch, ...(deps.starter === undefined ? {} : { member: deps.starter }), isDryRun })
+  const note = isDryRun || launched.includes(': not started') ? null : claimItem(config, ports, claiming, repo, ref)
   return note === null ? launched : `${launched}\n${name}: ${note}`
 }
