@@ -1,3 +1,4 @@
+import { ackNoSession } from './ack-no-session.ts'
 import { beforeEach, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
@@ -55,6 +56,7 @@ beforeEach(() => {
   refreshes = 0
   checkpoints = 0
   saveSnapshot(p, snapshot([issue(1, { status: 'In Progress' }), issue(2), pr(102, { state: 'OPEN' })]))
+  ackNoSession(p, config.members)
 })
 
 describe('TechLead', () => {

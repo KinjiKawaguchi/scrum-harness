@@ -36,7 +36,8 @@ import { tokenUsage } from './token-usage.ts'
 import { RUNTIME_VERSION, type Describe, type RuntimeError, type RuntimeInput, type RuntimeResponse } from './types.ts'
 import { teamViewProblem } from './validate.ts'
 import { buildTeamView } from './view.ts'
-import { ticketWorkerOf } from './ticket-worker.ts'
+import { ticketWorkerNames } from '../tickets/worker-names.ts'
+import { memberWorkerOf, ticketWorkerOf } from './ticket-worker.ts'
 import { DEFAULT_REMOTE_REPORT_MINUTES } from '../tickets/config.ts'
 import { readRemoteReports } from '../tickets/remote-report.ts'
 import { readTicketSessions } from '../tickets/sessions.ts'
@@ -86,8 +87,12 @@ function view(request: RuntimeInput, deps: RuntimeDeps): RuntimeResponse<unknown
   const signals = collectSignals(p, config, now, ports.sessions)
   const members = aggregateMembers(signals, names)
   const ticket = config.launch?.ticket
-  const ticketWorker = ticket === undefined ? undefined : ticketWorkerOf(ticket.agent, readTicketSessions(p.ticketSessions), signals, { reports: readRemoteReports(p.remoteTicketSessions), now, staleMs: (ticket.remoteReportMinutes ?? DEFAULT_REMOTE_REPORT_MINUTES) * 60_000 })
-  const teamView = buildTeamView({ org: request.org, team: request.team, label: labelOf(request, config), config, snapshot, members, ...(ticketWorker === undefined ? {} : { ticketWorker }), stored: readRequests(p), now, doneTimes: readDoneTimes(p.doneTimes), teamTurn: request.op === 'view' && request.teamTurn === true })
+  const sessions = readTicketSessions(p.ticketSessions)
+  const remote = ticket === undefined ? undefined : { reports: readRemoteReports(p.remoteTicketSessions), now, staleMs: (ticket.remoteReportMinutes ?? DEFAULT_REMOTE_REPORT_MINUTES) * 60_000 }
+  const ticketWorker = ticket === undefined ? undefined : ticketWorkerOf(ticket.agent, sessions, signals, remote)
+  const workerNames = ticketWorkerNames(config)
+  const workers = ticket === undefined ? [] : members.filter((member) => member.state === 'unknown' && workerNames.has(member.name)).map((member) => memberWorkerOf(member.name, sessions, signals, remote))
+  const teamView = buildTeamView({ org: request.org, team: request.team, label: labelOf(request, config), config, snapshot, members, ...(ticketWorker === undefined ? {} : { ticketWorker }), workers, stored: readRequests(p), now, doneTimes: readDoneTimes(p.doneTimes), teamTurn: request.op === 'view' && request.teamTurn === true })
   const problem = teamViewProblem(teamView)
   const needs = needsMembersOf(snapshot, members, config, ticketScope(config.launch?.ticket, p.dir), readJson<ReadySince>(p.readySince, {}), now)
   const answered = needs === null ? teamView : { ...teamView, needsMembers: needs }

@@ -1,3 +1,4 @@
+import { ackNoSession } from './ack-no-session.ts'
 import { beforeEach, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs'
@@ -23,6 +24,7 @@ let dir: string
 beforeEach(() => {
   p = paths(mkdtempSync(join(tmpdir(), 'scrum-notices-')))
   dir = p.notices
+  ackNoSession(p, config.members)
 })
 
 const open = (number: number, over: Partial<OpenPullView> = {}): OpenPullView => ({ repo: 'acme/app', number, body: '', labels: [], headSha: 'abcdef01'.padEnd(40, '0'), isSameRepo: true, ...over })
