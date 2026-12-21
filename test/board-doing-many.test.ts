@@ -18,8 +18,8 @@ describe('B-DOING-MANY', () => {
   })
 
   it('makes one finding for each such person', () => {
-    const found = doingMany([doing(1, 'SWE1'), doing(2, 'SWE1'), doing(3, 'alice'), doing(4, 'alice'), doing(5, 'SWE2')])
-    assert.deepEqual(found.map((one) => one.subject).sort(), ['SWE1', 'alice'])
+    const found = doingMany([doing(1, 'SWE1'), doing(2, 'SWE1'), doing(3, config.techlead), doing(4, config.techlead), doing(5, 'SWE2')])
+    assert.deepEqual(found.map((one) => one.subject).sort(), ['SWE1', config.techlead].sort())
   })
 
   it('is silent for one item each, for items with no assignee, for epics, and for closed or other-status items', () => {
@@ -31,11 +31,12 @@ describe('B-DOING-MANY', () => {
   })
 
   it('does not count the ticket agent that all ticket sessions share', () => {
-    const withAgent = { ...config, launch: { ticket: { agent: 'AppWorker' } } } as unknown as Config
+    const team = { ...config, members: [...config.members, 'AppWorker'] }
+    const withAgent = { ...team, launch: { ticket: { agent: 'AppWorker' } } } as unknown as Config
     const lintWith = (cfg: Config, items: Parameters<typeof snapshot>[0]) => lintBoard(snapshot(items), cfg, NOW).filter((finding) => finding.rule === 'B-DOING-MANY')
     const items = [doing(1, 'AppWorker'), doing(2, 'AppWorker'), doing(3, 'AppWorker')]
     assert.deepEqual(lintWith(withAgent, items), [])
-    assert.equal(lintWith(config, items).length, 1)
+    assert.equal(lintWith(team, items).length, 1)
     assert.equal(lintWith(withAgent, [...items, doing(4, 'SWE1'), doing(5, 'SWE1')]).length, 1)
   })
 
@@ -48,5 +49,13 @@ describe('B-DOING-MANY', () => {
 
   it('does not count an epic that others name as their parent', () => {
     assert.deepEqual(doingMany([doing(1, 'SWE1'), doing(2, 'SWE1'), doing(3, null, { epic: 'app#2' })]), [])
+  })
+
+  it('does not count what someone who is not of the team holds: a Worker or a member of another team, or a login', () => {
+    const items = [doing(1, 'EpicWorker'), doing(2, 'EpicWorker'), doing(3, 'OtherTeamLead'), doing(4, 'OtherTeamLead'), doing(5, 'alice'), doing(6, 'alice')]
+    assert.deepEqual(doingMany(items), [])
+    assert.deepEqual(doingMany([...items, doing(7, 'SWE1'), doing(8, 'SWE1')]).map((one) => one.subject), ['SWE1'])
+    const widened = { ...config, members: [...config.members, 'OtherTeamLead'] }
+    assert.deepEqual(lintBoard(snapshot(items), widened, NOW).filter((finding) => finding.rule === 'B-DOING-MANY').map((one) => one.subject), ['OtherTeamLead'])
   })
 })

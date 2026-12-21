@@ -1,5 +1,5 @@
 import { SCRUM_CLI } from '../cli-path.ts'
-import { shortRepo, type Config } from '../config.ts'
+import { shortRepo, teamNamesOf, type Config } from '../config.ts'
 import { makeFinding, type Finding, type Severity } from '../findings/types.ts'
 import { sharedTicketAgentOf } from '../tickets/shared-agent.ts'
 import type { BoardItem, Snapshot } from './types.ts'
@@ -193,13 +193,16 @@ function lintWip(items: readonly BoardItem[], config: Config): readonly Finding[
 }
 
 /**
- * B-DOING-MANY: one person holds two or more open In Progress items that are not epics. Work in progress has one owner who is working on it, so one finding
- * for each such person names the items and gives, for each, the command that puts it back to Next; which one the person keeps is theirs to say.
+ * B-DOING-MANY: one person of the team (the lead or a member) holds two or more open In Progress items that are not epics. Work in progress has one owner who is working on
+ * it, so one finding for each such person names the items and gives, for each, the command that puts it back to Next; which one the person keeps is theirs to say. An item held
+ * by someone who is not of the team (a Worker or a member of another team, a login) is not counted: the way out is for the lead of the team the holder is of, and the team that runs
+ * a Worker's sessions says what is wrong with their items (M-TICKET-STATE, T-DOING-UNTOUCHED).
  */
 function lintDoingMany(items: readonly BoardItem[], config: Config): readonly Finding[] {
   // The ticket sessions share one assignee (the team's ticket agent), and each works on its own item: they are judged by M-TICKET-STATE, one session at a time.
   const ticketAgent = sharedTicketAgentOf(config)
-  const doing = items.filter((item) => isOpenIssue(item) && item.status === config.statuses.doing && item.assignee !== null && item.assignee !== ticketAgent && !isEpic(item, items))
+  const people = new Set(teamNamesOf(config))
+  const doing = items.filter((item) => isOpenIssue(item) && item.status === config.statuses.doing && item.assignee !== null && item.assignee !== ticketAgent && people.has(item.assignee) && !isEpic(item, items))
   const byPerson = new Map<string, BoardItem[]>()
   for (const item of doing) byPerson.set(item.assignee ?? '', [...(byPerson.get(item.assignee ?? '') ?? []), item])
   return [...byPerson.entries()]
