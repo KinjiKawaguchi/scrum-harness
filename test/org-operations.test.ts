@@ -5,17 +5,18 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { lintAll, loadContext } from '../src/findings/lint.ts'
 import { runRuntime, type RuntimeDeps } from '../src/agency-runtime/handle.ts'
-import { configPath, loadConfig, parseConfig, parseSprint, type Config } from '../src/config.ts'
+import { configPath, loadConfig, parseConfig, parseSprint, SECTION_READERS, type Config } from '../src/config.ts'
 import { followConfig } from '../src/config-follow.ts'
 import { membersFromAgents } from '../src/config-members.ts'
 import { withOperations } from '../src/config-operations.ts'
 import { lintOrgOperations } from '../src/members/org-operations.ts'
+
+import { DEFAULT_WAIT_HOURS, waitHoursOf } from '../src/team/staffing.ts'
 import { readApplied, readAppliedState, type AppliedState } from '../src/settings/applied.ts'
 import { paths, type Paths } from '../src/store.ts'
 import { fakePorts } from './fake-ports.ts'
 import { config as baseConfig } from './helpers.ts'
 import { NOW, talkConfig, world, type World } from './talk-fixture.ts'
-import { DEFAULT_WAIT_HOURS, waitHoursOf } from '../src/team/staffing.ts'
 import { parseStaffing } from '../src/team/staffing-config.ts'
 
 type Obj = Record<string, unknown>
@@ -301,7 +302,7 @@ describe('the members the definition names', () => {
 
 describe('the staffing section', () => {
   const file = parseConfig({ ...baseConfig, staffing: { waitHours: 6 } }) as Config
-  const readers = { sprint: parseSprint, staffing: parseStaffing }
+  const readers = SECTION_READERS
   const applied = (operations: Obj): AppliedState => ({ kind: 'read', record: { version: 7, settings: { owner: 'owner', participants: [], talkCustody: [], operations } } })
 
   it('is taken from the definition in place of the file\'s, and names a difference', () => {
@@ -336,5 +337,43 @@ describe('the staffing section', () => {
     const loaded = loadConfig(p.dir) as Config
     assert.equal(waitHoursOf(loaded), 3)
     assert.deepEqual(loaded.sprint, SPRINT_DEFINED)
+  })
+})
+
+describe('the readerGate section', () => {
+  const GATE = { repos: ['example-org/app'], readers: ['Reviewer'], check: 'ci-result', minutes: 20, everyMinutes: 5 }
+  const file = parseConfig({ ...baseConfig, readerGate: { repos: ['example-org/other'], readers: ['Someone'] } }) as Config
+  const readers = SECTION_READERS
+  const applied = (operations: Obj): AppliedState => ({ kind: 'read', record: { version: 7, settings: { owner: 'owner', participants: [], talkCustody: [], operations } } })
+
+  it('is taken from the definition in place of the file\'s, with the defaults the file\'s own text gets, and names a difference', () => {
+    const taken = withOperations(file, applied({ readerGate: GATE }), readers)
+    assert.deepEqual(taken.readerGate, GATE)
+    assert.deepEqual(taken.orgOperations?.differs, ['readerGate'])
+    const short = withOperations(file, applied({ readerGate: { repos: ['example-org/app'], readers: ['Reviewer'] } }), readers)
+    assert.deepEqual(short.readerGate, { repos: ['example-org/app'], readers: ['Reviewer'], check: 'pr-result', minutes: 30, everyMinutes: 10 })
+  })
+
+  it('gives a team whose file has no readerGate the definition\'s, with no difference', () => {
+    const bare = parseConfig({ ...baseConfig }) as Config
+    const taken = withOperations(bare, applied({ readerGate: GATE }), readers)
+    assert.deepEqual(taken.readerGate, GATE)
+    assert.deepEqual(taken.orgOperations?.differs, [])
+  })
+
+  it('leaves the file\'s section in use, and says so, for a shape it does not have', () => {
+    const wrong: readonly unknown[] = [{}, { repos: [], readers: ['R'] }, { repos: ['example-org/app'], readers: [] }, { repos: ['no-owner'], readers: ['R'] }, { ...GATE, extra: 1 }, { ...GATE, minutes: 0 }, { ...GATE, check: '' }, 'gate', null, []]
+    for (const readerGate of wrong) {
+      const taken = withOperations(file, applied({ readerGate }), readers)
+      assert.deepEqual(taken.readerGate, file.readerGate, JSON.stringify(readerGate))
+      assert.deepEqual(taken.orgOperations?.unread, ['readerGate'], JSON.stringify(readerGate))
+    }
+  })
+
+  it('reaches every process through loadConfig', () => {
+    writeFileSync(configPath(p.dir), JSON.stringify({ ...baseConfig }))
+    const operations = { readerGate: GATE }
+    assert.equal(apply({ ...SETTINGS, operations }, definitionBody(w, 5, operations)).result?.applied, 5)
+    assert.deepEqual(loadConfig(p.dir)?.readerGate, GATE)
   })
 })
