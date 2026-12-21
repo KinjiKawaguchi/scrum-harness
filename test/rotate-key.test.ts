@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { parseConfig, type Config } from '../src/config.ts'
 import { paths } from '../src/store.ts'
 import { lintWorkerKeys } from '../src/tickets/grants.ts'
-import { isAddress, oldGrantsOf, rotationScript } from '../src/tickets/rotate-key.ts'
+import { isAddress, MOST_FROMS, oldGrantsOf, rotationScript } from '../src/tickets/rotate-key.ts'
 import { rotateKeyCommand } from '../src/tickets/rotate-key-command.ts'
 import { config as base, NOW } from './helpers.ts'
 import { world as talkWorld } from './talk-fixture.ts'
@@ -69,6 +69,9 @@ describe('the steps that replace the key of a Worker', () => {
     for (const froms of [[], ['not-an-address'], ['127.0.0.1', '']]) assert.match((rotationScript(rotation({ froms })) as { problem: string }).problem, /--from/)
     assert.match((rotationScript(rotation({ config: { ...teamConfig('/k'), upperLead: undefined } })) as { problem: string }).problem, /names no lead/)
     assert.match((rotationScript(rotation({ machine: 'nowhere' })) as { problem: string }).problem, /launch\.ticket\.machines\.nowhere\.keys is not set/)
+    const many = (count: number) => Array.from({ length: count }, (_, index) => `10.0.0.${index + 1}`)
+    assert.equal('script' in rotationScript(rotation({ froms: many(MOST_FROMS) })), true)
+    assert.match((rotationScript(rotation({ froms: many(MOST_FROMS + 1) })) as { problem: string }).problem, /16 addresses at most/)
     assert.deepEqual([isAddress('127.0.0.1'), isAddress('::1'), isAddress('fe80::1'), isAddress('a;b'), isAddress('1')], [true, true, true, false, false])
   })
 
@@ -79,11 +82,11 @@ describe('the steps that replace the key of a Worker', () => {
 })
 
 /** Runs the printed script with a fake `agency` that records what it is asked, takes or refuses the test message, and prints a public key for `new`. */
-function run(isTaken: boolean) {
+function run(isTaken: boolean, options: { readonly publicKey?: string; readonly backup?: string } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'scrum-rotate-'))
   const bin = join(root, 'agency')
   const log = join(root, 'calls.log')
-  writeFileSync(bin, `#!/bin/bash\necho "$@" >> '${log}'\ncase "$2" in new) echo "Its public key: ${PUBLIC}";; send-message) ${isTaken ? 'echo \'{"id":"m1","state":"delivered"}\'' : 'exit 1'};; esac\n`)
+  writeFileSync(bin, `#!/bin/bash\necho "$@" >> '${log}'\ncase "$2" in new) echo "Its public key: ${options.publicKey ?? PUBLIC}";; send-message) ${isTaken ? 'echo \'{"id":"m1","state":"delivered"}\'' : 'exit 1'};; esac\n`)
   chmodSync(bin, 0o755)
   const config = teamConfig(join(root, 'agent-keys'))
   const configPath = join(root, 'config.json')
@@ -92,10 +95,12 @@ function run(isTaken: boolean) {
   const machines = (raw.launch as { ticket: { machines: { box: { keys: { agency: string } } } } }).ticket.machines
   machines.box.keys.agency = bin
   writeFileSync(configPath, JSON.stringify(raw))
+  if (options.backup !== undefined) writeFileSync(`${configPath}.bak-new-key`, options.backup)
+  const before = readFileSync(configPath, 'utf8')
   const made = rotationScript({ config: parseConfigOf(raw), configPath, machine: 'box', froms: ['127.0.0.1'], stamp: '20261221', old: ['0123456789abcdef'] })
   assert.ok('script' in made)
   const result = spawnSync('bash', ['-c', made.script], { encoding: 'utf8' })
-  return { root, configPath, result, calls: existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n') : [] }
+  return { root, configPath, before, result, calls: existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n') : [] }
 }
 const parseConfigOf = (raw: unknown): Config => parseConfig(raw) as Config
 
@@ -117,6 +122,30 @@ describe('the printed script, run against a program that stands for the node', (
     assert.match(result.stdout, /The old grant is kept/)
     assert.match(result.stdout, /To undo: cp -p/)
     assert.match(result.stdout, /agency agent-key revoke [0-9a-f]{16}/)
+  })
+
+  it('stops before it grants anything when no public half was printed', () => {
+    const { configPath, before, result, calls } = run(true, { publicKey: '' })
+    assert.equal(result.status, 1)
+    assert.match(result.stdout, /no public key was printed; stopped/)
+    assert.deepEqual(calls.map((call) => call.split(' ').slice(0, 2).join(' ')), ['agent-key new'], 'no grant, no test, no end of the old grant')
+    assert.equal(readFileSync(configPath, 'utf8'), before, 'the configuration is not touched')
+    assert.equal(existsSync(`${configPath}.bak-new-key`), false)
+  })
+
+  it('keeps a backup of the configuration that is there already: a second run does not write over the first one', () => {
+    const { configPath, result } = run(true, { backup: 'THE FIRST COPY' })
+    assert.equal(result.status, 0, result.stderr)
+    assert.equal(readFileSync(`${configPath}.bak-new-key`, 'utf8'), 'THE FIRST COPY')
+  })
+
+  it('changes keys.dir of the machine and nothing else of the configuration', () => {
+    const { root, configPath, before, result } = run(true)
+    assert.equal(result.status, 0, result.stderr)
+    const expected = JSON.parse(before) as { launch: { ticket: { machines: { box: { keys: { dir: string } } } } } }
+    expected.launch.ticket.machines.box.keys.dir = join(root, 'agent-keys-20261221')
+    assert.deepEqual(JSON.parse(readFileSync(configPath, 'utf8')), expected)
+    assert.equal(readFileSync(`${configPath}.bak-new-key`, 'utf8'), before, 'the backup is the configuration as it was')
   })
 })
 
