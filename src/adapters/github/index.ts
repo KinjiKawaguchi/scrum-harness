@@ -17,14 +17,14 @@ import { githubReaderGate } from './reader-gate.ts'
 import { githubTicketSource } from './tickets.ts'
 
 /**
- * The name the GraphQL ledger records a call under: the team's value on the board, else the team's unit in the org. A team that sets neither (an Epic team has no board
- * value) would otherwise be told apart from none by nothing, and the ledger could not say which team spends what.
+ * The two names the GraphQL ledger records a call under. `team` is the team's value on the board (the lint of the board's team options reads it, so a unit must never be
+ * written there); `unit` is the team's unit in the org, which the report uses to tell a team with no board value (an Epic team) from the others.
  */
-export const ledgerTeamOf = (config: Config): string => config.team?.value ?? orgUnitOf(config) ?? ''
+export const ledgerNamesOf = (config: Config): { readonly team: string; readonly unit: string } => ({ team: config.team?.value ?? '', unit: orgUnitOf(config) ?? '' })
 
 /** Handles the GitHub Project board, issues, and PRs with gh and the configured scripts. */
 export function githubPorts(config: Config): Pick<Ports, 'board' | 'writer' | 'actions' | 'issues' | 'code' | 'notices' | 'ticketMaker' | 'tickets' | 'ticketTree' | 'mainChecks' | 'readerGate'> {
-  const { run, within } = ghFor(config.host, (raw) => limitGuard({ directory: sharedDir(), team: ledgerTeamOf(config), raw }))
+  const { run, within } = ghFor(config.host, (raw) => limitGuard({ directory: sharedDir(), ...ledgerNamesOf(config), raw }))
   return {
     board: projectBoardSource(run, config),
     writer: githubBoardWriter(config, realExec(config), run),
