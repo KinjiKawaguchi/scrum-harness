@@ -1,3 +1,4 @@
+import { setPointsCommand } from './sprint/set-points.ts'
 import { existsSync, readFileSync } from 'node:fs'
 import { freezeCommand } from './freeze/freeze.ts'
 import { homedir, hostname } from 'node:os'
@@ -92,6 +93,7 @@ const USAGE = `scrum: check the GitHub Project board and member activity
   scrum report [--since YYYY-MM-DD] summary for the sprint review
   scrum aims                        the epics the team's plan aims at a KPI, the unit's target and deadline for it, and that no reading of it is held; the open epics that aim at none (from the org definition the node last passed)
   scrum points                      points, budget, effort, and overrun of In Progress issues
+  scrum points set <repo#N> <points> --basis "<one line>"  give an issue its story points (a tier of sprint.pointBudgets) and write the basis on the issue
   scrum link-prs [--dry-run]        list open PRs between the markers in the body of the issue each one points to (the watch runs it too when links.enabled; --dry-run only shows the plan)
   scrum pass post <repo#N> --file <verdict>  post the PASS in a reviewer's verdict file on the pull request as a comment: only a first line "PASS (<reader>) at <sha>" of a reader of the readerGate section, for the pull request's head, once
   scrum alerts                      advance the stall detection (E-STALL, Q-EMPTY) once; the scheduler (scrum schedule) runs it every 5 minutes
@@ -434,7 +436,7 @@ async function main(argv: readonly string[]): Promise<number> {
     case 'checkpoint':
       return needConfig((c, ports) => checkpointCommand(p, c, ports))
     case 'points':
-      return needConfig((c) => pointsCommand(p, c))
+      return needConfig((c, prt) => (positional[0] === 'set' ? setPointsCommand(p, c, prt, positional, flags, new Date()) : pointsCommand(p, c)))
     case 'statusline': {
       const input = parseInput(await readStdin())
       return config === null || ports === null ? 0 : print(statuslineCommand(p, config, input, ports.sessions))

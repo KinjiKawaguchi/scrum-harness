@@ -230,6 +230,20 @@ describe('scrum ticket start', () => {
   })
 })
 
+describe('the first message of a start', () => {
+  it('tells the session to estimate the ticket when the team has a sprint section, and not otherwise', () => {
+    const p = state()
+    const w = world()
+    startTicket(config, w.ports, depsOf(p), 'app#42', false)
+    assert.doesNotMatch(JSON.stringify(w.started[0]), /estimate this ticket/)
+    const sprinting = { ...config, sprint: { checkpoints: ['10:00'], utcOffset: '+09:00', pointsField: 'Points', pointBudgets: { '1': 1, '2': 1, '3': 2 } } } as Config
+    const q = state()
+    const x = world()
+    startTicket(sprinting, x.ports, depsOf(q), 'app#42', false)
+    assert.match(JSON.stringify(x.started[0]), /estimate this ticket.*points set <repo>#<number> <points> --basis .*points: one of 1, 2, 3/)
+  })
+})
+
 describe('the end of a ticket session at a refresh', () => {
   const session = (name: string, number: number): TicketSession => ({ name, ticket: { repo: 'app', number }, branch: name, base: 'main', worktree: join(worktrees, name), startedAt: '2026-12-05T00:00:00.000Z' })
   const merged: PullRequestRead = { number: 9, state: 'merged', labels: [], checks: {} }

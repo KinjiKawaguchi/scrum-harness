@@ -72,7 +72,7 @@ What else the program can do is named in `capabilities`, and the harness offers,
 
 | capability | what it offers | requests |
 |---|---|---|
-| `write` | assigning, setting the Status, setting the blocked reason, writing the overrun (the writer's flags `canAssign` and `canSetReason` are on) | `{ "op": "set", "item": <item>, "field": "assignee" \| "status" \| "reason" \| "overrun", "value": <text, a number for overrun, or null> }` result `{}` |
+| `write` | assigning, setting the Status, setting the blocked reason, setting the story points, writing the overrun (the writer's flags `canAssign` and `canSetReason` are on) | `{ "op": "set", "item": <item>, "field": "assignee" \| "status" \| "reason" \| "points" \| "overrun", "value": <text, a number for points and overrun, or null> }` result `{}` |
 | `add` | `scrum board add` | `{ "op": "add", "repo": <name>, "number": <whole number> }` result `{}` |
 | `team` | `scrum board move` and handing an item to a team | `{ "op": "set", "item": <item>, "field": "team", "value": <text> }` result `{}` |
 | `comments` | reading an item's comments and adding one (a decision on a pending item posts one) | `{ "op": "comments", "item": <item> }` result `[ { "body", "createdAt": <ISO time>, "url"? } ]`; `{ "op": "comment", "item": <item>, "body": <text> }` result `{}` |
