@@ -8,7 +8,7 @@ const cut = (text: string): string => text.replace(/\s+/g, ' ').trim().slice(0, 
 
 /** The words of `agency agent-key send-message` (agency#4360): the key by its file, the text as an argument, never through a shell. */
 export const sendWordsOf = (message: AgentMessageSend): readonly string[] => [
-  'agent-key', 'send-message', '--org', message.key.org, '--team', message.key.team, '--as', message.key.worker, '--key', message.key.file, '--to-team', message.toTeam, '--to', message.to, '--text', message.text,
+  'agent-key', 'send-message', ...(message.key.nodeDir === undefined ? [] : ['--dir', message.key.nodeDir]), '--org', message.key.org, '--team', message.key.team, '--as', message.key.worker, '--key', message.key.file, '--to-team', message.toTeam, '--to', message.to, '--text', message.text,
 ]
 
 /** The one line of JSON a sent message prints: its id and state. A success that prints something else was still taken, and is not sent again. */
