@@ -220,7 +220,7 @@ describe('the proof of the node on a call that changes work', () => {
     const proven = JSON.parse(runRuntime(signed('prioritize'), deps(config)).stdout) as { error?: { status: number } }
     assert.notEqual(proven.error?.status, 403)
     const described = JSON.parse(runRuntime(JSON.stringify({ runtime: 'agency-runtime/1', org: 'acme', team: 'app', op: 'describe' }), deps(config)).stdout) as { result: { features: string[] } }
-    assert.deepEqual(described.result.features, ['writeId', 'nodeProof', 'figures', 'needsMembers', 'needsMembersBelow'])
+    assert.deepEqual(described.result.features, ['writeId', 'nodeProof', 'figures', 'needsMembers', 'needsMembersBelow', 'workingSettings'])
   })
 
   it('is listed in describe only while it is taken and can be checked', () => {
@@ -228,10 +228,10 @@ describe('the proof of the node on a call that changes work', () => {
       const out = runRuntime(JSON.stringify({ runtime: 'agency-runtime/1', org: 'acme', team: 'app', op: 'describe' }), { p, config, now: NOW, ports: fakePorts(), spawnRefresh: () => undefined, spawnUsageIndex: () => undefined })
       return (JSON.parse(out.stdout) as { result: { features: string[] } }).result.features
     }
-    assert.deepEqual(features(configOf('warn')), ['writeId', 'nodeProof', 'figures', 'needsMembers', 'needsMembersBelow'])
-    assert.deepEqual(features(configOf('off')), ['writeId', 'figures', 'needsMembers', 'needsMembersBelow'])
-    assert.deepEqual(features(base), ['writeId', 'figures', 'needsMembers', 'needsMembersBelow'])
-    assert.deepEqual(features(configOf('require', 'not a key')), ['writeId', 'figures', 'needsMembers', 'needsMembersBelow'])
+    assert.deepEqual(features(configOf('warn')), ['writeId', 'nodeProof', 'figures', 'needsMembers', 'needsMembersBelow', 'workingSettings'])
+    assert.deepEqual(features(configOf('off')), ['writeId', 'figures', 'needsMembers', 'needsMembersBelow', 'workingSettings'])
+    assert.deepEqual(features(base), ['writeId', 'figures', 'needsMembers', 'needsMembersBelow', 'workingSettings'])
+    assert.deepEqual(features(configOf('require', 'not a key')), ['writeId', 'figures', 'needsMembers', 'needsMembersBelow', 'workingSettings'])
   })
 
   it('is reported when the setting cannot be read, high, and when calls came without it in warn, low and only for a day', () => {

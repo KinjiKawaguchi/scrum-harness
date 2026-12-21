@@ -25,11 +25,11 @@ const SPRINT_FILE = { checkpoints: ['08:00', '13:00'], utcOffset: '+09:00', poin
 const SPRINT_DEFINED = { checkpoints: ['09:00', '14:00', '21:00'], utcOffset: '+00:00', pointsField: 'Story points', overrunField: 'Overrun', pointBudgets: { '1': 1, '2': 1, '3': 2, '5': 3 } }
 const SETTINGS: Obj = { owner: 'owner', participants: [{ name: 'alice', kind: 'member', id: 'owner' }], talkCustody: ['hardware'] }
 
-/** A definition that describes the team `app`: its owner, one participant, and the operations it gives. */
-const definitionBody = (w: World, version: number, operations?: Obj): Obj => ({
+/** A definition that describes the team `app`: its owner, one participant, and the workingSettings it gives. */
+const definitionBody = (w: World, version: number, workingSettings?: Obj): Obj => ({
   org: 'acme', label: 'Acme', version, prev: 'a'.repeat(64), root: { account: 'alice', publicKey: w.root.publicKey }, revoked: [], at: '2026-11-24T12:00:00Z',
   people: [{ id: 'owner', label: 'Alice', account: 'alice', devices: [] }],
-  units: [{ id: 'app', label: 'App', team: { node: 'https://host.example', owner: 'owner', participants: { alice: 'owner' }, ...(operations === undefined ? {} : { operations }) } }],
+  units: [{ id: 'app', label: 'App', team: { node: 'https://host.example', owner: 'owner', participants: { alice: 'owner' }, ...(workingSettings === undefined ? {} : { workingSettings }) } }],
   agents: [],
 })
 
@@ -48,47 +48,53 @@ beforeEach(() => {
   config = talkConfig(baseConfig, w)
 })
 
-describe('applySettings with operations', () => {
-  it('keeps the definition\'s operations, and answers the version', () => {
-    const operations = { sprint: SPRINT_DEFINED }
-    assert.deepEqual(apply({ ...SETTINGS, operations }, definitionBody(w, 5, operations)), { result: { applied: 5 } })
-    assert.deepEqual(readApplied(join(p.dir, 'talk'))?.settings.operations, operations)
+describe('applySettings with workingSettings', () => {
+  it('keeps the definition\'s workingSettings, and answers the version', () => {
+    const workingSettings = { sprint: SPRINT_DEFINED }
+    assert.deepEqual(apply({ ...SETTINGS, workingSettings }, definitionBody(w, 5, workingSettings)), { result: { applied: 5 } })
+    assert.deepEqual(readApplied(join(p.dir, 'talk'))?.settings.workingSettings, workingSettings)
   })
 
-  it('refuses operations that differ from the definition\'s, that it does not give, or that are left out, and keeps nothing', () => {
+  it('refuses workingSettings that differ from the definition\'s, that it does not give, or that are left out, and keeps nothing', () => {
     const defined = { sprint: SPRINT_DEFINED }
     const refused: readonly (readonly [string, Obj, Obj])[] = [
-      ['a value that differs', { ...SETTINGS, operations: { sprint: { ...SPRINT_DEFINED, pointsField: 'Other' } } }, definitionBody(w, 5, defined)],
-      ['a section the definition does not give', { ...SETTINGS, operations: { sprint: SPRINT_DEFINED, dispatch: { enabled: true } } }, definitionBody(w, 5, defined)],
-      ['operations left out', SETTINGS, definitionBody(w, 5, defined)],
-      ['operations the definition does not have', { ...SETTINGS, operations: defined }, definitionBody(w, 5)],
-      ['a fraction', { ...SETTINGS, operations: { sprint: { ...SPRINT_DEFINED, pointBudgets: { '1': 1.5 } } } }, definitionBody(w, 5, defined)],
+      ['a value that differs', { ...SETTINGS, workingSettings: { sprint: { ...SPRINT_DEFINED, pointsField: 'Other' } } }, definitionBody(w, 5, defined)],
+      ['a section the definition does not give', { ...SETTINGS, workingSettings: { sprint: SPRINT_DEFINED, dispatch: { enabled: true } } }, definitionBody(w, 5, defined)],
+      ['workingSettings left out', SETTINGS, definitionBody(w, 5, defined)],
+      ['workingSettings the definition does not have', { ...SETTINGS, workingSettings: defined }, definitionBody(w, 5)],
+      ['a fraction', { ...SETTINGS, workingSettings: { sprint: { ...SPRINT_DEFINED, pointBudgets: { '1': 1.5 } } } }, definitionBody(w, 5, defined)],
     ]
     for (const [name, settings, body] of refused) {
       const reply = apply(settings, body)
       assert.equal(reply.error?.status, 400, name)
-      assert.match(reply.error?.message ?? '', /\(operations\)/, name)
+      assert.match(reply.error?.message ?? '', /\(workingSettings\)/, name)
       assert.equal(readApplied(join(p.dir, 'talk')), null, name)
     }
   })
 
-  it('refuses operations that are not an object', () => {
-    for (const operations of ['sprint', 7, ['sprint']]) {
-      const reply = apply({ ...SETTINGS, operations }, definitionBody(w, 5, { sprint: SPRINT_DEFINED }))
+  it('refuses workingSettings that are not an object', () => {
+    for (const workingSettings of ['sprint', 7, ['sprint']]) {
+      const reply = apply({ ...SETTINGS, workingSettings }, definitionBody(w, 5, { sprint: SPRINT_DEFINED }))
       assert.match(reply.error?.message ?? '', /\(malformed\)/)
     }
   })
 
-  it('keeps the same operations whatever the order of their keys', () => {
+  it('does not take the name the field had before the org settled it: a handed `operations` is a field it does not know', () => {
+    const reply = apply({ ...SETTINGS, operations: { sprint: SPRINT_DEFINED } }, definitionBody(w, 5, { sprint: SPRINT_DEFINED }))
+    assert.match(reply.error?.message ?? '', /\(malformed\)/)
+    assert.equal(readApplied(join(p.dir, 'talk')), null)
+  })
+
+  it('keeps the same workingSettings whatever the order of their keys', () => {
     const reordered = { sprint: Object.fromEntries(Object.entries(SPRINT_DEFINED).toReversed()) }
-    assert.deepEqual(apply({ ...SETTINGS, operations: reordered }, definitionBody(w, 5, { sprint: SPRINT_DEFINED })), { result: { applied: 5 } })
+    assert.deepEqual(apply({ ...SETTINGS, workingSettings: reordered }, definitionBody(w, 5, { sprint: SPRINT_DEFINED })), { result: { applied: 5 } })
   })
 })
 
 describe('withOperations', () => {
   const file = parseConfig({ ...baseConfig, sprint: SPRINT_FILE }) as Config
   const readers = { sprint: parseSprint }
-  const applied = (operations: Obj | undefined): AppliedState => ({ kind: 'read', record: { version: 7, settings: { owner: 'owner', participants: [], talkCustody: [], ...(operations === undefined ? {} : { operations }) } } })
+  const applied = (workingSettings: Obj | undefined): AppliedState => ({ kind: 'read', record: { version: 7, settings: { owner: 'owner', participants: [], talkCustody: [], ...(workingSettings === undefined ? {} : { workingSettings }) } } })
 
   it('takes the definition\'s section in place of the file\'s, and names a difference', () => {
     const taken = withOperations(file, applied({ sprint: SPRINT_DEFINED }), readers)
@@ -126,7 +132,7 @@ describe('withOperations', () => {
     assert.deepEqual(taken.orgOperations, { version: null, isUnreadable: true, taken: [], unread: [], differs: [] })
   })
 
-  it('is the same configuration when the definition gives no operations, or nothing was applied', () => {
+  it('is the same configuration when the definition gives no workingSettings, or nothing was applied', () => {
     for (const given of [{ kind: 'absent' } as const, applied(undefined), applied({})]) assert.equal(withOperations(file, given, readers), file)
   })
 })
@@ -138,16 +144,16 @@ describe('loadConfig with the settings the definition gave', () => {
     writeFile({ ...baseConfig, sprint: SPRINT_FILE })
     assert.deepEqual(loadConfig(p.dir)?.sprint, SPRINT_FILE)
     assert.equal(loadConfig(p.dir)?.orgOperations, undefined)
-    const operations = { sprint: SPRINT_DEFINED }
-    assert.equal(apply({ ...SETTINGS, operations }, definitionBody(w, 5, operations)).result?.applied, 5)
+    const workingSettings = { sprint: SPRINT_DEFINED }
+    assert.equal(apply({ ...SETTINGS, workingSettings }, definitionBody(w, 5, workingSettings)).result?.applied, 5)
     assert.deepEqual(loadConfig(p.dir)?.sprint, SPRINT_DEFINED)
   })
 
   it('starts story points for a team whose file has no sprint section', () => {
     writeFile({ ...baseConfig })
     assert.equal(loadConfig(p.dir)?.sprint, undefined)
-    const operations = { sprint: SPRINT_DEFINED }
-    apply({ ...SETTINGS, operations }, definitionBody(w, 5, operations))
+    const workingSettings = { sprint: SPRINT_DEFINED }
+    apply({ ...SETTINGS, workingSettings }, definitionBody(w, 5, workingSettings))
     assert.deepEqual(loadConfig(p.dir)?.sprint, SPRINT_DEFINED)
   })
 
@@ -179,8 +185,8 @@ describe('loadConfig with the settings the definition gave', () => {
 
   it('keeps what a process had taken while the settings cannot be read, and takes the new ones when they can be again', () => {
     writeFile({ ...baseConfig, sprint: SPRINT_FILE })
-    const operations = { sprint: SPRINT_DEFINED }
-    apply({ ...SETTINGS, operations }, definitionBody(w, 5, operations))
+    const workingSettings = { sprint: SPRINT_DEFINED }
+    apply({ ...SETTINGS, workingSettings }, definitionBody(w, 5, workingSettings))
     const current = followConfig(p.dir, loadConfig(p.dir) as Config)
     assert.deepEqual(current().sprint, SPRINT_DEFINED)
     const applied = join(p.dir, 'talk', 'applied-settings.json')
@@ -193,7 +199,7 @@ describe('loadConfig with the settings the definition gave', () => {
     assert.deepEqual(current().sprint, SPRINT_DEFINED)
     assert.equal(current().orgOperations?.isUnreadable, true)
     const next = { sprint: { ...SPRINT_DEFINED, pointsField: 'Next points' } }
-    apply({ ...SETTINGS, operations: next }, definitionBody(w, 6, next))
+    apply({ ...SETTINGS, workingSettings: next }, definitionBody(w, 6, next))
     bump()
     assert.equal(current().sprint?.pointsField, 'Next points')
     assert.equal(current().orgOperations?.isUnreadable, undefined)
@@ -205,35 +211,35 @@ describe('loadConfig with the settings the definition gave', () => {
     const started = loadConfig(p.dir) as Config
     const current = followConfig(p.dir, started)
     assert.deepEqual(current().sprint, SPRINT_FILE)
-    const operations = { sprint: SPRINT_DEFINED }
-    apply({ ...SETTINGS, operations }, definitionBody(w, 5, operations))
+    const workingSettings = { sprint: SPRINT_DEFINED }
+    apply({ ...SETTINGS, workingSettings }, definitionBody(w, 5, workingSettings))
     const later = new Date(Date.now() + 60_000)
     utimesSync(join(p.dir, 'talk', 'applied-settings.json'), later, later)
     assert.deepEqual(current().sprint, SPRINT_DEFINED)
   })
 })
 
-describe('the findings of operations', () => {
+describe('the findings of workingSettings', () => {
   const file = parseConfig({ ...baseConfig, sprint: SPRINT_FILE }) as Config
   const found = (config: Config): readonly string[] => lintOrgOperations(config).map((one) => `${one.rule} ${one.severity} ${one.subject}`)
 
-  it('says nothing while the definition gives no operations', () => {
+  it('says nothing while the definition gives no workingSettings', () => {
     assert.deepEqual(found(file), [])
   })
 
-  it('names settings that are there and cannot be read (medium), and nothing else of operations', () => {
+  it('names settings that are there and cannot be read (medium), and nothing else of workingSettings', () => {
     assert.deepEqual(found(withOperations(file, { kind: 'unreadable' }, { sprint: parseSprint })), ['M-ORG-OPERATIONS-FILE medium applied-settings.json'])
   })
 
   it('names a section the harness cannot take (medium) and a section that differs from the file\'s (low)', () => {
-    const taken = withOperations(file, { kind: 'read', record: { version: 7, settings: { owner: 'owner', participants: [], talkCustody: [], operations: { sprint: SPRINT_DEFINED, dispatch: {} } } } }, { sprint: parseSprint })
+    const taken = withOperations(file, { kind: 'read', record: { version: 7, settings: { owner: 'owner', participants: [], talkCustody: [], workingSettings: { sprint: SPRINT_DEFINED, dispatch: {} } } } }, { sprint: parseSprint })
     assert.deepEqual(found(taken), ['M-ORG-OPERATIONS-UNREAD medium dispatch', 'M-ORG-OPERATIONS-DIFF low sprint'])
   })
 
   it('reach the lead through lint, from the configuration loaded after the settings were applied', () => {
     writeFileSync(configPath(p.dir), JSON.stringify({ ...baseConfig, sprint: SPRINT_FILE, runtime: { talk: { enabled: true, rootKey: w.root.publicKey, owner: 'owner', org: 'acme', team: 'app' } } }))
-    const operations = { sprint: SPRINT_DEFINED, scripts: {} }
-    assert.equal(apply({ ...SETTINGS, operations }, definitionBody(w, 5, operations)).result?.applied, 5)
+    const workingSettings = { sprint: SPRINT_DEFINED, scripts: {} }
+    assert.equal(apply({ ...SETTINGS, workingSettings }, definitionBody(w, 5, workingSettings)).result?.applied, 5)
     const loaded = loadConfig(p.dir) as Config
     const result = lintAll(loadContext(p, loaded, NOW, fakePorts().sessions, null))
     assert.deepEqual(result.active.filter((one) => one.rule.startsWith('M-ORG-OPERATIONS')).map((one) => `${one.rule} ${one.subject}`), ['M-ORG-OPERATIONS-UNREAD scripts', 'M-ORG-OPERATIONS-DIFF sprint'])
@@ -303,7 +309,7 @@ describe('the members the definition names', () => {
 describe('the staffing section', () => {
   const file = parseConfig({ ...baseConfig, staffing: { waitHours: 6 } }) as Config
   const readers = SECTION_READERS
-  const applied = (operations: Obj): AppliedState => ({ kind: 'read', record: { version: 7, settings: { owner: 'owner', participants: [], talkCustody: [], operations } } })
+  const applied = (workingSettings: Obj): AppliedState => ({ kind: 'read', record: { version: 7, settings: { owner: 'owner', participants: [], talkCustody: [], workingSettings } } })
 
   it('is taken from the definition in place of the file\'s, and names a difference', () => {
     const taken = withOperations(file, applied({ staffing: { waitHours: 12 } }), readers)
@@ -332,8 +338,8 @@ describe('the staffing section', () => {
 
   it('reaches every process through loadConfig, with the sprint of the same settings', () => {
     writeFileSync(configPath(p.dir), JSON.stringify({ ...baseConfig }))
-    const operations = { sprint: SPRINT_DEFINED, staffing: { waitHours: 3 } }
-    assert.equal(apply({ ...SETTINGS, operations }, definitionBody(w, 5, operations)).result?.applied, 5)
+    const workingSettings = { sprint: SPRINT_DEFINED, staffing: { waitHours: 3 } }
+    assert.equal(apply({ ...SETTINGS, workingSettings }, definitionBody(w, 5, workingSettings)).result?.applied, 5)
     const loaded = loadConfig(p.dir) as Config
     assert.equal(waitHoursOf(loaded), 3)
     assert.deepEqual(loaded.sprint, SPRINT_DEFINED)
@@ -344,7 +350,7 @@ describe('the readerGate section', () => {
   const GATE = { repos: ['example-org/app'], readers: ['Reviewer'], check: 'ci-result', minutes: 20, everyMinutes: 5 }
   const file = parseConfig({ ...baseConfig, readerGate: { repos: ['example-org/other'], readers: ['Someone'] } }) as Config
   const readers = SECTION_READERS
-  const applied = (operations: Obj): AppliedState => ({ kind: 'read', record: { version: 7, settings: { owner: 'owner', participants: [], talkCustody: [], operations } } })
+  const applied = (workingSettings: Obj): AppliedState => ({ kind: 'read', record: { version: 7, settings: { owner: 'owner', participants: [], talkCustody: [], workingSettings } } })
 
   it('is taken from the definition in place of the file\'s, with the defaults the file\'s own text gets, and names a difference', () => {
     const taken = withOperations(file, applied({ readerGate: GATE }), readers)
@@ -372,8 +378,8 @@ describe('the readerGate section', () => {
 
   it('reaches every process through loadConfig', () => {
     writeFileSync(configPath(p.dir), JSON.stringify({ ...baseConfig }))
-    const operations = { readerGate: GATE }
-    assert.equal(apply({ ...SETTINGS, operations }, definitionBody(w, 5, operations)).result?.applied, 5)
+    const workingSettings = { readerGate: GATE }
+    assert.equal(apply({ ...SETTINGS, workingSettings }, definitionBody(w, 5, workingSettings)).result?.applied, 5)
     assert.deepEqual(loadConfig(p.dir)?.readerGate, GATE)
   })
 })
@@ -381,7 +387,7 @@ describe('the readerGate section', () => {
 describe('the alerts section', () => {
   const ALERTS = { enabled: true, liaison: 'Liaison', epicStallMinutes: 90, parkedLabels: ['epic:parked', 'epic:later'], mainWatch: { repos: ['example-org/app'], requiredChecks: ['pr-result'], leadMinutes: 10, ownerMinutes: 60 } }
   const file = parseConfig({ ...baseConfig, alerts: { enabled: true, isDesktopEnabled: false, epicStallMinutes: 30 } }) as Config
-  const applied = (operations: Obj): AppliedState => ({ kind: 'read', record: { version: 7, settings: { owner: 'owner', participants: [], talkCustody: [], operations } } })
+  const applied = (workingSettings: Obj): AppliedState => ({ kind: 'read', record: { version: 7, settings: { owner: 'owner', participants: [], talkCustody: [], workingSettings } } })
 
   it('is taken from the definition in place of the file\'s, with the defaults the file\'s own text gets, and names a difference', () => {
     const taken = withOperations(file, applied({ alerts: ALERTS }), SECTION_READERS)
@@ -422,8 +428,8 @@ describe('the alerts section', () => {
 
   it('reaches every process through loadConfig, with the machine\'s own setting kept', () => {
     writeFileSync(configPath(p.dir), JSON.stringify({ ...baseConfig, alerts: { enabled: false, isDesktopEnabled: false } }))
-    const operations = { alerts: ALERTS }
-    assert.equal(apply({ ...SETTINGS, operations }, definitionBody(w, 5, operations)).result?.applied, 5)
+    const workingSettings = { alerts: ALERTS }
+    assert.equal(apply({ ...SETTINGS, workingSettings }, definitionBody(w, 5, workingSettings)).result?.applied, 5)
     const loaded = loadConfig(p.dir) as Config
     assert.equal(loaded.alerts?.enabled, true)
     assert.equal(loaded.alerts?.isDesktopEnabled, false)
@@ -433,7 +439,7 @@ describe('the alerts section', () => {
 
 describe('the otherTeams and upperLead sections', () => {
   const file = parseConfig({ ...baseConfig, otherTeams: { enabled: true, tell: false }, upperLead: { team: 'old', name: 'OldLead' } }) as Config
-  const applied = (operations: Obj): AppliedState => ({ kind: 'read', record: { version: 7, settings: { owner: 'owner', participants: [], talkCustody: [], operations } } })
+  const applied = (workingSettings: Obj): AppliedState => ({ kind: 'read', record: { version: 7, settings: { owner: 'owner', participants: [], talkCustody: [], workingSettings } } })
 
   it('takes tell from the definition and keeps the machine\'s own reading of the other teams\' folders', () => {
     const taken = withOperations(file, applied({ otherTeams: { tell: true } }), SECTION_READERS)
@@ -451,7 +457,7 @@ describe('the otherTeams and upperLead sections', () => {
   })
 
   const UPPER = { unit: 'platform', agents: [{ id: 'platform-lead', label: 'PlatformLead' }, { id: 'unlabeled', label: null }] }
-  const appliedUnder = (operations: Obj, upper?: unknown): AppliedState => ({ kind: 'read', record: { version: 7, settings: { owner: 'owner', participants: [], talkCustody: [], operations, ...(upper === undefined ? {} : { upper }) } as never } })
+  const appliedUnder = (workingSettings: Obj, upper?: unknown): AppliedState => ({ kind: 'read', record: { version: 7, settings: { owner: 'owner', participants: [], talkCustody: [], workingSettings, ...(upper === undefined ? {} : { upper }) } as never } })
 
   it('takes upperLead from the definition when it names an agent of the unit above the team\'s, by label or by id', () => {
     for (const name of ['PlatformLead', 'platform-lead', 'unlabeled']) {
@@ -486,9 +492,9 @@ describe('the otherTeams and upperLead sections', () => {
 
   it('reaches every process through loadConfig', () => {
     writeFileSync(configPath(p.dir), JSON.stringify({ ...baseConfig, otherTeams: { enabled: true } }))
-    const operations = { otherTeams: { tell: true }, upperLead: { team: 'platform', name: 'PlatformLead' } }
-    const above = { ...definitionBody(w, 5, operations), units: [{ id: 'platform', label: 'Platform' }, { id: 'app', label: 'App', parent: 'platform', team: { node: 'https://host.example', owner: 'owner', participants: { alice: 'owner' }, operations } }], agents: [{ id: 'platform-lead', label: 'PlatformLead', unit: 'platform' }] }
-    assert.equal(apply({ ...SETTINGS, operations }, above).result?.applied, 5)
+    const workingSettings = { otherTeams: { tell: true }, upperLead: { team: 'platform', name: 'PlatformLead' } }
+    const above = { ...definitionBody(w, 5, workingSettings), units: [{ id: 'platform', label: 'Platform' }, { id: 'app', label: 'App', parent: 'platform', team: { node: 'https://host.example', owner: 'owner', participants: { alice: 'owner' }, workingSettings } }], agents: [{ id: 'platform-lead', label: 'PlatformLead', unit: 'platform' }] }
+    assert.equal(apply({ ...SETTINGS, workingSettings }, above).result?.applied, 5)
     const loaded = loadConfig(p.dir) as Config
     assert.deepEqual(loaded.otherTeams, { enabled: true, tell: true })
     assert.deepEqual(loaded.upperLead, { team: 'platform', name: 'PlatformLead' })
@@ -498,7 +504,7 @@ describe('the otherTeams and upperLead sections', () => {
 describe('the dispatch section', () => {
   const DISPATCH = { enabled: true, baseBranch: 'develop', skipLabels: ['hold'], orderField: 'Order', utcOffset: '+02:00', notes: ['one note'], members: ['SWE1'], linkedBranchPrefix: 'work', unprioritized: 'skip' }
   const file = parseConfig({ ...baseConfig, dispatch: { enabled: false, scriptDir: '/opt/example/scripts' } }) as Config
-  const applied = (operations: Obj): AppliedState => ({ kind: 'read', record: { version: 7, settings: { owner: 'owner', participants: [], talkCustody: [], operations } } })
+  const applied = (workingSettings: Obj): AppliedState => ({ kind: 'read', record: { version: 7, settings: { owner: 'owner', participants: [], talkCustody: [], workingSettings } } })
 
   it('is taken from the definition in place of the file\'s, with the defaults the file\'s own text gets, and names a difference', () => {
     const taken = withOperations(file, applied({ dispatch: DISPATCH }), SECTION_READERS)
@@ -545,7 +551,7 @@ describe('the dispatch section', () => {
     assert.deepEqual(outside.dispatch, file.dispatch)
     assert.deepEqual(outside.orgOperations?.unread, ['dispatch'])
     const agent = (label: string) => ({ participant: label.toLowerCase(), id: label.toLowerCase(), label })
-    const withAgents = (members: readonly string[]): AppliedState => ({ kind: 'read', record: { version: 7, settings: { owner: 'owner', participants: [], talkCustody: [], agents: members.map(agent), operations: { dispatch: { ...DISPATCH, members: ['Newcomer'] } } } } })
+    const withAgents = (members: readonly string[]): AppliedState => ({ kind: 'read', record: { version: 7, settings: { owner: 'owner', participants: [], talkCustody: [], agents: members.map(agent), workingSettings: { dispatch: { ...DISPATCH, members: ['Newcomer'] } } } } })
     assert.deepEqual(withOperations(file, withAgents(['Newcomer']), SECTION_READERS).dispatch?.members, ['Newcomer'])
     assert.deepEqual(withOperations(file, withAgents(['Other']), SECTION_READERS).orgOperations?.unread, ['dispatch'])
     assert.deepEqual(withOperations(file, applied({ dispatch: { enabled: true, members: [] } }), SECTION_READERS).dispatch?.members, [])
@@ -553,8 +559,8 @@ describe('the dispatch section', () => {
 
   it('reaches every process through loadConfig', () => {
     writeFileSync(configPath(p.dir), JSON.stringify({ ...baseConfig, dispatch: { enabled: false, scriptDir: '/opt/example/scripts' } }))
-    const operations = { dispatch: DISPATCH }
-    assert.equal(apply({ ...SETTINGS, operations }, definitionBody(w, 5, operations)).result?.applied, 5)
+    const workingSettings = { dispatch: DISPATCH }
+    assert.equal(apply({ ...SETTINGS, workingSettings }, definitionBody(w, 5, workingSettings)).result?.applied, 5)
     const loaded = loadConfig(p.dir) as Config
     assert.equal(loaded.dispatch?.enabled, true)
     assert.deepEqual(loaded.dispatch?.members, ['SWE1'])

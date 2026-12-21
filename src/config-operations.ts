@@ -5,7 +5,7 @@ import type { AppliedAgent, AppliedUpper } from './settings/check.ts'
 import { canonicalJson } from './talk/canonical.ts'
 
 /**
- * How the team runs, as the org's definition gives it (`units[].team.operations`, kept by `applySettings`): one JSON object for each section of the configuration it
+ * How the team runs, as the org's definition gives it (`units[].team.workingSettings`, kept by `applySettings`): one JSON object for each section of the configuration it
  * takes over. A section the definition has is the one the team runs with, and the configuration file's own is the fallback for a team the definition does not give it to
  * (no `runtime.talk`, or no definition kept yet). The two are compared, and a difference is a finding (M-ORG-OPERATIONS).
  */
@@ -55,12 +55,12 @@ function readUpper(raw: unknown): AppliedUpper | null {
 }
 
 /** The sections the definition gives, as the configuration reads each: the ones taken, the ones that were not, and the ones whose value differs from the file's. */
-function readSections(config: Config, operations: Readonly<Record<string, unknown>>, readers: SectionReaders, team: TeamContext): { readonly sections: Record<string, unknown>; readonly taken: string[]; readonly unread: string[]; readonly differs: string[] } {
+function readSections(config: Config, workingSettings: Readonly<Record<string, unknown>>, readers: SectionReaders, team: TeamContext): { readonly sections: Record<string, unknown>; readonly taken: string[]; readonly unread: string[]; readonly differs: string[] } {
   const taken: string[] = []
   const unread: string[] = []
   const differs: string[] = []
   const sections: Record<string, unknown> = {}
-  for (const [name, raw] of Object.entries(operations)) {
+  for (const [name, raw] of Object.entries(workingSettings)) {
     const own = (config as Record<string, unknown>)[name]
     const value = Object.hasOwn(readers, name) ? readers[name]?.(raw, own, team) : undefined
     if (value === undefined) {
@@ -94,12 +94,12 @@ export function withOperations(config: Config, state: AppliedState, readers: Sec
   if (state.kind === 'unreadable') return { ...config, orgOperations: { version: null, isUnreadable: true, taken: [], unread: [], differs: [] } }
   if (state.kind === 'absent') return config
   const applied = state.record
-  const operations = applied.settings.operations ?? {}
+  const workingSettings = applied.settings.workingSettings ?? {}
   const members = readMembers(config, applied.settings.agents ?? [])
-  if (Object.keys(operations).length === 0 && members === null) return config
+  if (Object.keys(workingSettings).length === 0 && members === null) return config
   const isMembersTaken = members !== null && members.names.length > 0
   const team: TeamContext = { repos: config.repos, members: isMembersTaken ? members.names : config.members, upper: readUpper(applied.settings.upper) }
-  const { sections, taken, unread, differs } = readSections(config, operations, readers, team)
+  const { sections, taken, unread, differs } = readSections(config, workingSettings, readers, team)
   return {
     ...config,
     ...sections,
