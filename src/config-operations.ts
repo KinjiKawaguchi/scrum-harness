@@ -20,7 +20,7 @@ export type OrgOperations = {
 }
 
 /** The sections that can be taken from the definition, each with the reader that checks its shape (the one the file's section goes through), undefined for a shape it refuses. */
-export type SectionReaders = { readonly sprint: (raw: unknown) => Config['sprint'] }
+export type SectionReaders = Readonly<Record<string, (raw: unknown) => unknown>>
 
 const isSame = (a: unknown, b: unknown): boolean => {
   try {
@@ -40,20 +40,17 @@ export function withOperations(config: Config, state: AppliedState, readers: Sec
   const taken: string[] = []
   const unread: string[] = []
   const differs: string[] = []
-  const sections: { sprint?: Config['sprint'] } = {}
+  const sections: Record<string, unknown> = {}
   for (const [name, raw] of Object.entries(operations)) {
-    if (name !== 'sprint') {
-      unread.push(name)
-      continue
-    }
-    const value = readers.sprint(raw)
+    const value = Object.hasOwn(readers, name) ? readers[name]?.(raw) : undefined
     if (value === undefined) {
       unread.push(name)
       continue
     }
     taken.push(name)
-    sections.sprint = value
-    if (config.sprint !== undefined && !isSame(config.sprint, value)) differs.push(name)
+    sections[name] = value
+    const own = (config as Record<string, unknown>)[name]
+    if (own !== undefined && !isSame(own, value)) differs.push(name)
   }
   return { ...config, ...sections, orgOperations: { version: applied.version, taken, unread, differs } }
 }

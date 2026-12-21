@@ -9,6 +9,8 @@ import { configPath, loadConfig, parseConfig, parseSprint, type Config } from '.
 import { followConfig } from '../src/config-follow.ts'
 import { withOperations } from '../src/config-operations.ts'
 import { lintOrgOperations } from '../src/members/org-operations.ts'
+import { DEFAULT_WAIT_HOURS, waitHoursOf } from '../src/team/staffing.ts'
+import { parseStaffing } from '../src/team/staffing-config.ts'
 import { readApplied, readAppliedState, type AppliedState } from '../src/settings/applied.ts'
 import { paths, type Paths } from '../src/store.ts'
 import { fakePorts } from './fake-ports.ts'
@@ -233,5 +235,45 @@ describe('the findings of operations', () => {
     const loaded = loadConfig(p.dir) as Config
     const result = lintAll(loadContext(p, loaded, NOW, fakePorts().sessions, null))
     assert.deepEqual(result.active.filter((one) => one.rule.startsWith('M-ORG-OPERATIONS')).map((one) => `${one.rule} ${one.subject}`), ['M-ORG-OPERATIONS-UNREAD dispatch', 'M-ORG-OPERATIONS-DIFF sprint'])
+  })
+})
+
+describe('the staffing section', () => {
+  const file = parseConfig({ ...baseConfig, staffing: { waitHours: 6 } }) as Config
+  const readers = { sprint: parseSprint, staffing: parseStaffing }
+  const applied = (operations: Obj): AppliedState => ({ kind: 'read', record: { version: 7, settings: { owner: 'owner', participants: [], talkCustody: [], operations } } })
+
+  it('is taken from the definition in place of the file\'s, and names a difference', () => {
+    const taken = withOperations(file, applied({ staffing: { waitHours: 12 } }), readers)
+    assert.equal(waitHoursOf(taken), 12)
+    assert.deepEqual(taken.orgOperations, { version: 7, taken: ['staffing'], unread: [], differs: ['staffing'] })
+  })
+
+  it('may be empty, which is the default wait, and may be 0, which is off', () => {
+    assert.equal(waitHoursOf(withOperations(file, applied({ staffing: {} }), readers)), DEFAULT_WAIT_HOURS)
+    assert.equal(waitHoursOf(withOperations(file, applied({ staffing: { waitHours: 0 } }), readers)), 0)
+  })
+
+  it('leaves the file\'s section in use for a shape it does not have, and says so', () => {
+    for (const staffing of [{ waitHours: -1 }, { waitHours: '6' }, { waitHours: 1.5e400 }, [], 'six', null]) {
+      const taken = withOperations(file, applied({ staffing }), readers)
+      assert.equal(waitHoursOf(taken), 6, JSON.stringify(staffing))
+      assert.deepEqual(taken.orgOperations?.unread, ['staffing'], JSON.stringify(staffing))
+    }
+  })
+
+  it('takes no section by a name that only objects have (toString, constructor)', () => {
+    const taken = withOperations(file, applied({ toString: {}, constructor: {}, hasOwnProperty: {} }), readers)
+    assert.deepEqual(taken.orgOperations, { version: 7, taken: [], unread: ['toString', 'constructor', 'hasOwnProperty'], differs: [] })
+    assert.equal(waitHoursOf(taken), 6)
+  })
+
+  it('reaches every process through loadConfig, with the sprint of the same settings', () => {
+    writeFileSync(configPath(p.dir), JSON.stringify({ ...baseConfig }))
+    const operations = { sprint: SPRINT_DEFINED, staffing: { waitHours: 3 } }
+    assert.equal(apply({ ...SETTINGS, operations }, definitionBody(w, 5, operations)).result?.applied, 5)
+    const loaded = loadConfig(p.dir) as Config
+    assert.equal(waitHoursOf(loaded), 3)
+    assert.deepEqual(loaded.sprint, SPRINT_DEFINED)
   })
 })
