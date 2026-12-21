@@ -10,10 +10,16 @@ type Ledger = Readonly<Record<string, string>>
 /** How long a told finding stands after a team last saw it: one that is gone this long and comes back is told again. */
 export const BOARD_TOLD_KEPT_MS = 30 * 60_000
 
-/** The rules whose name starts with `B-` read the board and nothing a team keeps, so every team that reads the same board copy raises the same one. */
-const isBoardFinding = (finding: Finding): boolean => finding.rule.startsWith('B-')
+/**
+ * The sprint rules read the points and the Status of the board's items, which the teams that read the same board copy see alike: an overrun of an issue, or an issue with no
+ * points, is the same for each of them. Their words carry the effort each team counted, which may differ by a checkpoint, so they are known by their key alone.
+ */
+const SPRINT_RULES: ReadonlySet<string> = new Set(['S-POINTS-OVER', 'S-POINTS-MISSING', 'S-POINTS-INVALID', 'S-CHECKPOINT'])
 
-const idOf = (finding: Finding): string => `${finding.key}\n${finding.message}`
+/** The rules whose name starts with `B-` read the board and nothing a team keeps, so every team that reads the same board copy raises the same one; the sprint rules are the same for them too. */
+const isBoardFinding = (finding: Finding): boolean => finding.rule.startsWith('B-') || SPRINT_RULES.has(finding.rule)
+
+const idOf = (finding: Finding): string => (SPRINT_RULES.has(finding.rule) ? finding.key : `${finding.key}\n${finding.message}`)
 
 /** The file the teams that read the same board copy keep what they told in, or null when the board is not shared. */
 export const boardToldPath = (board: BoardSource, directory: string | null = sharedDir()): string | null =>
