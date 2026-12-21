@@ -18,7 +18,7 @@ describe('tickets through gh', () => {
   }
 
   it('reads the ticket: title, body, state, its comments in order, its labels, and the repository\'s default branch', () => {
-    const source = githubTicketSource(gh({ 'issue view': issue, 'api repos/acme/app/issues/42': 'MEMBER\n', 'repo view': 'main\n' }))
+    const source = githubTicketSource(gh({ 'issue view': issue, 'api repos/acme/app/issues/42': 'MEMBER\n', 'api repos/acme/app': 'main\n' }))
     assert.deepEqual(source.read('acme/app', 42), { title: 'Speed up the list', body: 'It is slow.', isOpen: true, authorAssociation: 'MEMBER', comments: [{ body: 'Try the cache.', createdAt: '2026-12-01T00:00:00Z', url: 'https://x/1', authorAssociation: 'COLLABORATOR' }, { body: 'No relation given.', createdAt: '2026-12-02T00:00:00Z', authorAssociation: '' }], defaultBranch: 'main', labels: ['area:billing'] })
   })
 
@@ -26,14 +26,15 @@ describe('tickets through gh', () => {
     const calls: (readonly string[])[] = []
     const run = (args: readonly string[]): string => {
       calls.push(args)
-      return args[0] === 'issue' ? issue : args[0] === 'api' ? 'OWNER\n' : 'main\n'
+      return args[0] === 'issue' ? issue : args[1] === 'repos/acme/app' ? 'main\n' : 'OWNER\n'
     }
     githubTicketSource(run).read('acme/app', 42)
     assert.deepEqual([...calls], [
       ['issue', 'view', '42', '-R', 'acme/app', '--json', 'title,body,state,comments,labels'],
       ['api', 'repos/acme/app/issues/42', '--jq', '.author_association'],
-      ['repo', 'view', 'acme/app', '--json', 'defaultBranchRef', '--jq', '.defaultBranchRef.name'],
+      ['api', 'repos/acme/app', '--jq', '.default_branch'],
     ])
+    assert.equal(calls.some((call) => call[0] === 'repo'), false, 'the default branch is read through REST, which spends no GraphQL points')
     calls.length = 0
     githubTicketSource((args) => {
       calls.push(args)
@@ -50,8 +51,8 @@ describe('tickets through gh', () => {
 
   it('cannot read a ticket the tracker does not answer for, or an answer of another shape', () => {
     assert.equal(githubTicketSource(gh({})).read('acme/app', 42), null)
-    assert.equal(githubTicketSource(gh({ 'issue view': '{"body":"x"}', 'repo view': 'main' })).read('acme/app', 42), null)
-    assert.equal(githubTicketSource(gh({ 'issue view': 'not json', 'repo view': 'main' })).read('acme/app', 42), null)
+    assert.equal(githubTicketSource(gh({ 'issue view': '{"body":"x"}', 'api repos/acme/app': 'main' })).read('acme/app', 42), null)
+    assert.equal(githubTicketSource(gh({ 'issue view': 'not json', 'api repos/acme/app': 'main' })).read('acme/app', 42), null)
   })
 
   it('reads the pull request of a branch: its state, its labels and the result of each check', () => {
