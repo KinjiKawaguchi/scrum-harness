@@ -1,3 +1,4 @@
+import { alertsOf } from '../../alerts/config.ts'
 import type { Config } from '../../config.ts'
 import { createHash } from 'node:crypto'
 import type { BoardSource, EarlierRead, GraphqlAllowance, GraphqlCost, WholeBoard } from '../../ports/index.ts'
@@ -166,6 +167,32 @@ export function readAllowance(run: GhRun): GraphqlAllowance | null {
   }
 }
 
+const short = (text: string): string => createHash('sha1').update(text).digest('hex').slice(0, 6)
+
+/**
+ * What `shareKey` is made of, each input by a short hash (the values of a board and a team are in the configuration only), and what in the configuration changes what is asked
+ * of each item (`itemsQuery`), as yes or no. Two teams whose keys differ differ in at least one of these; it says which, without saying what the values are.
+ */
+export function shareKeyParts(config: Config): Readonly<Record<string, string>> {
+  const yes = (value: boolean): string => (value ? 'yes' : 'no')
+  return {
+    host: short(config.host ?? ''),
+    project: short(config.projectId),
+    repos: short([...config.repos].sort().join(',')),
+    offBoard: short(JSON.stringify(config.offBoard ?? null)),
+    query: short(itemsQuery(config)),
+    dispatch: yes(config.dispatch?.enabled === true),
+    alerts: yes(alertsOf(config).enabled),
+    activity: yes(config.runtime?.activity === true),
+    areas: yes(config.launch?.ticket?.areas !== undefined),
+    teamField: yes(config.team !== undefined),
+    workType: yes(config.fields.workType !== undefined),
+    sprint: yes(config.sprint !== undefined),
+    points: yes(config.fields.points !== undefined),
+    fieldNames: short(JSON.stringify([config.fields, config.team?.field ?? null, config.sprint?.pointsField ?? null, config.sprint?.overrunField ?? null, config.dispatch?.enabled === true ? config.dispatch.orderField : null])),
+  }
+}
+
 /** What makes two teams' reads the same: the host, the board, what is asked of each item, the repositories, and the off-board scope. A team's own value is not in it. */
 export function shareKey(config: Config): string {
   const parts = [config.host ?? '', config.projectId, itemsQuery(config), [...config.repos].sort().join(','), JSON.stringify(config.offBoard ?? null)]
@@ -180,6 +207,7 @@ export function projectBoardSource(run: GhRun, config: Config): BoardSource {
     relations: (items) => relationsFor(items, run),
     shared: {
       key: shareKey(config),
+      keyParts: shareKeyParts(config),
       readWhole: (now, earlier) => readWholeBoard(run, config, now, earlier),
       allowance: () => readAllowance(run),
       scope: (whole, now) => withTeamOptions(scopeWholeBoard(run, config, whole, now), assertTeamValue(run, config)),

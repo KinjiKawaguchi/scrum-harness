@@ -217,5 +217,7 @@ export function pointsCommand(p: Paths, config: Config): string {
  */
 export function graphqlCommand(board: Pick<BoardSource, 'shared'>, now: Date, directory: string | null = sharedDir()): string {
   const report = hourOf(directory === null ? [] : readUse(directory), board.shared?.allowance?.() ?? null, now)
-  return formatHour(report, now, directory !== null)
+  const parts = board.shared?.keyParts
+  const key = parts === undefined || board.shared === undefined ? '' : `\n\nThe board copy this team shares: ${board.shared.key}\n  made of ${Object.entries(parts).map(([name, value]) => `${name}=${value}`).join(' ')}`
+  return `${formatHour(report, now, directory !== null)}${key}`
 }
