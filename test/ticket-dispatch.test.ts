@@ -17,7 +17,7 @@ import { parseTicket } from '../src/tickets/config.ts'
 import { dispatchTicket } from '../src/tickets/dispatch.ts'
 import { readyTickets } from '../src/tickets/dispatch-ready.ts'
 import { lintTicketEpicShared } from '../src/tickets/epic-sharing.ts'
-import { readCapacity } from '../src/tickets/capacity.ts'
+import { evaluateCapacity, readCapacity } from '../src/tickets/capacity.ts'
 import { RETRY_MS } from '../src/tickets/dispatch-refused.ts'
 import type { TicketDeps } from '../src/tickets/launch.ts'
 import { readTicketSessions, type TicketSession } from '../src/tickets/sessions.ts'
@@ -295,6 +295,16 @@ describe('the capacity the dispatch keeps for the stall watch', () => {
     const kept = read(w)
     assert.deepEqual([kept?.since, kept?.startable, kept?.working, kept?.capacity], [NOW.toISOString(), 1, 0, 2])
     assert.match(kept?.why ?? '', /500 MiB of disk is free/)
+  })
+
+  it('raises M-TICKET-STALLED with the load as the reason when the load has held every start back for stallLeadMinutes', () => {
+    const w = world([ready(5)], { load: { ...plenty, loadPerCpu: 6.4 } })
+    w.run()
+    const kept = read(w) as NonNullable<ReturnType<typeof read>>
+    const later = new Date(NOW.getTime() + 31 * 60_000)
+    const found = evaluateCapacity({ ...kept, at: later.toISOString() }, config, later).findings
+    assert.deepEqual(found.map((finding) => finding.rule), ['M-TICKET-STALLED'])
+    assert.match(found[0]?.message ?? '', /the load is 6\.4 per CPU/)
   })
 
   it('counts from the start when a session starts, and not at all when nothing is ready', () => {
