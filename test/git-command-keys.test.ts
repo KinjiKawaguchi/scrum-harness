@@ -92,3 +92,79 @@ describe('a variable that names a program, a configuration or a folder of progra
     for (const command of ['GIT_CONFIG_GLOBAL=/dev/null git log', 'GIT_CONFIG_SYSTEM=/dev/null git log', 'GIT_CONFIG_NOSYSTEM=1 git log', 'echo GIT_CONFIG_COUNT', 'BROWSERS=1 make', 'GIT_CONFIG_KEY=x make']) assert.equal(isRefused(command), false, command)
   })
 })
+
+/** One row for each configuration key that names a place git takes programs or settings from, with a place a line could have written. */
+const PLACE_KEYS: ReadonlyArray<readonly [key: string, place: string]> = [
+  ['core.hooksPath', '/work/app/hooks'], ['include.path', '/work/app/extra.cfg'], ['includeIf.gitdir:/work/.path', '/work/app/extra.cfg'], ['init.templateDir', '/work/app/template'],
+]
+
+describe('a configuration key that names a place git takes programs or settings from', () => {
+  for (const [key, place] of PLACE_KEYS) {
+    it(`${key} is refused when a line sets it, given with -c, with git config, with git config set, in another file and with git clone --config`, () => {
+      assert.ok(isRefused(`git -c ${key}=${place} status`), `-c ${key}`)
+      assert.ok(isRefused(`git config --global ${key} ${place}`), `config ${key}`)
+      assert.ok(isRefused(`git config set ${key} ${place}`), `config set ${key}`)
+      assert.ok(isRefused(`git config --file /work/app/other.cfg ${key} ${place}`), `config --file ${key}`)
+      assert.ok(isRefused(`git clone --config ${key}=${place} https://app.example.org/x.git`), `clone --config ${key}`)
+      assert.ok(isRefused(`git --config-env=${key}=PLACE status`), `--config-env ${key}`)
+    })
+  }
+
+  it('is let through when the line sets the empty device, which leaves the place out, and for keys that only look alike', () => {
+    for (const command of ['git -c core.hooksPath=/dev/null commit', 'git config core.hooksPath /dev/null', 'git clone --config core.hooksPath=/dev/null https://app.example.org/x.git', 'git config --get core.hooksPath',
+      'git -c core.hooksPathX=/work/app/hooks status', 'git config --global --unset include.path', 'git -c user.name=x clone --config user.email=y https://app.example.org/x.git']) assert.equal(isRefused(command), false, command)
+  })
+})
+
+describe('an option that names a place git takes programs from', () => {
+  it('is refused for --template of init and clone, and for --exec-path=', () => {
+    for (const command of ['git init --template=/work/app/template', 'git init --template /work/app/template x', 'git clone --template=/work/app/template https://app.example.org/x.git', 'git --exec-path=/work/app/bin status']) assert.ok(isRefused(command), command)
+  })
+
+  it('is let through when the template is left out, and for the option of another subcommand', () => {
+    for (const command of ['git init --template= x', 'git init --template=/dev/null x', 'git init', 'git --exec-path', 'git log --template=x']) assert.equal(isRefused(command), false, command)
+  })
+})
+
+describe('a variable that makes a program load libraries, or names where git copies hooks from', () => {
+  for (const variable of ['LD_PRELOAD', 'LD_AUDIT', 'LD_LIBRARY_PATH', 'DYLD_INSERT_LIBRARIES', 'DYLD_LIBRARY_PATH', 'DYLD_FRAMEWORK_PATH', 'DYLD_FALLBACK_LIBRARY_PATH', 'GIT_TEMPLATE_DIR']) {
+    it(`${variable} is refused when a line sets it, before a command, with export, with env, or by adding to it`, () => {
+      for (const command of [`${variable}=/work/app/x git log`, `export ${variable}=/work/app/x`, `env ${variable}=/work/app/x git log`, `${variable}+=x git log`]) assert.ok(isRefused(command), command)
+    })
+  }
+
+  it('is let through for a name that only looks like one, and for the template folder left out', () => {
+    for (const command of ['GIT_TEMPLATE_DIR=/dev/null git init', 'LD_X=1 make', 'DYLDX=1 make', 'echo LD_PRELOAD']) assert.equal(isRefused(command), false, command)
+  })
+})
+
+describe('a variable that makes an interpreter or a runtime load code of the line\'s choosing', () => {
+  /** One row for each variable: the values that load code, and the values of ordinary work that do not. */
+  const ROWS: ReadonlyArray<readonly [variable: string, loads: readonly string[], ordinary: readonly string[]]> = [
+    ['NODE_OPTIONS', ['--require /work/app/x.js', '-r /work/app/x.js', '-r/work/app/x.js', '--import /work/app/x.mjs', '--loader /work/app/x.mjs', '--experimental-loader=/work/app/x.mjs', '--max-old-space-size=4096 --require=/work/app/x.js'],
+      ['--max-old-space-size=4096', '--experimental-strip-types', '--no-warnings --enable-source-maps', '--experimental-import-meta-resolve']],
+    ['RUBYOPT', ['-r/work/app/x.rb', '-r /work/app/x.rb', '--require=/work/app/x.rb'], ['-W0', '--disable-gems', '--enable=frozen-string-literal']],
+    ['PERL5OPT', ['-M/work/app/X', '-mX', '-w -MX'], ['-w', '-t']],
+    ['JAVA_TOOL_OPTIONS', ['-javaagent:/work/app/x.jar', '-agentlib:jdwp=transport=dt_socket', '-agentpath:/work/app/x.so', '-Xbootclasspath/a:/work/app/x.jar'], ['-Xmx2g', '-Dfile.encoding=UTF-8']],
+    ['_JAVA_OPTIONS', ['-javaagent:/work/app/x.jar'], ['-Xmx2g']],
+    ['JDK_JAVA_OPTIONS', ['-javaagent:/work/app/x.jar'], ['-Xmx2g']],
+    ['GOFLAGS', ['-toolexec=/work/app/x', '-mod=vendor -toolexec=/work/app/x'], ['-mod=vendor', '-count=1']],
+  ]
+
+  for (const [variable, loads, ordinary] of ROWS) {
+    it(`${variable} is refused for an option that loads code, before a command, with export, with env and by adding to it, and let through for ordinary options`, () => {
+      for (const value of loads) for (const command of [`${variable}='${value}' make`, `export ${variable}='${value}'`, `env ${variable}='${value}' make`, `${variable}+='${value}' make`]) assert.ok(isRefused(command), command)
+      for (const value of ordinary) assert.equal(isRefused(`${variable}='${value}' make`), false, `${variable}=${value}`)
+    })
+  }
+
+  for (const variable of ['PYTHONSTARTUP', 'LUA_INIT', 'LUA_INIT_5_4']) {
+    it(`${variable} is refused whatever it is set to`, () => {
+      for (const command of [`${variable}=/work/app/x make`, `export ${variable}=/work/app/x`, `env ${variable}=@/work/app/x make`, `${variable}+=x make`]) assert.ok(isRefused(command), command)
+    })
+  }
+
+  it('is let through for a name that only looks like one', () => {
+    for (const command of ['NODE_OPTIONS_X=--require=x make', 'MY_NODE_OPTIONS=-r=x make', 'PYTHONSTARTUPX=1 make', 'NODE_OPTIONS= make']) assert.equal(isRefused(command), false, command)
+  })
+})

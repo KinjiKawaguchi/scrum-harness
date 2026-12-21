@@ -1,4 +1,4 @@
-import { isCommandKey, isCommandSetting } from './git-command-keys.ts'
+import { isCommandKey, isPlaceKey, lineOfSetting, UNREAD_LINE } from './git-command-keys.ts'
 import { optionValues } from './option-programs.ts'
 
 /**
@@ -30,7 +30,7 @@ const lineOfValue = (value: string): string => (value.startsWith('!') ? value.sl
 /** What `--config-env=key=NAME` makes git run: the value is the variable's, which the line does not show, so a key that holds a command stands for a string that an expansion decides. */
 function environmentSettingLines(setting: string): readonly string[] {
   const at = setting.indexOf('=')
-  if (at === -1 || !isCommandKey(setting.slice(0, at))) return []
+  if (at === -1 || !(isCommandKey(setting.slice(0, at)) || isPlaceKey(setting.slice(0, at)))) return []
   return [`eval "$${setting.slice(at + 1)}"`]
 }
 
@@ -41,7 +41,8 @@ function split(arguments_: readonly string[]): { readonly settings: readonly str
   for (; index < arguments_.length; index += 1) {
     const word = arguments_[index] as string
     if (!word.startsWith('-')) break
-    if (word.startsWith('--config-env=')) settings.push(...environmentSettingLines(word.slice('--config-env='.length)))
+    if (word.startsWith('--exec-path=')) settings.push(UNREAD_LINE)
+    else if (word.startsWith('--config-env=')) settings.push(...environmentSettingLines(word.slice('--config-env='.length)))
     else if (word === '--config-env') {
       settings.push(...environmentSettingLines(arguments_[index + 1] ?? ''))
       index += 1
@@ -52,7 +53,8 @@ function split(arguments_: readonly string[]): { readonly settings: readonly str
       const at = setting.indexOf('=')
       const key = at === -1 ? setting : setting.slice(0, at)
       const value = at === -1 ? '' : setting.slice(at + 1)
-      if (isCommandSetting(key, value)) settings.push(lineOfValue(value))
+      const line = lineOfSetting(key, value)
+      if (line !== null) settings.push(line)
     }
   }
   return { settings, rest: arguments_.slice(index) }
@@ -86,7 +88,22 @@ function configWords(words: readonly string[]): readonly string[] {
 /** What `git config key value` sets, when the key is one git runs. */
 function configLines(words: readonly string[]): readonly string[] {
   const [key = '', value = ''] = configWords(words)
-  return value !== '' && isCommandSetting(key, value) ? [lineOfValue(value)] : []
+  const line = value === '' ? null : lineOfSetting(key, value)
+  return line === null ? [] : [line]
+}
+
+/** The settings a `git clone` is given with `--config` or `-c` (`key=value`), as the lines git runs because of them. */
+function cloneSettingLines(words: readonly string[]): readonly string[] {
+  return optionValues(words, ['--config', '-c']).flatMap((setting) => {
+    const at = setting.indexOf('=')
+    const line = at === -1 ? null : lineOfSetting(setting.slice(0, at), setting.slice(at + 1))
+    return line === null ? [] : [line]
+  })
+}
+
+/** The folder `git init` and `git clone` copy hooks from, given with `--template`: a place whose files are not read, unless it is left out. */
+function templateLines(words: readonly string[]): readonly string[] {
+  return optionValues(words, ['--template']).filter((place) => place !== '/dev/null').map(() => UNREAD_LINE)
 }
 
 /** The command in a URL of the `ext::` transport, which git runs: what follows the transport's name, in a word or in the value of an option. */
@@ -105,5 +122,7 @@ export function gitCommandLines(arguments_: readonly string[]): readonly string[
   const options = SUBCOMMAND_OPTIONS.get(subcommand)
   const fromOptions = options === undefined ? [] : optionValues(words, options).map(lineOfValue)
   const fromWords = subcommand === 'submodule' ? afterWord(words, 'foreach', true) : subcommand === 'bisect' ? afterWord(words, 'run', false) : subcommand === 'config' ? configLines(words) : []
-  return [...settings, ...fromOptions, ...fromWords, ...externalTransportLines(words)]
+  const fromClone = subcommand === 'clone' ? cloneSettingLines(words) : []
+  const fromTemplate = subcommand === 'clone' || subcommand === 'init' ? templateLines(words) : []
+  return [...settings, ...fromOptions, ...fromWords, ...fromClone, ...fromTemplate, ...externalTransportLines(words)]
 }
