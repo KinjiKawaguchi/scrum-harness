@@ -242,13 +242,24 @@ function parseDispatch(raw: unknown): DispatchConfig | undefined {
  * The dispatch section as the org's definition gives it, or undefined for a shape it does not have. `scriptDir` names a folder of programs that are run, so it is a setting of
  * the machine: a section that holds it is refused, and the value in use is the configuration file's (`own`), or none. The members it hands to must be members of the team
  * (`team.members`): a name outside the team refuses the section, so a handover cannot be pointed at someone who is not on the team.
+ * What the handover says and does with a branch is limited to a plain branch name (`baseBranch`, `linkedBranchPrefix`: no leading `-` or `.`, no spaces, no control characters).
+ * What stops work from being handed over is never given up by the definition: it keeps every label of the file's `skipLabels`, and a file that does not hand over work with no
+ * priority (`unprioritized: skip`) keeps it so.
  */
 export function parseDispatchFromDefinition(raw: unknown, own: unknown, team: TeamContext): DispatchConfig | undefined {
   if (typeof raw !== 'object' || raw === null || 'scriptDir' in raw) return undefined
   const parsed = parseDispatch(raw)
-  const ownDir = typeof own === 'object' && own !== null ? (own as Partial<DispatchConfig>).scriptDir : undefined
+  const ownDispatch = typeof own === 'object' && own !== null ? (own as Partial<DispatchConfig>) : {}
   if (parsed === undefined || !(parsed.members ?? []).every((name) => team.members.includes(name))) return undefined
-  return typeof ownDir === 'string' ? { ...parsed, scriptDir: ownDir } : parsed
+  if (!isBranchName(parsed.baseBranch) || !(parsed.linkedBranchPrefix === undefined || isBranchName(parsed.linkedBranchPrefix))) return undefined
+  if (!(ownDispatch.skipLabels ?? []).every((label) => parsed.skipLabels.includes(label))) return undefined
+  if (ownDispatch.unprioritized === 'skip' && parsed.unprioritized !== 'skip') return undefined
+  return typeof ownDispatch.scriptDir === 'string' ? { ...parsed, scriptDir: ownDispatch.scriptDir } : parsed
+}
+
+/** A branch name that is safe to say in a handover and to pass on: starts with a letter or digit, and holds only letters, digits and . _ - / with no empty or dotted part. */
+function isBranchName(value: string): boolean {
+  return /^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$/.test(value) && !value.includes('..') && !value.includes('//') && !value.includes('/.') && !/[/.]$/.test(value) && !value.endsWith('.lock')
 }
 
 /** The name of the work type field, when given, is text; it goes into a query. */

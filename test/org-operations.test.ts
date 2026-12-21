@@ -522,6 +522,24 @@ describe('the dispatch section', () => {
     }
   })
 
+  it('says a plain branch name only, and never gives up what stops work from being handed over', () => {
+    const bad = ['-x', '.x', 'a b', 'a\nb', 'a..b', 'a//b', 'a/.b', 'a/', 'a.', 'x.lock', '', 'a;b', 'a$b', 'a'.repeat(101)]
+    for (const name of bad) {
+      for (const dispatch of [{ ...DISPATCH, baseBranch: name }, { ...DISPATCH, linkedBranchPrefix: name }]) {
+        const taken = withOperations(file, applied({ dispatch }), SECTION_READERS)
+        assert.deepEqual(taken.orgOperations?.unread, ['dispatch'], JSON.stringify(name))
+      }
+    }
+    for (const name of ['main', 'release/1.2', 'feat_x-1', 'a'.repeat(100)]) assert.deepEqual(withOperations(file, applied({ dispatch: { ...DISPATCH, baseBranch: name, linkedBranchPrefix: name } }), SECTION_READERS).orgOperations?.taken, ['dispatch'], name)
+    const strict = parseConfig({ ...baseConfig, dispatch: { enabled: true, skipLabels: ['hold', 'wontfix'], unprioritized: 'skip' } }) as Config
+    for (const dispatch of [{ enabled: true }, { enabled: true, skipLabels: ['hold'] }, { enabled: true, skipLabels: ['wontfix', 'hold'], unprioritized: 'last' }, { enabled: true, skipLabels: ['wontfix', 'hold'] }, { enabled: true, skipLabels: ['Hold', 'wontfix'], unprioritized: 'skip' }]) {
+      assert.deepEqual(withOperations(strict, applied({ dispatch }), SECTION_READERS).orgOperations?.unread, ['dispatch'], JSON.stringify(dispatch))
+    }
+    const wider = withOperations(strict, applied({ dispatch: { enabled: true, skipLabels: ['wontfix', 'hold', 'later'], unprioritized: 'skip' } }), SECTION_READERS)
+    assert.deepEqual(wider.dispatch?.skipLabels, ['wontfix', 'hold', 'later'])
+    assert.deepEqual(withOperations(file, applied({ dispatch: { enabled: true, unprioritized: 'last', skipLabels: [] } }), SECTION_READERS).orgOperations?.taken, ['dispatch'])
+  })
+
   it('hands only to members of the team: a name outside it refuses the section, and the team is the definition\'s when it names one', () => {
     const outside = withOperations(file, applied({ dispatch: { ...DISPATCH, members: ['SWE1', 'Stranger'] } }), SECTION_READERS)
     assert.deepEqual(outside.dispatch, file.dispatch)
