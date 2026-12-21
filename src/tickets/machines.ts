@@ -39,7 +39,7 @@ export function isCommandWords(raw: unknown, isPathOnly = false): raw is readonl
   return Array.isArray(raw) && raw.length >= 1 && raw.length <= 20 && raw.every((word) => typeof word === 'string' && WORD.test(word)) && isFirstOk
 }
 
-function parseMachine(raw: unknown): Machine | null {
+export function parseMachine(raw: unknown): Machine | null {
   if (!isObject(raw) || Object.keys(raw).some((key) => !['hostname', 'ssh', 'command', 'keys', 'config', 'user'].includes(key))) return null
   const { hostname, ssh, command, keys, config, user } = raw
   if (user !== undefined && !(typeof user === 'string' && OS_USER.test(user) && user !== 'root')) return null

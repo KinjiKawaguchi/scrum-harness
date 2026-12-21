@@ -76,9 +76,8 @@
   },
   "otherTeams": {
     "enabled": false,
-    "machines": {
-      "far": { "ssh": "far-host", "command": ["env", "SCRUM_STATE_DIR=/home/alice/.scrum/team-app", "scrum"] }
-    }
+    "machines": ["far"],
+    "reportTo": { "ssh": "lead-host", "command": ["env", "SCRUM_STATE_DIR=/home/alice/.scrum/team-lead", "scrum"] }
   },
   "readerGate": {
     "repos": ["example-org/app"],
