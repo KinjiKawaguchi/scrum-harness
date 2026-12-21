@@ -6,6 +6,7 @@ import type { Paths } from '../store.ts'
 import type { KeyScope } from '../tickets/key-scope.ts'
 import { KEY_REASON, keysReason, type KeyTools } from './key-guard.ts'
 import { allCommands, effective, executedByFind, SHELLS, TEXT_TOOLS, unwrap, WRITES_ANY, WRITES_LAST } from './command-reach.ts'
+import { setsCodeLoading } from './loading-variables.ts'
 import { isSubstituted, type SimpleCommand } from './shell-words.ts'
 
 /**
@@ -184,7 +185,7 @@ export function retargetsCommands(all: readonly string[]): boolean {
   if (name === 'hash') return rest.some((word) => /^-[A-Za-z]*p/.test(word))
   if (name === 'enable') return rest.some((word) => /^-[A-Za-z]*f/.test(word))
   if (name === 'shopt') return rest.includes('expand_aliases') && rest.some((word) => /^-[A-Za-z]*s/.test(word))
-  return all.some((word) => PLANTED_VARIABLES.some((variable) => word.startsWith(`${variable}=`) || word.startsWith(`${variable}+=`)) || plantsFile(word) || PLANTED_NUMBERED_VARIABLES.test(word) || LOADER_VARIABLES.test(word) || setsPagerCommand(word))
+  return all.some((word) => PLANTED_VARIABLES.some((variable) => word.startsWith(`${variable}=`) || word.startsWith(`${variable}+=`)) || plantsFile(word) || PLANTED_NUMBERED_VARIABLES.test(word) || LOADER_VARIABLES.test(word) || setsCodeLoading(word) || setsPagerCommand(word))
 }
 
 /** Whether a `cd`, `pushd` or `popd` goes where the line does not say: back (`cd -`, `popd`), to a place of the stack (`pushd +1`), or by a search path the line sets. */

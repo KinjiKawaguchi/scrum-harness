@@ -137,3 +137,34 @@ describe('a variable that makes a program load libraries, or names where git cop
     for (const command of ['GIT_TEMPLATE_DIR=/dev/null git init', 'LD_X=1 make', 'DYLDX=1 make', 'echo LD_PRELOAD']) assert.equal(isRefused(command), false, command)
   })
 })
+
+describe('a variable that makes an interpreter or a runtime load code of the line\'s choosing', () => {
+  /** One row for each variable: the values that load code, and the values of ordinary work that do not. */
+  const ROWS: ReadonlyArray<readonly [variable: string, loads: readonly string[], ordinary: readonly string[]]> = [
+    ['NODE_OPTIONS', ['--require /work/app/x.js', '-r /work/app/x.js', '-r/work/app/x.js', '--import /work/app/x.mjs', '--loader /work/app/x.mjs', '--experimental-loader=/work/app/x.mjs', '--max-old-space-size=4096 --require=/work/app/x.js'],
+      ['--max-old-space-size=4096', '--experimental-strip-types', '--no-warnings --enable-source-maps', '--experimental-import-meta-resolve']],
+    ['RUBYOPT', ['-r/work/app/x.rb', '-r /work/app/x.rb', '--require=/work/app/x.rb'], ['-W0', '--disable-gems', '--enable=frozen-string-literal']],
+    ['PERL5OPT', ['-M/work/app/X', '-mX', '-w -MX'], ['-w', '-t']],
+    ['JAVA_TOOL_OPTIONS', ['-javaagent:/work/app/x.jar', '-agentlib:jdwp=transport=dt_socket', '-agentpath:/work/app/x.so', '-Xbootclasspath/a:/work/app/x.jar'], ['-Xmx2g', '-Dfile.encoding=UTF-8']],
+    ['_JAVA_OPTIONS', ['-javaagent:/work/app/x.jar'], ['-Xmx2g']],
+    ['JDK_JAVA_OPTIONS', ['-javaagent:/work/app/x.jar'], ['-Xmx2g']],
+    ['GOFLAGS', ['-toolexec=/work/app/x', '-mod=vendor -toolexec=/work/app/x'], ['-mod=vendor', '-count=1']],
+  ]
+
+  for (const [variable, loads, ordinary] of ROWS) {
+    it(`${variable} is refused for an option that loads code, before a command, with export, with env and by adding to it, and let through for ordinary options`, () => {
+      for (const value of loads) for (const command of [`${variable}='${value}' make`, `export ${variable}='${value}'`, `env ${variable}='${value}' make`, `${variable}+='${value}' make`]) assert.ok(isRefused(command), command)
+      for (const value of ordinary) assert.equal(isRefused(`${variable}='${value}' make`), false, `${variable}=${value}`)
+    })
+  }
+
+  for (const variable of ['PYTHONSTARTUP', 'LUA_INIT', 'LUA_INIT_5_4']) {
+    it(`${variable} is refused whatever it is set to`, () => {
+      for (const command of [`${variable}=/work/app/x make`, `export ${variable}=/work/app/x`, `env ${variable}=@/work/app/x make`, `${variable}+=x make`]) assert.ok(isRefused(command), command)
+    })
+  }
+
+  it('is let through for a name that only looks like one', () => {
+    for (const command of ['NODE_OPTIONS_X=--require=x make', 'MY_NODE_OPTIONS=-r=x make', 'PYTHONSTARTUPX=1 make', 'NODE_OPTIONS= make']) assert.equal(isRefused(command), false, command)
+  })
+})
