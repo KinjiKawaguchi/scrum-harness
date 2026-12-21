@@ -232,11 +232,11 @@ describe('the findings of operations', () => {
 
   it('reach the lead through lint, from the configuration loaded after the settings were applied', () => {
     writeFileSync(configPath(p.dir), JSON.stringify({ ...baseConfig, sprint: SPRINT_FILE, runtime: { talk: { enabled: true, rootKey: w.root.publicKey, owner: 'owner', org: 'acme', team: 'app' } } }))
-    const operations = { sprint: SPRINT_DEFINED, dispatch: {} }
+    const operations = { sprint: SPRINT_DEFINED, scripts: {} }
     assert.equal(apply({ ...SETTINGS, operations }, definitionBody(w, 5, operations)).result?.applied, 5)
     const loaded = loadConfig(p.dir) as Config
     const result = lintAll(loadContext(p, loaded, NOW, fakePorts().sessions, null))
-    assert.deepEqual(result.active.filter((one) => one.rule.startsWith('M-ORG-OPERATIONS')).map((one) => `${one.rule} ${one.subject}`), ['M-ORG-OPERATIONS-UNREAD dispatch', 'M-ORG-OPERATIONS-DIFF sprint'])
+    assert.deepEqual(result.active.filter((one) => one.rule.startsWith('M-ORG-OPERATIONS')).map((one) => `${one.rule} ${one.subject}`), ['M-ORG-OPERATIONS-UNREAD scripts', 'M-ORG-OPERATIONS-DIFF sprint'])
   })
 })
 
@@ -492,5 +492,72 @@ describe('the otherTeams and upperLead sections', () => {
     const loaded = loadConfig(p.dir) as Config
     assert.deepEqual(loaded.otherTeams, { enabled: true, tell: true })
     assert.deepEqual(loaded.upperLead, { team: 'platform', name: 'PlatformLead' })
+  })
+})
+
+describe('the dispatch section', () => {
+  const DISPATCH = { enabled: true, baseBranch: 'develop', skipLabels: ['hold'], orderField: 'Order', utcOffset: '+02:00', notes: ['one note'], members: ['SWE1'], linkedBranchPrefix: 'work', unprioritized: 'skip' }
+  const file = parseConfig({ ...baseConfig, dispatch: { enabled: false, scriptDir: '/opt/example/scripts' } }) as Config
+  const applied = (operations: Obj): AppliedState => ({ kind: 'read', record: { version: 7, settings: { owner: 'owner', participants: [], talkCustody: [], operations } } })
+
+  it('is taken from the definition in place of the file\'s, with the defaults the file\'s own text gets, and names a difference', () => {
+    const taken = withOperations(file, applied({ dispatch: DISPATCH }), SECTION_READERS)
+    assert.deepEqual({ ...taken.dispatch, scriptDir: undefined }, { ...DISPATCH, scriptDir: undefined })
+    assert.deepEqual(taken.orgOperations?.differs, ['dispatch'])
+    assert.deepEqual(withOperations(file, applied({ dispatch: { enabled: true } }), SECTION_READERS).dispatch, { enabled: true, baseBranch: 'main', skipLabels: [], utcOffset: '+09:00', notes: [], scriptDir: '/opt/example/scripts' })
+  })
+
+  it('keeps the folder of programs the file names, and has none when the file has none', () => {
+    assert.equal(withOperations(file, applied({ dispatch: DISPATCH }), SECTION_READERS).dispatch?.scriptDir, '/opt/example/scripts')
+    const bare = parseConfig({ ...baseConfig }) as Config
+    assert.equal('scriptDir' in (withOperations(bare, applied({ dispatch: DISPATCH }), SECTION_READERS).dispatch ?? {}), false)
+  })
+
+  it('refuses a section that names a folder of programs, or has a shape it does not have, and keeps the file\'s', () => {
+    const wrong: readonly unknown[] = [{ ...DISPATCH, scriptDir: '/x' }, { ...DISPATCH, scriptDir: '' }, {}, { enabled: 'yes' }, { enabled: true, unprioritized: 'first' }, { enabled: true, utcOffset: 'late' }, 'dispatch', null, []]
+    for (const dispatch of wrong) {
+      const taken = withOperations(file, applied({ dispatch }), SECTION_READERS)
+      assert.deepEqual(taken.dispatch, file.dispatch, JSON.stringify(dispatch))
+      assert.deepEqual(taken.orgOperations?.unread, ['dispatch'], JSON.stringify(dispatch))
+    }
+  })
+
+  it('says a plain branch name only, and never gives up what stops work from being handed over', () => {
+    const bad = ['-x', '.x', 'a b', 'a\nb', 'a..b', 'a//b', 'a/.b', 'a/', 'a.', 'x.lock', '', 'a;b', 'a$b', 'a'.repeat(101)]
+    for (const name of bad) {
+      for (const dispatch of [{ ...DISPATCH, baseBranch: name }, { ...DISPATCH, linkedBranchPrefix: name }]) {
+        const taken = withOperations(file, applied({ dispatch }), SECTION_READERS)
+        assert.deepEqual(taken.orgOperations?.unread, ['dispatch'], JSON.stringify(name))
+      }
+    }
+    for (const name of ['main', 'release/1.2', 'feat_x-1', 'a'.repeat(100)]) assert.deepEqual(withOperations(file, applied({ dispatch: { ...DISPATCH, baseBranch: name, linkedBranchPrefix: name } }), SECTION_READERS).orgOperations?.taken, ['dispatch'], name)
+    const strict = parseConfig({ ...baseConfig, dispatch: { enabled: true, skipLabels: ['hold', 'wontfix'], unprioritized: 'skip' } }) as Config
+    for (const dispatch of [{ enabled: true }, { enabled: true, skipLabels: ['hold'] }, { enabled: true, skipLabels: ['wontfix', 'hold'], unprioritized: 'last' }, { enabled: true, skipLabels: ['wontfix', 'hold'] }, { enabled: true, skipLabels: ['Hold', 'wontfix'], unprioritized: 'skip' }]) {
+      assert.deepEqual(withOperations(strict, applied({ dispatch }), SECTION_READERS).orgOperations?.unread, ['dispatch'], JSON.stringify(dispatch))
+    }
+    const wider = withOperations(strict, applied({ dispatch: { enabled: true, skipLabels: ['wontfix', 'hold', 'later'], unprioritized: 'skip' } }), SECTION_READERS)
+    assert.deepEqual(wider.dispatch?.skipLabels, ['wontfix', 'hold', 'later'])
+    assert.deepEqual(withOperations(file, applied({ dispatch: { enabled: true, unprioritized: 'last', skipLabels: [] } }), SECTION_READERS).orgOperations?.taken, ['dispatch'])
+  })
+
+  it('hands only to members of the team: a name outside it refuses the section, and the team is the definition\'s when it names one', () => {
+    const outside = withOperations(file, applied({ dispatch: { ...DISPATCH, members: ['SWE1', 'Stranger'] } }), SECTION_READERS)
+    assert.deepEqual(outside.dispatch, file.dispatch)
+    assert.deepEqual(outside.orgOperations?.unread, ['dispatch'])
+    const agent = (label: string) => ({ participant: label.toLowerCase(), id: label.toLowerCase(), label })
+    const withAgents = (members: readonly string[]): AppliedState => ({ kind: 'read', record: { version: 7, settings: { owner: 'owner', participants: [], talkCustody: [], agents: members.map(agent), operations: { dispatch: { ...DISPATCH, members: ['Newcomer'] } } } } })
+    assert.deepEqual(withOperations(file, withAgents(['Newcomer']), SECTION_READERS).dispatch?.members, ['Newcomer'])
+    assert.deepEqual(withOperations(file, withAgents(['Other']), SECTION_READERS).orgOperations?.unread, ['dispatch'])
+    assert.deepEqual(withOperations(file, applied({ dispatch: { enabled: true, members: [] } }), SECTION_READERS).dispatch?.members, [])
+  })
+
+  it('reaches every process through loadConfig', () => {
+    writeFileSync(configPath(p.dir), JSON.stringify({ ...baseConfig, dispatch: { enabled: false, scriptDir: '/opt/example/scripts' } }))
+    const operations = { dispatch: DISPATCH }
+    assert.equal(apply({ ...SETTINGS, operations }, definitionBody(w, 5, operations)).result?.applied, 5)
+    const loaded = loadConfig(p.dir) as Config
+    assert.equal(loaded.dispatch?.enabled, true)
+    assert.deepEqual(loaded.dispatch?.members, ['SWE1'])
+    assert.equal(loaded.dispatch?.scriptDir, '/opt/example/scripts')
   })
 })

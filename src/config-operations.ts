@@ -26,6 +26,8 @@ export type OrgOperations = {
 /** What a reader may check a section against: what the team is, by the configuration file (the repositories the team's board is connected to) and the unit above it (what the definition says). */
 export type TeamContext = {
   readonly repos: readonly string[]
+  /** The names of the team's members: the ones the team runs with, once the definition's agents are taken as the members */
+  readonly members: readonly string[]
   /** The unit above the team's, with its agents, as the definition kept them; null for a unit at the top or when no definition is kept */
   readonly upper: AppliedUpper | null
 }
@@ -95,8 +97,9 @@ export function withOperations(config: Config, state: AppliedState, readers: Sec
   const operations = applied.settings.operations ?? {}
   const members = readMembers(config, applied.settings.agents ?? [])
   if (Object.keys(operations).length === 0 && members === null) return config
-  const { sections, taken, unread, differs } = readSections(config, operations, readers, { repos: config.repos, upper: readUpper(applied.settings.upper) })
   const isMembersTaken = members !== null && members.names.length > 0
+  const team: TeamContext = { repos: config.repos, members: isMembersTaken ? members.names : config.members, upper: readUpper(applied.settings.upper) }
+  const { sections, taken, unread, differs } = readSections(config, operations, readers, team)
   return {
     ...config,
     ...sections,
