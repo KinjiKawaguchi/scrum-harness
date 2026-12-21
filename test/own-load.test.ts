@@ -17,9 +17,9 @@ function psWith(rows: readonly string[], status: number | null = 0): { readonly 
 }
 
 describe('the load of the user the harness runs as', () => {
-  it('counts the processes that run or wait on the disk, and not the ones that sleep or stop', () => {
-    const { run, asked } = psWith(['1 Ss', '100 R+', '100 D', '100 S', '100 T', '200 Rl', '300 Z', '300 I'])
-    assert.equal(ownRunnableProcesses(run, 1001, 4242), 3)
+  it('counts the processes that run or wait on the disk (`D` of Linux, `U` of macOS), and not the ones that sleep or stop', () => {
+    const { run, asked } = psWith(['1 Ss', '100 R+', '100 D', '100 S', '100 T', '200 Rl', '300 Z', '300 I', '300 U', '300 U+'])
+    assert.equal(ownRunnableProcesses(run, 1001, 4242), 5)
     assert.deepEqual(asked, [['ps', '-U', '1001', '-o', 'ppid=,stat=']])
   })
 
