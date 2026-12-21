@@ -430,3 +430,41 @@ describe('the alerts section', () => {
     assert.equal(loaded.alerts?.liaison, 'Liaison')
   })
 })
+
+describe('the otherTeams and upperLead sections', () => {
+  const file = parseConfig({ ...baseConfig, otherTeams: { enabled: true, tell: false }, upperLead: { team: 'old', name: 'OldLead' } }) as Config
+  const applied = (operations: Obj): AppliedState => ({ kind: 'read', record: { version: 7, settings: { owner: 'owner', participants: [], talkCustody: [], operations } } })
+
+  it('takes tell from the definition and keeps the machine\'s own reading of the other teams\' folders', () => {
+    const taken = withOperations(file, applied({ otherTeams: { tell: true } }), SECTION_READERS)
+    assert.deepEqual(taken.otherTeams, { enabled: true, tell: true })
+    assert.deepEqual(withOperations(parseConfig({ ...baseConfig }) as Config, applied({ otherTeams: { tell: true } }), SECTION_READERS).otherTeams, { enabled: false, tell: true })
+    assert.deepEqual(taken.orgOperations?.differs, ['otherTeams'])
+  })
+
+  it('refuses an otherTeams section that gives enabled, or has a shape it does not have, and keeps the file\'s', () => {
+    for (const otherTeams of [{ enabled: true, tell: true }, { enabled: false }, { tell: 'yes' }, { tell: true, other: 1 }, 'tell', null, []]) {
+      const taken = withOperations(file, applied({ otherTeams }), SECTION_READERS)
+      assert.deepEqual(taken.otherTeams, file.otherTeams, JSON.stringify(otherTeams))
+      assert.deepEqual(taken.orgOperations?.unread, ['otherTeams'], JSON.stringify(otherTeams))
+    }
+  })
+
+  it('takes upperLead from the definition, and refuses one that is not a team and a name', () => {
+    assert.deepEqual(withOperations(file, applied({ upperLead: { team: 'platform', name: 'PlatformLead' } }), SECTION_READERS).upperLead, { team: 'platform', name: 'PlatformLead' })
+    for (const upperLead of [{ team: 'platform' }, { team: 'platform', name: 'a b' }, { team: 'p', name: 'n', extra: 1 }, 'lead', null, []]) {
+      const taken = withOperations(file, applied({ upperLead }), SECTION_READERS)
+      assert.deepEqual(taken.upperLead, file.upperLead, JSON.stringify(upperLead))
+      assert.deepEqual(taken.orgOperations?.unread, ['upperLead'], JSON.stringify(upperLead))
+    }
+  })
+
+  it('reaches every process through loadConfig', () => {
+    writeFileSync(configPath(p.dir), JSON.stringify({ ...baseConfig, otherTeams: { enabled: true } }))
+    const operations = { otherTeams: { tell: true }, upperLead: { team: 'platform', name: 'PlatformLead' } }
+    assert.equal(apply({ ...SETTINGS, operations }, definitionBody(w, 5, operations)).result?.applied, 5)
+    const loaded = loadConfig(p.dir) as Config
+    assert.deepEqual(loaded.otherTeams, { enabled: true, tell: true })
+    assert.deepEqual(loaded.upperLead, { team: 'platform', name: 'PlatformLead' })
+  })
+})
