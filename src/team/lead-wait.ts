@@ -3,7 +3,7 @@ import { makeFinding, type Finding } from '../findings/types.ts'
 import type { Ports } from '../ports/index.ts'
 import { localKeyPlanOf } from '../tickets/lead-notice.ts'
 import { orgUnitOf } from '../members/org-check.ts'
-import { readJson, writeJson } from '../store.ts'
+import { onceUnderLock, readJson, writeJson } from '../store.ts'
 import type { MemberState } from './types.ts'
 
 /**
@@ -42,6 +42,10 @@ export function upperLeadText(config: Config, wait: LeadWait): string {
  * the last one. Nothing is sent when no `upperLead` is set (the finding T-WAITING-NO-LEAD-ABOVE says so). The line to tell, or null.
  */
 export function tellUpperLead(config: Config, ports: Ports, path: string, members: readonly MemberState[], now: Date, machine: string): string | null {
+  return onceUnderLock(path, () => tellUnderLock(config, ports, path, members, now, machine))
+}
+
+function tellUnderLock(config: Config, ports: Ports, path: string, members: readonly MemberState[], now: Date, machine: string): string | null {
   const wait = leadWaitOf(members, config, now)
   const before = readJson<LeadWaitRecord | null>(path, null)
   if (wait === null) {

@@ -456,6 +456,21 @@ export function withLock<T>(path: string, waitMs: number, work: () => T): { read
   }
 }
 
+/**
+ * Runs `work`, which reads a record, sends a notice and writes the record, while holding a lock of the record's own (`<record>.lock`), so that two refreshes that run at the
+ * same instant do not both read the record before either has written it and so tell the same thing twice. When another process holds the lock, `work` does not run and
+ * null is returned: that process is telling it, and the next refresh sees the record it wrote.
+ */
+export function onceUnderLock<T>(recordPath: string, work: () => T): T | null {
+  const lock = `${recordPath}.lock`
+  if (!tryLock(lock)) return null
+  try {
+    return work()
+  } finally {
+    releaseLock(lock)
+  }
+}
+
 export function releaseLock(path: string): void {
   try {
     if (Number(readFileSync(path, 'utf8')) === process.pid) rmSync(path)
