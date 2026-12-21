@@ -20,10 +20,15 @@ export type AppliedSettings = {
   readonly operations?: Readonly<Record<string, unknown>>
   /** The agents among the participants, with the label the definition gives each (what the harness runs it under); left out when there is none */
   readonly agents?: readonly AppliedAgent[]
+  /** The unit above the team's unit, with its agents (what the definition says of it, never handed); left out for a unit at the top */
+  readonly upper?: AppliedUpper
 }
 
 /** An agent participant: its name in the harness's participants, its id in the org, and the definition's label for it. */
 export type AppliedAgent = { readonly participant: string; readonly id: string; readonly label: string | null }
+
+/** The unit above the team's, and the agents of that unit by their id in the org and the label the definition gives each. */
+export type AppliedUpper = { readonly unit: string; readonly agents: readonly { readonly id: string; readonly label: string | null }[] }
 
 export type Checked = { readonly ok: true; readonly settings: AppliedSettings } | { readonly ok: false; readonly reason: SettingsRefusal }
 
@@ -106,5 +111,12 @@ export function checkSettings(raw: unknown, definition: Definition, team: string
   if (custodyProblem(handed.talkCustody, unit?.talkCustody ?? null)) return refuse('custody')
   const talkCustody = [...new Set(handed.talkCustody)].toSorted()
   const agents = handed.participants.filter((one) => one.kind === 'agent').map((one): AppliedAgent => ({ participant: one.name, id: one.id, label: definition.agents.find((agent) => agent.id === one.id)?.label ?? null }))
-  return { ok: true, settings: { owner, participants: handed.participants, talkCustody, ...(handed.practices === undefined ? {} : { practices: handed.practices }), ...(operations === null ? {} : { operations }), ...(agents.length === 0 ? {} : { agents }) } }
+  const upper = upperOf(definition, unit?.parent ?? null)
+  return { ok: true, settings: { owner, participants: handed.participants, talkCustody, ...(handed.practices === undefined ? {} : { practices: handed.practices }), ...(operations === null ? {} : { operations }), ...(agents.length === 0 ? {} : { agents }), ...(upper === null ? {} : { upper }) } }
+}
+
+/** The unit above the team's unit and its agents, from the definition; null for a unit at the top. */
+function upperOf(definition: Definition, parent: string | null): AppliedUpper | null {
+  if (parent === null) return null
+  return { unit: parent, agents: definition.agents.filter((agent) => agent.unit === parent).map((agent) => ({ id: agent.id, label: agent.label })) }
 }
