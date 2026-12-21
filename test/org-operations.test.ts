@@ -1,6 +1,6 @@
 import { beforeEach, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, utimesSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { lintAll, loadContext } from '../src/findings/lint.ts'
@@ -9,7 +9,7 @@ import { configPath, loadConfig, parseConfig, parseSprint, type Config } from '.
 import { followConfig } from '../src/config-follow.ts'
 import { withOperations } from '../src/config-operations.ts'
 import { lintOrgOperations } from '../src/members/org-operations.ts'
-import { readApplied } from '../src/settings/applied.ts'
+import { readApplied, readAppliedState, type AppliedState } from '../src/settings/applied.ts'
 import { paths, type Paths } from '../src/store.ts'
 import { fakePorts } from './fake-ports.ts'
 import { config as baseConfig } from './helpers.ts'
@@ -29,6 +29,7 @@ const definitionBody = (w: World, version: number, operations?: Obj): Obj => ({
   agents: [],
 })
 
+let later = 1
 let p: Paths
 let w: World
 let config: Config
@@ -83,7 +84,7 @@ describe('applySettings with operations', () => {
 describe('withOperations', () => {
   const file = parseConfig({ ...baseConfig, sprint: SPRINT_FILE }) as Config
   const readers = { sprint: parseSprint }
-  const applied = (operations: Obj | undefined) => ({ version: 7, settings: { ...(operations === undefined ? {} : { operations }) } })
+  const applied = (operations: Obj | undefined): AppliedState => ({ kind: 'read', record: { version: 7, settings: { owner: 'owner', participants: [], talkCustody: [], ...(operations === undefined ? {} : { operations }) } } })
 
   it('takes the definition\'s section in place of the file\'s, and names a difference', () => {
     const taken = withOperations(file, applied({ sprint: SPRINT_DEFINED }), readers)
@@ -109,8 +110,20 @@ describe('withOperations', () => {
     assert.deepEqual(taken.orgOperations, { version: 7, taken: [], unread: ['sprint', 'dispatch'], differs: [] })
   })
 
+  it('takes a section by its own name: a section of another name that has the sprint\'s shape is not the sprint', () => {
+    const taken = withOperations(file, applied({ dispatch: SPRINT_DEFINED }), readers)
+    assert.deepEqual(taken.sprint, SPRINT_FILE)
+    assert.deepEqual(taken.orgOperations, { version: 7, taken: [], unread: ['dispatch'], differs: [] })
+  })
+
+  it('says the settings cannot be read, and takes nothing, when they are in the folder but not readable', () => {
+    const taken = withOperations(file, { kind: 'unreadable' }, readers)
+    assert.deepEqual(taken.sprint, SPRINT_FILE)
+    assert.deepEqual(taken.orgOperations, { version: null, isUnreadable: true, taken: [], unread: [], differs: [] })
+  })
+
   it('is the same configuration when the definition gives no operations, or nothing was applied', () => {
-    for (const given of [null, applied(undefined), applied({})]) assert.equal(withOperations(file, given, readers), file)
+    for (const given of [{ kind: 'absent' } as const, applied(undefined), applied({})]) assert.equal(withOperations(file, given, readers), file)
   })
 })
 
@@ -132,6 +145,54 @@ describe('loadConfig with the settings the definition gave', () => {
     const operations = { sprint: SPRINT_DEFINED }
     apply({ ...SETTINGS, operations }, definitionBody(w, 5, operations))
     assert.deepEqual(loadConfig(p.dir)?.sprint, SPRINT_DEFINED)
+  })
+
+  it('tells a file that is not there from one that is there and cannot be read', () => {
+    const dir = join(p.dir, 'talk')
+    mkdirSync(dir, { recursive: true })
+    assert.deepEqual(readAppliedState(dir), { kind: 'absent' })
+    for (const text of ['', '{', 'null', '[]', '{"version":"5","settings":{}}', '{"version":5,"settings":null}']) {
+      writeFileSync(join(dir, 'applied-settings.json'), text)
+      assert.deepEqual(readAppliedState(dir), { kind: 'unreadable' }, text)
+      assert.equal(readApplied(dir), null, text)
+    }
+    rmSync(join(dir, 'applied-settings.json'))
+    mkdirSync(join(dir, 'applied-settings.json'))
+    assert.deepEqual(readAppliedState(dir), { kind: 'unreadable' }, 'a folder in its place')
+    rmSync(join(dir, 'applied-settings.json'), { recursive: true })
+    writeFileSync(join(dir, 'applied-settings.json'), '{"version":5,"settings":{}}')
+    assert.equal(readAppliedState(dir).kind, 'read')
+  })
+
+  it('runs with the file\'s sections, and says so, when the settings are there but cannot be read', () => {
+    writeFile({ ...baseConfig, sprint: SPRINT_FILE })
+    mkdirSync(join(p.dir, 'talk'), { recursive: true })
+    writeFileSync(join(p.dir, 'talk', 'applied-settings.json'), '{')
+    const loaded = loadConfig(p.dir)
+    assert.deepEqual(loaded?.sprint, SPRINT_FILE)
+    assert.equal(loaded?.orgOperations?.isUnreadable, true)
+  })
+
+  it('keeps what a process had taken while the settings cannot be read, and takes the new ones when they can be again', () => {
+    writeFile({ ...baseConfig, sprint: SPRINT_FILE })
+    const operations = { sprint: SPRINT_DEFINED }
+    apply({ ...SETTINGS, operations }, definitionBody(w, 5, operations))
+    const current = followConfig(p.dir, loadConfig(p.dir) as Config)
+    assert.deepEqual(current().sprint, SPRINT_DEFINED)
+    const applied = join(p.dir, 'talk', 'applied-settings.json')
+    const bump = (): void => {
+      const at = new Date(Date.now() + (later += 5000))
+      utimesSync(applied, at, at)
+    }
+    writeFileSync(applied, '{')
+    bump()
+    assert.deepEqual(current().sprint, SPRINT_DEFINED)
+    assert.equal(current().orgOperations?.isUnreadable, true)
+    const next = { sprint: { ...SPRINT_DEFINED, pointsField: 'Next points' } }
+    apply({ ...SETTINGS, operations: next }, definitionBody(w, 6, next))
+    bump()
+    assert.equal(current().sprint?.pointsField, 'Next points')
+    assert.equal(current().orgOperations?.isUnreadable, undefined)
   })
 
   it('is followed by a process that lives long: a new version of the settings is taken without the file changing', () => {
@@ -156,8 +217,12 @@ describe('the findings of operations', () => {
     assert.deepEqual(found(file), [])
   })
 
+  it('names settings that are there and cannot be read (medium), and nothing else of operations', () => {
+    assert.deepEqual(found(withOperations(file, { kind: 'unreadable' }, { sprint: parseSprint })), ['M-ORG-OPERATIONS-FILE medium applied-settings.json'])
+  })
+
   it('names a section the harness cannot take (medium) and a section that differs from the file\'s (low)', () => {
-    const taken = withOperations(file, { version: 7, settings: { operations: { sprint: SPRINT_DEFINED, dispatch: {} } } }, { sprint: parseSprint })
+    const taken = withOperations(file, { kind: 'read', record: { version: 7, settings: { owner: 'owner', participants: [], talkCustody: [], operations: { sprint: SPRINT_DEFINED, dispatch: {} } } } }, { sprint: parseSprint })
     assert.deepEqual(found(taken), ['M-ORG-OPERATIONS-UNREAD medium dispatch', 'M-ORG-OPERATIONS-DIFF low sprint'])
   })
 
