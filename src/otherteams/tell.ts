@@ -7,6 +7,7 @@ import { atLeast, makeFinding, type Finding } from '../findings/types.ts'
 import { orgUnitOf } from '../members/org-check.ts'
 import type { Ports } from '../ports/index.ts'
 import { onceUnderLock, paths, readJson, writeJson, type Paths } from '../store.ts'
+import { boardToldPath, underBoardTold } from './board-told.ts'
 import { localKeyPlanOf } from '../tickets/lead-notice.ts'
 import { siblingStateDirs } from '../tickets/epic-sharing.ts'
 
@@ -52,26 +53,40 @@ export function tellLeadOfFindings(p: Paths, config: Config, ports: Ports, now: 
 }
 
 function tellUnderLock(p: Paths, config: Config, ports: Ports, now: Date, machine: string): string | null {
-  const upper = config.upperLead as NonNullable<Config['upperLead']>
   const before = readJson<LeadToldRecord | null>(p.otherTold, null)
   const current = lintAll(loadContext(p, config, now, ports.sessions)).active.filter(atLeast('medium')).filter((finding) => finding.rule !== 'M-LEAD-NOT-TOLD')
+  // Teams that read the same board copy raise the same findings of it: the lead is told each once, by the first team to see it.
+  const text = underBoardTold(boardToldPath(ports.board), current, now, (isToldByOthers, record) => tellFresh({ p, config, ports, now, machine }, before, current, isToldByOthers, record))
+  return text
+}
+
+type Telling = { readonly p: Paths; readonly config: Config; readonly ports: Ports; readonly now: Date; readonly machine: string }
+
+/** Tells the lead the findings that are new to this team, but for the ones another team told already (those are kept as told). The line to tell when it could not be sent, else null. */
+function tellFresh(telling: Telling, before: LeadToldRecord | null, current: readonly Finding[], isToldByOthers: (finding: Finding) => boolean, record: (sent: readonly Finding[]) => void): string | null {
+  const { p, config, ports, machine } = telling
+  const upper = config.upperLead as NonNullable<Config['upperLead']>
   const told = new Set(before?.keys ?? [])
-  const fresh = current.filter((finding) => !told.has(finding.key))
+  const unseen = current.filter((finding) => !told.has(finding.key))
+  const fresh = unseen.filter((finding) => !isToldByOthers(finding))
+  const covered = unseen.filter(isToldByOthers)
   const stillThere = new Set(current.map((finding) => finding.key))
-  const kept = [...told].filter((key) => stillThere.has(key))
+  const kept = [...told, ...covered.map((finding) => finding.key)].filter((key) => stillThere.has(key))
+  const keys = [...new Set(kept)].toSorted()
   if (fresh.length === 0) {
-    if (before !== null && kept.length !== before.keys.length) writeJson(p.otherTold, { keys: kept, ...(before.problem === undefined ? {} : { problem: before.problem }) })
+    if (covered.length > 0 || (before !== null && keys.length !== before.keys.length)) writeJson(p.otherTold, { keys, ...(before?.problem === undefined ? {} : { problem: before.problem }) })
     return null
   }
   const team = orgUnitOf(config) ?? basename(p.dir)
   const key = localKeyPlanOf(config, machine)
   const outcome = 'problem' in key ? ({ kind: 'unreachable', reason: key.problem } as const) : ports.agentMessages.send({ key, toTeam: upper.team, to: upper.name, text: leadText(team, machine, fresh, teamsThatCouldNotTell(p)) })
   if (outcome.kind === 'taken') {
-    writeJson(p.otherTold, { keys: [...kept, ...fresh.map((finding) => finding.key)].toSorted() })
+    record(fresh)
+    writeJson(p.otherTold, { keys: [...new Set([...keys, ...fresh.map((finding) => finding.key)])].toSorted() })
     return `${upper.name} of ${upper.team} is told of ${fresh.length} new finding${fresh.length === 1 ? '' : 's'} of team ${team}`
   }
   const problem = sendProblemOf(outcome)
-  writeJson(p.otherTold, { keys: kept, problem })
+  writeJson(p.otherTold, { keys, problem })
   return before?.problem === problem ? null : `${upper.name} of ${upper.team} could not be told of ${fresh.length} new finding${fresh.length === 1 ? '' : 's'} of team ${team} (tried again at the next refresh): ${problem}`
 }
 
