@@ -104,6 +104,9 @@ describe('the launch section', () => {
     const taken = take({ ticket: { dispatch: { as: 'SWE1' } } }, noDispatch)
     assert.deepEqual(taken.orgOperations?.unread, ['launch'])
     assert.equal(taken.launch?.ticket?.dispatch, undefined)
+    const complete = take({ ticket: { dispatch: { as: 'SWE1', stallLeadMinutes: 10, stallOwnerMinutes: 20 } } }, noDispatch)
+    assert.deepEqual(complete.orgOperations?.unread, ['launch'], 'every key it may give is right, and the file still has no automatic start to lay them over')
+    assert.equal(complete.launch?.ticket?.dispatch, undefined)
   })
 
   it('has nothing to lay a section over when the file has no launch, or no ticket for a ticket key', () => {
