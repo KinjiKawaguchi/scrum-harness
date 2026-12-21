@@ -4,9 +4,11 @@ import type { Config } from '../config.ts'
 import { usageOffsetMinutes } from '../agency-runtime/config.ts'
 import { makeFinding, type Finding } from '../findings/types.ts'
 import { SCRUM_CLI } from '../cli-path.ts'
+import type { OwnerRequest } from '../requests/types.ts'
 import { readJson, writeJson } from '../store.ts'
 import type { MemberState } from '../team/types.ts'
 import { baseName } from '../usage/attribution.ts'
+import { isWaitOver, waitedIssues, waitRefOf } from './standby-wait.ts'
 
 /** A member the lead keeps running and idle on purpose: an idle session costs nothing, and stopping and resuming it costs a re-read of its conversation. */
 export type Standby = {
@@ -26,6 +28,11 @@ export type Standby = {
    * so the lead keeps it quiet for a bounded time (`until` is always set). It holds as a budget hold does, while the member keeps an item, and ends at `until` or with `--off`.
    */
   readonly isWaitHold?: boolean
+  /**
+   * What the member waits for, when the reason says `waits for <ref>` (a request id, an issue or a pull request): the dispatch hands the member work other than that
+   * while the standby stays, and it ends when what is waited for is answered, closed or merged, not when the member gets an item.
+   */
+  readonly waitsFor?: string
 }
 
 /** Whether a mark is a hold: it stays in force while the member keeps an item In Progress, and no continuation, hand-over or nudge reaches the member. */
@@ -40,20 +47,23 @@ function itemsOf(snapshot: Snapshot | null, config: Config, name: string): reado
     .map(label)
 }
 
-export type StandbyEnd = 'item' | 'until' | 'answer'
+export type StandbyEnd = 'item' | 'until' | 'answer' | 'wait'
 
 export type StandbyView = { readonly active: readonly Standby[]; readonly ended: readonly { readonly standby: Standby; readonly why: StandbyEnd }[] }
 
 /**
  * Which marks are in force now, and which have ended and why: the member got an item, `until` has passed, or the owner answered a request the member filed
  * (`answers` says, for each member, when the latest answer came; a standby that began before it ends, since an answer is work to act on, and one that began
- * after it was set by the lead knowing of the answer). A budget hold ends by `until` or by the lead only: it keeps the member quiet whatever comes. Pure.
+ * after it was set by the lead knowing of the answer). A budget hold ends by `until` or by the lead only: it keeps the member quiet whatever comes. A standby that
+ * waits for a reference (`waitsFor`) ends when that is answered, closed or merged (`requests` and the board copy say), and by `until`. Pure.
  */
-export function viewStandby(records: readonly Standby[], snapshot: Snapshot | null, config: Config, now: Date, answers: ReadonlyMap<string, string> = new Map()): StandbyView {
+export function viewStandby(records: readonly Standby[], snapshot: Snapshot | null, config: Config, now: Date, answers: ReadonlyMap<string, string> = new Map(), requests: readonly OwnerRequest[] = []): StandbyView {
   const ended: { readonly standby: Standby; readonly why: StandbyEnd }[] = []
   const active = records.filter((one) => {
     if (one.until !== undefined && Date.parse(one.until) <= now.getTime()) return (ended.push({ standby: one, why: 'until' }), false)
     if (isHold(one)) return true
+    // A member that waits for something is handed other work, so getting an item does not end it: the end of the wait does.
+    if (one.waitsFor !== undefined) return isWaitOver(one.waitsFor, snapshot, requests) ? (ended.push({ standby: one, why: 'wait' }), false) : true
     if (itemsOf(snapshot, config, one.name).length > 0) return (ended.push({ standby: one, why: 'item' }), false)
     const answeredAt = answers.get(one.name)
     if (answeredAt !== undefined && Date.parse(answeredAt) > Date.parse(one.since)) return (ended.push({ standby: one, why: 'answer' }), false)
@@ -70,10 +80,21 @@ export const isOnStandby = (records: readonly Standby[], snapshot: Snapshot | nu
 export const isOnHold = (records: readonly Standby[], snapshot: Snapshot | null, config: Config, name: string, now: Date): boolean =>
   viewStandby(records, snapshot, config, now).active.some((one) => one.name === name && isHold(one))
 
+/**
+ * The issues the member's standby waits for, as the dispatch reads them: the issues the wait stands for (see `waitedIssues`), or, when it names none (a request about no
+ * issue), the member's own In Progress issues, which are what it cannot go on with. An empty set when the member is not on a standby that waits for a reference.
+ */
+export function waitedByMember(records: readonly Standby[], snapshot: Snapshot | null, config: Config, name: string, now: Date, requests: readonly OwnerRequest[] = []): ReadonlySet<string> {
+  const waits = viewStandby(records, snapshot, config, now, new Map(), requests).active.filter((one) => one.name === name && one.waitsFor !== undefined)
+  const named = waits.flatMap((one) => [...waitedIssues(one.waitsFor ?? '', snapshot, requests)])
+  if (waits.length === 0 || named.length > 0) return new Set(named)
+  return new Set((snapshot?.items ?? []).filter((item) => item.kind === 'issue' && item.state === 'OPEN' && item.assignee === name && item.status === config.statuses.doing).map(label))
+}
+
 /** Drops the marks that have ended, so that a member that took an item and is idle again is not on standby without the lead saying so. */
-export function pruneStandby(path: string, snapshot: Snapshot | null, config: Config, now: Date, answers: ReadonlyMap<string, string> = new Map()): void {
+export function pruneStandby(path: string, snapshot: Snapshot | null, config: Config, now: Date, answers: ReadonlyMap<string, string> = new Map(), requests: readonly OwnerRequest[] = []): void {
   const records = readStandby(path)
-  const { active } = viewStandby(records, snapshot, config, now, answers)
+  const { active } = viewStandby(records, snapshot, config, now, answers, requests)
   if (active.length !== records.length) writeJson(path, active)
 }
 
@@ -115,9 +136,10 @@ export function standbyCommand(path: string, config: Config, request: StandbyReq
   if (request.until !== undefined && (until === null || until.getTime() <= now.getTime())) return '--until must be a time in the future: 17:30, 4h, 90m, or 2026-12-01T09:00:00Z'
   if (request.isWaitHold === true && until === null) return '--hold needs --until: a hold for a wait lasts a bounded time, so that T-IDLE is back when it runs out'
   const isHeld = request.isBudgetHold === true || request.isWaitHold === true
-  const mark: Standby = { name, reason, since: now.toISOString(), by: request.caller === '' ? 'terminal' : request.caller, ...(until === null ? {} : { until: until.toISOString() }), ...(request.isBudgetHold === true ? { isBudgetHold: true } : {}), ...(request.isWaitHold === true ? { isWaitHold: true } : {}) }
+  const waitsFor = isHeld ? null : waitRefOf(reason, config)
+  const mark: Standby = { name, reason, since: now.toISOString(), by: request.caller === '' ? 'terminal' : request.caller, ...(until === null ? {} : { until: until.toISOString() }), ...(request.isBudgetHold === true ? { isBudgetHold: true } : {}), ...(request.isWaitHold === true ? { isWaitHold: true } : {}), ...(waitsFor === null ? {} : { waitsFor }) }
   writeJson(path, [...records.filter((one) => one.name !== name), mark])
-  const ends = isHeld ? `it holds while the member has an item In Progress, and ends ${until === null ? 'only' : 'at that time or'} with ${SCRUM_CLI} member standby ${name} --off` : `it ends when the member gets an item or the owner answers a request it filed, or with ${SCRUM_CLI} member standby ${name} --off`
+  const ends = waitsFor !== null ? `it ends when ${waitsFor} is answered, closed or merged (the dispatch hands the member other work meanwhile), or with ${SCRUM_CLI} member standby ${name} --off` : isHeld ? `it holds while the member has an item In Progress, and ends ${until === null ? 'only' : 'at that time or'} with ${SCRUM_CLI} member standby ${name} --off` : `it ends when the member gets an item or the owner answers a request it filed, or with ${SCRUM_CLI} member standby ${name} --off`
   return `${name}: on ${request.isWaitHold === true ? 'a hold for a wait' : request.isBudgetHold === true ? 'a budget hold' : 'standby'}${until === null ? '' : ` until ${until.toISOString()}`} (${reason}); ${ends}`
 }
 

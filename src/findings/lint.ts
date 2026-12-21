@@ -5,7 +5,7 @@ import { readStateMarks, type StateMark } from '../team/state-log.ts'
 import { lintDecisionsWithoutRequest } from '../board/judge-requests.ts'
 import { loadSnapshot } from '../board/snapshot.ts'
 import type { Snapshot } from '../board/types.ts'
-import { configPath, teamNamesOf, type Config } from '../config.ts'
+import { configPath, dispatchOf, teamNamesOf, type Config } from '../config.ts'
 import type { SessionDirectory, WatchHookTimeout } from '../ports/index.ts'
 import { readJson, readTeamUid, type Paths } from '../store.ts'
 import { readHeartbeats, recordSessionStates } from '../team/heartbeat.ts'
@@ -52,7 +52,7 @@ import { readContinued, type Continued } from '../members/continued.ts'
 import { readOver, type OverRecord } from '../members/over-threshold.ts'
 import { lintContinued, lintOverThreshold, lintRefusedStarts, lintStartFailures } from '../members/rules.ts'
 import { activeFreeze, readFreeze, type Freeze } from '../freeze/freeze.ts'
-import { lintStandbyBusy, readStandby, viewStandby, type Standby } from '../members/standby.ts'
+import { lintStandbyBusy, readStandby, viewStandby, waitedByMember, type Standby } from '../members/standby.ts'
 import { readStartFailures, type StartFailure } from '../members/start-failures.ts'
 import { lintLaunchConfig } from '../members/launch-check.ts'
 import { lintFreshness, lintTeamValue, lintTeamValues } from '../board/freshness.ts'
@@ -206,13 +206,16 @@ export function lintAll(ctx: LintContext): LintResult {
   const snapshot = ctx.snapshot ?? EMPTY
   const subordinates = ctx.members.filter((member) => ctx.config.members.includes(member.name))
   // A member the lead keeps idle on purpose is no T-IDLE, and its busy time without an item is reported as a stale mark.
-  const onStandby = viewStandby(ctx.standby ?? [], ctx.snapshot, ctx.config, ctx.now, latestAnswers(ctx.requests ?? [])).active
+  const onStandby = viewStandby(ctx.standby ?? [], ctx.snapshot, ctx.config, ctx.now, latestAnswers(ctx.requests ?? []), ctx.requests ?? []).active
+  // What a member's standby waits for is handed other work meanwhile (when the dispatch runs), so it is neither a second item of theirs nor a silence the lead must break.
+  const waitedItems = new Set(onStandby.flatMap((one) => [...waitedByMember(onStandby, ctx.snapshot, ctx.config, one.name, ctx.now, ctx.requests ?? [])]))
+  const handedWork = dispatchOf(ctx.config).enabled ? new Set(onStandby.filter((one) => one.waitsFor !== undefined).map((one) => one.name)) : new Set<string>()
   const standbyNames = new Set(onStandby.map((one) => one.name))
   const findings = [
     ...lintFreshness(ctx.snapshot, ctx.refreshFailure ?? null, ctx.config, ctx.now),
     ...lintTeamValue(ctx.refreshFailure ?? null),
     ...lintTeamValues(ctx.snapshot ?? null, ctx.teamsInUse ?? [], ctx.config, ctx.now),
-    ...lintBoard(snapshot, ctx.config, ctx.now, new Set([...itemsHeldBySession([...(ctx.ticketSessions ?? []), ...(ctx.otherTeamsTicketSessions ?? [])], snapshot), ...(ctx.remoteHeld ?? [])])),
+    ...lintBoard(snapshot, ctx.config, ctx.now, new Set([...itemsHeldBySession([...(ctx.ticketSessions ?? []), ...(ctx.otherTeamsTicketSessions ?? [])], snapshot), ...(ctx.remoteHeld ?? []), ...waitedItems])),
     ...lintDoingUntouched(ctx.snapshot, ctx.stateMarks ?? [], ctx.config, ctx.now, new Set([...itemsHeldBySession([...(ctx.ticketSessions ?? []), ...(ctx.otherTeamsTicketSessions ?? [])], snapshot), ...(ctx.remoteHeld ?? [])])),
     ...lintTeam(subordinates, snapshot, ctx.config, ctx.now),
     ...lintNoSession(ctx.members, ctx.stateMarks ?? [], ctx.config, ctx.now),
@@ -272,7 +275,7 @@ export function lintAll(ctx: LintContext): LintResult {
   const { active, acked } = applyAcks(reported, ctx.acks.filter((ack) => isValidIdleAck(ack, ctx.config)), ctx.now)
   // A member that idles or stands by while ready work waits is reported on its own, unless its idleness is reported already (T-IDLE), it is stuck, or the budget holds the work back.
   const hasIdle = new Set(active.filter((finding) => finding.rule === 'T-IDLE').map((finding) => finding.subject))
-  const unreadied = isHeld ? new Set(subordinates.map((member) => member.name)) : new Set([...hasIdle, ...stuck])
+  const unreadied = isHeld ? new Set(subordinates.map((member) => member.name)) : new Set([...hasIdle, ...stuck, ...handedWork])
   const waiting = lintReadyWaits(subordinates, onStandby, ctx.snapshot, ctx.config, workScope(ctx.config, ctx.stateDir, ctx.ticketSessions ?? [], ctx.snapshot ?? null), ctx.now, unreadied)
   return { active: [...active, ...waiting].toSorted(bySeverity), acked }
 }

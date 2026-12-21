@@ -52,7 +52,8 @@ function lastSendAt(records: readonly DispatchRecord[], name: string): number {
  * If they have their own In Progress issue that is not blocked, no new issue is handed over, and they are nudged to advance it. Every idleMinutes since the last send,
  * up to NUDGE_LIMIT times while the work does not progress (counting restarts if it progresses; whether it progressed is compared by the marker at the time of the nudge and the issue's current marker). A repeat nudge right after a handover waits.
  * No nudge while the work is progressing: if the marker changed from the one seen before (it progressed), or idleMinutes have not passed since the marker last changed, it waits (progressing) ahead of the nudge limit.
- * If the In Progress issue is blocked, or there is none, the next issue is handed over.
+ * If the In Progress issue is blocked, or there is none, the next issue is handed over. What a member on standby waits for (`waited`: the issues that wait stands for) is neither
+ * nudged nor handed over: the member is free for any other issue.
  */
 export function decideAction(
   snapshot: Snapshot,
@@ -62,8 +63,9 @@ export function decideAction(
   now: Date,
   tokenOf: TokenOf = boardOnly,
   seen: SeenMap = {},
+  waited: ReadonlySet<string> = new Set(),
 ): Action {
-  const own = ownDoingIssue(snapshot, member.name, config)
+  const own = ownDoingIssue(snapshot, member.name, config, waited)
   if (own !== null) {
     if (now.getTime() - lastSendAt(records, member.name) < config.idleMinutes * 60_000) return { kind: 'none', reason: 'nudge-wait' }
     const token = tokenOf(own)
@@ -75,6 +77,6 @@ export function decideAction(
     return { kind: 'nudge', item: own, count: ignored + 1, token }
   }
   if (member.since !== null && lastDispatchAt(records, member.name) >= Date.parse(member.since)) return { kind: 'none', reason: 'already-dispatched' }
-  const chosen = chooseNext(snapshot, member.name, config)
+  const chosen = chooseNext(snapshot, member.name, config, waited)
   return chosen.kind === 'chosen' ? { kind: 'dispatch', item: chosen.item, tier: chosen.tier } : chosen
 }
