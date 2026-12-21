@@ -10,7 +10,7 @@ import type { SessionDirectory, WatchHookTimeout } from '../ports/index.ts'
 import { readJson, readTeamUid, type Paths } from '../store.ts'
 import { readHeartbeats, recordSessionStates } from '../team/heartbeat.ts'
 import { lintReadyWaits } from '../team/ready.ts'
-import { ticketScope } from '../tickets/scope.ts'
+import { ticketScope, workScope } from '../tickets/scope.ts'
 import { lintStaffing, type ReadySince } from '../team/staffing.ts'
 import { lintBlockedByUnread, type BlockedByUnread } from '../board/blocked-by-read.ts'
 import { lintLeadAbove } from '../team/lead-wait.ts'
@@ -258,7 +258,7 @@ export function lintAll(ctx: LintContext): LintResult {
   // A member that idles or stands by while ready work waits is reported on its own, unless its idleness is reported already (T-IDLE), it is stuck, or the budget holds the work back.
   const hasIdle = new Set(active.filter((finding) => finding.rule === 'T-IDLE').map((finding) => finding.subject))
   const unreadied = isHeld ? new Set(subordinates.map((member) => member.name)) : new Set([...hasIdle, ...stuck])
-  const waiting = lintReadyWaits(subordinates, onStandby, ctx.snapshot, ctx.config, ctx.now, unreadied)
+  const waiting = lintReadyWaits(subordinates, onStandby, ctx.snapshot, ctx.config, workScope(ctx.config, ctx.stateDir, ctx.ticketSessions ?? [], ctx.snapshot ?? null), ctx.now, unreadied)
   return { active: [...active, ...waiting].toSorted(bySeverity), acked }
 }
 

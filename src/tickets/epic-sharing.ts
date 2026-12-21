@@ -1,4 +1,4 @@
-import { existsSync, readdirSync } from 'node:fs'
+import { existsSync, opendirSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { makeFinding, type Finding } from '../findings/types.ts'
 import { recordedEpic } from './epics.ts'
@@ -9,6 +9,36 @@ export function epicKey(epic: string): string | null {
   return match === null ? null : `${(match[1] ?? '').toLowerCase()}#${match[2]}`
 }
 
+/** The most folders next to a state directory that are taken for the state directories of teams: a folder with more is not one that holds teams (a temporary folder, say), and no team is seen in it. */
+const MOST_SIBLINGS = 200
+
+/** The names in a folder, or null when there are more than `most`; a folder with a crowd in it is not read through. */
+function namesIn(folder: string, most: number): readonly string[] | null {
+  const dir = opendirSync(folder)
+  try {
+    const names: string[] = []
+    for (let entry = dir.readSync(); entry !== null; entry = dir.readSync()) {
+      if (names.length >= most) return null
+      names.push(entry.name)
+    }
+    return names
+  } finally {
+    dir.closeSync()
+  }
+}
+
+/** The state directories of the other teams on this machine: the folders next to this team's state directory that have a configuration, by name. */
+function siblingStateDirs(stateDir: string): readonly string[] {
+  const parent = dirname(resolve(stateDir))
+  if (!existsSync(parent)) return []
+  const names = namesIn(parent, MOST_SIBLINGS)
+  if (names === null) return []
+  return names
+    .filter((name) => join(parent, name) !== resolve(stateDir) && existsSync(join(parent, name, 'config.json')))
+    .toSorted()
+    .map((name) => join(parent, name))
+}
+
 /**
  * The other teams on this machine whose configuration names the same Epic as this team's (`launch.ticket.epic`), found as the folders next to this team's state
  * directory that have a configuration. Teams that keep their state elsewhere are not seen: the rule holds for the teams a lead made with `scrum epic-team create`,
@@ -16,15 +46,21 @@ export function epicKey(epic: string): string | null {
  */
 export function teamsSharingEpic(stateDir: string, epic: string | undefined): readonly string[] {
   const mine = epic === undefined ? null : epicKey(epic)
-  const parent = dirname(resolve(stateDir))
-  if (mine === null || !existsSync(parent)) return []
-  return readdirSync(parent)
-    .filter((name) => join(parent, name) !== resolve(stateDir) && existsSync(join(parent, name, 'config.json')))
-    .filter((name) => {
-      const theirs = recordedEpic(join(parent, name))
+  if (mine === null) return []
+  return siblingStateDirs(stateDir)
+    .filter((dir) => {
+      const theirs = recordedEpic(dir)
       return theirs !== null && epicKey(theirs) === mine
     })
-    .toSorted()
+    .map((dir) => basename(dir))
+}
+
+/**
+ * The Epics that the other teams on this machine name (`launch.ticket.epic` of the folders next to this team's state directory), each as written, once. Work under one of
+ * them is for that team's ticket worker to start, not for a member of this team.
+ */
+export function epicsOfOtherTeams(stateDir: string): readonly string[] {
+  return [...new Set(siblingStateDirs(stateDir).flatMap((dir) => recordedEpic(dir) ?? []))].toSorted()
 }
 
 /** Whether the team starts ticket sessions by the Epic it was made for (`launch.ticket.epic`) and has no `epics` to route by. */
