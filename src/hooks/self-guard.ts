@@ -6,6 +6,7 @@ import type { Paths } from '../store.ts'
 import type { KeyScope } from '../tickets/key-scope.ts'
 import { KEY_REASON, keysReason, type KeyTools } from './key-guard.ts'
 import { allCommands, effective, executedByFind, SHELLS, TEXT_TOOLS, unwrap, WRITES_ANY, WRITES_LAST } from './command-reach.ts'
+import { gitSubcommand } from './git-commands.ts'
 import { setsCodeLoading } from './loading-variables.ts'
 import { isSubstituted, type SimpleCommand } from './shell-words.ts'
 
@@ -286,16 +287,6 @@ function projectTarget(project: ProjectFiles, p: Paths, cwd: string | null): Tar
     return isInside(absolute) || isInside(canonical(absolute))
   }
   return { isWord, spellings: project.files }
-}
-
-/** The `git` subcommand of a command line, after the options that take a directory or a setting. */
-export function gitSubcommand(rest: readonly string[]): { readonly name: string; readonly after: readonly string[] } | null {
-  for (let index = 0; index < rest.length; index += 1) {
-    const word = rest[index] as string
-    if (word === '-C' || word === '-c') index += 1
-    else if (!word.startsWith('-')) return { name: word, after: rest.slice(index + 1) }
-  }
-  return null
 }
 
 /** Whether a word is the option of `tar` that extracts: `-x…`, `--extract`, or the old form `xzf` with no dash. */

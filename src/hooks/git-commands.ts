@@ -7,7 +7,7 @@ import { optionValues } from './option-programs.ts'
  */
 
 /** Global options of git that take a value, which are not the subcommand. */
-const GLOBAL_VALUED = new Set(['-C', '--git-dir', '--work-tree', '--namespace', '--exec-path', '--super-prefix', '--config-env'])
+const GLOBAL_VALUED = new Set(['-C', '--git-dir', '--work-tree', '--namespace', '--exec-path', '--super-prefix', '--attr-source'])
 
 /** The options of a subcommand that take a command line, one list per subcommand. */
 const SUBCOMMAND_OPTIONS: ReadonlyMap<string, readonly string[]> = new Map([
@@ -58,6 +58,15 @@ function split(arguments_: readonly string[]): { readonly settings: readonly str
     }
   }
   return { settings, rest: arguments_.slice(index) }
+}
+
+/**
+ * The subcommand of a git line and the words after it, past the global options (those that take a value, in the form `--option value` as in `--option=value`).
+ * Every reading of a git line that needs the subcommand uses this one, so that no two disagree on which word it is. Null when the line has none.
+ */
+export function gitSubcommand(arguments_: readonly string[]): { readonly name: string; readonly after: readonly string[] } | null {
+  const [name, ...after] = split(arguments_).rest
+  return name === undefined ? null : { name, after }
 }
 
 /** A word as one word of a shell line: left alone when it is plain, otherwise in single quotes. */
