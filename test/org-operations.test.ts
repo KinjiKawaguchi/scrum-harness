@@ -7,15 +7,16 @@ import { lintAll, loadContext } from '../src/findings/lint.ts'
 import { runRuntime, type RuntimeDeps } from '../src/agency-runtime/handle.ts'
 import { configPath, loadConfig, parseConfig, parseSprint, type Config } from '../src/config.ts'
 import { followConfig } from '../src/config-follow.ts'
+import { membersFromAgents } from '../src/config-members.ts'
 import { withOperations } from '../src/config-operations.ts'
 import { lintOrgOperations } from '../src/members/org-operations.ts'
-import { DEFAULT_WAIT_HOURS, waitHoursOf } from '../src/team/staffing.ts'
-import { parseStaffing } from '../src/team/staffing-config.ts'
 import { readApplied, readAppliedState, type AppliedState } from '../src/settings/applied.ts'
 import { paths, type Paths } from '../src/store.ts'
 import { fakePorts } from './fake-ports.ts'
 import { config as baseConfig } from './helpers.ts'
 import { NOW, talkConfig, world, type World } from './talk-fixture.ts'
+import { DEFAULT_WAIT_HOURS, waitHoursOf } from '../src/team/staffing.ts'
+import { parseStaffing } from '../src/team/staffing-config.ts'
 
 type Obj = Record<string, unknown>
 
@@ -235,6 +236,66 @@ describe('the findings of operations', () => {
     const loaded = loadConfig(p.dir) as Config
     const result = lintAll(loadContext(p, loaded, NOW, fakePorts().sessions, null))
     assert.deepEqual(result.active.filter((one) => one.rule.startsWith('M-ORG-OPERATIONS')).map((one) => `${one.rule} ${one.subject}`), ['M-ORG-OPERATIONS-UNREAD dispatch', 'M-ORG-OPERATIONS-DIFF sprint'])
+  })
+})
+
+describe('the members the definition names', () => {
+  const agent = (id: string, label: string | null, participant = id) => ({ participant, id, label })
+  const file = parseConfig({ ...baseConfig, techlead: 'Lead', members: ['SWE1', 'SWE2'], alerts: { enabled: false, liaison: 'Liaison' }, launch: undefined }) as Config
+  const state = (agents: readonly ReturnType<typeof agent>[]): AppliedState => ({ kind: 'read', record: { version: 7, settings: { owner: 'owner', participants: [], talkCustody: [], agents } } })
+  const readers = { sprint: parseSprint }
+
+  it('takes the agents under their labels, other than the roles the configuration names', () => {
+    const agents = [agent('lead', 'Lead'), agent('liaison', 'Liaison'), agent('swe1', 'SWE1'), agent('swe3', 'SWE3'), agent('ticket-worker', 'TicketWorker')]
+    const taken = withOperations({ ...file, launch: { ticket: { agent: 'TicketWorker' } } } as unknown as Config, state(agents), readers)
+    assert.deepEqual(taken.members, ['SWE1', 'SWE3'])
+    assert.deepEqual(taken.orgOperations?.taken, ['members'])
+    assert.deepEqual(taken.orgOperations?.differs, ['members'])
+  })
+
+  it('names no difference when the file has the same members, in any case and order', () => {
+    const taken = withOperations(file, state([agent('swe2', 'swe2'), agent('swe1', 'Swe1')]), readers)
+    assert.deepEqual(taken.members, ['swe2', 'Swe1'])
+    assert.deepEqual(taken.orgOperations?.differs, [])
+  })
+
+  it('leaves out an agent whose label cannot be a member\'s name, or that another agent has too, and says which', () => {
+    const agents = [agent('a', 'Has Space'), agent('b', '../etc'), agent('c', null), agent('d', 'x'.repeat(41)), agent('e', 'Same'), agent('f', 'SAME'), agent('g', 'Good_one-2')]
+    const taken = withOperations(file, state(agents), readers)
+    assert.deepEqual(taken.members, ['Good_one-2'])
+    assert.deepEqual(taken.orgOperations?.skippedAgents, [{ id: 'a', why: 'name' }, { id: 'b', why: 'name' }, { id: 'c', why: 'name' }, { id: 'd', why: 'name' }, { id: 'e', why: 'duplicate' }, { id: 'f', why: 'duplicate' }])
+  })
+
+  it('keeps the file\'s members when the definition names no agent that can be one, or no agent', () => {
+    for (const agents of [[], [agent('lead', 'Lead')], [agent('a', 'Has Space')]]) {
+      const taken = withOperations(file, state(agents), readers)
+      assert.deepEqual(taken.members, ['SWE1', 'SWE2'])
+      assert.equal(taken.orgOperations?.taken.includes('members') ?? false, false)
+    }
+  })
+
+  it('splits labels the way the pure function does, without regard to the case of a role', () => {
+    assert.deepEqual(membersFromAgents([agent('lead', 'LEAD'), agent('a', 'A')], ['lead', undefined]), { names: ['A'], skipped: [] })
+    assert.deepEqual(membersFromAgents([agent('x', 'X', 'liaison-participant')], ['Liaison-Participant']), { names: [], skipped: [] })
+  })
+
+  it('reaches the lead through lint, for a skipped agent', () => {
+    const taken = withOperations(file, state([agent('a', 'Has Space'), agent('e', 'Same'), agent('f', 'same')]), readers)
+    assert.deepEqual(lintOrgOperations(taken).map((one) => `${one.rule} ${one.severity} ${one.subject}`), ['M-ORG-OPERATIONS-MEMBER medium a', 'M-ORG-OPERATIONS-MEMBER medium e', 'M-ORG-OPERATIONS-MEMBER medium f'])
+    const [bad, duplicate] = lintOrgOperations(taken)
+    assert.match(bad?.message ?? '', /cannot be a member's name/)
+    assert.match(duplicate?.message ?? '', /another agent of the team has too/)
+  })
+
+  it('runs through loadConfig once the settings are applied: the members are the definition\'s', () => {
+    writeFileSync(configPath(p.dir), JSON.stringify({ ...baseConfig, members: ['SWE1'] }))
+    const body = definitionBody(w, 5)
+    const unit = (body.units as Obj[])[0] as { team: Obj }
+    unit.team.participants = { alice: 'owner', swe9: 'swe9' }
+    ;(body as { agents: Obj[] }).agents = [{ id: 'swe9', label: 'SWE9', unit: 'app' }]
+    const settings = { ...SETTINGS, participants: [{ name: 'alice', kind: 'member', id: 'owner' }, { name: 'swe9', kind: 'agent', id: 'swe9' }] }
+    assert.equal(apply(settings, body).result?.applied, 5)
+    assert.deepEqual(loadConfig(p.dir)?.members, ['SWE9'])
   })
 })
 

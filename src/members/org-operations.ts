@@ -39,5 +39,17 @@ export function lintOrgOperations(config: Config): readonly Finding[] {
       fix: `Take "${name}" out of config.json (the definition holds the one source), or write the definition's value there until the definition is the only copy`,
     }),
   )
-  return [...unread, ...differs]
+  const skipped = (operations.skippedAgents ?? []).map((agent) =>
+    makeFinding({
+      rule: 'M-ORG-OPERATIONS-MEMBER',
+      subject: agent.id,
+      severity: 'medium',
+      message:
+        agent.why === 'duplicate'
+          ? `The agent ${agent.id} of the org's definition (version ${operations.version}) has a label that another agent of the team has too (without regard to case), so it is not taken as a member`
+          : `The agent ${agent.id} of the org's definition (version ${operations.version}) has a label that cannot be a member's name (letters, digits, _ and -, up to 40, as the name of a session and a branch) or none, so it is not taken as a member`,
+      fix: `Give the agent ${agent.id} a label of its own that is a name of that kind in the next definition version (the label is the name the harness runs it under)`,
+    }),
+  )
+  return [...unread, ...skipped, ...differs]
 }
