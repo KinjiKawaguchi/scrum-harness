@@ -1,3 +1,4 @@
+import { defaultBranchOf } from './default-branch.ts'
 import type { PullRequestRead, TicketRead, TicketSource } from '../../ports/index.ts'
 import type { GhRun } from './gh.ts'
 
@@ -25,7 +26,7 @@ export function githubTicketSource(run: GhRun): TicketSource {
         const issue = JSON.parse(run(['issue', 'view', String(number), '-R', repo, '--json', 'title,body,state,comments,labels'])) as { title?: unknown; body?: unknown; state?: unknown; comments?: unknown; labels?: unknown }
         // `gh issue view` has no field for the issue's own author association (its comments have one); the REST API names it.
         const association = run(['api', `repos/${repo}/issues/${number}`, '--jq', '.author_association']).trim()
-        const defaultBranch = run(['repo', 'view', repo, '--json', 'defaultBranchRef', '--jq', '.defaultBranchRef.name']).trim()
+        const defaultBranch = defaultBranchOf(run, repo)
         if (typeof issue.title !== 'string' || defaultBranch === '') return null
         const comments = (Array.isArray(issue.comments) ? (issue.comments as readonly RawComment[]) : []).flatMap((comment) =>
           typeof comment.body === 'string' && typeof comment.createdAt === 'string' ? [{ body: comment.body, createdAt: comment.createdAt, authorAssociation: typeof comment.authorAssociation === 'string' ? comment.authorAssociation : '', ...(typeof comment.url === 'string' ? { url: comment.url } : {}) }] : [],

@@ -132,7 +132,7 @@ describe('the main checks through gh', () => {
   const run = (calls: string[]) => (args: readonly string[]): string => {
     calls.push(args.join(' '))
     const line = args.join(' ')
-    if (line.startsWith('repo view')) return 'main\n'
+    if (line === 'api repos/acme/app --jq .default_branch') return 'main\n'
     if (line.startsWith('api repos/acme/app/commits/main')) return `${sha}\n`
     if (line.includes('/check-runs')) {
       return [
