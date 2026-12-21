@@ -4,18 +4,20 @@ import type { TicketConfig } from '../tickets/config.ts'
 import { isBranchPrefix, isHandoffLabel, isMaxSessions, isReportMinutes } from '../tickets/config.ts'
 
 /**
- * The part of `launch` the org's definition may give: how the members' sessions are chosen and how many ticket sessions run, as plain values. It is laid over the
+ * The part of `launch` the org's definition may give: how the members' sessions are chosen and how many ticket sessions run, as plain values. `warningModel` is not one
+ * of them: it is what holds the cost down while the budget is at its warning, and a model the definition names there could not be told from a dearer one. It is laid over the
  * configuration file's own `launch`, one key at a time, and does not replace it: where a program, a folder, a file or an identity is, what a session is allowed to do,
  * and what is typed into a window stay the file's. A section that holds any key outside the ones below is refused whole, so that nothing a person did not read is
  * taken (undefined).
  */
 const SECTION_KEYS = ['defaults', 'members', 'ticket'] as const
-const SPEC_KEYS = ['product', 'model', 'effort', 'warningModel', 'startupSeconds', 'startupRetries'] as const
+const SPEC_KEYS = ['product', 'model', 'effort', 'startupSeconds', 'startupRetries'] as const
 const TICKET_RULES: Readonly<Record<'maxSessions' | 'branchPrefix' | 'handoffLabel' | 'remoteReportMinutes', (value: unknown) => boolean>> = {
-  maxSessions: isMaxSessions,
-  branchPrefix: isBranchPrefix,
-  handoffLabel: isHandoffLabel,
-  remoteReportMinutes: isReportMinutes,
+  // Each is called through a function: the ticket section and the members section import each other, so a rule is not yet defined when this table is made.
+  maxSessions: (value) => isMaxSessions(value),
+  branchPrefix: (value) => isBranchPrefix(value),
+  handoffLabel: (value) => isHandoffLabel(value),
+  remoteReportMinutes: (value) => isReportMinutes(value),
 }
 
 const onlyKeys = (raw: Record<string, unknown>, allowed: readonly string[]): boolean => Object.keys(raw).every((key) => allowed.includes(key))

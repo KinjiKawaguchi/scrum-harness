@@ -41,15 +41,15 @@ describe('the launch section', () => {
   it('takes every key it may give, and a value the file already has is no difference', () => {
     const same = take({ members: { SWE1: { product: 'claude-code', model: 'model-a' } }, ticket: { maxSessions: 2, branchPrefix: 'ticket/', handoffLabel: 'merge-ready' } })
     assert.deepEqual(same.orgOperations?.differs, [])
-    const all = take({ members: { SWE1: { product: 'codex', model: 'm', effort: 'low', warningModel: 'w', startupSeconds: 30, startupRetries: 2 } }, ticket: { maxSessions: 3, branchPrefix: 'work/', handoffLabel: 'ready', remoteReportMinutes: 20 } })
-    assert.deepEqual(all.launch?.members.SWE1, { dir: '/work/swe1', product: 'codex', model: 'm', effort: 'low', warningModel: 'w', startupSeconds: 30, startupRetries: 2 })
+    const all = take({ members: { SWE1: { product: 'codex', model: 'm', effort: 'low', startupSeconds: 30, startupRetries: 2 } }, ticket: { maxSessions: 3, branchPrefix: 'work/', handoffLabel: 'ready', remoteReportMinutes: 20 } })
+    assert.deepEqual(all.launch?.members.SWE1, { dir: '/work/swe1', product: 'codex', model: 'm', effort: 'low', startupSeconds: 30, startupRetries: 2 })
     assert.deepEqual({ ...all.launch?.ticket, repos: undefined, worktrees: undefined }, { ...file.launch?.ticket, maxSessions: 3, branchPrefix: 'work/', handoffLabel: 'ready', remoteReportMinutes: 20, repos: undefined, worktrees: undefined })
   })
 
   it('refuses the whole section for a key that is a place, a program, a permission, an identity or a text typed into a window', () => {
     const refused: readonly unknown[] = [
       { members: { SWE1: { dir: '/elsewhere' } } }, { members: { SWE1: { brief: '/x' } } }, { members: { SWE1: { handoff: '/x' } } }, { members: { SWE1: { configDir: '/x' } } },
-      { members: { SWE1: { user: 'alice' } } }, { members: { SWE1: { cargoTarget: '/x' } } }, { members: { SWE1: { permissions: 'skip' } } }, { members: { SWE1: { sandbox: 'danger-full-access' } } },
+      { members: { SWE1: { user: 'alice' } } }, { members: { SWE1: { cargoTarget: '/x' } } }, { members: { SWE1: { permissions: 'skip' } } }, { members: { SWE1: { warningModel: 'cheap' } } }, { defaults: { warningModel: 'cheap' } }, { budget: { warningModel: { codex: 'x' } } }, { members: { SWE1: { sandbox: 'danger-full-access' } } },
       { members: { SWE1: { trustDirectory: true } } }, { members: { SWE2: { continuation: { text: 'x' } } } }, { defaults: { dir: '/x' } }, { defaults: { permissions: 'skip' } },
       { ticket: { worktrees: '/x' } }, { ticket: { repos: { app: '/x' } } }, { ticket: { agent: 'Other' } }, { ticket: { daemonLogins: ['someone'] } }, { ticket: { daemonStart: 'x' } },
       { ticket: { requiredChecks: [] } }, { ticket: { machines: {} } }, { ticket: { grants: { command: ['/x'] } } }, { ticket: { trustedImports: ['/x'] } }, { ticket: { env: {} } }, { ticket: { scratch: [] } },
