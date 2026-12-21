@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { decideAction } from '../src/dispatch/decide.ts'
 import { lintAll } from '../src/findings/lint.ts'
 import { isWaitOver, waitedIssues, waitRefOf } from '../src/members/standby-wait.ts'
-import { pruneStandby, readStandby, standbyCommand, viewStandby, waitedByMember, type Standby } from '../src/members/standby.ts'
+import { leftOutOfCount, pruneStandby, readStandby, standbyCommand, viewStandby, waitedByMember, type Standby } from '../src/members/standby.ts'
 import { answer, close, parseNewRequest } from '../src/requests/model.ts'
 import type { OwnerRequest } from '../src/requests/types.ts'
 import { dispatchStep } from '../src/dispatch/run.ts'
@@ -170,5 +170,27 @@ describe('the dispatch step for a member that waits', () => {
     assert.match(stepWith([mark('app#5')]), /handed the next work to SWE1/)
     assert.match(stepWith([]), /Continue app#5 Ongoing job/)
     assert.match(stepWith([mark(undefined, { reason: 'ready work ran out' })]), /Continue app#5 Ongoing job/)
+  })
+})
+
+describe('what a standby that waits leaves out of the count of In Progress items', () => {
+  it('is the one issue it waits for when it is the member\'s own, and nothing else', () => {
+    const board = snapshot([doing(5), doing(6), doing(7, { assignee: 'SWE2' })])
+    assert.deepEqual([...leftOutOfCount([mark('app#5')], board, config, NOW)], ['app#5'])
+    assert.deepEqual([...leftOutOfCount([mark('app#7')], board, config, NOW)], [], 'an issue of someone else is not left out')
+    assert.deepEqual([...leftOutOfCount([mark('app#99')], board, config, NOW)], [])
+    assert.deepEqual([...leftOutOfCount([mark(undefined, { reason: 'ready work ran out' })], board, config, NOW)], [])
+  })
+
+  it('is, for a request that names no issue, the member\'s In Progress issue only when it has exactly one: it is no way to keep several', () => {
+    assert.deepEqual([...leftOutOfCount([mark(REQUEST)], snapshot([doing(5)]), config, NOW, [filed(null)])], ['app#5'])
+    assert.deepEqual([...leftOutOfCount([mark(REQUEST)], snapshot([doing(5), doing(6)]), config, NOW, [filed(null)])], [])
+  })
+
+  it('does not stop B-DOING-MANY for the other items: a member that waits and holds two more still raises it', () => {
+    const board = snapshot([doing(5), doing(6), doing(11)])
+    const found = lintAll({ snapshot: board, members: [], acks: [], config, now: NOW, standby: [mark('app#5')] }).active.filter((one) => one.rule === 'B-DOING-MANY')
+    assert.equal(found.length, 1)
+    assert.match(found[0]?.message ?? '', /SWE1 holds 2 In Progress items: app#6 app#11/)
   })
 })

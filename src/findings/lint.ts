@@ -52,7 +52,7 @@ import { readContinued, type Continued } from '../members/continued.ts'
 import { readOver, type OverRecord } from '../members/over-threshold.ts'
 import { lintContinued, lintOverThreshold, lintRefusedStarts, lintStartFailures } from '../members/rules.ts'
 import { activeFreeze, readFreeze, type Freeze } from '../freeze/freeze.ts'
-import { lintStandbyBusy, readStandby, viewStandby, waitedByMember, type Standby } from '../members/standby.ts'
+import { leftOutOfCount, lintStandbyBusy, readStandby, viewStandby, type Standby } from '../members/standby.ts'
 import { readStartFailures, type StartFailure } from '../members/start-failures.ts'
 import { lintLaunchConfig } from '../members/launch-check.ts'
 import { lintFreshness, lintTeamValue, lintTeamValues } from '../board/freshness.ts'
@@ -208,7 +208,7 @@ export function lintAll(ctx: LintContext): LintResult {
   // A member the lead keeps idle on purpose is no T-IDLE, and its busy time without an item is reported as a stale mark.
   const onStandby = viewStandby(ctx.standby ?? [], ctx.snapshot, ctx.config, ctx.now, latestAnswers(ctx.requests ?? []), ctx.requests ?? []).active
   // What a member's standby waits for is handed other work meanwhile (when the dispatch runs), so it is neither a second item of theirs nor a silence the lead must break.
-  const waitedItems = new Set(onStandby.flatMap((one) => [...waitedByMember(onStandby, ctx.snapshot, ctx.config, one.name, ctx.now, ctx.requests ?? [])]))
+  const waitedItems = leftOutOfCount(onStandby, ctx.snapshot, ctx.config, ctx.now, ctx.requests ?? [])
   const handedWork = dispatchOf(ctx.config).enabled ? new Set(onStandby.filter((one) => one.waitsFor !== undefined).map((one) => one.name)) : new Set<string>()
   const standbyNames = new Set(onStandby.map((one) => one.name))
   const findings = [

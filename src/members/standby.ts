@@ -91,6 +91,24 @@ export function waitedByMember(records: readonly Standby[], snapshot: Snapshot |
   return new Set((snapshot?.items ?? []).filter((item) => item.kind === 'issue' && item.state === 'OPEN' && item.assignee === name && item.status === config.statuses.doing).map(label))
 }
 
+/**
+ * The one issue of each member on a standby that waits, which the count of its In Progress items leaves out (B-DOING-MANY): the issue the wait stands for, when it is the
+ * member's own In Progress one; for a wait that names none, the member's In Progress issue when it has exactly one. Never more than one for a member, and never an issue of someone
+ * else, so a standby is no way to keep several In Progress issues.
+ */
+export function leftOutOfCount(records: readonly Standby[], snapshot: Snapshot | null, config: Config, now: Date, requests: readonly OwnerRequest[] = []): ReadonlySet<string> {
+  const own = (name: string) => (snapshot?.items ?? []).filter((item) => item.kind === 'issue' && item.state === 'OPEN' && item.assignee === name && item.status === config.statuses.doing)
+  const left = viewStandby(records, snapshot, config, now, new Map(), requests).active.flatMap((one) => {
+    if (one.waitsFor === undefined) return []
+    const named = waitedIssues(one.waitsFor, snapshot, requests)
+    const mine = own(one.name)
+    const waited = named.size > 0 ? mine.filter((item) => named.has(label(item))) : mine
+    const [only] = waited
+    return waited.length === 1 && only !== undefined && (named.size > 0 || mine.length === 1) ? [label(only)] : []
+  })
+  return new Set(left)
+}
+
 /** Drops the marks that have ended, so that a member that took an item and is idle again is not on standby without the lead saying so. */
 export function pruneStandby(path: string, snapshot: Snapshot | null, config: Config, now: Date, answers: ReadonlyMap<string, string> = new Map(), requests: readonly OwnerRequest[] = []): void {
   const records = readStandby(path)
