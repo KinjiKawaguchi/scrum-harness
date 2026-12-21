@@ -1,6 +1,8 @@
 import { parseReaderGate, type ReaderGateConfig } from './readergate/config.ts'
 import { parseFreeze, type FreezeConfig } from './freeze/leads.ts'
 import { parseMergeNotice, type MergeNoticeConfig } from './notices/config.ts'
+import { withOperations, type OrgOperations } from './config-operations.ts'
+import { readApplied } from './settings/applied.ts'
 import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -149,7 +151,7 @@ export const DEFAULT_DISPATCH: DispatchConfig = { enabled: false, baseBranch: 'm
 
 export type Config = ProjectConfig &
   Tuning &
-  Adapters & { /** The board's team field, read into each item (`item.team`) by a team that has no `team` section, so that it reads the same board copy as the teams that have one; it scopes nothing */ readonly boardTeamField?: string; readonly sprint?: SprintConfig; readonly dispatch?: DispatchConfig; readonly links?: LinksConfig; readonly alerts?: AlertsConfig; /** The lead of other teams on this machine reads their findings (see `otherteams/`) */ readonly otherTeams?: OtherTeamsConfig; readonly runtime?: RuntimeConfig; /** What the runtime section holds that is not read (M-RUNTIME-UNREAD) */ readonly runtimeProblems?: readonly string[]; readonly readerGate?: ReaderGateConfig; readonly team?: TeamScope; /** Who may freeze this team besides its lead (see freeze/leads.ts) */ readonly freeze?: FreezeConfig; readonly mergeNotice?: MergeNoticeConfig; readonly host?: string; /** The lead of the unit above this team, told by agent message when this team's lead has stood at a permission prompt for `waitingMinutes` (see team/lead-wait.ts) */ readonly upperLead?: PromptLead; /** How long ready work may wait unassigned with no member idle before the lead is told to add members (`waitHours`, 24 when absent, 0 for never; see team/staffing.ts) */ readonly staffing?: { readonly waitHours?: number }; /** The unit of the org definition this team is (`orgUnit`), when the unit's id is not the team's name in `runtime.talk.team` */ readonly orgUnit?: string; readonly claudeConfigDirs?: readonly string[]; readonly offBoard?: OffBoardScope; readonly launch?: LaunchConfig; readonly launchProblems?: readonly LaunchProblem[]; readonly adapters?: AdaptersConfig; readonly hookTools?: readonly string[] }
+  Adapters & { /** The board's team field, read into each item (`item.team`) by a team that has no `team` section, so that it reads the same board copy as the teams that have one; it scopes nothing */ readonly boardTeamField?: string; readonly sprint?: SprintConfig; readonly dispatch?: DispatchConfig; readonly links?: LinksConfig; readonly alerts?: AlertsConfig; /** The lead of other teams on this machine reads their findings (see `otherteams/`) */ readonly otherTeams?: OtherTeamsConfig; readonly runtime?: RuntimeConfig; /** What the runtime section holds that is not read (M-RUNTIME-UNREAD) */ readonly runtimeProblems?: readonly string[]; readonly readerGate?: ReaderGateConfig; readonly team?: TeamScope; /** Who may freeze this team besides its lead (see freeze/leads.ts) */ readonly freeze?: FreezeConfig; readonly mergeNotice?: MergeNoticeConfig; readonly host?: string; /** The lead of the unit above this team, told by agent message when this team's lead has stood at a permission prompt for `waitingMinutes` (see team/lead-wait.ts) */ readonly upperLead?: PromptLead; /** How long ready work may wait unassigned with no member idle before the lead is told to add members (`waitHours`, 24 when absent, 0 for never; see team/staffing.ts) */ readonly staffing?: { readonly waitHours?: number }; /** The unit of the org definition this team is (`orgUnit`), when the unit's id is not the team's name in `runtime.talk.team` */ readonly orgUnit?: string; /** What the org's definition gave this team to run with (`withOperations`); absent when it gave none */ readonly orgOperations?: OrgOperations; readonly claudeConfigDirs?: readonly string[]; readonly offBoard?: OffBoardScope; readonly launch?: LaunchConfig; readonly launchProblems?: readonly LaunchProblem[]; readonly adapters?: AdaptersConfig; readonly hookTools?: readonly string[] }
 
 /** The lead and the members, each name once (the lead may also be listed in `members`). */
 export const teamNamesOf = (config: Config): readonly string[] => [...new Set([config.techlead, ...config.members])]
@@ -185,7 +187,7 @@ const CLOCK = /^([01]\d|2[0-3]):[0-5]\d$/
 const OFFSET = /^[+-]\d{2}:\d{2}$/
 
 /** Validates the sprint config. If the shape differs, only this feature is stopped (undefined). */
-function parseSprint(raw: unknown): SprintConfig | undefined {
+export function parseSprint(raw: unknown): SprintConfig | undefined {
   if (typeof raw !== 'object' || raw === null) return undefined
   const record = raw as Record<string, unknown>
   const { checkpoints, utcOffset, pointsField, overrunField, pointBudgets } = record
@@ -318,7 +320,8 @@ export function configPath(dir: string = stateDir()): string {
 /** null if the config is absent or broken. The hook finishes without doing anything. */
 export function loadConfig(dir: string = stateDir()): Config | null {
   try {
-    return parseConfig(JSON.parse(readFileSync(configPath(dir), 'utf8')))
+    const config = parseConfig(JSON.parse(readFileSync(configPath(dir), 'utf8')))
+    return config === null ? null : withOperations(config, readApplied(join(dir, 'talk')), { sprint: parseSprint })
   } catch {
     return null
   }

@@ -1,3 +1,4 @@
+import { canonicalJson } from '../talk/canonical.ts'
 import type { Definition } from '../talk/definition.ts'
 import { readHanded, type Participant } from './handed.ts'
 
@@ -5,10 +6,10 @@ import { readHanded, type Participant } from './handed.ts'
  * Settings a node hands (`applySettings`) checked against the signed definition they come with. The harness takes nothing that decides from the node's word:
  * the team must be one the definition describes (it names an owner): owner and participants are worked out from the definition and settings that differ are
  * refused, so that a node that hands another party makes no one a member who decides. For a team it does not describe the harness takes nothing and refuses
- * (`owner`). A team's practices and each agent's job, brief and what it runs on are always the definition's.
+ * (`owner`). A team's practices and operations and each agent's job, brief and what it runs on are always the definition's.
  */
 
-export type SettingsRefusal = 'malformed' | 'owner' | 'participants' | 'agents' | 'practices' | 'custody'
+export type SettingsRefusal = 'malformed' | 'owner' | 'participants' | 'agents' | 'practices' | 'operations' | 'custody'
 
 /** What the harness keeps once it has applied settings: the definition's own values, never the handed ones where they could differ. */
 export type AppliedSettings = {
@@ -16,6 +17,7 @@ export type AppliedSettings = {
   readonly participants: readonly Participant[]
   readonly talkCustody: readonly string[]
   readonly practices?: string
+  readonly operations?: Readonly<Record<string, unknown>>
 }
 
 export type Checked = { readonly ok: true; readonly settings: AppliedSettings } | { readonly ok: false; readonly reason: SettingsRefusal }
@@ -40,6 +42,15 @@ export function participantOf(definition: Definition, name: string, id: string):
   if (agent === undefined) return null
   const { job, brief, runsOn } = agent.settings
   return { name, kind: 'agent', id, ...(job === null ? {} : { job }), ...(brief === null ? {} : { brief }), ...(runsOn === null ? {} : { runsOn }) }
+}
+
+/** Whether two JSON values are the same one in the canonical form the definition is signed in; a value that has none (a fraction) is not the definition's. */
+function isSameValue(handed: unknown, defined: unknown): boolean {
+  try {
+    return canonicalJson(handed) === canonicalJson(defined)
+  } catch {
+    return false
+  }
 }
 
 const isSameParticipant = (a: Participant, b: Participant): boolean => JSON.stringify(a) === JSON.stringify(b)
@@ -85,7 +96,9 @@ export function checkSettings(raw: unknown, definition: Definition, team: string
   const problem = participantsProblem(handed.participants, definedParticipants(definition, entry?.participants ?? {}))
   if (problem !== null) return refuse(problem)
   if ((handed.practices ?? null) !== (entry?.practices ?? null)) return refuse('practices')
+  const operations = entry?.operations ?? null
+  if (!isSameValue(handed.operations ?? null, operations)) return refuse('operations')
   if (custodyProblem(handed.talkCustody, unit?.talkCustody ?? null)) return refuse('custody')
   const talkCustody = [...new Set(handed.talkCustody)].toSorted()
-  return { ok: true, settings: { owner, participants: handed.participants, talkCustody, ...(handed.practices === undefined ? {} : { practices: handed.practices }) } }
+  return { ok: true, settings: { owner, participants: handed.participants, talkCustody, ...(handed.practices === undefined ? {} : { practices: handed.practices }), ...(operations === null ? {} : { operations }) } }
 }

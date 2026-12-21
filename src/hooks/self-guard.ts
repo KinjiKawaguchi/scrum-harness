@@ -88,8 +88,11 @@ function guardInputs(p: Paths): readonly string[] {
   return [p.shellPatterns, dirname(p.shellPatterns), p.dir, ...above]
 }
 
-/** The names that only the guard's own files have, whatever folder a variable stands for in front of them. */
-const PROTECTED_FILES = ['config.json', 'shell-patterns']
+/** The names that only the guard's own files have, whatever folder a variable stands for in front of them: the configuration, the settings the org's definition gave it (`talk/applied-settings.json`), and the file of patterns. */
+const PROTECTED_FILES = ['config.json', 'applied-settings.json', 'shell-patterns']
+
+/** The files that make up the configuration a team runs with: the file, and the settings the org's definition gave. */
+const CONFIGURATION_FILES = ['config.json', 'applied-settings.json']
 
 /** Whether the parts of a path that are written out (what is not a variable or a substitution) name a protected file: `$dir/config.json`, `${base}/talk/inbox/x`. */
 function namesProtected(path: string): boolean {
@@ -135,7 +138,7 @@ function isProtectedWord(word: string, p: Paths, cwd: string | null = null, refu
   const path = expanded(word.replace(/^of=/, ''), p, cwd, reassigned)
   if (path.includes('$')) return namesProtected(path) || refusesUnknownTargets
   if (path.startsWith('/')) return isProtected(path, p) || namesStoreFile(path)
-  if (cwd === UNTRACED) return !path.startsWith('-') && (namesStoreFile(path) || path.split('/').includes('config.json'))
+  if (cwd === UNTRACED) return !path.startsWith('-') && (namesStoreFile(path) || path.split('/').some((segment) => CONFIGURATION_FILES.includes(segment)))
   if (cwd !== null && !path.startsWith('-') && isProtected(resolve(cwd, path), p)) return true
   return namesStoreFile(path)
 }

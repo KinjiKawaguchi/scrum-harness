@@ -11,6 +11,8 @@ export type TeamEntry = {
   readonly owner: string | null
   readonly participants: Readonly<Record<string, string>> | null
   readonly practices: string | null
+  /** How the team runs, by section (`team.operations`): each a JSON object shaped as the same section of the harness's configuration. Null when the definition says none */
+  readonly operations: Readonly<Record<string, unknown>> | null
 }
 
 export type AgentSettingsEntry = { readonly job: string | null; readonly brief: string | null; readonly runsOn: RunsOn | null }
@@ -27,8 +29,8 @@ function participantsOf(value: unknown): Readonly<Record<string, string>> | null
 /** A unit's `team`, or null for a unit that has none. */
 export function teamEntryOf(unit: Record<string, unknown>): TeamEntry | null {
   if (!isRecord(unit.team)) return null
-  const { owner, participants, practices } = unit.team
-  return { owner: textOrNull(owner), participants: participantsOf(participants), practices: textOrNull(practices) }
+  const { owner, participants, practices, operations } = unit.team
+  return { owner: textOrNull(owner), participants: participantsOf(participants), practices: textOrNull(practices), operations: isRecord(operations) ? operations : null }
 }
 
 function runsOnOf(value: unknown): RunsOn | null {
