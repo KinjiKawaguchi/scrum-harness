@@ -69,3 +69,16 @@ export function parseAlerts(raw: unknown): AlertsConfig | undefined {
     ...(mainWatch === undefined ? {} : { mainWatch: parseMainWatch(mainWatch) as MainWatchConfig }),
   }
 }
+
+/**
+ * The alerts section as the org's definition gives it, or undefined for a shape it does not have. `isDesktopEnabled` is a setting of the machine the harness runs on
+ * (whether it can show a desktop notification), so the definition does not give it: a section that holds it is refused, and the value in use is the configuration file's
+ * (`own`), or the default when the file has none.
+ */
+export function parseAlertsFromDefinition(raw: unknown, own: unknown): AlertsConfig | undefined {
+  if (typeof raw !== 'object' || raw === null || 'isDesktopEnabled' in raw) return undefined
+  const parsed = parseAlerts(raw)
+  if (parsed === undefined) return undefined
+  const ownDesktop = typeof own === 'object' && own !== null ? (own as Partial<AlertsConfig>).isDesktopEnabled : undefined
+  return { ...parsed, isDesktopEnabled: typeof ownDesktop === 'boolean' ? ownDesktop : DEFAULT_ALERTS.isDesktopEnabled }
+}

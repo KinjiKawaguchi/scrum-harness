@@ -24,7 +24,7 @@ export type OrgOperations = {
 }
 
 /** The sections that can be taken from the definition, each with the reader that checks its shape (the one the file's section goes through), undefined for a shape it refuses. */
-export type SectionReaders = Readonly<Record<string, (raw: unknown) => unknown>>
+export type SectionReaders = Readonly<Record<string, (raw: unknown, own: unknown) => unknown>>
 
 const isSame = (a: unknown, b: unknown): boolean => {
   try {
@@ -41,14 +41,14 @@ function readSections(config: Config, operations: Readonly<Record<string, unknow
   const differs: string[] = []
   const sections: Record<string, unknown> = {}
   for (const [name, raw] of Object.entries(operations)) {
-    const value = Object.hasOwn(readers, name) ? readers[name]?.(raw) : undefined
+    const own = (config as Record<string, unknown>)[name]
+    const value = Object.hasOwn(readers, name) ? readers[name]?.(raw, own) : undefined
     if (value === undefined) {
       unread.push(name)
       continue
     }
     taken.push(name)
     sections[name] = value
-    const own = (config as Record<string, unknown>)[name]
     if (own !== undefined && !isSame(own, value)) differs.push(name)
   }
   return { sections, taken, unread, differs }

@@ -26,7 +26,7 @@ export function lintOrgOperations(config: Config): readonly Finding[] {
       rule: 'M-ORG-OPERATIONS-UNREAD',
       subject: name,
       severity: 'medium',
-      message: `The org's definition (version ${operations.version}) gives the team a section "${name}" under operations that this harness cannot take: it is not a section it reads from the definition, or its shape is not the one the section has. The team runs without it`,
+      message: `The org's definition (version ${operations.version}) gives the team a section "${name}" under operations that this harness cannot take: it is not a section it reads from the definition, or its shape is not the one the section has (or it holds a setting that belongs to the machine, such as isDesktopEnabled). The team runs without it`,
       fix: `Correct "${name}" in the unit's team operations of the definition (the same shape as the section of config.json), or take it out`,
     }),
   )
