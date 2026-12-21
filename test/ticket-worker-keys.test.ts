@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { parseGrants } from '../src/adapters/agency/grants.ts'
 import { agencyWorkerKeys, publicKeyOf } from '../src/adapters/agency/worker-keys.ts'
 import { parseConfig, type Config } from '../src/config.ts'
-import type { RemoteHost } from '../src/ports/index.ts'
+import type { RemoteHost, WorkerKeyPlan } from '../src/ports/index.ts'
 import { paths } from '../src/store.ts'
 import { parseTicket } from '../src/tickets/config.ts'
 import { createEpicTeam, makeKeyHere, overlaid, removeTeamConfig, writeTeamConfig } from '../src/tickets/epic-team.ts'
@@ -175,7 +175,18 @@ describe('the key of a Worker on a machine', () => {
 
   it('takes a keys section of two absolute paths and nothing else', () => {
     assert.ok(parseMachines({ a: { keys: KEYS } }))
-    for (const bad of [{ agency: 'agency', dir: '/k' }, { agency: '/a' }, { agency: '/a', dir: '/k', x: 1 }, { agency: '/a', dir: '/k/../x' }, null, 'x']) assert.equal(parseMachines({ a: { keys: bad } }), null, JSON.stringify(bad))
+    for (const bad of [{ agency: 'agency', dir: '/k' }, { agency: '/a' }, { agency: '/a', dir: '/k', x: 1 }, { agency: '/a', dir: '/k/../x' }, { agency: '/a', dir: '/k', nodeDir: 'data' }, { agency: '/a', dir: '/k', nodeDir: '/d/../x' }, { agency: '/a', dir: '/k', nodeDir: 3 }, null, 'x']) assert.equal(parseMachines({ a: { keys: bad } }), null, JSON.stringify(bad))
+    assert.ok(parseMachines({ a: { keys: { ...KEYS, nodeDir: '/srv/agency-node/data' } } }), 'the node\'s data directory is one more absolute path')
+  })
+
+  it('carries the data directory of the node there into the plan, and into the program\'s own words with --dir', () => {
+    const config = parseConfig({ ...base, techlead: 'Lead', members: [], runtime: { talk: { enabled: true, rootKey: world().root.publicKey, owner: 'o', org: 'acme', team: 'epic-808' } }, launch: { tmuxSession: 't', defaults: {}, members: {}, ticket: { worktrees: '/w', repos: { app: '/a' }, agent: 'Epic808Worker', machines: { rack: { keys: { ...KEYS, nodeDir: '/srv/node/data' } }, desk: { keys: KEYS } } } } }) as Config
+    const rack = keyPlanOf(config, 'rack') as WorkerKeyPlan
+    assert.equal(rack.nodeDir, '/srv/node/data')
+    assert.equal('nodeDir' in (keyPlanOf(config, 'desk') as WorkerKeyPlan), false, 'a machine with no data directory runs the program as before')
+    const calls: (readonly string[])[] = []
+    agencyWorkerKeys((_command, args) => (calls.push(args), { status: 0, stdout: 'Its public key: PUB=', stderr: '' })).make(rack)
+    assert.deepEqual(calls[0]?.slice(0, 4), ['agent-key', 'new', '--dir', '/srv/node/data'])
   })
 })
 

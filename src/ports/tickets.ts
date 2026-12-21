@@ -66,6 +66,8 @@ export type AgentGrants = {
 /** What it takes to make the key of a team's ticket Worker on one machine. */
 export type WorkerKeyPlan = {
   readonly agency: string
+  /** The node's data directory on that machine, passed as `--dir`; none: the node's own default */
+  readonly nodeDir?: string
   readonly file: string
   readonly org: string
   readonly team: string
