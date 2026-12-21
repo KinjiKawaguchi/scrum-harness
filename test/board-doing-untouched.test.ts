@@ -74,3 +74,33 @@ describe('the update time of an item', () => {
     assert.equal('updatedAt' in (normalizeNodes([node({})])[0] ?? {}), false)
   })
 })
+
+describe('T-DOING-UNTOUCHED in a team made for one Epic', () => {
+  const forEpic = (extra: object = {}) => ({ ...config, launch: { tmuxSession: 't', members: {}, defaults: {}, ticket: { worktrees: '/w', repos: {}, agent: 'W', epic: 'acme/app#100', ...extra } } }) as unknown as Config
+  const epicItem = issue(100, { title: 'Epic 100' })
+  const held = (item: ReturnType<typeof doing>) => lintDoingUntouched(snapshot([epicItem, item]), [], forEpic(), NOW)
+
+  it('names an item under its Epic that is held by someone who is not a member, that no session works on and nothing touched, and says to hand it back', () => {
+    const found = held(doing(5, 30, { assignee: 'alice', epic: 'app#100' }))
+    assert.equal(found.length, 1)
+    assert.match(found[0]?.message ?? '', /app#5 is In Progress for alice, but nothing touched it for 30 hours \(no update of the issue or its pull request, and no ticket session works on it\)/)
+    assert.match(found[0]?.fix ?? '', /set-status 5 Next to hand it back \(and clear the assignee\), so that the dispatch takes it; or, if alice works on it, say in the issue/)
+  })
+
+  it('counts an item at any level under the Epic, and leaves out one that a session works on, one that was touched, one under another Epic, and an epic', () => {
+    const middle = issue(110, { epic: 'app#100', subIssues: 1 })
+    const deep = doing(111, 30, { assignee: 'alice', epic: 'app#110' })
+    assert.equal(lintDoingUntouched(snapshot([epicItem, middle, deep]), [], forEpic(), NOW).length, 1)
+    assert.deepEqual(lintDoingUntouched(snapshot([epicItem, doing(5, 30, { assignee: 'alice', epic: 'app#100' })]), [], forEpic(), NOW, new Set(['app#5'])), [])
+    assert.deepEqual(held(doing(5, 2, { assignee: 'alice', epic: 'app#100' })), [])
+    assert.deepEqual(held(doing(5, 30, { assignee: 'alice', epic: 'app#200' })), [])
+    assert.deepEqual(held(doing(5, 30, { assignee: 'alice' })), [])
+    assert.deepEqual(held(doing(5, 30, { assignee: null, epic: 'app#100' })), [])
+  })
+
+  it('is as before for a team that is not made for one Epic, and for one that routes by `epics`', () => {
+    const item = doing(5, 30, { assignee: 'alice', epic: 'app#100' })
+    assert.deepEqual(lintDoingUntouched(snapshot([epicItem, item]), [], config, NOW), [])
+    assert.deepEqual(lintDoingUntouched(snapshot([epicItem, item]), [], forEpic({ epics: { 'acme/app#100': { worktrees: '/x' } } }), NOW), [])
+  })
+})

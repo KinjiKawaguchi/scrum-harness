@@ -369,6 +369,19 @@ describe('scrum ticket start and the board', () => {
     assert.deepEqual(b.written, ['assign 42 Alice', 'status 42 In Progress'])
   })
 
+  it('takes the item for the member the team dispatches for when no member is named, as a started one is', () => {
+    const dispatching = parseConfig({ ...base, techlead: 'Lead', members: ['Alice'], launch: { ...launch, ticket: { ...ticket, dispatch: { machine: 'box', as: 'Alice' } } } }) as Config
+    const b = boardWorld({ status: 'Next' })
+    assert.match(startTicket(dispatching, b.ports, depsOf(b.p), 'app#42', false), /^app-42: started/)
+    assert.deepEqual(b.written, ['assign 42 Alice', 'status 42 In Progress'])
+    const taken = boardWorld({ assignee: 'Bob', status: 'In Progress' })
+    assert.match(startTicket(dispatching, taken.ports, depsOf(taken.p), 'app#42', false), /not started: app#42 is assigned to Bob/)
+    assert.deepEqual(taken.written, [])
+    const named = boardWorld({ status: 'Next' })
+    assert.match(startTicket(dispatching, named.ports, { ...depsOf(named.p), starter: 'Bob' }, 'app#42', false), /^app-42: started/)
+    assert.deepEqual(named.written, ['assign 42 Bob', 'status 42 In Progress'])
+  })
+
   it('does not take it when the launch refused after the ticket was found fit', () => {
     const b = boardWorld({ status: 'Next' })
     const refusing = { ...b.ports, worktrees: { ...b.ports.worktrees, add: () => { throw new Error('disk full') } } }
