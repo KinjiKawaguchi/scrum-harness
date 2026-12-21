@@ -16,13 +16,13 @@ export const OTHER_TEAMS_KEPT_MS = 2 * 60_000
 
 type Kept = { readonly at: string; readonly findings: readonly Finding[] }
 
-type OfTeam = { readonly team: string; readonly finding: Finding }
+export type OfTeam = { readonly team: string; readonly finding: Finding }
 
 /**
  * The findings as the lead reads them, each named with its team: the team in the subject, the key (so that it is told once) and the message. Teams that share a board
  * raise the same finding of it; one that reads the same in several teams is shown once, with all their names.
  */
-function namedFor(found: readonly OfTeam[]): readonly Finding[] {
+export function namedFor(found: readonly OfTeam[]): readonly Finding[] {
   const groups = Map.groupBy(found, ({ finding }) => `${finding.key}\n${finding.message}`)
   return [...groups.values()].map((group) => {
     const teams = group.map(({ team }) => team).toSorted()
@@ -43,7 +43,7 @@ function unreadReason(ctx: LintContext, p: Paths, config: Config, now: Date): st
 }
 
 /** A team's high and medium findings, read without writing anything into its folder; one finding for the team when its folder is not read. */
-function findingsOfTeam(dir: string, now: Date, sessions: SessionDirectory): readonly OfTeam[] {
+export function findingsOfTeam(dir: string, now: Date, sessions: SessionDirectory): readonly OfTeam[] {
   const team = basename(dir)
   let parsed: Config | null
   try {
@@ -65,7 +65,7 @@ function findingsOfTeam(dir: string, now: Date, sessions: SessionDirectory): rea
 }
 
 /** The sessions' signals are the machine's, not a team's: read them once for all the teams. */
-const onceOnly = (sessions: SessionDirectory): SessionDirectory => {
+export const onceOnly = (sessions: SessionDirectory): SessionDirectory => {
   let signals: ReturnType<SessionDirectory['signals']> | undefined
   return { ...sessions, signals: () => (signals ??= sessions.signals()) }
 }

@@ -23,6 +23,7 @@ import {
   type Flags,
 } from './cli-commands.ts'
 import { alertsCommand } from './alerts/command.ts'
+import { otherTeamsCommand } from './otherteams/command.ts'
 import { configPath, dispatchOf, loadConfig, stateDir, teamNamesOf, type Config } from './config.ts'
 import { dispatchOnce, formatOnce } from './dispatch/once.ts'
 import { guarded } from './hooks/fail-closed.ts'
@@ -90,6 +91,7 @@ const USAGE = `scrum: check the GitHub Project board and member activity
   scrum points                      points, budget, effort, and overrun of In Progress issues
   scrum link-prs [--dry-run]        list open PRs between the markers in the body of the issue each one points to (the watch runs it too when links.enabled; --dry-run only shows the plan)
   scrum alerts                      advance the stall detection (E-STALL, Q-EMPTY) once; the scheduler (scrum schedule) runs it every 5 minutes
+  scrum other-teams                 the high and medium findings of the teams whose state folders are next to this one, as JSON (what a lead on another machine asks over ssh: otherTeams.machines)
   scrum dispatch --once [<name>...] for idle members, pick the next work once, write it to the board, and print the text to send (for members already idle right after enabling dispatch)
   scrum checkpoint                  record the last checkpoint not yet recorded (the watch also records it)
   scrum board <add|move|take|release>  Add an issue to the board, or hand an item to another team (when the board is shared); take an item to work on (In Progress, assigned to you) or give it back. Run it with no arguments for the shape
@@ -396,6 +398,8 @@ async function main(argv: readonly string[]): Promise<number> {
         const broken = result.broken.map((one) => `${one.repo}#${one.issue}: the markers are broken (only one of them, two or more pairs, or in reverse order). Not rewritten`)
         return [...lines, ...broken, `${result.planned.length} planned, ${result.applied.length} rewritten, ${result.skipped.length} skipped, ${result.broken.length} with broken markers`].join('\n')
       })
+    case 'other-teams':
+      return needConfig((c, ports) => otherTeamsCommand(p, c, new Date(), ports.sessions))
     case 'alerts':
       return needConfig((c, ports) => alertsCommand(p, c, new Date(), ports))
     case 'dispatch':

@@ -68,6 +68,7 @@ import { readMainRecord, type MainRecord } from '../mainwatch/record.ts'
 import { readReaderRecord, type ReaderRecord } from '../readergate/record.ts'
 import { lintReaderWaits } from '../readergate/rules.ts'
 import { lintOrphanGrants, lintWorkerKeys, readGrantRecord, type GrantRecord } from '../tickets/grants.ts'
+import { readMachines } from '../otherteams/machines.ts'
 import { readOtherTeams } from '../otherteams/read.ts'
 import { epicTeamNames } from '../tickets/epics.ts'
 import { lintRemovedAgents } from '../requests/removed-agents.ts'
@@ -359,6 +360,6 @@ export function loadContext(p: Paths, config: Config, now: Date, sessions: Sessi
     talkDefinitionRefusal: readDefinitionRefusal(p.talk),
     refreshFailure: readRefreshFailure(p.refreshFailure),
     teamsInUse: teamsInUseOf(now),
-    otherTeams: isReadOnly ? [] : readOtherTeams(p, config, now, sessions),
+    otherTeams: isReadOnly ? [] : [...readOtherTeams(p, config, now, sessions), ...readMachines(p, config, now)],
   }
 }

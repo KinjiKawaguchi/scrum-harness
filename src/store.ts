@@ -93,6 +93,7 @@ export function paths(dir: string = stateDir(), drop: string | undefined = proce
     /** The pull requests that wait for the reader's PASS, as the last refresh found them (see readergate/record.ts) */
     readerGate: join(dir, 'cache', 'reader-gate.json'),
     otherTeams: join(dir, 'cache', 'other-teams.json'),
+    otherMachines: join(dir, 'cache', 'other-machines'),
     /** The sessions whose login was refused and have not worked since, one file per session (see team/auth-refusal.ts) */
     authRefusals: dropped('auth-refusals'),
     /** The shell commands each session is still waiting for, one file per session (see team/shell-wait.ts) */
