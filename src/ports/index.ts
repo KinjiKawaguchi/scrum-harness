@@ -12,6 +12,7 @@ import type { MachineProbe } from './machine-load.ts'
 import type { MemberHost } from './members.ts'
 import type { Product } from '../members/config.ts'
 import type { ReaderGate } from './reader-gate.ts'
+import type { PassCheckSource } from './pass-check.ts'
 import type { PassPoster } from './pass-post.ts'
 import type { MainChecks } from './main-checks.ts'
 import type { SessionDirectory } from './sessions.ts'
@@ -79,6 +80,7 @@ export type Ports = {
   readonly readerGate: ReaderGate
   /** The state of a pull request, and the posting of a reader's PASS on it (see readergate/post.ts) */
   readonly passPoster: PassPoster
+  readonly passCheck: PassCheckSource
   /** Which ticket a ticket is a sub-issue of */
   readonly ticketTree: TicketTree
   /** The worktrees of ticket sessions */
