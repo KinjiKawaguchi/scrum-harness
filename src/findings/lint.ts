@@ -47,6 +47,8 @@ import type { BudgetStatus } from '../ports/index.ts'
 import { readMemberSources, type MemberSource } from '../members/funding.ts'
 import { lintGraphqlAllowance, lintGraphqlUse } from '../board/allowance.ts'
 import { readUse, summarizeUse, type UseSummary } from '../board/graphql-use.ts'
+import { lintScopes } from '../board/scope-lint.ts'
+import { readScopes, type ScopesRead } from '../board/scopes.ts'
 import { sharedDir } from '../board/shared.ts'
 import { readCostRecord, type CostRecord } from '../board/shared.ts'
 import { readContinued, type Continued } from '../members/continued.ts'
@@ -148,6 +150,8 @@ export type LintContext = {
   readonly leadTold?: LeadToldRecord | null
   /** The kind of account the configured merge-notice account is, from the latest comment of it that was read */
   readonly noticeAccount?: NoticeAccount | null
+  /** What the teams of the machine say of their scopes on the board; null when the teams do not share a folder */
+  readonly scopes?: ScopesRead | null
   /** The state changes of every session of the team (the state log), for the time since a member was last busy */
   readonly stateMarks?: readonly StateMark[]
   /** The items In Progress that no ticket session works on (M-TICKET-ORPHAN) */
@@ -226,6 +230,7 @@ export function lintAll(ctx: LintContext): LintResult {
     ...lintShellWaits(ctx.shellRuns ?? [], ctx.now),
     ...lintLeadAbove(ctx.members, ctx.config, ctx.now),
     ...lintNoticeAccount(ctx.noticeAccount ?? null, ctx.config),
+    ...lintScopes(ctx.scopes ?? null, ctx.stateDir ?? '', ctx.now),
     ...lintReaderWaits(ctx.readerGate ?? null, ctx.config, ctx.now),
     ...lintSprint(snapshot, ctx.history ?? EMPTY_HISTORY, ctx.config, ctx.now, ctx.busyMinutes),
     ...lintDispatch(ctx.dispatches ?? [], ctx.config, ctx.now, subordinates, ctx.snapshot, ctx.seen ?? {}),
@@ -351,6 +356,7 @@ export function loadContext(p: Paths, config: Config, now: Date, sessions: Sessi
     graphqlCounted: graphqlCountedBy(now),
     standby: readStandby(p.memberStandby),
     noticeAccount: readNoticeAccount(p.noticeState),
+    scopes: sharedDir() === null ? null : readScopes(sharedDir() as string),
     freeze: readFreeze(p.freeze),
     overThreshold: readOver(p.memberOver),
     memberSources: readMemberSources(p.memberSources),
