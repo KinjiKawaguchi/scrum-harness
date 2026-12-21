@@ -2,10 +2,10 @@ import type { Config } from '../config.ts'
 import { makeFinding, type Finding } from '../findings/types.ts'
 
 /**
- * What the org's definition gave the team to run with (`units[].team.operations`, taken by `loadConfig`) and the configuration file's own sections:
+ * What the org's definition gave the team to run with (`units[].team.workingSettings`, taken by `loadConfig`) and the configuration file's own sections:
  * M-ORG-OPERATIONS-UNREAD (medium) for a section the definition gives that the harness cannot take (a name it does not know, or a shape its reader refuses), so
  * the team runs without it, and M-ORG-OPERATIONS-DIFF (low) for a section both have with different values, where the definition's is the one in use and the
- * file's is a stale copy. Nothing while the definition gives no operations.
+ * file's is a stale copy. Nothing while the definition gives no working settings.
  */
 export function lintOrgOperations(config: Config): readonly Finding[] {
   const operations = config.orgOperations
@@ -26,8 +26,8 @@ export function lintOrgOperations(config: Config): readonly Finding[] {
       rule: 'M-ORG-OPERATIONS-UNREAD',
       subject: name,
       severity: 'medium',
-      message: `The org's definition (version ${operations.version}) gives the team a section "${name}" under operations that this harness cannot take: it is not a section it reads from the definition, or its shape is not the one the section has (or it holds a setting that belongs to the machine, such as isDesktopEnabled). The team runs without it`,
-      fix: `Correct "${name}" in the unit's team operations of the definition (the same shape as the section of config.json), or take it out`,
+      message: `The org's definition (version ${operations.version}) gives the team a section "${name}" under workingSettings that this harness cannot take: it is not a section it reads from the definition, or its shape is not the one the section has (or it holds a setting that belongs to the machine, such as isDesktopEnabled). The team runs without it`,
+      fix: `Correct "${name}" in the unit's team workingSettings of the definition (the same shape as the section of config.json), or take it out`,
     }),
   )
   const differs = operations.differs.map((name) =>
