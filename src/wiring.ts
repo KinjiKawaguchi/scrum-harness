@@ -29,6 +29,7 @@ import { linuxFreeMemoryMB } from './adapters/linux/memory.ts'
 import { linuxNotifier } from './adapters/linux/notify.ts'
 import { macosFreeMemoryMB } from './adapters/macos/memory.ts'
 import { machineProbe } from './adapters/system/machine-load.ts'
+import { ownLoadPerCpu } from './adapters/system/own-load.ts'
 import type { MachineProbe } from './ports/machine-load.ts'
 import { runAsUser } from './adapters/as-user.ts'
 import { realRun, type Run } from './adapters/run.ts'
@@ -85,8 +86,9 @@ export const buildWorkerKeys = (): WorkerKeys => agencyWorkerKeys(realRun)
 
 /** The probe of this machine's load: the free memory is read as the system tells it. Reads nothing on a system that is neither. */
 export function buildMachineProbe(platform: NodeJS.Platform = process.platform): MachineProbe {
-  if (platform === 'darwin') return machineProbe(() => macosFreeMemoryMB(realRun))
-  if (platform === 'linux') return machineProbe(() => linuxFreeMemoryMB())
+  const own = (): number | null => (typeof process.getuid === 'function' ? ownLoadPerCpu(realRun, process.getuid(), process.pid) : null)
+  if (platform === 'darwin') return machineProbe(() => macosFreeMemoryMB(realRun), own)
+  if (platform === 'linux') return machineProbe(() => linuxFreeMemoryMB(), own)
   return { read: () => null }
 }
 

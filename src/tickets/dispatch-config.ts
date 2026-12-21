@@ -19,7 +19,7 @@ export type TicketDispatch = {
   readonly minFreeDiskMB: number
   /** The folders whose disks are measured against `minFreeDiskMB`: the disk each holds, so a session's builds, which may go to another disk than the worktrees, are watched too. None: the folder of the worktrees */
   readonly diskPaths?: readonly string[]
-  /** No session is started while the load of the last minute per CPU is above this */
+  /** No session is started while the processes of the user the harness runs as that are running or waiting on the disk, per CPU, are more than this (the load of what other users run on a shared machine does not count) */
   readonly maxLoadPerCpu: number
 }
 
