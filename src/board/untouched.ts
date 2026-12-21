@@ -1,5 +1,5 @@
 import { SCRUM_CLI } from '../cli-path.ts'
-import { teamNamesOf, type Config } from '../config.ts'
+import { teamMemberNamed, type Config } from '../config.ts'
 import { makeFinding, type Finding } from '../findings/types.ts'
 import { isTeamOfOneEpic } from '../tickets/epic-sharing.ts'
 import { isInTeamEpicScope } from '../tickets/scope.ts'
@@ -47,7 +47,6 @@ function lastTouchedAt(item: BoardItem, items: readonly BoardItem[]): Date | nul
  */
 export function lintDoingUntouched(snapshot: Snapshot | null, marks: readonly StateMark[], config: Config, now: Date, held: ReadonlySet<string> = new Set()): readonly Finding[] {
   const items = snapshot?.items ?? []
-  const members = new Set(teamNamesOf(config))
   const limit = now.getTime() - config.doingStaleHours * HOUR_MS
   const ticket = config.launch?.ticket
   const itemOf = itemsByRef(items)
@@ -55,11 +54,12 @@ export function lintDoingUntouched(snapshot: Snapshot | null, marks: readonly St
   return items.flatMap((item) => {
     if (item.kind !== 'issue' || item.state !== 'OPEN' || item.status !== config.statuses.doing || isEpic(item, items)) return []
     if (item.assignee === null || item.assignee === sharedTicketAgentOf(config)) return []
-    const isMember = members.has(item.assignee)
+    const member = teamMemberNamed(config, item.assignee)
+    const isMember = member !== undefined
     if (!isMember && (held.has(label(item)) || !isUnderTeamEpic(item))) return []
     const touched = lastTouchedAt(item, items)
     if (touched === null || touched.getTime() > limit) return []
-    const active = isMember ? lastActiveAt(marks, item.assignee, now) : null
+    const active = member === undefined ? null : lastActiveAt(marks, member, now)
     if (active !== null && active.getTime() > limit) return []
     const hours = Math.floor((now.getTime() - touched.getTime()) / HOUR_MS)
     const sign = isMember ? `${item.assignee} was not busy` : `no ticket session works on it`

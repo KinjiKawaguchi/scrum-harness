@@ -103,4 +103,9 @@ describe('T-DOING-UNTOUCHED in a team made for one Epic', () => {
     assert.deepEqual(lintDoingUntouched(snapshot([epicItem, item]), [], config, NOW), [])
     assert.deepEqual(lintDoingUntouched(snapshot([epicItem, item]), [], forEpic({ epics: { 'acme/app#100': { worktrees: '/x' } } }), NOW), [])
   })
+
+  it('takes an assignee spelled in another case for the member: it is judged by what that member did', () => {
+    assert.equal(lint([doing(5, 9, { assignee: 'swe1' })], [mark('SWE1', 'idle', 8)]).length, 1)
+    assert.deepEqual(lint([doing(5, 9, { assignee: 'swe1' })], [mark('SWE1', 'busy', 3), mark('SWE1', 'idle', 2)]), [])
+  })
 })
