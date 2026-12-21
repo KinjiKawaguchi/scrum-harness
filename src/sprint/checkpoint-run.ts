@@ -6,6 +6,9 @@ import { appendLine, logError, releaseLock, tryLock, type Paths } from '../store
 import { planMarks, type Mark } from './marks.ts'
 import { appendRecord, buildRecord, dueCheckpoint, loadRecords, type CheckpointRecord } from './record.ts'
 import { loadCountingHistory } from './counting-history.ts'
+import { readHeartbeats } from '../team/heartbeat.ts'
+import { readStateMarks } from '../team/state-log.ts'
+import { busyMinutesByLabel } from './busy.ts'
 
 /**
  * If there is a checkpoint not yet recorded, records it and rewrites the board's "Overrun".
@@ -21,7 +24,7 @@ export function recordDueCheckpoint(
   const history = loadCountingHistory(p, now)
   const due = dueCheckpoint(history.records, config, now)
   if (due === null) return null
-  const record = buildRecord(snapshot, history, config, due, now)
+  const record = buildRecord(snapshot, history, config, due, now, busyMinutesByLabel(readStateMarks(p.memberStates), readHeartbeats(p, now), snapshot.items, now))
   appendRecord(p, record)
   if (config.sprint?.overrunField !== undefined) {
     const overByLabel = new Map(record.items.map((item) => [item.label, item.over ?? 0]))

@@ -13,6 +13,9 @@ import { readRequests } from './requests/store.ts'
 import { runCheckpoint } from './sprint/checkpoint-run.ts'
 import { localClock } from './sprint/checkpoints.ts'
 import { loadCompletions } from './sprint/completion.ts'
+import { busyMinutesByLabel } from './sprint/busy.ts'
+import { readHeartbeats } from './team/heartbeat.ts'
+import { readStateMarks } from './team/state-log.ts'
 import { formatPoints } from './sprint/report.ts'
 import { loadCountingHistory } from './sprint/counting-history.ts'
 import type { Config } from './config.ts'
@@ -215,7 +218,8 @@ export function checkpointCommand(p: Paths, config: Config, ports: Pick<Ports, '
 export function pointsCommand(p: Paths, config: Config): string {
   const snapshot = loadSnapshot(p) ?? { fetchedAt: new Date(0).toISOString(), items: [], openIssues: [] }
   const now = new Date()
-  return formatPoints(snapshot, loadCountingHistory(p, now), config, now, loadCompletions(p))
+  const busy = config.sprint === undefined ? new Map<string, number>() : busyMinutesByLabel(readStateMarks(p.memberStates), readHeartbeats(p, now), snapshot.items, now)
+  return formatPoints(snapshot, loadCountingHistory(p, now), config, now, loadCompletions(p), busy)
 }
 
 /**

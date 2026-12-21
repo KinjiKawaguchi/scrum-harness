@@ -2,7 +2,10 @@ import { label } from '../board/rules.ts'
 import type { BoardItem, Snapshot } from '../board/types.ts'
 import type { Config } from '../config.ts'
 import { appendLine, readText, type Paths } from '../store.ts'
+import { readHeartbeats } from '../team/heartbeat.ts'
+import { readStateMarks } from '../team/state-log.ts'
 import { assessItem } from './assess.ts'
+import { busyMinutesByLabel } from './busy.ts'
 import type { StatusEvent } from './effort.ts'
 import type { BoardSource } from '../ports/index.ts'
 import { loadCountingHistory, type CountingHistory } from './counting-history.ts'
@@ -13,6 +16,8 @@ export type Completion = {
   readonly points: number | null
   readonly budget: number | null
   readonly effort: number | null
+  /** The minutes the ticket's session was busy by the time the finish was found (`busyMinutesByLabel`); absent when the issue had no such session or the record was written without it */
+  readonly busyMinutes?: number
   /** The time the finish was found (ISO 8601) */
   readonly detectedAt: string
   /** The Status it finished in (Done, or Release) */
@@ -45,6 +50,7 @@ function toCompletion(
   countingHistory: CountingHistory,
   config: Config,
   now: Date,
+  busy: ReadonlyMap<string, number>,
 ): Completion {
   const { item, before } = pair
   const exactEvents = statusHistory?.get(label(item))
@@ -55,6 +61,7 @@ function toCompletion(
     points: assessment.points,
     budget: assessment.budget,
     effort: assessment.effort,
+    ...(busy.has(assessment.label) ? { busyMinutes: busy.get(assessment.label) } : {}),
     detectedAt: now.toISOString(),
     status: item.status ?? '',
     exact: exactEvents !== undefined,
@@ -88,7 +95,8 @@ export function recordCompletions(
   if (pairs.length === 0) return []
   const statusHistory = readEvents(pairs.map((pair) => pair.item))
   const countingHistory = loadCountingHistory(p, now)
-  const completions = pairs.map((pair) => toCompletion(pair, statusHistory, countingHistory, config, now))
+  const busy = busyMinutesByLabel(readStateMarks(p.memberStates), readHeartbeats(p, now), pairs.map((pair) => pair.item), now)
+  const completions = pairs.map((pair) => toCompletion(pair, statusHistory, countingHistory, config, now, busy))
   completions.forEach((one) => appendLine(p.completions, JSON.stringify(one)))
   return completions
 }
