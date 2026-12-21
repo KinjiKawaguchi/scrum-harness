@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { lintScopes } from '../src/board/scope-lint.ts'
@@ -55,6 +55,19 @@ describe('the record of a team\'s scope', () => {
     noteScope(paths(state), withTeam({ field: 'Team', value: 'web2' }), source('k'), new Date(NOW.getTime() + 60_000), shared)
     const again = readScopes(shared)
     assert.deepEqual(again.status === 'ok' ? [again.records.size, again.records.get(state)?.value] : null, [2, 'web2'])
+  })
+
+  it('writes nothing while another process writes, and leaves what is there: the next refresh writes it', () => {
+    const other = join(shared, 'teams', 'api')
+    const before = JSON.stringify({ version: 1, records: { [other]: record({ name: 'api' }) } })
+    writeFileSync(scopesPath(shared), before)
+    writeFileSync(`${scopesPath(shared)}.lock`, String(process.ppid))
+    noteScope(paths(state), withTeam({ field: 'Team', value: 'web' }), source('k'), NOW, shared)
+    assert.equal(readFileSync(scopesPath(shared), 'utf8'), before)
+    rmSync(`${scopesPath(shared)}.lock`)
+    noteScope(paths(state), withTeam({ field: 'Team', value: 'web' }), source('k'), NOW, shared)
+    const after = readScopes(shared)
+    assert.deepEqual(after.status === 'ok' ? [...after.records.keys()].toSorted() : null, [other, state].toSorted())
   })
 
   it('writes nothing when sharing is off, and leaves a file it cannot read as it is', () => {
