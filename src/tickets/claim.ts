@@ -1,7 +1,6 @@
 import { label } from '../board/rules.ts'
 import { loadSnapshot } from '../board/snapshot.ts'
-import { takeItem, takeProblem } from '../board/take.ts'
-import { recordBoardWrite } from '../board/write-through.ts'
+import { moveToDoingAlone, takeItem, takeProblem } from '../board/take.ts'
 import type { BoardItem, Snapshot } from '../board/types.ts'
 import type { Config } from '../config.ts'
 import type { Ports } from '../ports/index.ts'
@@ -45,20 +44,17 @@ export function claimItem(config: Config, ports: Ports, deps: TicketDeps, repo: 
     return problem === null ? null : `the board was not written: ${problem}`
   } catch (error) {
     const why = (error instanceof Error ? error.message : String(error)).slice(0, 200)
-    const moved = moveToDoing(take, found.snapshot, found.item)
+    const moved = moveToDoing(take, found.snapshot, found.item, deps.starter)
     return `the board was not written: ${why}${moved}`
   }
 }
 
 /** The Status written alone, after the assignee could not be: what is told of it, to follow the reason. Empty when the Status needs no write. */
-function moveToDoing(take: Parameters<typeof takeItem>[0], snapshot: Snapshot, item: BoardItem): string {
-  const { config, writer, p, board, now } = take
-  if (item.status === config.statuses.doing) return ''
+function moveToDoing(take: Parameters<typeof takeItem>[0], snapshot: Snapshot, item: BoardItem, member: string): string {
+  if (item.status === take.config.statuses.doing) return ''
   try {
-    if (!writer.canSetStatus) return '; the Status was not moved either (scripts.setStatus is not configured)'
-    writer.setStatus(item, config.statuses.doing)
-    recordBoardWrite(p, board, snapshot, [{ kind: 'set-status', label: label(item), status: config.statuses.doing }], config, now)
-    return `; the item is ${config.statuses.doing} without an assignee, and the session holds it`
+    const problem = moveToDoingAlone(take, snapshot, item, member)
+    return problem === null ? `; the item is ${take.config.statuses.doing} without an assignee, and the session holds it` : `; the Status was not moved either: ${problem}`
   } catch (statusError) {
     return `; the Status was not moved either: ${(statusError instanceof Error ? statusError.message : String(statusError)).slice(0, 200)}`
   }
