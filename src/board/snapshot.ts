@@ -7,6 +7,7 @@ import { readPrAuthors, trimPrAuthors } from '../team/pr-authors.ts'
 import { trimStateLog } from '../team/state-log.ts'
 import { recordCompletions } from '../sprint/completion.ts'
 import { FetchError, saveFailedFetch } from './fetch-log.ts'
+import { noteScope } from './scopes.ts'
 import { BoardReadHeld, obtainBoard, recordCost } from './shared.ts'
 import { clearRefreshFailure, failureOf, writeRefreshFailure } from './refresh-failure.ts'
 import { logError, readJson, releaseLock, tryLock, writeJson, type Paths } from '../store.ts'
@@ -135,6 +136,7 @@ export function refreshSnapshot(p: Paths, config: Config, now: Date, source: Boa
     const { snapshot, unread } = withBlockedBy(obtained.snapshot, earlier, config, source, now)
     noteUnread(p, unread)
     recordCost(p.graphqlCost, obtained, now)
+    noteScope(p, config, source, now)
     saveSnapshot(p, snapshot)
     clearRefreshFailure(p.refreshFailure)
     noteActivity(p, previous, snapshot, config, now)

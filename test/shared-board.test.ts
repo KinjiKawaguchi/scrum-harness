@@ -77,7 +77,7 @@ describe('teams that read the same board', () => {
     refreshSnapshot(teams.agency as Paths, base, NOW, source('agency', reads))
     refreshSnapshot(teams.seal as Paths, base, NOW, source('seal', reads, { key: 'board-2' }))
     assert.equal(reads.count, 2)
-    assert.deepEqual(readdirSync(shared).filter((name) => name.endsWith('.json')).toSorted(), ['board-board-1.json', 'board-board-2.json'])
+    assert.deepEqual(readdirSync(shared).filter((name) => name.startsWith('board-') && name.endsWith('.json')).toSorted(), ['board-board-1.json', 'board-board-2.json'])
   })
 
   it('read the board on their own when sharing is off, and when the source cannot be shared', () => {
