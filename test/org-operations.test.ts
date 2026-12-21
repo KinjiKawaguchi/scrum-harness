@@ -377,3 +377,56 @@ describe('the readerGate section', () => {
     assert.deepEqual(loadConfig(p.dir)?.readerGate, GATE)
   })
 })
+
+describe('the alerts section', () => {
+  const ALERTS = { enabled: true, liaison: 'Liaison', epicStallMinutes: 90, parkedLabels: ['epic:parked', 'epic:later'], mainWatch: { repos: ['example-org/app'], requiredChecks: ['pr-result'], leadMinutes: 10, ownerMinutes: 60 } }
+  const file = parseConfig({ ...baseConfig, alerts: { enabled: true, isDesktopEnabled: false, epicStallMinutes: 30 } }) as Config
+  const applied = (operations: Obj): AppliedState => ({ kind: 'read', record: { version: 7, settings: { owner: 'owner', participants: [], talkCustody: [], operations } } })
+
+  it('is taken from the definition in place of the file\'s, with the defaults the file\'s own text gets, and names a difference', () => {
+    const taken = withOperations(file, applied({ alerts: ALERTS }), SECTION_READERS)
+    assert.equal(taken.alerts?.epicStallMinutes, 90)
+    assert.equal(taken.alerts?.liaison, 'Liaison')
+    assert.equal(taken.alerts?.emptyEscalateMinutes, 30)
+    assert.deepEqual(taken.alerts?.mainWatch?.repos, ['example-org/app'])
+    assert.deepEqual(taken.orgOperations?.differs, ['alerts'])
+  })
+
+  it('watches only repositories of the team: one outside the file\'s repos refuses the section, whatever the case of the name', () => {
+    const inside = withOperations(file, applied({ alerts: { enabled: true, mainWatch: { repos: ['EXAMPLE-ORG/App', 'example-org/app-mobile'] } } }), SECTION_READERS)
+    assert.deepEqual(inside.alerts?.mainWatch?.repos, ['EXAMPLE-ORG/App', 'example-org/app-mobile'])
+    for (const repos of [['example-org/app', 'example-org/elsewhere'], ['other-org/app'], ['example-org/app-mobile2']]) {
+      const taken = withOperations(file, applied({ alerts: { enabled: true, mainWatch: { repos } } }), SECTION_READERS)
+      assert.deepEqual(taken.alerts, file.alerts, JSON.stringify(repos))
+      assert.deepEqual(taken.orgOperations?.unread, ['alerts'], JSON.stringify(repos))
+    }
+    assert.deepEqual(withOperations(file, applied({ alerts: { enabled: true } }), SECTION_READERS).orgOperations?.taken, ['alerts'])
+    const mixed = parseConfig({ ...baseConfig, repos: ['Example-Org/App'] }) as Config
+    assert.deepEqual(withOperations(mixed, applied({ alerts: { enabled: true, mainWatch: { repos: ['example-org/app'] } } }), SECTION_READERS).orgOperations?.taken, ['alerts'])
+  })
+
+  it('leaves the desktop notification to the machine: the file\'s value stays, and the default is used when the file has none', () => {
+    assert.equal(withOperations(file, applied({ alerts: ALERTS }), SECTION_READERS).alerts?.isDesktopEnabled, false)
+    const bare = parseConfig({ ...baseConfig }) as Config
+    assert.equal(withOperations(bare, applied({ alerts: ALERTS }), SECTION_READERS).alerts?.isDesktopEnabled, true)
+  })
+
+  it('refuses a section that gives the setting of the machine, or a shape it does not have, and keeps the file\'s', () => {
+    const wrong: readonly unknown[] = [{ ...ALERTS, isDesktopEnabled: true }, { ...ALERTS, isDesktopEnabled: false }, {}, { enabled: 'yes' }, { enabled: true, epicStallMinutes: 0 }, { enabled: true, mainWatch: { repos: [] } }, 'alerts', null, []]
+    for (const alerts of wrong) {
+      const taken = withOperations(file, applied({ alerts }), SECTION_READERS)
+      assert.deepEqual(taken.alerts, file.alerts, JSON.stringify(alerts))
+      assert.deepEqual(taken.orgOperations?.unread, ['alerts'], JSON.stringify(alerts))
+    }
+  })
+
+  it('reaches every process through loadConfig, with the machine\'s own setting kept', () => {
+    writeFileSync(configPath(p.dir), JSON.stringify({ ...baseConfig, alerts: { enabled: false, isDesktopEnabled: false } }))
+    const operations = { alerts: ALERTS }
+    assert.equal(apply({ ...SETTINGS, operations }, definitionBody(w, 5, operations)).result?.applied, 5)
+    const loaded = loadConfig(p.dir) as Config
+    assert.equal(loaded.alerts?.enabled, true)
+    assert.equal(loaded.alerts?.isDesktopEnabled, false)
+    assert.equal(loaded.alerts?.liaison, 'Liaison')
+  })
+})

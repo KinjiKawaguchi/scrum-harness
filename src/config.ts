@@ -1,14 +1,14 @@
 import { parseReaderGate, type ReaderGateConfig } from './readergate/config.ts'
 import { parseFreeze, type FreezeConfig } from './freeze/leads.ts'
 import { parseMergeNotice, type MergeNoticeConfig } from './notices/config.ts'
-import { withOperations, type OrgOperations } from './config-operations.ts'
+import { withOperations, type OrgOperations, type SectionReaders } from './config-operations.ts'
 import { parseStaffing, type StaffingConfig } from './team/staffing-config.ts'
 import { readAppliedState } from './settings/applied.ts'
 import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { parseLinks, type LinksConfig } from './links/config.ts'
-import { parseAlerts, type AlertsConfig } from './alerts/config.ts'
+import { parseAlerts, parseAlertsFromDefinition, type AlertsConfig } from './alerts/config.ts'
 import { readRuntime, type RuntimeConfig } from './agency-runtime/config.ts'
 import { parseAdapterModule, type AdaptersConfig } from './adapter-module.ts'
 import { parseOffBoardScope, type OffBoardScope } from './board/off-board-scope.ts'
@@ -320,7 +320,7 @@ export function configPath(dir: string = stateDir()): string {
 
 /** null if the config is absent or broken. The hook finishes without doing anything. */
 /** The sections of the configuration that can be taken from the org's definition, each with the reader its own text goes through. A section is one more entry here. */
-export const SECTION_READERS = { sprint: parseSprint, staffing: parseStaffing, readerGate: (raw: unknown) => parseReaderGate(raw) ?? undefined } satisfies Record<string, (raw: unknown) => unknown>
+export const SECTION_READERS = { sprint: parseSprint, staffing: parseStaffing, readerGate: (raw: unknown) => parseReaderGate(raw) ?? undefined, alerts: parseAlertsFromDefinition } satisfies SectionReaders
 
 export function loadConfig(dir: string = stateDir()): Config | null {
   try {
