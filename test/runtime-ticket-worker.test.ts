@@ -23,7 +23,7 @@ describe('ticketWorkerOf', () => {
 
   it('is away, holding nothing, when no session of the team is live', () => {
     const worker = ticketWorkerOf('AppWorker', two, [signal('app-42', 'busy', 1, false)])
-    assert.deepEqual(worker, { id: 'AppWorker', label: 'AppWorker', kind: 'agent', role: 'member', holding: [], state: 'away', status: 'No live session' })
+    assert.deepEqual(worker, { id: 'AppWorker', label: 'AppWorker', kind: 'agent', role: 'member', holding: [], state: 'away', status: 'No ticket session running' })
   })
 
   it('is working on both tickets when two sessions are live, since the earlier change', () => {

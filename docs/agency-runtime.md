@@ -67,6 +67,10 @@ People:
 | waiting for a permission prompt | `working` | the owner | `Permission prompt: waiting for approval` |
 | idle | `idle` | the lead, once idle for `idleMinutes` (members only) | `Idle for 30 minutes; nothing in Next` |
 | no live session | `away` | none | `No live session` |
+| a ticket Worker (`dispatch.as`, the member of an area) with no live ticket session | `away` | none | `No ticket session running` |
+| a ticket Worker with live ticket sessions | `working` or `idle`, as for a session | the owner at a permission prompt | `Working on app#12, app#13` |
+
+A member that is a ticket Worker has no resident session; it is shown by the sessions started for it (`member` of the session record), so its state is never `unknown`. What another machine reports does not say whose a session is: a Worker with no live session here shows `Ticket sessions run on <machine>` when a machine that reported in time has live sessions. `scrum team` shows such a member the same way (`away (no ticket session running)`), instead of `unknown`.
 
 The owner is `owner`, a human, with state `unknown` and a one-line count of waiting requests. A person is named by the harness's own name (the session name), and `holding` lists the unfinished open items assigned to them. An idle member named in a request's `blocks` is reported as waiting on the owner, with the question in `status`. A request without `to` goes to the owner.
 

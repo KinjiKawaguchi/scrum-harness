@@ -1,3 +1,5 @@
+import { noSessionAckRefusal } from './team/no-session.ts'
+import { ticketWorkerRows } from './team/worker-rows.ts'
 import { READER_RULE, readerAckRefusal } from './readergate/rules.ts'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -18,7 +20,7 @@ import { specOf } from './members/plan.ts'
 import { recordAck } from './findings/record-ack.ts'
 import { OVERRUN_RULE, parseDuration, type Ack } from './findings/acks.ts'
 import { formatFinding, formatStatusline } from './findings/format.ts'
-import { lintAll, loadContext } from './findings/lint.ts'
+import { collectSignals, lintAll, loadContext } from './findings/lint.ts'
 import { ensureConfig, updateSettings, withHooks, withoutHooks } from './install.ts'
 import { formatReport, type MetricsEvent } from './metrics/events.ts'
 import { readJson, readText, type Paths } from './store.ts'
@@ -79,7 +81,10 @@ export function lintCommand(p: Paths, config: Config, flags: Flags, ports: Pick<
 export function teamCommand(p: Paths, config: Config, sessions: SessionDirectory): string {
   const now = new Date()
   const context = loadContext(p, config, now, sessions)
+  const workerRows = ticketWorkerRows(p, config, context.members, collectSignals(p, config, now, sessions, true), now)
   const rows = context.members.map((member) => {
+    const worker = workerRows.get(member.name)
+    if (worker !== undefined) return `${member.name}\t${worker}`
     const minutes = member.since === null ? '' : ` ${Math.floor((now.getTime() - Date.parse(member.since)) / 60_000)} min`
     return `${member.name}\t${member.state}${minutes}`
   })
@@ -118,6 +123,8 @@ export function ackCommand(
   if (work !== null) return work
   const slotAt = idle?.ok === true ? idle.slotAt : null
   const waitsOn = idle?.ok === true ? (idle.waitsOn ?? null) : null
+  const noSession = rule === 'T-NO-SESSION' ? noSessionAckRefusal(until.getTime() - now.getTime()) : null
+  if (noSession !== null) return noSession
   const readerRefusal = rule === READER_RULE ? readerAckRefusal(subject, reason, until.getTime() - now.getTime()) : null
   if (readerRefusal !== null) return readerRefusal
   const overrun = rule === OVERRUN_RULE ? checkOverrunAck(p, subject, config, now, issues) : null
