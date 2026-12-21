@@ -51,11 +51,16 @@ describe('pointsGateReason', () => {
       'gh api repos/example-org/app/issues/9/labels -f "labels[]=Merge-Ready"',
       'gh api -X PATCH repos/example-org/app/issues/9 -f "labels[]=merge-ready"',
       'gh api repos/example-org/app/issues/9/labels --input labels.json',
+      'gh api graphql --input query.json',
+      'gh api graphql --input=query.json',
+      'gh api graphql -F query=@query.graphql',
+      'gh api graphql --field query=@query.graphql',
+      'gh api graphql --field=query=@query.graphql',
     ]) assert.match(held(command) ?? '', /^gh api .* is held|^gh api .*is held/, command)
   })
 
   it('leaves reading through gh api, and other writes, alone', () => {
-    for (const command of ['gh api repos/example-org/app/pulls', 'gh api repos/example-org/app/pulls -X GET -f state=open', 'gh api repos/example-org/app/pulls/9', 'gh api repos/example-org/app/issues/9/comments -f body=x', 'gh api repos/example-org/app/issues/9/labels -f "labels[]=bug"', 'gh api graphql -f query="query { viewer { login } }"', 'gh api repos/example-org/app/issues/9/labels']) {
+    for (const command of ['gh api repos/example-org/app/pulls', 'gh api repos/example-org/app/pulls -X GET -f state=open', 'gh api repos/example-org/app/pulls/9', 'gh api repos/example-org/app/issues/9/comments -f body=x', 'gh api repos/example-org/app/issues/9/labels -f "labels[]=bug"', 'gh api graphql -f query="query { viewer { login } }"', 'gh api graphql -F owner=example-org -f query="query { viewer { login } }"', 'gh api repos/example-org/app/issues/9/labels']) {
       assert.equal(held(command), null, command)
     }
   })
