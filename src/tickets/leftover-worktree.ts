@@ -41,7 +41,7 @@ export function leftoverRefusal(name: string, branch: string, other: string, rep
 /**
  * Frees the branch of a ticket from another worktree that holds it: the worktree of an earlier session that finished and was left behind, under a name that is not the
  * ticket's. It is removed only when the team made it, nothing runs in it, and git finds nothing in it that is not pushed (`state` is `clean`; `git worktree remove`
- * itself refuses a worktree that holds changes). A text is why it was not freed; null when it is gone.
+ * itself refuses a worktree that holds changes). A stash of the worktree is kept by the clone, shared by every worktree, so removing the worktree does not lose it. A text is why it was not freed; null when it is gone.
  */
 export function freeBranch(ports: Ports, repoPath: string, facts: LeftoverFacts, name: string, branch: string): string | null {
   const { other } = facts
