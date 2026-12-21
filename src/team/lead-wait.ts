@@ -1,3 +1,4 @@
+import { sendProblemOf } from '../talk/send-problem.ts'
 import type { Config } from '../config.ts'
 import { makeFinding, type Finding } from '../findings/types.ts'
 import type { Ports } from '../ports/index.ts'
@@ -64,7 +65,7 @@ function tellUnderLock(config: Config, ports: Ports, path: string, members: read
     writeJson(path, { since: wait.since, isTold: true })
     return `${wait.name} has been stopped at a permission prompt for ${wait.minutes} minutes: ${upper.name} of ${upper.team} is told by agent message`
   }
-  const problem = outcome.kind === 'refused' ? `the node refused it: ${outcome.reason}` : `the node could not be reached: ${outcome.reason}`
+  const problem = sendProblemOf(outcome)
   writeJson(path, { since: wait.since, problem })
   return record.problem === problem ? null : `${wait.name} has been stopped at a permission prompt for ${wait.minutes} minutes: ${upper.name} of ${upper.team} could not be told by agent message (tried again at the next refresh): ${problem}`
 }

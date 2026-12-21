@@ -103,6 +103,8 @@ describe('the lead above is told of the team\'s own new findings', () => {
     assert.equal(w.sent.length, 2, 'it was tried again at the next refresh')
     assert.match(tell(w) ?? '', /is told of 2 new findings/)
     assert.equal(readJson<{ keys: string[]; problem?: string } | null>(w.p.otherTold, null)?.problem, undefined, 'the second try was taken, and the reason is gone')
+    const hidden = world([idle(600)], [{ kind: 'refused', reason: 'Refused (404): not found' }])
+    assert.match(tell(hidden) ?? '', /the node refused it: Refused \(404\): not found \(the node gives a caller no reason/, 'the notice names where the reason is')
     const failing = world([idle(600)], [{ kind: 'unreachable', reason: 'timeout' }, { kind: 'unreachable', reason: 'timeout' }])
     tell(failing)
     const found = lintAll(loadContext(failing.p, configOf(), NOW, failing.ports.sessions)).active.find((one) => one.rule === 'M-LEAD-NOT-TOLD')
