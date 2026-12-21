@@ -44,6 +44,8 @@ export type BoardSource = {
    */
   readonly shared?: {
     readonly key: string
+    /** Optional. What the key is made of, each input by a short hash of its value and the choices that shape what is asked, so that two teams that do not share can be compared without their values. */
+    readonly keyParts?: Readonly<Record<string, string>>
     readonly readWhole: (now: Date, earlier?: EarlierRead) => WholeBoard
     /** Optional (a tracker may not say). What is left of the hour's points; null when it cannot be asked. It costs nothing, and is asked only before a read that would be made. */
     readonly allowance?: () => GraphqlAllowance | null
