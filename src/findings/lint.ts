@@ -301,9 +301,20 @@ const modifiedAt = (path: string): Date | null => {
 }
 
 /** The sessions of the other teams of this machine, when the board has an open In Progress issue that one of them could hold; nothing is read otherwise. */
-function otherTeamsSessionsIfNeeded(p: Paths, config: Config, snapshot: Snapshot | null): readonly TicketSession[] {
+function otherTeamsSessionsIfNeeded(p: Paths, config: Config, snapshot: Snapshot | null, now: Date): readonly TicketSession[] {
   const isDoing = snapshot?.items.some((item) => item.kind === 'issue' && item.state === 'OPEN' && item.status === config.statuses.doing) === true
-  return isDoing ? siblingStateDirs(p.dir).flatMap((dir) => readTicketSessions(paths(dir).ticketSessions)) : []
+  return isDoing ? siblingStateDirs(p.dir).filter((dir) => isRefreshing(dir, now)).flatMap((dir) => readTicketSessions(paths(dir).ticketSessions)) : []
+}
+
+/** How long a team's board copy may stand unwritten while its refresh is taken to run: its sessions' records are kept up to date by that refresh (a session that ended is marked or removed there), so those of a team that does not refresh say nothing of what runs. */
+const REFRESHING_MS = 60 * 60_000
+
+function isRefreshing(dir: string, now: Date): boolean {
+  try {
+    return now.getTime() - statSync(paths(dir).snapshot).mtimeMs <= REFRESHING_MS
+  } catch {
+    return false
+  }
 }
 
 /** `isReadOnly`: the context of a folder that is another team's, which is read and never written to (the activity of its sessions is not noted there). */
@@ -340,7 +351,7 @@ export function loadContext(p: Paths, config: Config, now: Date, sessions: Sessi
     overThreshold: readOver(p.memberOver),
     memberSources: readMemberSources(p.memberSources),
     ticketSessions: readTicketSessions(p.ticketSessions),
-    otherTeamsTicketSessions: otherTeamsSessionsIfNeeded(p, config, snapshot === undefined ? loadSnapshot(p) : snapshot),
+    otherTeamsTicketSessions: otherTeamsSessionsIfNeeded(p, config, snapshot === undefined ? loadSnapshot(p) : snapshot, now),
     stateDir: p.dir,
     stateMarks: readStateMarks(p.memberStates),
     ticketOrphans: readOrphans(p.ticketOrphans),

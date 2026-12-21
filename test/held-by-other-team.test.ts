@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { saveSnapshot } from '../src/board/snapshot.ts'
@@ -20,7 +20,7 @@ const session = (number: number): TicketSession => ({
 })
 
 /** Two teams of a machine side by side that read the same board copy: `mine`, and `epic-9` that runs a session for app#42. */
-function machine(items: Parameters<typeof snapshot>[0]) {
+function machine(items: Parameters<typeof snapshot>[0], otherRefreshedMinutesAgo = 1) {
   const root = mkdtempSync(join(tmpdir(), 'scrum-held-other-'))
   const mine = paths(join(root, 'mine'))
   const other = paths(join(root, 'epic-9'))
@@ -30,6 +30,8 @@ function machine(items: Parameters<typeof snapshot>[0]) {
     saveSnapshot(p, snapshot(items))
   }
   saveTicketSessions(other.ticketSessions, [session(42)])
+  const refreshedAt = new Date(NOW.getTime() - otherRefreshedMinutesAgo * 60_000)
+  utimesSync(other.snapshot, refreshedAt, refreshedAt)
   const found = (rule: string) => () => lintAll(loadContext(mine, config, NOW, fakePorts().sessions)).active.filter((one) => one.rule === rule).map((one) => one.subject)
   return { rules: found('B-DOING-NO-ASSIGNEE'), many: found('B-DOING-MANY') }
 }
@@ -41,6 +43,11 @@ describe('the assignee rules of the board and the ticket sessions of the other t
 
   it('is still said for an item that no session of any team works on', () => {
     assert.deepEqual(machine([issue(42, { status: 'In Progress', assignee: null }), issue(43, { status: 'In Progress', assignee: null })]).rules(), ['app#43'])
+  })
+
+  it('does not trust the records of a team whose refresh has not written its board copy for an hour: a session that ended there may still be in them', () => {
+    assert.deepEqual(machine([issue(42, { status: 'In Progress', assignee: null })], 61).rules(), ['app#42'])
+    assert.deepEqual(machine([issue(42, { status: 'In Progress', assignee: null })], 59).rules(), [])
   })
 
   it('does not count an item a session of another team works on in what a person holds (B-DOING-MANY), and counts the others', () => {

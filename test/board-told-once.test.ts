@@ -1,13 +1,13 @@
 import { afterEach, beforeEach, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { saveSnapshot } from '../src/board/snapshot.ts'
 import { parseConfig, type Config } from '../src/config.ts'
-import { BOARD_TOLD_KEPT_MS } from '../src/otherteams/board-told.ts'
+import { BOARD_TOLD_KEPT_MS, boardToldPath } from '../src/otherteams/board-told.ts'
 import { tellLeadOfFindings } from '../src/otherteams/tell.ts'
-import type { AgentMessageSend, BoardSource } from '../src/ports/index.ts'
+import type { AgentMessageOutcome, AgentMessageSend, BoardSource } from '../src/ports/index.ts'
 import type { SessionSignal } from '../src/team/types.ts'
 import { paths } from '../src/store.ts'
 import { fakePorts } from './fake-ports.ts'
@@ -39,7 +39,7 @@ afterEach(() => {
 })
 
 /** Teams that read one board copy (the key), each with its own folder, the same board and its own idle member; they tell into `sent`. */
-function teams(names: readonly string[], key: string, sent: AgentMessageSend[]) {
+function teams(names: readonly string[], key: string, sent: AgentMessageSend[], answer: () => AgentMessageOutcome = () => ({ kind: 'taken', id: 'm', state: 'delivered' })) {
   const root = mkdtempSync(join(tmpdir(), 'scrum-board-told-'))
   const board = { ...fakePorts().board, shared: { key } } as unknown as BoardSource
   return names.map((name) => {
@@ -47,7 +47,7 @@ function teams(names: readonly string[], key: string, sent: AgentMessageSend[]) 
     mkdirSync(dir, { recursive: true })
     const p = paths(dir)
     saveSnapshot(p, { ...snapshot([issue(42, { status: 'In Progress', assignee: null })]), fetchedAt: NOW.toISOString() })
-    const ports = fakePorts({ board, agentMessages: { send: (message) => (sent.push(message), { kind: 'taken', id: 'm', state: 'delivered' }) }, sessions: { find: () => ({ name: null, pid: null }), signals: () => [idle('Alice')] } })
+    const ports = fakePorts({ board, agentMessages: { send: (message) => (sent.push(message), answer()) }, sessions: { find: () => ({ name: null, pid: null }), signals: () => [idle('Alice')] } })
     return { name, tell: (now: Date = NOW) => tellLeadOfFindings(p, config, ports, now, 'box-1') }
   })
 }
@@ -77,6 +77,28 @@ describe('a finding of the board is told to the lead once for the teams that rea
     const [third] = teams(['epic-3'], 'board-key-b', sent)
     third?.tell(new Date(NOW.getTime() + 3 * BOARD_TOLD_KEPT_MS))
     assert.equal(sent.filter(isBoardTold).length, 2, 'a team that comes to it after no team saw it for a while tells it')
+  })
+
+  it('is not taken as told by the others when the first team could not send it', () => {
+    const sent: AgentMessageSend[] = []
+    const [first] = teams(['epic-1'], 'board-key-e', sent, () => ({ kind: 'refused', reason: 'not served' }))
+    first?.tell()
+    const [second] = teams(['epic-2'], 'board-key-e', sent)
+    second?.tell()
+    assert.equal(sent.filter((one) => one.text.includes('B-DOING-NO-ASSIGNEE')).length, 2, 'the second team tells it: the first did not get it through')
+    assert.equal(sent.filter((one, index) => index === 1 && one.text.includes('B-DOING-NO-ASSIGNEE')).length, 1)
+  })
+
+  it('tells nothing while another team\'s refresh holds the record, and tells it at the next refresh', () => {
+    const sent: AgentMessageSend[] = []
+    const [first] = teams(['epic-1'], 'board-key-f', sent)
+    const path = boardToldPath({ shared: { key: 'board-key-f' } } as unknown as BoardSource) as string
+    writeFileSync(`${path}.lock`, String(process.ppid))
+    assert.equal(first?.tell(), null)
+    assert.equal(sent.length, 0)
+    rmSync(`${path}.lock`)
+    first?.tell()
+    assert.equal(sent.length, 1)
   })
 
   it('is told by each team when the teams do not read the same board copy', () => {
