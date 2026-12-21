@@ -66,6 +66,9 @@ function postOnce(p: Paths, ports: Ports, target: { readonly repo: string; reado
   const has = ports.readerGate.hasPass(target.repo, target.number, readers, sha)
   if (has === null) return `not posted: the comments of ${name} cannot be read`
   if (has) return `not posted: ${name} has a PASS for ${sha.slice(0, 12)} already`
+  // The head is read again just before the post: a push since the first read means the line would stand on a commit that is no longer the head.
+  const again = ports.passPoster.pull(target.repo, target.number)
+  if (again === null || again.state !== 'open' || again.headSha !== sha) return `not posted: ${name} changed while it was read (its head is no longer ${sha.slice(0, 12)}, or it is not open)`
   try {
     ports.passPoster.post(target.repo, target.number, `${line[0]}\n\n${FOOTER}`)
   } catch (error) {
