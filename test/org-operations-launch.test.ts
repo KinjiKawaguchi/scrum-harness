@@ -14,7 +14,7 @@ const LAUNCH = {
     SWE1: { dir: '/work/swe1', product: 'claude-code', model: 'model-a', effort: 'high', startupSeconds: 60 },
     SWE2: { dir: '/work/swe2', product: 'codex', continuation: { text: 'go on' } },
   },
-  ticket: { worktrees: '/work/tickets', repos: { app: '/work/app' }, agent: 'AppWorker', maxSessions: 2, branchPrefix: 'ticket/', handoffLabel: 'merge-ready', requiredChecks: ['ci'], daemonLogins: ['bot[bot]'], daemonStart: 'merge' },
+  ticket: { worktrees: '/work/tickets', repos: { app: '/work/app' }, agent: 'AppWorker', maxSessions: 2, branchPrefix: 'ticket/', handoffLabel: 'merge-ready', requiredChecks: ['ci'], daemonLogins: ['bot[bot]'], daemonStart: 'merge', dispatch: { machine: 'host1', as: 'SWE1', minFreeMemoryMB: 1000, minFreeDiskMB: 2000, maxLoadPerCpu: 3, diskPaths: ['/work/disk'], stallLeadMinutes: 20, stallOwnerMinutes: 40 } },
 }
 const file = parseConfig({ ...baseConfig, launch: LAUNCH }) as Config
 const applied = (launch: unknown): AppliedState => ({ kind: 'read', record: { version: 7, settings: { owner: 'owner', participants: [], talkCustody: [], operations: { launch } } } })
@@ -80,6 +80,30 @@ describe('the launch section', () => {
     const edges = take({ members: { SWE1: { model: 'a'.repeat(100), effort: 'b'.repeat(100), startupSeconds: 5, startupRetries: 0 }, SWE2: { startupSeconds: 600, startupRetries: 5 } }, ticket: { maxSessions: 50, branchPrefix: `${'a'.repeat(49)}/`.repeat(2), remoteReportMinutes: 1440 } })
     assert.deepEqual(edges.orgOperations?.taken, ['launch'])
     assert.equal(take({ ticket: { maxSessions: 1, remoteReportMinutes: 1, branchPrefix: '', handoffLabel: 'x' } }).orgOperations?.taken.join(), 'launch')
+  })
+
+  it('lays the automatic start over the file\'s: whom the item is taken for and when a stall is told, and nothing of the machine', () => {
+    const taken = take({ ticket: { dispatch: { as: 'SWE2', stallLeadMinutes: 10 } } })
+    assert.deepEqual(taken.launch?.ticket?.dispatch, { ...file.launch?.ticket?.dispatch, as: 'SWE2', stallLeadMinutes: 10 })
+    assert.equal(taken.launch?.ticket?.maxSessions, 2)
+    assert.deepEqual(take({ ticket: { maxSessions: 3, dispatch: { stallOwnerMinutes: 90 } } }).launch?.ticket?.dispatch?.stallOwnerMinutes, 90)
+    assert.deepEqual(take({ ticket: { dispatch: { stallLeadMinutes: 40, stallOwnerMinutes: 40 } } }).orgOperations?.taken, ['launch'])
+    assert.deepEqual(take({ ticket: { dispatch: { as: 'SWE1' } } }).orgOperations?.differs, [])
+  })
+
+  it('refuses a dispatch key that is the machine\'s or is not allowed, a person outside the team, a stall the owner hears of before the lead, and a start the file does not have', () => {
+    const refused: readonly unknown[] = [
+      { ticket: { dispatch: { machine: 'other' } } }, { ticket: { dispatch: { minFreeMemoryMB: 0 } } }, { ticket: { dispatch: { minFreeDiskMB: 0 } } }, { ticket: { dispatch: { maxLoadPerCpu: 100 } } },
+      { ticket: { dispatch: { diskPaths: ['/x'] } } }, { ticket: { dispatch: { as: 'Stranger' } } }, { ticket: { dispatch: { as: 'a b' } } }, { ticket: { dispatch: { as: 5 } } },
+      { ticket: { dispatch: { stallLeadMinutes: 0 } } }, { ticket: { dispatch: { stallLeadMinutes: 10_081 } } }, { ticket: { dispatch: { stallOwnerMinutes: 1.5 } } },
+      { ticket: { dispatch: { stallLeadMinutes: 50 } } }, { ticket: { dispatch: { stallOwnerMinutes: 10 } } }, { ticket: { dispatch: {} , maxSessions: 0 } },
+      { ticket: { dispatch: 'on' } }, { ticket: { dispatch: [] } }, { ticket: { dispatch: null } }, { ticket: { areas: [{ label: 'x', as: 'SWE1' }] } }, { ticket: { dispatch: { as: 'SWE1' }, areas: [] } },
+    ]
+    for (const launch of refused) assert.ok(isRefused(launch), JSON.stringify(launch))
+    const noDispatch = parseConfig({ ...baseConfig, launch: { ...LAUNCH, ticket: { ...LAUNCH.ticket, dispatch: undefined } } }) as Config
+    const taken = take({ ticket: { dispatch: { as: 'SWE1' } } }, noDispatch)
+    assert.deepEqual(taken.orgOperations?.unread, ['launch'])
+    assert.equal(taken.launch?.ticket?.dispatch, undefined)
   })
 
   it('has nothing to lay a section over when the file has no launch, or no ticket for a ticket key', () => {

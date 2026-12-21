@@ -1,10 +1,13 @@
 import type { LaunchConfig, MemberSpec } from './config.ts'
 import { isObject, specProblems } from './config.ts'
+import type { TeamContext } from '../config-operations.ts'
 import type { TicketConfig } from '../tickets/config.ts'
+import { isDispatchAs, isStallMinutes, type TicketDispatch } from '../tickets/dispatch-config.ts'
 import { isBranchPrefix, isHandoffLabel, isMaxSessions, isReportMinutes } from '../tickets/config.ts'
 
 /**
- * The part of `launch` the org's definition may give: how the members' sessions are chosen and how many ticket sessions run, as plain values. `warningModel` is not one
+ * The part of `launch` the org's definition may give: how the members' sessions are chosen, how many ticket sessions run, and (`ticket.dispatch`) whom their items are taken for
+ * and when a stall is told, as plain values. `warningModel` is not one
  * of them: it is what holds the cost down while the budget is at its warning, and a model the definition names there could not be told from a dearer one. It is laid over the
  * configuration file's own `launch`, one key at a time, and does not replace it: where a program, a folder, a file or an identity is, what a session is allowed to do,
  * and what is typed into a window stay the file's. A section that holds any key outside the ones below is refused whole, so that nothing a person did not read is
@@ -45,19 +48,40 @@ function overlayMembers(base: Readonly<Record<string, MemberSpec>>, raw: unknown
   return merged
 }
 
-function overlayTicket(base: TicketConfig | undefined, raw: unknown): TicketConfig | undefined {
-  if (base === undefined || !isObject(raw) || !onlyKeys(raw, Object.keys(TICKET_RULES))) return undefined
-  const isValid = isShort(raw.branchPrefix) && Object.entries(raw).every(([key, value]) => TICKET_RULES[key as keyof typeof TICKET_RULES](value))
-  return isValid ? { ...base, ...raw } : undefined
+const DISPATCH_RULES: Readonly<Record<'as' | 'stallLeadMinutes' | 'stallOwnerMinutes', (value: unknown) => boolean>> = {
+  as: (value) => isDispatchAs(value),
+  stallLeadMinutes: (value) => isStallMinutes(value),
+  stallOwnerMinutes: (value) => isStallMinutes(value),
+}
+
+/**
+ * The file's automatic start of ticket sessions with the definition's keys laid over it. The definition cannot turn it on (the file has none) or off, and gives neither the
+ * machine nor the limits of its memory, disk and load: only whom the board item is taken for (a member of the team) and when the lead and the owner are told of a stall.
+ */
+function overlayDispatch(base: TicketDispatch | undefined, raw: unknown, members: readonly string[]): TicketDispatch | undefined {
+  if (base === undefined || !isObject(raw) || !onlyKeys(raw, Object.keys(DISPATCH_RULES))) return undefined
+  if (!Object.entries(raw).every(([key, value]) => DISPATCH_RULES[key as keyof typeof DISPATCH_RULES](value))) return undefined
+  const merged = { ...base, ...raw } as TicketDispatch
+  return members.includes(merged.as) && merged.stallOwnerMinutes >= merged.stallLeadMinutes ? merged : undefined
+}
+
+function overlayTicket(base: TicketConfig | undefined, raw: unknown, members: readonly string[]): TicketConfig | undefined {
+  if (base === undefined || !isObject(raw)) return undefined
+  const { dispatch, ...policy } = raw
+  if (!onlyKeys(policy, Object.keys(TICKET_RULES))) return undefined
+  const isValid = isShort(policy.branchPrefix) && Object.entries(policy).every(([key, value]) => TICKET_RULES[key as keyof typeof TICKET_RULES](value))
+  const overlaid = dispatch === undefined ? base.dispatch : overlayDispatch(base.dispatch, dispatch, members)
+  if (!isValid || (dispatch !== undefined && overlaid === undefined)) return undefined
+  return { ...base, ...policy, ...(overlaid === undefined ? {} : { dispatch: overlaid }) }
 }
 
 /** The file's `launch` with the definition's keys laid over it, or undefined (the file's stays) when there is no `launch` in the file to lay them over or a key is refused. */
-export function launchFromDefinition(raw: unknown, own: unknown): LaunchConfig | undefined {
+export function launchFromDefinition(raw: unknown, own: unknown, team: TeamContext): LaunchConfig | undefined {
   if (!isObject(raw) || !isObject(own) || Object.keys(raw).length === 0 || !onlyKeys(raw, SECTION_KEYS)) return undefined
   const base = own as unknown as LaunchConfig
   const defaults = raw.defaults === undefined ? base.defaults : overlaySpec(base.defaults, raw.defaults)
   const members = raw.members === undefined ? base.members : overlayMembers(base.members, raw.members)
-  const ticket = raw.ticket === undefined ? base.ticket : overlayTicket(base.ticket, raw.ticket)
+  const ticket = raw.ticket === undefined ? base.ticket : overlayTicket(base.ticket, raw.ticket, team.members)
   if (defaults === undefined || members === undefined || (raw.ticket !== undefined && ticket === undefined)) return undefined
   return { ...base, defaults, members, ...(ticket === undefined ? {} : { ticket }) }
 }
