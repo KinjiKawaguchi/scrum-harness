@@ -1,5 +1,6 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
+import { itemNodeSelection } from '../src/adapters/github/item-node.ts'
 import { shareKey, shareKeyParts } from '../src/adapters/github/project-board.ts'
 import { graphqlCommand } from '../src/cli-commands.ts'
 import { parseConfig, type Config } from '../src/config.ts'
@@ -35,5 +36,18 @@ describe('what the shared board copy\'s key is made of', () => {
     const text = graphqlCommand({ shared: { key: 'k1', keyParts: { project: 'aaaaaa', dispatch: 'no' }, readWhole: () => { throw new Error('no read') }, scope: () => { throw new Error('no scope') } } }, NOW, null)
     assert.match(text, /\n\nThe board copy this team shares: k1\n {2}made of project=aaaaaa dispatch=no$/)
     assert.doesNotMatch(graphqlCommand({}, NOW, null), /shares/)
+  })
+
+  it('is the same for a team that owns part of the board and one that only reads the board\'s team field, so that they read one copy', () => {
+    const owner = configOf({ team: { field: 'Team', value: 'Harness' } })
+    const reader = configOf({ boardTeamField: 'Team' })
+    assert.equal(shareKey(reader), shareKey(owner))
+    assert.notEqual(shareKey(configOf()), shareKey(owner), 'a team that reads no team field is on its own copy')
+    assert.match(itemNodeSelection(reader), /team: fieldValueByName\(name:"Team"\)/)
+    assert.equal(reader.team, undefined, 'it owns no part of the board: nothing is scoped by it')
+  })
+
+  it('takes a name for the field and nothing else', () => {
+    for (const bad of ['', '  ', 3, null, ['Team']]) assert.equal(parseConfig({ ...base, techlead: 'Lead', members: [], boardTeamField: bad }), null, JSON.stringify(bad))
   })
 })
