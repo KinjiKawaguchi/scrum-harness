@@ -104,6 +104,18 @@ function itemOf(session: TicketSession, items: readonly BoardItem[]): BoardItem 
 }
 
 /**
+ * The way out of M-TICKET-STATE, as commands that run: an item that is not In Progress is moved with `--status-only` (it writes the Status alone, so it works for a Worker the
+ * Assigned to field has no option for); one that is In Progress without an assignee needs the option in the field, and then `take`.
+ */
+function fixOf(ref: string, kind: 'status' | 'no-assignee' | 'other-assignee', member: string | undefined): string {
+  const who = member ?? '<the member who works on it>'
+  const option = `add its option to the board's Assigned to field (and its id where the scripts keep one)`
+  if (kind === 'status') return `${SCRUM_CLI} board take ${ref} --as ${who} --status-only: it sets In Progress and leaves the assignee. To have the member as assignee too, ${option}, then ${SCRUM_CLI} board take ${ref} --as ${who}`
+  if (kind === 'no-assignee') return `add the option for ${who} to the board's Assigned to field (and its id where the scripts keep one), then ${SCRUM_CLI} board take ${ref} --as ${who}: it sets the assignee`
+  return `${SCRUM_CLI} board take ${ref} --as ${who}: it sets In Progress and the assignee. If the board has no option for the member in its Assigned to field, ${option}`
+}
+
+/**
  * M-TICKET-STATE: a session made for a ticket is running (it has not stopped, ended, or been handed over), and its board item is not In Progress, or is
  * assigned to someone who is no member of the team (a login of GitHub, nobody). Work in progress has one owner who is working on it, and the session is that
  * work. It goes away when the item is In Progress and a member of the team holds it. A closed issue is left to end.
@@ -130,7 +142,7 @@ export function lintTicketState(sessions: readonly TicketSession[], snapshot: Sn
         subject: session.name,
         severity: 'medium',
         message: `The session ${session.name} is running for ${ref}, but ${problem}`,
-        fix: `${SCRUM_CLI} board take ${ref} --as <the member who works on it>: it sets In Progress and the assignee. If the board has no option for the member in its Assigned to field, add the option (and its id where the scripts keep one)`,
+        fix: fixOf(ref, item.status !== config.statuses.doing ? 'status' : item.assignee === null ? 'no-assignee' : 'other-assignee', session.member),
       }),
     ]
   })

@@ -59,6 +59,22 @@ export function takeItem(deps: TakeDeps, snapshot: Snapshot, item: BoardItem, me
   return null
 }
 
+/**
+ * Moves the item's Status to In Progress and leaves its assignee as it is: for a member the board's Assigned to field has no option for (the Worker of a team made for an
+ * Epic). The same checks as `takeItem` (an open issue, not someone else's, not blocked, within the In Progress limit). The reason it was not moved, or null when it was or
+ * already is. A write that fails throws, as the writer does.
+ */
+export function moveToDoingAlone(deps: TakeDeps, snapshot: Snapshot, item: BoardItem, member: string): string | null {
+  const { p, config, writer, now, board } = deps
+  const problem = takeProblem(snapshot, item, member, config)
+  if (problem !== null) return problem
+  if (item.status === config.statuses.doing) return null
+  if (writer.canSetStatus !== true) return 'the Status cannot be written from here (scripts.setStatus is not configured)'
+  writer.setStatus(item, config.statuses.doing)
+  recordBoardWrite(p, board, snapshot, [{ kind: 'set-status', label: label(item), status: config.statuses.doing }], config, now)
+  return null
+}
+
 /** Gives the item back: Status to Next (when it is In Progress) and the assignee cleared. Only its assignee can. The reason it was not released, or null when it was. A write that fails throws, as the writer does. */
 export function releaseItem(deps: TakeDeps, snapshot: Snapshot, item: BoardItem, member: string): string | null {
   const { p, config, writer, now, board } = deps

@@ -6,7 +6,7 @@ import type { Paths } from '../store.ts'
 import { parseRef } from './parse-ref.ts'
 import { label } from './rules.ts'
 import { loadSnapshot, saveSnapshot } from './snapshot.ts'
-import { releaseItem, takeItem } from './take.ts'
+import { moveToDoingAlone, releaseItem, takeItem } from './take.ts'
 import type { BoardItem } from './types.ts'
 
 /** The member who runs the command: `--as`, else the name the session was started under (`SCRUM_NAME`). */
@@ -87,10 +87,12 @@ export function takeCommand(p: Paths, config: Config, ports: Ports, positional: 
   }
   if (item === undefined) return notThere
   try {
-    const problem = (isTake ? takeItem : releaseItem)({ p, config, writer: ports.writer, board: ports.board, now, assigneeNow: (one) => assigneeOnBoard(ports, one, now) }, board, item, member)
+    const run = isTake && flags['status-only'] === true ? moveToDoingAlone : isTake ? takeItem : releaseItem
+    const problem = run({ p, config, writer: ports.writer, board: ports.board, now, assigneeNow: (one) => assigneeOnBoard(ports, one, now) }, board, item, member)
     if (problem !== null) return `not ${isTake ? 'taken' : 'released'}: ${problem}`
   } catch (error) {
     return `could not write ${label(item)}: ${(error instanceof Error ? error.message : String(error)).slice(0, 400)}`
   }
+  if (isTake && flags['status-only'] === true) return `${label(item)}: ${config.statuses.doing}, assignee left as it is`
   return isTake ? `${label(item)}: In Progress, assigned to ${member}` : `${label(item)}: given back (${config.statuses.next}, no assignee)`
 }
