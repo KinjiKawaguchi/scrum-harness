@@ -66,6 +66,7 @@ import { receiveRemoteReport } from './tickets/remote-report.ts'
 import { noteOfThisMachine, sendRemoteReport } from './tickets/remote-send.ts'
 import { refreshGrants } from './tickets/grants.ts'
 import { createEpicTeam, makeKeyHere, removeTeamConfig, writeTeamConfig } from './tickets/epic-team.ts'
+import { rotateKeyCommand } from './tickets/rotate-key-command.ts'
 import { startRouted } from './tickets/route-start.ts'
 import { tellUpperLead } from './team/lead-wait.ts'
 import { aggregateMembers } from './team/state.ts'
@@ -99,6 +100,8 @@ const USAGE = `scrum: check the GitHub Project board and member activity
   scrum board <add|move|take|release>  Add an issue to the board, or hand an item to another team (when the board is shared); take an item to work on (In Progress, assigned to you) or give it back. Run it with no arguments for the shape
   scrum epic-team create <repo>#<n> --template <file> [--parent <unit>]
                                     the team of an Epic (its state directory and configuration, from the template), here and on every machine the template reaches over ssh; stops, and writes what to add, when the org lacks its unit or worker
+  scrum epic-team rotate-key <team> --from <address>[,<address>...] [--machine <name>]
+                                    print the bash steps that replace the key of the team's Worker on this machine (a new key and its grant, the configuration pointed at it, a test message, the old grant ended); it runs none of them
   scrum epic-team write|key|remove  what create runs on the other machines: the configuration on standard input into the SCRUM_STATE_DIR given; the Worker's key made (key --machine <name>); that directory taken away (remove [--machine <name>] takes the key away too)
   scrum ticket report               keeps the report of another machine's ticket sessions (JSON on stdin; what that machine's refresh sends)
   scrum ticket start <repo>#<n>     a session for one ticket, in its own worktree on its own branch (the launch.ticket section); --dry-run shows what would start; --as <member> is who works on it (its board item is taken for them, or refused when it is another's)
@@ -334,6 +337,11 @@ async function main(argv: readonly string[]): Promise<number> {
         const done = positional[0] === 'write' ? writeTeamConfig(process.env.SCRUM_STATE_DIR, await readStdin()) : removeTeamConfig(process.env.SCRUM_STATE_DIR, buildWorkerKeys(), machine, scheduleHere())
         ;(done.isOk ? process.stdout : process.stderr).write(`${done.text}\n`)
         return done.isOk ? 0 : 1
+      }
+      if (positional[0] === 'rotate-key') {
+        const rotated = rotateKeyCommand(p, positional, flags, localMachine(), new Date())
+        ;(rotated.isOk ? process.stdout : process.stderr).write(`${rotated.text}\n`)
+        return rotated.isOk ? 0 : 1
       }
       if (positional[0] === 'key') {
         const made = config === null || typeof flags['machine'] !== 'string' ? { isOk: false, text: 'usage: scrum epic-team key --machine <name> (with SCRUM_STATE_DIR naming the new team)' } : makeKeyHere(config, flags['machine'], buildWorkerKeys())

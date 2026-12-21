@@ -4,6 +4,7 @@ import { makeFinding, type Finding } from '../findings/types.ts'
 import type { GrantRead, Ports } from '../ports/index.ts'
 import { talkOf } from '../agency-runtime/config.ts'
 import { orgUnitOf } from '../members/org-check.ts'
+import { SCRUM_CLI } from '../cli-path.ts'
 import { readJson, writeJson } from '../store.ts'
 import type { MadeKey } from './grant-file.ts'
 
@@ -58,7 +59,7 @@ export function lintWorkerKeys(record: GrantRecord | null, config: Config, now: 
         subject: grant.fingerprint,
         severity: 'medium',
         message: `The key ${grant.fingerprint} of ${worker}${machine === undefined ? '' : `, made on ${machine},`} ${days <= 0 ? 'stopped working' : 'stops working'} at ${grant.expiresAt}${days <= 0 ? '' : ` (in ${Math.floor(days)} days)`}`,
-        fix: `Make a new key with \`agency agent-key new\` on ${machine ?? 'the machine'} and have the node's owner grant it with \`agency agent-key add\`; the old grant is ended with \`agency agent-key revoke ${grant.fingerprint}\``,
+        fix: `On ${machine ?? 'the machine the key is made on'}: \`${SCRUM_CLI} epic-team rotate-key ${team ?? '<team>'} --from <the addresses its calls come from>${machine === undefined ? '' : ` --machine ${machine}`}\` prints the steps that make a new key, grant it, point the team's configuration at it, send a test message and end the old grant ${grant.fingerprint}; the node's owner runs them (the old grant alone is ended with \`agency agent-key revoke ${grant.fingerprint}\`)`,
       })
     })
 }
