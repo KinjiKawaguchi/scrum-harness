@@ -33,6 +33,12 @@ function ports(pull: PullNow | null = { state: 'open', headSha: HEAD }, hasPass:
     },
   }
 }
+/** The ports of a pull request that reads as each of `pulls` in turn (the last one for every read after), as a push or a close between two reads makes it. */
+function portsReading(...pulls: (PullNow | null)[]) {
+  const reads = [...pulls]
+  const on = ports()
+  return { ...on, passPoster: { ...on.passPoster, pull: () => (reads.length > 1 ? reads.shift() : reads[0]) ?? null } }
+}
 const verdict = (text: string, name = 'verdict.md'): string => {
   const path = join(dir, name)
   writeFileSync(path, text)
@@ -74,6 +80,15 @@ describe('scrum pass post', () => {
     assert.match(post(verdict(line), ports({ state: 'closed', headSha: HEAD })), /is closed/)
     assert.match(post(verdict(line), ports(null)), /cannot be read/)
     assert.deepEqual(posted, [])
+  })
+
+  it('posts nothing when the head moves, or the pull request closes, between the first read and the post', () => {
+    assert.match(post(verdict(line), portsReading({ state: 'open', headSha: HEAD }, { state: 'open', headSha: OTHER })), /^not posted: example-org\/app#7 changed while it was read/)
+    assert.match(post(verdict(line), portsReading({ state: 'open', headSha: HEAD }, { state: 'closed', headSha: HEAD })), /changed while it was read/)
+    assert.match(post(verdict(line), portsReading({ state: 'open', headSha: HEAD }, null)), /changed while it was read/)
+    assert.deepEqual(posted, [])
+    assert.match(post(verdict(line), portsReading({ state: 'open', headSha: HEAD })), /posted the PASS of ReviewerTwo/)
+    assert.equal(posted.length, 1)
   })
 
   it('posts nothing for a reviewer who is no configured reader (in any case it is written), or a repository outside readerGate', () => {
