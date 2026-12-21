@@ -1,0 +1,172 @@
+import { beforeEach, describe, it } from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdirSync, mkdtempSync, utimesSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { lintAll, loadContext } from '../src/findings/lint.ts'
+import { runRuntime, type RuntimeDeps } from '../src/agency-runtime/handle.ts'
+import { configPath, loadConfig, parseConfig, parseSprint, type Config } from '../src/config.ts'
+import { followConfig } from '../src/config-follow.ts'
+import { withOperations } from '../src/config-operations.ts'
+import { lintOrgOperations } from '../src/members/org-operations.ts'
+import { readApplied } from '../src/settings/applied.ts'
+import { paths, type Paths } from '../src/store.ts'
+import { fakePorts } from './fake-ports.ts'
+import { config as baseConfig } from './helpers.ts'
+import { NOW, talkConfig, world, type World } from './talk-fixture.ts'
+
+type Obj = Record<string, unknown>
+
+const SPRINT_FILE = { checkpoints: ['08:00', '13:00'], utcOffset: '+09:00', pointsField: 'Points', pointBudgets: { '1': 1, '3': 2 } }
+const SPRINT_DEFINED = { checkpoints: ['09:00', '14:00', '21:00'], utcOffset: '+00:00', pointsField: 'Story points', overrunField: 'Overrun', pointBudgets: { '1': 1, '2': 1, '3': 2, '5': 3 } }
+const SETTINGS: Obj = { owner: 'owner', participants: [{ name: 'alice', kind: 'member', id: 'owner' }], talkCustody: ['hardware'] }
+
+/** A definition that describes the team `app`: its owner, one participant, and the operations it gives. */
+const definitionBody = (w: World, version: number, operations?: Obj): Obj => ({
+  org: 'acme', label: 'Acme', version, prev: 'a'.repeat(64), root: { account: 'alice', publicKey: w.root.publicKey }, revoked: [], at: '2026-11-24T12:00:00Z',
+  people: [{ id: 'owner', label: 'Alice', account: 'alice', devices: [] }],
+  units: [{ id: 'app', label: 'App', team: { node: 'https://host.example', owner: 'owner', participants: { alice: 'owner' }, ...(operations === undefined ? {} : { operations }) } }],
+  agents: [],
+})
+
+let p: Paths
+let w: World
+let config: Config
+
+const deps = (): RuntimeDeps => ({ p, config, now: NOW, ports: fakePorts(), spawnRefresh: () => undefined, spawnUsageIndex: () => undefined })
+const apply = (settings: Obj, body: Obj): { result?: { applied: number }; error?: { status: number; message: string } } =>
+  JSON.parse(runRuntime(JSON.stringify({ runtime: 'agency-runtime/1', org: 'acme', team: 'app', op: 'applySettings', settings, definition: w.signedDefinition(body) }), deps()).stdout)
+
+beforeEach(() => {
+  p = paths(mkdtempSync(join(tmpdir(), 'scrum-operations-')))
+  w = world()
+  config = talkConfig(baseConfig, w)
+})
+
+describe('applySettings with operations', () => {
+  it('keeps the definition\'s operations, and answers the version', () => {
+    const operations = { sprint: SPRINT_DEFINED }
+    assert.deepEqual(apply({ ...SETTINGS, operations }, definitionBody(w, 5, operations)), { result: { applied: 5 } })
+    assert.deepEqual(readApplied(join(p.dir, 'talk'))?.settings.operations, operations)
+  })
+
+  it('refuses operations that differ from the definition\'s, that it does not give, or that are left out, and keeps nothing', () => {
+    const defined = { sprint: SPRINT_DEFINED }
+    const refused: readonly (readonly [string, Obj, Obj])[] = [
+      ['a value that differs', { ...SETTINGS, operations: { sprint: { ...SPRINT_DEFINED, pointsField: 'Other' } } }, definitionBody(w, 5, defined)],
+      ['a section the definition does not give', { ...SETTINGS, operations: { sprint: SPRINT_DEFINED, dispatch: { enabled: true } } }, definitionBody(w, 5, defined)],
+      ['operations left out', SETTINGS, definitionBody(w, 5, defined)],
+      ['operations the definition does not have', { ...SETTINGS, operations: defined }, definitionBody(w, 5)],
+      ['a fraction', { ...SETTINGS, operations: { sprint: { ...SPRINT_DEFINED, pointBudgets: { '1': 1.5 } } } }, definitionBody(w, 5, defined)],
+    ]
+    for (const [name, settings, body] of refused) {
+      const reply = apply(settings, body)
+      assert.equal(reply.error?.status, 400, name)
+      assert.match(reply.error?.message ?? '', /\(operations\)/, name)
+      assert.equal(readApplied(join(p.dir, 'talk')), null, name)
+    }
+  })
+
+  it('refuses operations that are not an object', () => {
+    for (const operations of ['sprint', 7, ['sprint']]) {
+      const reply = apply({ ...SETTINGS, operations }, definitionBody(w, 5, { sprint: SPRINT_DEFINED }))
+      assert.match(reply.error?.message ?? '', /\(malformed\)/)
+    }
+  })
+
+  it('keeps the same operations whatever the order of their keys', () => {
+    const reordered = { sprint: Object.fromEntries(Object.entries(SPRINT_DEFINED).toReversed()) }
+    assert.deepEqual(apply({ ...SETTINGS, operations: reordered }, definitionBody(w, 5, { sprint: SPRINT_DEFINED })), { result: { applied: 5 } })
+  })
+})
+
+describe('withOperations', () => {
+  const file = parseConfig({ ...baseConfig, sprint: SPRINT_FILE }) as Config
+  const readers = { sprint: parseSprint }
+  const applied = (operations: Obj | undefined) => ({ version: 7, settings: { ...(operations === undefined ? {} : { operations }) } })
+
+  it('takes the definition\'s section in place of the file\'s, and names a difference', () => {
+    const taken = withOperations(file, applied({ sprint: SPRINT_DEFINED }), readers)
+    assert.deepEqual(taken.sprint, SPRINT_DEFINED)
+    assert.deepEqual(taken.orgOperations, { version: 7, taken: ['sprint'], unread: [], differs: ['sprint'] })
+  })
+
+  it('gives a team that has no sprint in its file the definition\'s, with no difference', () => {
+    const bare = parseConfig({ ...baseConfig }) as Config
+    const taken = withOperations(bare, applied({ sprint: SPRINT_DEFINED }), readers)
+    assert.deepEqual(taken.sprint, SPRINT_DEFINED)
+    assert.deepEqual(taken.orgOperations?.differs, [])
+  })
+
+  it('names no difference when the file has the same values', () => {
+    const same = parseConfig({ ...baseConfig, sprint: SPRINT_DEFINED }) as Config
+    assert.deepEqual(withOperations(same, applied({ sprint: Object.fromEntries(Object.entries(SPRINT_DEFINED).toReversed()) }), readers).orgOperations?.differs, [])
+  })
+
+  it('leaves the file\'s section in use for a section the definition gives in a shape the section does not have, or one it does not know, and names both', () => {
+    const taken = withOperations(file, applied({ sprint: { checkpoints: [] }, dispatch: { enabled: true } }), readers)
+    assert.deepEqual(taken.sprint, SPRINT_FILE)
+    assert.deepEqual(taken.orgOperations, { version: 7, taken: [], unread: ['sprint', 'dispatch'], differs: [] })
+  })
+
+  it('is the same configuration when the definition gives no operations, or nothing was applied', () => {
+    for (const given of [null, applied(undefined), applied({})]) assert.equal(withOperations(file, given, readers), file)
+  })
+})
+
+describe('loadConfig with the settings the definition gave', () => {
+  const writeFile = (value: Obj): void => writeFileSync(configPath(p.dir), JSON.stringify(value))
+
+  it('runs with the definition\'s sprint once the settings are applied, and with the file\'s before', () => {
+    writeFile({ ...baseConfig, sprint: SPRINT_FILE })
+    assert.deepEqual(loadConfig(p.dir)?.sprint, SPRINT_FILE)
+    assert.equal(loadConfig(p.dir)?.orgOperations, undefined)
+    const operations = { sprint: SPRINT_DEFINED }
+    assert.equal(apply({ ...SETTINGS, operations }, definitionBody(w, 5, operations)).result?.applied, 5)
+    assert.deepEqual(loadConfig(p.dir)?.sprint, SPRINT_DEFINED)
+  })
+
+  it('starts story points for a team whose file has no sprint section', () => {
+    writeFile({ ...baseConfig })
+    assert.equal(loadConfig(p.dir)?.sprint, undefined)
+    const operations = { sprint: SPRINT_DEFINED }
+    apply({ ...SETTINGS, operations }, definitionBody(w, 5, operations))
+    assert.deepEqual(loadConfig(p.dir)?.sprint, SPRINT_DEFINED)
+  })
+
+  it('is followed by a process that lives long: a new version of the settings is taken without the file changing', () => {
+    writeFile({ ...baseConfig, sprint: SPRINT_FILE })
+    mkdirSync(join(p.dir, 'talk'), { recursive: true })
+    const started = loadConfig(p.dir) as Config
+    const current = followConfig(p.dir, started)
+    assert.deepEqual(current().sprint, SPRINT_FILE)
+    const operations = { sprint: SPRINT_DEFINED }
+    apply({ ...SETTINGS, operations }, definitionBody(w, 5, operations))
+    const later = new Date(Date.now() + 60_000)
+    utimesSync(join(p.dir, 'talk', 'applied-settings.json'), later, later)
+    assert.deepEqual(current().sprint, SPRINT_DEFINED)
+  })
+})
+
+describe('the findings of operations', () => {
+  const file = parseConfig({ ...baseConfig, sprint: SPRINT_FILE }) as Config
+  const found = (config: Config): readonly string[] => lintOrgOperations(config).map((one) => `${one.rule} ${one.severity} ${one.subject}`)
+
+  it('says nothing while the definition gives no operations', () => {
+    assert.deepEqual(found(file), [])
+  })
+
+  it('names a section the harness cannot take (medium) and a section that differs from the file\'s (low)', () => {
+    const taken = withOperations(file, { version: 7, settings: { operations: { sprint: SPRINT_DEFINED, dispatch: {} } } }, { sprint: parseSprint })
+    assert.deepEqual(found(taken), ['M-ORG-OPERATIONS-UNREAD medium dispatch', 'M-ORG-OPERATIONS-DIFF low sprint'])
+  })
+
+  it('reach the lead through lint, from the configuration loaded after the settings were applied', () => {
+    writeFileSync(configPath(p.dir), JSON.stringify({ ...baseConfig, sprint: SPRINT_FILE, runtime: { talk: { enabled: true, rootKey: w.root.publicKey, owner: 'owner', org: 'acme', team: 'app' } } }))
+    const operations = { sprint: SPRINT_DEFINED, dispatch: {} }
+    assert.equal(apply({ ...SETTINGS, operations }, definitionBody(w, 5, operations)).result?.applied, 5)
+    const loaded = loadConfig(p.dir) as Config
+    const result = lintAll(loadContext(p, loaded, NOW, fakePorts().sessions, null))
+    assert.deepEqual(result.active.filter((one) => one.rule.startsWith('M-ORG-OPERATIONS')).map((one) => `${one.rule} ${one.subject}`), ['M-ORG-OPERATIONS-UNREAD dispatch', 'M-ORG-OPERATIONS-DIFF sprint'])
+  })
+})
