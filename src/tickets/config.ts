@@ -72,15 +72,21 @@ const REPO = /^(?:[A-Za-z0-9][A-Za-z0-9_.-]*\/)?[A-Za-z0-9][A-Za-z0-9_.-]*$/
 export const TICKET_WORDS =
   'it takes worktrees (an absolute path), repos (an object of repository name to an absolute path), agent (a name), and optionally branchPrefix (folders ending in a slash, ticket/ by default), daemonLogins (a list of logins), maxSessions (1 to 50), handoffLabel (a label), requiredChecks (a list of check names), daemonStart (what the merge daemon\'s comment starts with) machines (' + MACHINE_WORDS + ') epics (' + EPICS_WORDS + ') and grants (an object with command: a list of words, the first an absolute path, that prints the keys granted on the node) trustedImports (a list of absolute folders whose files a session may import from outside its worktree) and remoteReportMinutes (1 to 1440, how long a report of another machine counts, 10 by default) nodeMachine (a name of machines that has an ssh: the machine whose node serves the team, which the other machines tell of their ticket sessions) dispatch (' + DISPATCH_WORDS + ') ' + AREAS_WORDS + ' and liveness (' + LIVENESS_WORDS + ') ' + BUILD_WORDS
 
+/** What the settings a team's definition may give are, each as the section itself takes it. */
+export const isBranchPrefix = (value: unknown): value is string => typeof value === 'string' && PREFIX.test(value) && !value.includes('..') && !value.endsWith('.lock/')
+export const isMaxSessions = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 50
+export const isHandoffLabel = (value: unknown): value is string => typeof value === 'string' && LABEL.test(value)
+export const isReportMinutes = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 1440
+
 /** The section as a value of its own type, or null when a key is not known or a value is of the wrong shape. */
 export function parseTicket(raw: unknown): TicketConfig | null {
   if (!isObject(raw) || Object.keys(raw).some((key) => !KEYS.includes(key))) return null
   const { worktrees, repos, agent, branchPrefix, daemonLogins, maxSessions, handoffLabel, requiredChecks, daemonStart, machines, epics, grants, epic, trustedImports, remoteReportMinutes, nodeMachine, dispatch, areas, liveness, env, scratch } = raw
   if (!isPath(worktrees) || typeof agent !== 'string' || !AGENT.test(agent)) return null
   if (!isObject(repos) || Object.keys(repos).length === 0 || !Object.entries(repos).every(([name, path]) => REPO.test(name) && isPath(path))) return null
-  if (branchPrefix !== undefined && !(typeof branchPrefix === 'string' && PREFIX.test(branchPrefix) && !branchPrefix.includes('..') && !branchPrefix.endsWith('.lock/'))) return null
-  if (maxSessions !== undefined && !(typeof maxSessions === 'number' && Number.isInteger(maxSessions) && maxSessions >= 1 && maxSessions <= 50)) return null
-  if (handoffLabel !== undefined && !(typeof handoffLabel === 'string' && LABEL.test(handoffLabel))) return null
+  if (branchPrefix !== undefined && !isBranchPrefix(branchPrefix)) return null
+  if (maxSessions !== undefined && !isMaxSessions(maxSessions)) return null
+  if (handoffLabel !== undefined && !isHandoffLabel(handoffLabel)) return null
   const logins = daemonLogins ?? []
   if (!Array.isArray(logins) || !logins.every((login) => typeof login === 'string' && LOGIN.test(login))) return null
   if (daemonStart !== undefined && !(typeof daemonStart === 'string' && START.test(daemonStart.trim()) && daemonStart.trim() !== '')) return null
@@ -92,7 +98,7 @@ export function parseTicket(raw: unknown): TicketConfig | null {
   if (!isGrants) return null
   if (epic !== undefined && !(typeof epic === 'string' && EPIC_REF.test(epic))) return null
   if (trustedImports !== undefined && !(Array.isArray(trustedImports) && trustedImports.every((path) => isPath(path) && path !== '/' && path !== '~/'))) return null
-  if (remoteReportMinutes !== undefined && !(typeof remoteReportMinutes === 'number' && Number.isInteger(remoteReportMinutes) && remoteReportMinutes >= 1 && remoteReportMinutes <= 1440)) return null
+  if (remoteReportMinutes !== undefined && !isReportMinutes(remoteReportMinutes)) return null
   if (nodeMachine !== undefined && !(typeof nodeMachine === 'string' && parsedMachines !== undefined && Object.hasOwn(parsedMachines, nodeMachine) && parsedMachines[nodeMachine]?.ssh !== undefined)) return null
   const parsedDispatch = dispatch === undefined ? undefined : parseTicketDispatch(dispatch)
   if (parsedDispatch === null) return null

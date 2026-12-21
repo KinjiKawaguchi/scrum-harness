@@ -344,7 +344,7 @@ export function configPath(dir: string = stateDir()): string {
 
 /** null if the config is absent or broken. The hook finishes without doing anything. */
 /** The sections of the configuration that can be taken from the org's definition, each with the reader its own text goes through. A section is one more entry here. */
-export const SECTION_READERS = { sprint: parseSprint, staffing: parseStaffing, readerGate: (raw: unknown) => parseReaderGate(raw) ?? undefined, alerts: parseAlertsFromDefinition, otherTeams: parseOtherTeamsFromDefinition, upperLead: parseUpperLeadFromDefinition, dispatch: parseDispatchFromDefinition } satisfies SectionReaders
+export const SECTION_READERS = { sprint: parseSprint, staffing: parseStaffing, readerGate: (raw: unknown) => parseReaderGate(raw) ?? undefined, alerts: parseAlertsFromDefinition, otherTeams: parseOtherTeamsFromDefinition, upperLead: parseUpperLeadFromDefinition, dispatch: parseDispatchFromDefinition, launch: launchFromDefinition } satisfies SectionReaders
 
 export function loadConfig(dir: string = stateDir()): Config | null {
   try {

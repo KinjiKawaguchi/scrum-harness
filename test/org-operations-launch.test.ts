@@ -1,0 +1,83 @@
+import { describe, it } from 'node:test'
+import assert from 'node:assert/strict'
+import { parseConfig, SECTION_READERS, type Config } from '../src/config.ts'
+import { withOperations } from '../src/config-operations.ts'
+import type { AppliedState } from '../src/settings/applied.ts'
+import { config as baseConfig } from './helpers.ts'
+
+type Obj = Record<string, unknown>
+
+const LAUNCH = {
+  tmuxSession: 'team',
+  defaults: { model: 'model-a', permissions: 'skip' },
+  members: {
+    SWE1: { dir: '/work/swe1', product: 'claude-code', model: 'model-a', effort: 'high', startupSeconds: 60 },
+    SWE2: { dir: '/work/swe2', product: 'codex', continuation: { text: 'go on' } },
+  },
+  ticket: { worktrees: '/work/tickets', repos: { app: '/work/app' }, agent: 'AppWorker', maxSessions: 2, branchPrefix: 'ticket/', handoffLabel: 'merge-ready', requiredChecks: ['ci'], daemonLogins: ['bot[bot]'], daemonStart: 'merge' },
+}
+const file = parseConfig({ ...baseConfig, launch: LAUNCH }) as Config
+const applied = (launch: unknown): AppliedState => ({ kind: 'read', record: { version: 7, settings: { owner: 'owner', participants: [], talkCustody: [], operations: { launch } } } })
+const take = (launch: unknown, config: Config = file): Config => withOperations(config, applied(launch), SECTION_READERS)
+const isRefused = (launch: unknown): boolean => {
+  const taken = take(launch)
+  return JSON.stringify(taken.launch) === JSON.stringify(file.launch) && taken.orgOperations?.unread.join() === 'launch'
+}
+
+describe('the launch section', () => {
+  it('is laid over the file\'s launch one key at a time, and names a difference', () => {
+    const taken = take({ defaults: { model: 'model-b' }, members: { SWE1: { model: 'model-c', startupRetries: 1 } }, ticket: { maxSessions: 4, remoteReportMinutes: 5 } })
+    assert.equal(taken.launch?.defaults.model, 'model-b')
+    assert.equal(taken.launch?.defaults.permissions, 'skip')
+    assert.deepEqual(taken.launch?.members.SWE1, { dir: '/work/swe1', product: 'claude-code', model: 'model-c', effort: 'high', startupSeconds: 60, startupRetries: 1 })
+    assert.deepEqual(taken.launch?.members.SWE2, file.launch?.members.SWE2)
+    assert.equal(taken.launch?.ticket?.maxSessions, 4)
+    assert.equal(taken.launch?.ticket?.remoteReportMinutes, 5)
+    assert.equal(taken.launch?.ticket?.worktrees, '/work/tickets')
+    assert.deepEqual(taken.launch?.ticket?.requiredChecks, ['ci'])
+    assert.deepEqual(taken.orgOperations, { version: 7, taken: ['launch'], unread: [], differs: ['launch'] })
+  })
+
+  it('takes every key it may give, and a value the file already has is no difference', () => {
+    const same = take({ members: { SWE1: { product: 'claude-code', model: 'model-a' } }, ticket: { maxSessions: 2, branchPrefix: 'ticket/', handoffLabel: 'merge-ready' } })
+    assert.deepEqual(same.orgOperations?.differs, [])
+    const all = take({ members: { SWE1: { product: 'codex', model: 'm', effort: 'low', warningModel: 'w', startupSeconds: 30, startupRetries: 2 } }, ticket: { maxSessions: 3, branchPrefix: 'work/', handoffLabel: 'ready', remoteReportMinutes: 20 } })
+    assert.deepEqual(all.launch?.members.SWE1, { dir: '/work/swe1', product: 'codex', model: 'm', effort: 'low', warningModel: 'w', startupSeconds: 30, startupRetries: 2 })
+    assert.deepEqual({ ...all.launch?.ticket, repos: undefined, worktrees: undefined }, { ...file.launch?.ticket, maxSessions: 3, branchPrefix: 'work/', handoffLabel: 'ready', remoteReportMinutes: 20, repos: undefined, worktrees: undefined })
+  })
+
+  it('refuses the whole section for a key that is a place, a program, a permission, an identity or a text typed into a window', () => {
+    const refused: readonly unknown[] = [
+      { members: { SWE1: { dir: '/elsewhere' } } }, { members: { SWE1: { brief: '/x' } } }, { members: { SWE1: { handoff: '/x' } } }, { members: { SWE1: { configDir: '/x' } } },
+      { members: { SWE1: { user: 'alice' } } }, { members: { SWE1: { cargoTarget: '/x' } } }, { members: { SWE1: { permissions: 'skip' } } }, { members: { SWE1: { sandbox: 'danger-full-access' } } },
+      { members: { SWE1: { trustDirectory: true } } }, { members: { SWE2: { continuation: { text: 'x' } } } }, { defaults: { dir: '/x' } }, { defaults: { permissions: 'skip' } },
+      { ticket: { worktrees: '/x' } }, { ticket: { repos: { app: '/x' } } }, { ticket: { agent: 'Other' } }, { ticket: { daemonLogins: ['someone'] } }, { ticket: { daemonStart: 'x' } },
+      { ticket: { requiredChecks: [] } }, { ticket: { machines: {} } }, { ticket: { grants: { command: ['/x'] } } }, { ticket: { trustedImports: ['/x'] } }, { ticket: { env: {} } }, { ticket: { scratch: [] } },
+      { ticket: { dispatch: { as: 'x' } } }, { ticket: { areas: [] } }, { ticket: { nodeMachine: 'x' } }, { ticket: { epic: 'example-org/app#1' } },
+      { mcp: { org: 'acme', team: 'app', command: '/x' } }, { funding: { command: ['/x'] } }, { budget: { command: ['/x'] } }, { tmuxSession: 'other' }, { ignoreWindows: [] }, { ticketAgent: 'x' },
+    ]
+    for (const launch of refused) assert.ok(isRefused(launch), JSON.stringify(launch))
+  })
+
+  it('refuses a value of the wrong shape, a member the file does not have, and an entry the file could not run', () => {
+    const refused: readonly unknown[] = [
+      {}, [], 'launch', null, { members: [] }, { members: { Stranger: { model: 'm' } } }, { members: { SWE1: 'm' } }, { members: { SWE1: { product: 'other' } } },
+      { members: { SWE1: { model: 'has space' } } }, { members: { SWE1: { startupSeconds: 4 } } }, { members: { SWE1: { startupRetries: 6 } } }, { members: { SWE1: { startupSeconds: '60' } } },
+      { members: { SWE2: { product: 'claude-code' } } },
+      { members: { constructor: { model: 'm' } } }, { members: { toString: { model: 'm' } } }, JSON.parse('{"members":{"__proto__":{"model":"m"}}}'),
+      { ticket: { maxSessions: 0 } }, { ticket: { maxSessions: 51 } }, { ticket: { maxSessions: 1.5 } }, { ticket: { branchPrefix: '../x/' } }, { ticket: { branchPrefix: 'x' } },
+      { ticket: { handoffLabel: '' } }, { ticket: { remoteReportMinutes: 0 } }, { ticket: 'x' }, { defaults: [] }, { defaults: { model: '' } },
+      { defaults: { model: 'model-b' }, ticket: { maxSessions: 0 } },
+    ]
+    for (const launch of refused) assert.ok(isRefused(launch), JSON.stringify(launch))
+  })
+
+  it('has nothing to lay a section over when the file has no launch, or no ticket for a ticket key', () => {
+    const bare = parseConfig({ ...baseConfig }) as Config
+    assert.deepEqual(take({ defaults: { model: 'm' } }, bare).orgOperations?.unread, ['launch'])
+    assert.equal(take({ defaults: { model: 'm' } }, bare).launch, undefined)
+    const noTicket = parseConfig({ ...baseConfig, launch: { tmuxSession: 'team', members: { SWE1: { dir: '/work/swe1' } } } }) as Config
+    assert.deepEqual(take({ ticket: { maxSessions: 3 } }, noTicket).orgOperations?.unread, ['launch'])
+    assert.equal(take({ members: { SWE1: { model: 'm' } } }, noTicket).launch?.members.SWE1?.model, 'm')
+  })
+})
