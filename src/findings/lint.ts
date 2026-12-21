@@ -68,6 +68,7 @@ import { readMainRecord, type MainRecord } from '../mainwatch/record.ts'
 import { readReaderRecord, type ReaderRecord } from '../readergate/record.ts'
 import { lintReaderWaits } from '../readergate/rules.ts'
 import { lintOrphanGrants, lintWorkerKeys, readGrantRecord, type GrantRecord } from '../tickets/grants.ts'
+import { lintLeadTold, type LeadToldRecord } from '../otherteams/tell.ts'
 import { readOtherTeams } from '../otherteams/read.ts'
 import { epicTeamNames } from '../tickets/epics.ts'
 import { lintRemovedAgents } from '../requests/removed-agents.ts'
@@ -132,6 +133,8 @@ export type LintContext = {
   readonly stateDir?: string
   /** The high and medium findings of the other teams on this machine that this team's lead reads (`otherTeams`), each named with its team */
   readonly otherTeams?: readonly Finding[]
+  /** What came of telling the lead above of this team's findings (`otherTeams.tell`) */
+  readonly leadTold?: LeadToldRecord | null
   /** The state changes of every session of the team (the state log), for the time since a member was last busy */
   readonly stateMarks?: readonly StateMark[]
   /** The items In Progress that no ticket session works on (M-TICKET-ORPHAN) */
@@ -250,6 +253,7 @@ export function lintAll(ctx: LintContext): LintResult {
     ...lintUnitSplit(ctx.config),
     ...(ctx.org === undefined ? [] : [...lintOrg(ctx.org, ctx.config), ...lintRemovedAgents(ctx.requests ?? [], ctx.org)]),
     ...(ctx.otherTeams ?? []),
+    ...lintLeadTold(ctx.leadTold ?? null, ctx.config),
   ]
   // While the weekly budget is used the harness holds back new work on purpose, so an idle member is no finding.
   // The lead's freeze of new work holds work back in the same way: members that are idle under it are idle on purpose.
@@ -360,5 +364,6 @@ export function loadContext(p: Paths, config: Config, now: Date, sessions: Sessi
     refreshFailure: readRefreshFailure(p.refreshFailure),
     teamsInUse: teamsInUseOf(now),
     otherTeams: isReadOnly ? [] : readOtherTeams(p, config, now, sessions),
+    leadTold: readJson<LeadToldRecord | null>(p.otherTold, null),
   }
 }

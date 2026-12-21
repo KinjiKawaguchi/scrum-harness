@@ -75,7 +75,8 @@
     "emptyPushMinutes": 60
   },
   "otherTeams": {
-    "enabled": false
+    "enabled": false,
+    "tell": false
   },
   "readerGate": {
     "repos": ["example-org/app"],

@@ -27,14 +27,14 @@ function namesIn(folder: string, most: number): readonly string[] | null {
   }
 }
 
-/** The state directories of the other teams on this machine: the folders next to this team's state directory that have a configuration (their paths, in the order of their names). */
-export function siblingStateDirs(stateDir: string): readonly string[] {
+/** The state directories of the other teams on this machine: the folders next to this team's state directory that have a configuration (their paths, in the order of their names); this team's own too when `isIncludingOwn`. */
+export function siblingStateDirs(stateDir: string, isIncludingOwn = false): readonly string[] {
   const parent = dirname(resolve(stateDir))
   if (!existsSync(parent)) return []
   const names = namesIn(parent, MOST_SIBLINGS)
   if (names === null) return []
   return names
-    .filter((name) => join(parent, name) !== resolve(stateDir) && existsSync(join(parent, name, 'config.json')))
+    .filter((name) => (isIncludingOwn || join(parent, name) !== resolve(stateDir)) && existsSync(join(parent, name, 'config.json')))
     .toSorted()
     .map((name) => join(parent, name))
 }
