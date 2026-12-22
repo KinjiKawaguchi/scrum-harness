@@ -39,6 +39,26 @@ describe('M-TICKET-STATE', () => {
     assert.match(noOption, /add the option for AppWorker to the board's Assigned to field.*, then .*board take app#42 --as AppWorker/)
   })
 
+  it('names a running session whose item another member of the team holds now, and says to stop it or give the item back', () => {
+    const found = lint([session(42, { member: 'SWE1' })], [issue(42, { status: 'In Progress', assignee: 'SWE2' })])
+    assert.equal(found.length, 1)
+    assert.match(found[0]?.message ?? '', /its item is now assigned to SWE2, not to SWE1, who started the session: SWE2 and the session work on the same ticket/)
+    assert.match(found[0]?.fix ?? '', /stop the session app-42 .*look at its window first.*give the item back to SWE1/)
+  })
+
+  it('is silent when the member the session was started for holds the item, in any spelling, or no member is known', () => {
+    assert.deepEqual(lint([session(42, { member: 'SWE1' })], [issue(42, { status: 'In Progress', assignee: 'swe1' })]), [])
+    assert.deepEqual(lint([session(42)], [issue(42, { status: 'In Progress', assignee: 'SWE2' })]), [])
+  })
+
+  it('keeps the way out of the other states when the item is not In Progress, is held by a login, or by nobody', () => {
+    const state = (items: Parameters<typeof snapshot>[0]) => lint([session(42, { member: 'SWE1' })], items)[0]?.fix ?? ''
+    assert.match(state([issue(42, { status: 'Next', assignee: 'SWE2' })]), /--status-only/)
+    assert.match(state([issue(42, { status: 'In Progress', assignee: 'someone-login' })]), /board take app#42 --as SWE1/)
+    assert.doesNotMatch(state([issue(42, { status: 'In Progress', assignee: 'someone-login' })]), /stop the session/)
+    assert.match(state([issue(42, { status: 'In Progress', assignee: null })]), /add the option for SWE1/)
+  })
+
   it('leaves alone a session that has stopped, ended or been handed over, an item that is closed, and an item that is not on the board', () => {
     const wrong = [issue(42, { status: 'Next', assignee: null })]
     assert.deepEqual(lint([session(42, { deadSince: '2026-10-08T06:00:00.000Z' })], wrong), [])
