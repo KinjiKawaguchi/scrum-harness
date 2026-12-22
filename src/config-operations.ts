@@ -2,6 +2,7 @@ import type { Config } from './config.ts'
 import { membersFromAgents, type SkippedAgent } from './config-members.ts'
 import type { AppliedState } from './settings/applied.ts'
 import type { AppliedAgent, AppliedUpper } from './settings/check.ts'
+import { namesOfHolders, type HeldDelegations } from './settings/holders.ts'
 import { canonicalJson } from './talk/canonical.ts'
 import { hasHiddenCharacter } from './talk/text-rule.ts'
 
@@ -31,7 +32,7 @@ export type TeamContext = {
   readonly members: readonly string[]
   /** The unit above the team's, with its agents, as the definition kept them; null for a unit at the top or when no definition is kept */
   readonly upper: AppliedUpper | null
-  /** The names (the label the definition gives each: what the harness runs it under) of the team's agents that hold a delegation of the org's root: a section sets nothing they run on */
+  /** Every name (id, participant name, label) of the agents that hold a delegation of the org's root: a section sets nothing they run on */
   readonly delegated?: readonly string[]
 }
 
@@ -104,9 +105,9 @@ function readMembers(config: Config, agents: readonly AppliedAgent[]): { readonl
 
 /**
  * The configuration the team runs with: `config` with each section the definition gives taken from it, and the members its agent participants name. The same
- * configuration when the definition gives neither.
+ * configuration when the definition gives neither. `held` is who holds a delegation in the newest verified definition kept (null when there is none: the applied settings' own marks are used).
  */
-export function withOperations(config: Config, state: AppliedState, readers: SectionReaders): Config {
+export function withOperations(config: Config, state: AppliedState, readers: SectionReaders, held: HeldDelegations | null = null): Config {
   if (state.kind === 'unreadable') return { ...config, orgOperations: { version: null, isUnreadable: true, taken: [], unread: [], differs: [] } }
   if (state.kind === 'absent') return config
   const applied = state.record
@@ -114,7 +115,7 @@ export function withOperations(config: Config, state: AppliedState, readers: Sec
   const members = readMembers(config, applied.settings.agents ?? [])
   if (Object.keys(workingSettings).length === 0 && members === null) return config
   const isMembersTaken = members !== null && members.names.length > 0
-  const delegated = (applied.settings.agents ?? []).filter((agent) => agent.holdsDelegation === true).flatMap((agent) => (agent.label === null ? [] : [agent.label]))
+  const delegated = namesOfHolders(held, applied.settings.agents ?? [])
   const team: TeamContext = { repos: config.repos, members: isMembersTaken ? members.names : config.members, upper: readUpper(applied.settings.upper), delegated }
   const { sections, taken, unread, differs } = readSections(config, workingSettings, readers, team)
   return {

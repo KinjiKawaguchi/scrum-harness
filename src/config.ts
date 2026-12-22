@@ -1,6 +1,7 @@
 import { parseReaderGate, type ReaderGateConfig } from './readergate/config.ts'
 import { parseFreeze, type FreezeConfig } from './freeze/leads.ts'
 import { parseMergeNotice, type MergeNoticeConfig } from './notices/config.ts'
+import { readHeldDelegations } from './settings/holders.ts'
 import { withOperations, type OrgOperations, type SectionReaders, type TeamContext } from './config-operations.ts'
 import { parseStaffing, type StaffingConfig } from './team/staffing-config.ts'
 import { readAppliedState } from './settings/applied.ts'
@@ -375,7 +376,7 @@ export const SECTION_READERS = { sprint: parseSprintFromDefinition, staffing: pa
 export function loadConfig(dir: string = stateDir()): Config | null {
   try {
     const config = parseConfig(JSON.parse(readFileSync(configPath(dir), 'utf8')))
-    return config === null ? null : withOperations(config, readAppliedState(join(dir, 'talk')), SECTION_READERS)
+    return config === null ? null : withOperations(config, readAppliedState(join(dir, 'talk')), SECTION_READERS, readHeldDelegations(join(dir, 'talk'), config))
   } catch {
     return null
   }

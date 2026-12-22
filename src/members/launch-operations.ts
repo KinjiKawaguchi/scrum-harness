@@ -82,20 +82,21 @@ function overlayTicket(base: TicketConfig | undefined, raw: unknown, members: re
 
 /**
  * Whether the section gives what a session runs on to an agent of the team that holds a delegation: through `defaults` (which every member starts from), or through the entry of
- * that agent in `members`. Such a section is refused whole, and the file's `launch` stays in use.
+ * that agent in `members`; and, when the agent the ticket sessions run as (`ticket.agent`) holds one, through the entry of any member, since a ticket session runs on the entry of the member it works for. Such a section is refused whole, and the file's `launch` stays in use.
  */
-function givesRunsOnToDelegated(raw: Record<string, unknown>, delegated: readonly string[]): boolean {
+function givesRunsOnToDelegated(raw: Record<string, unknown>, delegated: readonly string[], ticketAgent: string | undefined): boolean {
   if (delegated.length === 0) return false
   if (sets(raw.defaults)) return true
   const members = isObject(raw.members) ? raw.members : {}
-  return Object.entries(members).some(([name, spec]) => sets(spec) && delegated.some((one) => isSameName(one, name)))
+  const isTicketAgentHolder = ticketAgent !== undefined && delegated.some((one) => isSameName(one, ticketAgent))
+  return Object.entries(members).some(([name, spec]) => sets(spec) && (isTicketAgentHolder || delegated.some((one) => isSameName(one, name))))
 }
 
 /** The file's `launch` with the definition's keys laid over it, or undefined (the file's stays) when there is no `launch` in the file to lay them over or a key is refused. */
 export function launchFromDefinition(raw: unknown, own: unknown, team: TeamContext): LaunchConfig | undefined {
   if (!isObject(raw) || !isObject(own) || Object.keys(raw).length === 0 || !onlyKeys(raw, SECTION_KEYS)) return undefined
   const base = own as unknown as LaunchConfig
-  if (givesRunsOnToDelegated(raw, team.delegated ?? [])) return undefined
+  if (givesRunsOnToDelegated(raw, team.delegated ?? [], base.ticket?.agent)) return undefined
   const defaults = raw.defaults === undefined ? base.defaults : overlaySpec(base.defaults, raw.defaults)
   const members = raw.members === undefined ? base.members : overlayMembers(base.members, raw.members)
   const ticket = raw.ticket === undefined ? base.ticket : overlayTicket(base.ticket, raw.ticket, team.members)
