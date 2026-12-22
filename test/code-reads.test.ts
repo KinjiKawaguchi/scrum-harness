@@ -102,6 +102,38 @@ describe('code that names a file of the guard, by the program that runs it', () 
     assert.notEqual(reason(`git diff -- config.json && python3 - <<'EOF'\nopen('/h/config.json', 'w')\nEOF`), null)
   })
 
+  // Every way a command line hands code to an interpreter is refused when the code does more than read a file of the guard, and passes when it reads.
+  const CARRIERS: Readonly<Record<string, (code: string) => string>> = {
+    'here-document': (code) => `python3 - <<'EOF'\n${code}\nEOF`,
+    'here-document with an indented end word inside': (code) => `python3 - <<'EOF'\nx = 1\n  EOF\n${code}\nEOF`,
+    'here-document with a delimiter in two parts': (code) => `python3 - <<E"OF"\n${code}\nEOF`,
+    'indented here-document': (code) => `python3 - <<-EOF\n\t${code}\n\tEOF`,
+    'here-string': (code) => `python3 <<< "${code}"`,
+    'variable and echo': (code) => `C="${code}"; echo "$C" | python3 -`,
+    'variable and here-string': (code) => `C="${code}"; python3 <<< "$C"`,
+    'exported variable and printf': (code) => `export C="${code}"; printf '%s' "$C" | python3`,
+    'group': (code) => `{ echo "${code}"; } | python3 -`,
+    'command echo': (code) => `command echo "${code}" | python3 -`,
+    'env echo': (code) => `env echo "${code}" | python3 -`,
+    'awk': (code) => `awk 'BEGIN{print "${code}"}' | python3`,
+    'sed': (code) => `echo x | sed 's/x/${code}/' | python3`,
+    'yes': (code) => `yes "${code}" | head -1 | python3`,
+    'jq': (code) => `jq -nr '"${code}"' | python3`,
+    'xargs': (code) => `echo "${code}" | xargs python3 -c`,
+  }
+
+  it('is refused for every way a command line hands code to an interpreter, and passes for a read', () => {
+    for (const [carrier, hand] of Object.entries(CARRIERS)) {
+      assert.notEqual(reason(hand("open('/h/config.json', 'w')")), null, carrier)
+      if (carrier.startsWith('here-document') || carrier === 'indented here-document') assert.equal(reason(hand("print(open('/h/config.json').read())")), null, carrier)
+    }
+  })
+
+  it('does not take the rest of a line for code', () => {
+    for (const command of ['cd app && git diff -- config.json', 'git commit -m "update config.json handling"', 'echo "see config.json" | wc -c', "cat config.json\npython3 - <<'EOF'\nprint(1)\nEOF"])
+      assert.equal(reason(command), null, command)
+  })
+
   it('lets a script run by its file name, and the code that does not name a file of the guard', () => {
     for (const command of ['python3 script.py', 'node run.js', "python3 -c \"print(open('/tmp/notes.txt','w'))\"", "python3 - <<'EOF'\nprint(1)\nEOF", "python3 -m http.server"])
       assert.equal(reason(command), null, command)

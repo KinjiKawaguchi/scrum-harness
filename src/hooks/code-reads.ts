@@ -127,6 +127,11 @@ function opensOnlyToRead(code: string): boolean {
   return true
 }
 
+/** Whether the code changes or runs what the guard knows of: a change, a program, an `open` that is not for reading. It is the narrow judgment, which does not ask that the code reads with the calls of a list. */
+export function changesOrRuns(code: string): boolean {
+  return RUNS_ANYWHERE.test(code) || CHANGES_OR_RUNS.test(code) || !opensOnlyToRead(code)
+}
+
 /** Whether the code does nothing but read: it changes or runs nothing the guard knows of, opens a file only to read it, and makes no call but the calls that read. */
 export function isMerelyRead(code: string): boolean {
   return !RUNS_ANYWHERE.test(code) && !CHANGES_OR_RUNS.test(code) && opensOnlyToRead(code) && usesOnlyReadingWords(code)

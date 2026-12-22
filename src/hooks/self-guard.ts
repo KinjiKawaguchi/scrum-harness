@@ -9,7 +9,7 @@ import { allCommands, effective, executedByFind, SHELLS, TEXT_TOOLS, unwrap, WRI
 import { gitSubcommand } from './git-commands.ts'
 import { setsCodeLoading } from './loading-variables.ts'
 import { isSubstituted, type SimpleCommand } from './shell-words.ts'
-import { isMerelyRead } from './code-reads.ts'
+import { changesOrRuns, isMerelyRead } from './code-reads.ts'
 
 /**
  * What the `PreToolUse` guard refuses an agent of the team while the owner's messages are on: the commands and file writes that would make the owner's
@@ -292,7 +292,8 @@ const SCRIPT_FILE = /\.(?:py|js|mjs|cjs|ts|rb|pl|php|sh)$/
 const readsCodeFromInput = (words: readonly string[]): boolean => {
   if (!isInterpreter(basename(words[0] ?? ''))) return false
   const rest = words.slice(1)
-  if (rest.includes('-') || rest.includes('/dev/stdin')) return true
+  // The option that carries code is the last word: the code is what a program in front of it gives (`xargs python3 -c`).
+  if (rest.includes('-') || rest.includes('/dev/stdin') || CODE_OPTION.test(rest.at(-1) ?? '')) return true
   return !rest.some((word) => CODE_OPTION.test(word) || SCRIPT_FILE.test(word) || word === '-m' || word.includes(' '))
 }
 
@@ -419,23 +420,36 @@ export type GuardScope = {
   readonly project?: ProjectFiles
 }
 
-/** The bodies of the here-documents of a command line. */
+/** Whether the code an interpreter may take from its input does more than read, or changes or runs what the guard knows of, or is too long to judge. */
+function isCodeOnInputBeyondReading(code: ReturnType<typeof codeOnInput>): boolean {
+  return code.mustOnlyRead.some((one) => one.length > MOST_INTERPRETER_CODE || !isMerelyRead(one)) || code.mustNotChange.some((one) => one.length > MOST_INTERPRETER_CODE || changesOrRuns(one))
+}
+
+/** The bodies of the here-documents of a command line: up to the line that is the delimiter word, as the shell reads it (its quotes and backslashes taken off; with `<<-`, tabs in front of the line too). */
 function hereDocumentBodies(source: string): readonly string[] {
   const bodies: string[] = []
   const lines = source.split('\n')
   for (let index = 0; index < lines.length; index += 1) {
-    for (const opener of (lines[index] as string).matchAll(/(?<!<)<<(?!<)-?\s*(?:\\|['"])?(\w+)/g)) {
-      const end = lines.findIndex((line, at) => at > index && line.trim() === opener[1])
+    for (const opener of (lines[index] as string).matchAll(/(?<!<)<<(?!<)(-?)\s*([^\s;&|()<>]+)/g)) {
+      const delimiter = (opener[2] as string).replace(/['"\\]/g, '')
+      const isEnd = (line: string): boolean => (opener[1] === '-' ? line.replace(/^\t+/, '') : line) === delimiter
+      const end = lines.findIndex((line, at) => at > index && isEnd(line))
       bodies.push(lines.slice(index + 1, end === -1 ? lines.length : end).join('\n'))
     }
   }
   return bodies
 }
 
-/** What an interpreter on a command line may take as its code from its input: the bodies of its here-documents, what a printing command says, and what a command is redirected from. */
-function codeOnInput(source: string, commands: readonly SimpleCommand[]): readonly string[] {
+/**
+ * What an interpreter on a command line may take as its code from its input: the bodies of its here-documents, what a printing command says, and what a command is redirected from.
+ * Code can also reach it from a variable, a group, another program, so every code word of every command is looked at for what changes or runs, too.
+ */
+function codeOnInput(source: string, commands: readonly SimpleCommand[]): { readonly mustOnlyRead: readonly string[]; readonly mustNotChange: readonly string[] } {
   const feeders = commands.filter((command) => ['echo', 'printf', 'cat'].includes(basename(command.words[0] ?? ''))).flatMap((command) => command.words.slice(1).filter(isCodeWord))
-  return [...hereDocumentBodies(source), ...feeders, ...commands.flatMap((command) => command.inputs ?? [])]
+  return {
+    mustOnlyRead: [...hereDocumentBodies(source), ...feeders, ...commands.flatMap((command) => command.inputs ?? [])],
+    mustNotChange: commands.flatMap((command) => command.words.filter(isCodeWord)),
+  }
 }
 
 function bashReason(source: string, p: Paths, scope: GuardScope, startCwd: string | null): string | null {
@@ -456,7 +470,7 @@ function bashReason(source: string, p: Paths, scope: GuardScope, startCwd: strin
   // feeds it (`echo "..." |`), or what it is redirected from; it is judged when the line names a file of the guard.
   let namesFileByInput: boolean | null = null
   const inputNamesFile = (): boolean =>
-    (namesFileByInput ??= (PROTECTED_NAMES.test(source) || storeSpellings(p).some((spelling) => source.includes(spelling))) && codeOnInput(source, commands).some((code) => code.length > MOST_INTERPRETER_CODE || !isMerelyRead(code)))
+    (namesFileByInput ??= (PROTECTED_NAMES.test(source) || storeSpellings(p).some((spelling) => source.includes(spelling))) && isCodeOnInputBeyondReading(codeOnInput(source, commands)))
   const tools: KeyTools = { expand: (word) => { const path = expanded(word, p); return path.includes('$') ? null : path }, canonical, subcommand: agencySubcommand }
   for (const command of commands) {
     const words = effective(command.words)
