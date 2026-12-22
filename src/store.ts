@@ -78,6 +78,7 @@ export function paths(dir: string = stateDir(), drop: string | undefined = proce
     ticketOrphans: join(dir, 'cache', 'ticket-orphans.json'),
     ticketCapacity: join(dir, 'cache', 'ticket-capacity.json'),
     ticketDispatch: join(dir, 'cache', 'ticket-dispatch.json'),
+    dispatchRefused: join(dir, 'cache', 'dispatch-refused.json'),
     /** What other machines last said of the ticket sessions that run there, one file for each machine (see tickets/remote-report.ts) */
     remoteTicketSessions: join(dir, 'cache', 'remote-ticket-sessions'),
     /** The members the lead keeps idle on purpose (see members/standby.ts) */

@@ -1,7 +1,7 @@
 import { hostname } from 'node:os'
 import type { Config } from '../config.ts'
 import type { Ports } from '../ports/index.ts'
-import { claimItem, claimProblem } from './claim.ts'
+import { claimItem, claimProblem, giveBackItem } from './claim.ts'
 import { freshBranchOf } from './fresh-branch.ts'
 import { launchSession, type TicketDeps } from './launch.ts'
 import { isHere, placementOf, type Placement } from './machines.ts'
@@ -53,14 +53,29 @@ export function startTicket(config: Config, ports: Ports, deps: TicketDeps, text
   if (running >= ticket.maxSessions) return `${name}: not started: ${running} ticket sessions run already (launch.ticket.maxSessions is ${ticket.maxSessions})`
   const base = baseOf(read.body, read.defaultBranch)
   if ('problem' in base) return `${name}: not started: ${base.problem}`
-  // The board says who works on the ticket: one that is another member's is not started, and the item is taken for the member who starts it once the session has.
+  // The board says who works on the ticket: one that is another member's is not started, and the item is taken for the member who starts it before the session starts.
   // With no member named (`--as`, `SCRUM_NAME`) the item is taken for the member the team's dispatch takes items for, so that a start by hand leaves the board as a started one does.
   const claiming = deps.starter === undefined && ticket.dispatch !== undefined ? { ...deps, starter: ticket.dispatch.as } : deps
   const taken = claimProblem(config, claiming, repo, ref)
   if (taken !== null) return `${name}: not started: ${taken}`
   const branch = freshBranchOf(ports, repo, found.branch)
   if (typeof branch !== 'string') return `${name}: not started: ${branch.problem}`
-  const launched = launchSession(config, ports, deps, { found, branch, read, base: base.branch, from: base.branch, ...(deps.starter === undefined ? {} : { member: deps.starter }), isDryRun })
-  const note = isDryRun || launched.includes(': not started') ? null : claimItem(config, ports, claiming, repo, ref)
-  return note === null ? launched : `${launched}\n${name}: ${note}`
+  // The item is taken before the session starts, so that a board that cannot hold the assignee stops the start and no one else takes the item up from the board.
+  const claim = isDryRun ? { problem: null, before: null } : claimItem(config, ports, claiming, repo, ref)
+  if (claim.problem !== null) return `${name}: not started: ${claim.problem}`
+  const options = { found, branch, read, base: base.branch, from: base.branch, ...(deps.starter === undefined ? {} : { member: deps.starter }), isDryRun }
+  // What the start took is put back when no session exists after it, whatever way it failed (the text it answers, or an exception), and only what this start took.
+  const { before } = claim
+  const giveBack = (): string => (before === null || sessionExists(deps, name) ? '' : giveBackItem(config, ports, claiming, repo, ref, before))
+  let launched: string
+  try {
+    launched = launchSession(config, ports, deps, options)
+  } catch (error) {
+    giveBack()
+    throw error
+  }
+  return `${launched}${giveBack()}`
 }
+
+/** Whether a session of that name is recorded as one of the team's. */
+const sessionExists = (deps: TicketDeps, name: string): boolean => deps.paths !== undefined && readTicketSessions(deps.paths.ticketSessions).some((one) => one.name === name)

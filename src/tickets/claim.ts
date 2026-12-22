@@ -1,8 +1,8 @@
 import { label } from '../board/rules.ts'
 import { loadSnapshot } from '../board/snapshot.ts'
-import { moveToDoingAlone, takeItem, takeProblem } from '../board/take.ts'
+import { takeItem, takeProblem, undoTake } from '../board/take.ts'
 import type { BoardItem, Snapshot } from '../board/types.ts'
-import type { Config } from '../config.ts'
+import { isAssignedTo, type Config } from '../config.ts'
 import type { Ports } from '../ports/index.ts'
 import type { TicketRef } from './ref.ts'
 import type { TicketDeps } from './launch.ts'
@@ -29,33 +29,40 @@ export function claimProblem(config: Config, deps: TicketDeps, repo: string, ref
   return takeProblem(snapshot, item, deps.starter, config)
 }
 
+/** What taking the item came to: why it was not taken, and the item as it was before, when it was taken (what is put back when the session does not start). */
+export type Claim = { readonly problem: string | null; readonly before: BoardItem | null }
+
 /**
- * After a session started: the item is In Progress, assigned to the member who started it. A line to add to what is told when that could not be written, else null.
- * When the assignee could not be written (the board's Assigned to field has no option for the member, as for the Worker of a team made for an Epic), the Status is
- * still moved to In Progress: the session works on the item, and an item left in Next would be counted as ready work and started again. The session's record is what
- * holds the item then, and M-TICKET-STATE says that the board has no assignee for it.
+ * Before a session starts: the item is In Progress, assigned to the member who starts it, written the way `scrum board take` writes it. The reason it was not taken (null when it was, or
+ * when nothing is known of it: no copy of the board, or no member to take it for), and the item as it was before it was taken. When it is not taken, no session starts: an item In
+ * Progress that the board does not show assigned is one that another member, working from the board, takes up too. A board whose Assigned to field has no option for the member keeps no assignee, and says so here.
  */
-export function claimItem(config: Config, ports: Ports, deps: TicketDeps, repo: string, ref: TicketRef): string | null {
+export function claimItem(config: Config, ports: Ports, deps: TicketDeps, repo: string, ref: TicketRef): Claim {
   const found = boardItemOf(deps, repo, ref)
-  if (found === null || deps.starter === undefined || deps.paths === undefined) return null
+  if (found === null || deps.starter === undefined || deps.paths === undefined) return { problem: null, before: null }
   const take = { p: deps.paths, config, writer: ports.writer, board: ports.board, now: deps.now() }
   try {
     const problem = takeItem(take, found.snapshot, found.item, deps.starter)
-    return problem === null ? null : `the board was not written: ${problem}`
+    return { problem, before: problem === null ? found.item : null }
   } catch (error) {
-    const why = (error instanceof Error ? error.message : String(error)).slice(0, 200)
-    const moved = moveToDoing(take, found.snapshot, found.item, deps.starter)
-    return `the board was not written: ${why}${moved}`
+    return { problem: `the board was not written: ${(error instanceof Error ? error.message : String(error)).slice(0, 200)}`, before: null }
   }
 }
 
-/** The Status written alone, after the assignee could not be: what is told of it, to follow the reason. Empty when the Status needs no write. */
-function moveToDoing(take: Parameters<typeof takeItem>[0], snapshot: Snapshot, item: BoardItem, member: string): string {
-  if (item.status === take.config.statuses.doing) return ''
+/**
+ * After the session could not be started: the item this start took, if it is still as the start left it (In Progress, the member's), is put back as it was (its Status and its assignee, not Next with no one), so that what the start did not take is
+ * left alone. What is told of it when that could not be done, else an empty text.
+ */
+export function giveBackItem(config: Config, ports: Ports, deps: TicketDeps, repo: string, ref: TicketRef, before: BoardItem): string {
+  const found = boardItemOf(deps, repo, ref)
+  if (found === null || deps.starter === undefined || deps.paths === undefined) return ''
+  // The board is looked at again: what someone moved while the session was being started (to another member, to review) is theirs and is not written over.
+  if (found.item.status !== config.statuses.doing || !isAssignedTo(found.item.assignee, deps.starter)) return ''
+  const take = { p: deps.paths, config, writer: ports.writer, board: ports.board, now: deps.now() }
   try {
-    const problem = moveToDoingAlone(take, snapshot, item, member)
-    return problem === null ? `; the item is ${take.config.statuses.doing} without an assignee, and the session holds it` : `; the Status was not moved either: ${problem}`
-  } catch (statusError) {
-    return `; the Status was not moved either: ${(statusError instanceof Error ? statusError.message : String(statusError)).slice(0, 200)}`
+    const problem = undoTake(take, found.snapshot, before, deps.starter)
+    return problem === null ? '' : `; the item stays taken for ${deps.starter}: ${problem}`
+  } catch (error) {
+    return `; the item stays taken for ${deps.starter}: ${(error instanceof Error ? error.message : String(error)).slice(0, 200)}`
   }
 }

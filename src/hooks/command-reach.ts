@@ -137,13 +137,20 @@ export const isInterpreter = (name: string): boolean => /^=?(?:python[\d.]*|node
 /** What a command that is not read by name may run among its words, for a program that puts another in front of a command and is not in the list of those: a shell, a guarded program, or a program that writes. */
 const HIDDEN_BEHIND = new Set([...SHELLS, 'eval', 'trap', 'xargs', ...GUARDED_PROGRAMS, ...WRITES_ANY, ...WRITES_LAST, 'dd'])
 
-/** The command that follows, from the first word that can be one (a program that runs another, a guarded program, an interpreter), in a line of a program that is not known (a modifier of a shell such as `noglob`, `repeat 2`): judged as if it were the command itself. */
-function behindUnknown(command: SimpleCommand, words: readonly string[]): SimpleCommand | null {
+/**
+ * The commands that follow, in a line of a program that is not known (a modifier of a shell such as `noglob`, `repeat 2`): from the first word that is a program that runs another
+ * or a guarded program, and from the first that is an interpreter, each judged as if it were the command itself. An interpreter reads all its words as code, so what stands
+ * behind a command that is one is only looked for among the programs that run another.
+ */
+function behindUnknown(command: SimpleCommand, words: readonly string[]): readonly SimpleCommand[] {
   const name = basename(words[0] ?? '')
   // The words of a program that shows text, or that writes the files it is given, are names of files: it runs nothing among them.
-  if (TEXT_TOOLS.has(name) || WRITES_ANY.has(name) || WRITES_LAST.has(name)) return null
-  const at = words.findIndex((word, index) => index > 0 && (HIDDEN_BEHIND.has(basename(word)) || isInterpreter(basename(word))))
-  return at === -1 ? null : { words: words.slice(at), redirects: command.redirects, ...(command.inputs === undefined ? {} : { inputs: command.inputs }) }
+  if (TEXT_TOOLS.has(name) || WRITES_ANY.has(name) || WRITES_LAST.has(name)) return []
+  const atHidden = words.findIndex((word, index) => index > 0 && HIDDEN_BEHIND.has(basename(word)))
+  const atInterpreter = isInterpreter(name) ? -1 : words.findIndex((word, index) => index > 0 && isInterpreter(basename(word)))
+  return [atHidden, atInterpreter]
+    .filter((at) => at !== -1)
+    .map((at) => ({ words: words.slice(at), redirects: command.redirects, ...(command.inputs === undefined ? {} : { inputs: command.inputs }) }))
 }
 
 /** The string a `trap` runs when its signal comes: its first word once `--` is taken off. None for a reset (a signal alone, or `-` for the action). */
@@ -257,7 +264,7 @@ function handedOn(command: SimpleCommand, depth: number): readonly SimpleCommand
   if ((name === 'source' || name === '.') && nonOptions(arguments_).length === 0) return [...viaEnv, UNREAD]
   const lines = optionCommandLines(name, arguments_, GUARDED_PROGRAMS).flatMap(inner)
   const behind = behindUnknown(command, words)
-  return [...viaEnv, ...lines, ...(behind === null ? [] : again([behind]))]
+  return [...viaEnv, ...lines, ...(behind.length === 0 ? [] : again(behind))]
 }
 
 /** The program a tool is told to run in an option's value (`rg --pre`, `sort --compress-program`), when it is a guarded program or a shell: its arguments cannot be told. */
