@@ -9,6 +9,7 @@ import { allCommands, effective, executedByFind, SHELLS, TEXT_TOOLS, unwrap, WRI
 import { gitSubcommand } from './git-commands.ts'
 import { setsCodeLoading } from './loading-variables.ts'
 import { isSubstituted, type SimpleCommand } from './shell-words.ts'
+import { changesOrRuns, isMerelyRead } from './code-reads.ts'
 
 /**
  * What the `PreToolUse` guard refuses an agent of the team while the owner's messages are on: the commands and file writes that would make the owner's
@@ -36,7 +37,8 @@ const SIGNING_COMMANDS = new Set(['decide', 'device-add', 'device-remove', 'devi
 const AGENCY_VALUE_OPTIONS = new Set(['--dir', '--config', '--node', '--org', '--data-dir'])
 /** A tool that can talk to a socket, or run code that can. */
 const SOCKET_TOOLS = new Set(['nc', 'ncat', 'socat', 'curl', 'python', 'python3', 'node', 'ruby', 'perl', 'php'])
-const INTERPRETERS = new Set(['python', 'python3', 'node', 'ruby', 'perl', 'php', 'osascript'])
+/** A program that runs the code it is given: by its name or by a version of it (`python3.12`, `nodejs`). */
+const isInterpreter = (name: string): boolean => /^(?:python[\d.]*|node(?:js)?|ruby[\d.]*|perl[\d.]*|php[\d.]*|deno|bun|osascript|lua[\d.]*|Rscript)$/.test(name)
 /** Tools whose output flag names the file they write, with the flags: `sort -o f`, `--output=f`, `-of`. */
 const OUTPUT_FLAGS: ReadonlyMap<string, readonly string[]> = new Map([
   ['sort', ['-o', '--output']],
@@ -279,31 +281,40 @@ type Target = { readonly isWord: (word: string) => boolean; readonly spellings: 
 const PROTECTED_NAMES = /(?<![\w.-])config\.json|applied-settings\.json|held-delegations\.json/
 const CODE_PATTERNS: readonly RegExp[] = [PROTECTED_NAMES]
 
-/**
- * What code an interpreter is given does when it is more than a read: any write call, a call that changes, moves, links or removes a file, one that starts another program or
- * evaluates a text, and a way of opening a file that is not a plain read or whose mode is not written out (a name, an expression).
- */
-const NOT_A_READ = new RegExp(
-  `${WRITE_CALLS.source}|replace|truncate|createWriteStream|writelines|\\bdump\\(|copy|move|link|chmod|chown|utimes|mkdir|\\brm\\b|remove|system|exec|spawn|popen|subprocess|child_process|eval|Function\\(|__import__|import\\(|fork|\`|\\$\\(|getattr|compile\\(|openSync|O_WRONLY|O_RDWR|O_CREAT|O_APPEND|O_TRUNC|\\bopen\\([^)]*,\\s*(?!\\w+\\s*=)[^'"\\s)]|mode\\s*=\\s*[^'"\\s]`,
-)
-const isMerelyRead = (code: string): boolean => !NOT_A_READ.test(code)
-
 /** The longest code an interpreter is given that is read: a longer one is refused without being read, since reading it takes time the hook does not have. */
 export const MOST_INTERPRETER_CODE = 32_768
 
-/** Whether an interpreter is given its code on its input (a here-document, a here-string, a pipe, a file redirected into it), which the words of the command do not hold. */
-const readsCodeFromInput = (words: readonly string[]): boolean => INTERPRETERS.has(basename(words[0] ?? '')) && nonOptions(words.slice(1)).length === 0
+/** The options of an interpreter that carry code in the command's own words, and the file a script is run from. */
+const CODE_OPTION = /^-[A-Za-z]*[ceEpr]$|^--(?:eval|command|print)$/
+const SCRIPT_FILE = /\.(?:py|js|mjs|cjs|ts|rb|pl|php|sh)$/
+
+/** Whether an interpreter is given its code on its input (a here-document, a here-string, a pipe, a file redirected into it, `-` or `/dev/stdin`), which the words of the command do not hold. */
+const readsCodeFromInput = (words: readonly string[]): boolean => {
+  if (!isInterpreter(basename(words[0] ?? ''))) return false
+  const rest = words.slice(1)
+  // The option that carries code is the last word: the code is what a program in front of it gives (`xargs python3 -c`).
+  if (rest.includes('-') || rest.includes('/dev/stdin') || CODE_OPTION.test(rest.at(-1) ?? '')) return true
+  return !rest.some((word) => CODE_OPTION.test(word) || SCRIPT_FILE.test(word) || word === '-m' || word.includes(' '))
+}
 
 /** What is said when interpreter code is refused for naming a file of the guard: why, and the way out for a file that is not the harness's own. */
 const CODE_REASON = "its code names a file of the guard (config.json, applied-settings.json or held-delegations.json) and does more than read it. A file that is not the harness's own, such as a project's config.json, can be written with the Write or Edit tool instead"
 
-/** Whether an interpreter is given code in its words that names a file of the guard and does more than read. */
-const namesFileInCode = (words: readonly string[]): boolean =>
-  INTERPRETERS.has(basename(words[0] ?? '')) && nonOptions(words.slice(1)).some((word) => PROTECTED_NAMES.test(word) && !isMerelyRead(word))
+/** Whether a word of an interpreter's command is code: it has a space, a parenthesis or a quote in it, or is an option that carries code (`-e...`, `--eval=...`). Code too long to judge counts. A file's name is not code. */
+const isCodeWord = (word: string): boolean => word.length > MOST_INTERPRETER_CODE || /[\s()'"]/.test(word) || (/^-[ceE]./.test(word) && /[^\w.\/=-]/.test(word)) || /^--(?:eval|command|print)=/.test(word)
+
+/** Whether any of the code in an interpreter's words does more than read, or is too long to judge. */
+const hasCodeBeyondReading = (words: readonly string[]): boolean => words.slice(1).filter(isCodeWord).some((word) => word.length > MOST_INTERPRETER_CODE || !isMerelyRead(word))
+
+/** Whether an interpreter is given code in its words that does more than read. */
+const namesFileInCode = (words: readonly string[]): boolean => isInterpreter(basename(words[0] ?? '')) && hasCodeBeyondReading(words)
+
+/** The spellings by which code names the harness's store: the names under the state directory, its configuration, its `talk` folder, and the variable that holds the folder. */
+const storeSpellings = (p: Paths): readonly string[] => [...STORE_NAMES, configPath(p.dir), join(p.dir, 'talk'), '$SCRUM_STATE_DIR']
 
 /** Whether a command writes the configuration or the message store. */
 const writesStore = (command: SimpleCommand, words: readonly string[], p: Paths, cwd: string | null, refusesUnknownTargets: boolean, reassigned: ReadonlySet<string>): boolean =>
-  writesTo(command, words, { isWord: (word) => isProtectedWord(word, p, cwd, refusesUnknownTargets, reassigned), spellings: [...STORE_NAMES, configPath(p.dir), join(p.dir, 'talk'), '$SCRUM_STATE_DIR'], codePatterns: CODE_PATTERNS, refusesUnlessRead: true })
+  writesTo(command, words, { isWord: (word) => isProtectedWord(word, p, cwd, refusesUnknownTargets, reassigned), spellings: storeSpellings(p), codePatterns: CODE_PATTERNS, refusesUnlessRead: true })
 
 /** What a ticket session's worktree has that runs code at its next start (`projectHookFilesOf`), and the worktree: a relative word is the worktree's until a `cd`. */
 export type ProjectFiles = { readonly root: string; readonly files: readonly string[] }
@@ -377,11 +388,13 @@ function writesTo(command: SimpleCommand, words: readonly string[], target: Targ
   if (name === 'sed') return isInPlace
   if (name === 'perl' && isInPlace) return true
   if (name === 'curl' || name === 'wget') return rest.some((word) => protectedWord(word)) && rest.some((word) => /^(-[a-zA-Z]*[oO]|--output)/.test(word))
-  if (INTERPRETERS.has(name)) {
-    const code = rest.filter((word) => !word.startsWith('-') || word.includes(' '))
+  if (isInterpreter(name)) {
+    const code = rest.filter(isCodeWord)
     if (code.some((word) => word.length > MOST_INTERPRETER_CODE)) return true
     const isNamed = (word: string): boolean => protectedWord(word) || target.spellings.some((spelling) => word.includes(spelling)) || (target.codePatterns ?? []).some((pattern) => pattern.test(word))
-    return code.some((word) => isNamed(word) && (target.refusesUnlessRead === true ? !isMerelyRead(word) : WRITE_CALLS.test(word)))
+    // A guarded file may be named by a word of the command (an argument, a variable set in front of it) and not by the code: the code is then judged as well.
+    if (target.refusesUnlessRead === true) return command.words.some(isNamed) && hasCodeBeyondReading(words)
+    return code.some((word) => isNamed(word) && WRITE_CALLS.test(word))
   }
   return false
 }
@@ -407,6 +420,73 @@ export type GuardScope = {
   readonly project?: ProjectFiles
 }
 
+/** Whether the code an interpreter may take from its input does more than read, or changes or runs what the guard knows of, or is too long to judge. */
+function isCodeOnInputBeyondReading(code: ReturnType<typeof codeOnInput>): boolean {
+  return code.mustOnlyRead.some((one) => one.length > MOST_INTERPRETER_CODE || !isMerelyRead(one)) || code.mustNotChange.some((one) => one.length > MOST_INTERPRETER_CODE || changesOrRuns(one))
+}
+
+/** The index of the first line after `after` that is `word`, or -1: `lines` holds where each line of a text is. */
+function lineAfter(lines: ReadonlyMap<string, readonly number[]>, word: string, after: number): number {
+  const at = lines.get(word) ?? []
+  let low = 0
+  let high = at.length
+  while (low < high) {
+    const middle = (low + high) >> 1
+    if ((at[middle] as number) > after) high = middle
+    else low = middle + 1
+  }
+  return at[low] ?? -1
+}
+
+/**
+ * The bodies of the here-documents of a command line, one text for each line that seems to open some. The shell reads the bodies of a line in turn, each up to the line that is its
+ * delimiter word (its quotes and backslashes taken off; with `<<-`, tabs in front of the line too), and the next starts after the end of the one before. Every line is looked at,
+ * since what looks like an opener (in a comment, or after a backslash) may not be one; a line in a body that looks like an opener makes a body of its own. A text with more body
+ * than it can judge is given whole.
+ */
+function hereDocumentBodies(source: string): readonly string[] {
+  const bodies: string[] = []
+  const lines = source.split('\n')
+  const plain = new Map<string, number[]>()
+  const untabbed = new Map<string, number[]>()
+  lines.forEach((line, at) => {
+    for (const [map, key] of [[plain, line], [untabbed, line.replace(/^\t+/, '')]] as const) {
+      const known = map.get(key)
+      if (known === undefined) map.set(key, [at])
+      else known.push(at)
+    }
+  })
+  let total = 0
+  for (let index = 0; index < lines.length; index += 1) {
+    let end = index
+    for (const opener of (lines[index] as string).matchAll(/(?<!<)<<(?!<)(-?)\s*([^\s;&|()<>]+)/g)) {
+      const delimiter = (opener[2] as string).replace(/['"\\]/g, '')
+      const found = lineAfter(opener[1] === '-' ? untabbed : plain, delimiter, end)
+      end = found === -1 ? lines.length : found
+      if (found === -1) break
+    }
+    if (end > index) {
+      const body = lines.slice(index + 1, end).join('\n')
+      total += body.length
+      if (total > 4 * source.length) return [source]
+      bodies.push(body)
+    }
+  }
+  return bodies
+}
+
+/**
+ * What an interpreter on a command line may take as its code from its input: the bodies of its here-documents, what a printing command says, and what a command is redirected from.
+ * Code can also reach it from a variable, a group, another program, so every code word of every command is looked at for what changes or runs, too.
+ */
+function codeOnInput(source: string, commands: readonly SimpleCommand[]): { readonly mustOnlyRead: readonly string[]; readonly mustNotChange: readonly string[] } {
+  const feeders = commands.filter((command) => ['echo', 'printf', 'cat'].includes(basename(command.words[0] ?? ''))).flatMap((command) => command.words.slice(1).filter(isCodeWord))
+  return {
+    mustOnlyRead: [...hereDocumentBodies(source), ...(source.includes('\\\n') ? hereDocumentBodies(source.replaceAll('\\\n', '')) : []), ...feeders, ...commands.flatMap((command) => command.inputs ?? [])],
+    mustNotChange: commands.flatMap((command) => command.words.filter(isCodeWord)),
+  }
+}
+
 function bashReason(source: string, p: Paths, scope: GuardScope, startCwd: string | null): string | null {
   const isRuntimeGuarded = scope.isRuntimeGuarded ?? scope.isStoreGuarded
   const commands = allCommands(source)
@@ -421,9 +501,11 @@ function bashReason(source: string, p: Paths, scope: GuardScope, startCwd: strin
     }
     return startCwd
   }
-  // What the command line as a whole says when an interpreter is given its code on its input: judged once, however many interpreters the line has.
+  // What the line says when an interpreter is given its code on its input: judged once, however many interpreters the line has. The code is a here-document's body, a word that
+  // feeds it (`echo "..." |`), or what it is redirected from; it is judged when the line names a file of the guard.
   let namesFileByInput: boolean | null = null
-  const inputNamesFile = (): boolean => (namesFileByInput ??= PROTECTED_NAMES.test(source) && (source.length > MOST_INTERPRETER_CODE || !isMerelyRead(source)))
+  const inputNamesFile = (): boolean =>
+    (namesFileByInput ??= (PROTECTED_NAMES.test(source) || storeSpellings(p).some((spelling) => source.includes(spelling))) && isCodeOnInputBeyondReading(codeOnInput(source, commands)))
   const tools: KeyTools = { expand: (word) => { const path = expanded(word, p); return path.includes('$') ? null : path }, canonical, subcommand: agencySubcommand }
   for (const command of commands) {
     const words = effective(command.words)
