@@ -25,7 +25,13 @@ export type AppliedSettings = {
 }
 
 /** An agent participant: its name in the harness's participants, its id in the org, and the definition's label for it. */
-export type AppliedAgent = { readonly participant: string; readonly id: string; readonly label: string | null }
+export type AppliedAgent = {
+  readonly participant: string
+  readonly id: string
+  readonly label: string | null
+  /** The definition's root holds a delegation to the agent (by its id, its participant name or its label); left out when it does not */
+  readonly holdsDelegation?: true
+}
 
 /** The unit above the team's, and the agents of that unit by their id in the org and the label the definition gives each. */
 export type AppliedUpper = { readonly unit: string; readonly agents: readonly { readonly id: string; readonly label: string | null }[] }
@@ -110,9 +116,16 @@ export function checkSettings(raw: unknown, definition: Definition, team: string
   if (!isSameValue(handed.workingSettings ?? null, workingSettings)) return refuse('workingSettings')
   if (custodyProblem(handed.talkCustody, unit?.talkCustody ?? null)) return refuse('custody')
   const talkCustody = [...new Set(handed.talkCustody)].toSorted()
-  const agents = handed.participants.filter((one) => one.kind === 'agent').map((one): AppliedAgent => ({ participant: one.name, id: one.id, label: definition.agents.find((agent) => agent.id === one.id)?.label ?? null }))
+  const agents = handed.participants.filter((one) => one.kind === 'agent').map((one): AppliedAgent => appliedAgent(definition, one))
   const upper = upperOf(definition, unit?.parent ?? null)
   return { ok: true, settings: { owner, participants: handed.participants, talkCustody, ...(handed.practices === undefined ? {} : { practices: handed.practices }), ...(workingSettings === null ? {} : { workingSettings }), ...(agents.length === 0 ? {} : { agents }), ...(upper === null ? {} : { upper }) } }
+}
+
+/** An agent participant as the definition describes it: its label, and whether the root holds a delegation to it. */
+function appliedAgent(definition: Definition, participant: Participant): AppliedAgent {
+  const label = definition.agents.find((agent) => agent.id === participant.id)?.label ?? null
+  const holds = definition.delegatedAgents.some((name) => name === participant.id || name === participant.name || (label !== null && name === label))
+  return { participant: participant.name, id: participant.id, label, ...(holds ? { holdsDelegation: true as const } : {}) }
 }
 
 /** The unit above the team's unit and its agents, from the definition; null for a unit at the top. */

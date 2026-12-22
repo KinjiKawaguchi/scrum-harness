@@ -3,6 +3,7 @@ import { membersFromAgents, type SkippedAgent } from './config-members.ts'
 import type { AppliedState } from './settings/applied.ts'
 import type { AppliedAgent, AppliedUpper } from './settings/check.ts'
 import { canonicalJson } from './talk/canonical.ts'
+import { hasHiddenCharacter } from './talk/text-rule.ts'
 
 /**
  * How the team runs, as the org's definition gives it (`units[].team.workingSettings`, kept by `applySettings`): one JSON object for each section of the configuration it
@@ -30,6 +31,8 @@ export type TeamContext = {
   readonly members: readonly string[]
   /** The unit above the team's, with its agents, as the definition kept them; null for a unit at the top or when no definition is kept */
   readonly upper: AppliedUpper | null
+  /** The names (the label the definition gives each: what the harness runs it under) of the team's agents that hold a delegation of the org's root: a section sets nothing they run on */
+  readonly delegated?: readonly string[]
 }
 
 /**
@@ -54,6 +57,19 @@ function readUpper(raw: unknown): AppliedUpper | null {
   return typeof unit === 'string' && Array.isArray(agents) && agents.every(isAgent) ? (raw as AppliedUpper) : null
 }
 
+const CONTROL = /[\u0000-\u001f\u007f-\u009f]/
+
+/**
+ * Whether a value holds text with a control character, or one that hides or reorders a line (the rule of text that reaches a prompt), in a string or in the name of a key. A section
+ * gives values; what it says is read by agents and by people (a name, a label, a branch), so none of it may carry such a character. A value nested deeper than the org signs is refused.
+ */
+export function holdsHiddenText(value: unknown, depth = 0): boolean {
+  if (typeof value === 'string') return hasHiddenCharacter(value) || CONTROL.test(value)
+  if (typeof value !== 'object' || value === null) return false
+  if (depth > 8) return true
+  return Object.entries(value).some(([key, one]) => holdsHiddenText(key) || holdsHiddenText(one, depth + 1))
+}
+
 /** The sections the definition gives, as the configuration reads each: the ones taken, the ones that were not, and the ones whose value differs from the file's. */
 function readSections(config: Config, workingSettings: Readonly<Record<string, unknown>>, readers: SectionReaders, team: TeamContext): { readonly sections: Record<string, unknown>; readonly taken: string[]; readonly unread: string[]; readonly differs: string[] } {
   const taken: string[] = []
@@ -62,7 +78,7 @@ function readSections(config: Config, workingSettings: Readonly<Record<string, u
   const sections: Record<string, unknown> = {}
   for (const [name, raw] of Object.entries(workingSettings)) {
     const own = (config as Record<string, unknown>)[name]
-    const value = Object.hasOwn(readers, name) ? readers[name]?.(raw, own, team) : undefined
+    const value = Object.hasOwn(readers, name) && !holdsHiddenText(raw) ? readers[name]?.(raw, own, team) : undefined
     if (value === undefined) {
       unread.push(name)
       continue
@@ -98,7 +114,8 @@ export function withOperations(config: Config, state: AppliedState, readers: Sec
   const members = readMembers(config, applied.settings.agents ?? [])
   if (Object.keys(workingSettings).length === 0 && members === null) return config
   const isMembersTaken = members !== null && members.names.length > 0
-  const team: TeamContext = { repos: config.repos, members: isMembersTaken ? members.names : config.members, upper: readUpper(applied.settings.upper) }
+  const delegated = (applied.settings.agents ?? []).filter((agent) => agent.holdsDelegation === true).flatMap((agent) => (agent.label === null ? [] : [agent.label]))
+  const team: TeamContext = { repos: config.repos, members: isMembersTaken ? members.names : config.members, upper: readUpper(applied.settings.upper), delegated }
   const { sections, taken, unread, differs } = readSections(config, workingSettings, readers, team)
   return {
     ...config,
