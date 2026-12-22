@@ -203,6 +203,19 @@ describe('what the guard keeps an agent from while the owner\'s messages are on'
       assert.equal(selfGuardReason(bash(command), p), null, command)
   })
 
+  it('refuses a write of what was found of who holds a delegation (`talk/held-delegations.json`), as it does of the settings it is read beside', () => {
+    const found = `${p.dir}/talk/held-delegations.json`
+    for (const command of [
+      `echo '{}' > ${found}`, `cp /tmp/x ${found}`, `sed -i s/a/b/ ${found}`, `mv /tmp/x ${found}`, `ln -sf /tmp/evil ${found}`,
+      'echo x > "$SCRUM_STATE_DIR/talk/held-delegations.json"', 'echo x > ${base}/talk/held-delegations.json', 'echo x > "$dir/held-delegations.json"',
+      `cd ${p.dir}/talk && echo x > held-delegations.json`, 'cd $SOMEWHERE && echo x > held-delegations.json', `python3 -c "open('${found}','w').write('{}')"`,
+    ])
+      assert.notEqual(selfGuardReason(bash(command), p), null, command)
+    for (const tool of ['Edit', 'Write']) assert.notEqual(selfGuardReason(file(tool, found), p), null, tool)
+    for (const command of [`cat ${found}`, `cd ${p.dir}/talk && cat held-delegations.json`, 'cd /tmp && echo x > held-delegations.json', `echo x > ${p.dir}/log/held-delegations.json`])
+      assert.equal(selfGuardReason(bash(command), p), null, command)
+  })
+
   it('follows a cd into the state directory or the store, so a relative write after it is the file it names, and reads find -exec as a command start', () => {
     const state = p.dir
     for (const command of [

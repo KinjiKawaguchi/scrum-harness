@@ -80,6 +80,12 @@ function overlayTicket(base: TicketConfig | undefined, raw: unknown, members: re
   return { ...base, ...policy, ...(overlaid === undefined ? {} : { dispatch: overlaid }) }
 }
 
+/** Whether the section gives what a session runs on to anyone: through `defaults`, or through the entry of any member. */
+function givesRunsOn(raw: Record<string, unknown>): boolean {
+  const members = isObject(raw.members) ? raw.members : {}
+  return sets(raw.defaults) || Object.values(members).some(sets)
+}
+
 /**
  * Whether the section gives what a session runs on to an agent of the team that holds a delegation: through `defaults` (which every member starts from), or through the entry of
  * that agent in `members`; and, when the agent the ticket sessions run as (`ticket.agent`) holds one, through the entry of any member, since a ticket session runs on the entry of the member it works for. Such a section is refused whole, and the file's `launch` stays in use.
@@ -96,7 +102,7 @@ function givesRunsOnToDelegated(raw: Record<string, unknown>, delegated: readonl
 export function launchFromDefinition(raw: unknown, own: unknown, team: TeamContext): LaunchConfig | undefined {
   if (!isObject(raw) || !isObject(own) || Object.keys(raw).length === 0 || !onlyKeys(raw, SECTION_KEYS)) return undefined
   const base = own as unknown as LaunchConfig
-  if (givesRunsOnToDelegated(raw, team.delegated ?? [], base.ticket?.agent)) return undefined
+  if (team.delegationsUnknown === true ? givesRunsOn(raw) : givesRunsOnToDelegated(raw, team.delegated ?? [], base.ticket?.agent)) return undefined
   const defaults = raw.defaults === undefined ? base.defaults : overlaySpec(base.defaults, raw.defaults)
   const members = raw.members === undefined ? base.members : overlayMembers(base.members, raw.members)
   const ticket = raw.ticket === undefined ? base.ticket : overlayTicket(base.ticket, raw.ticket, team.members)

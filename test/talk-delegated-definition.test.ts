@@ -211,15 +211,20 @@ describe('what bounds a delegated version', () => {
     const marked = { ...v1, unit: 'app' }
     assert.equal(verifiedDefinition(delegated(marked), ROOT, 1, [marked]), null)
   })
-  it('keeps no more than the bound of versions from the newest one the root key signed, so that a longer chain stops reaching the root', () => {
+  it('keeps the version the root key signed and no more than the bound after it, so that a chain of the bound\'s length reaches the root and a longer one stops reaching it', () => {
     const dir = mkdtempSync(join(tmpdir(), 'scrum-definitions-'))
     writeDefinition(dir, 1, v1)
     let last = v1
-    for (let step = 0; step < MAX_KEPT_VERSIONS + 1; step += 1) {
+    for (let step = 0; step < MAX_KEPT_VERSIONS; step += 1) {
       last = delegated(last)
       writeDefinition(dir, last.body.version, last)
     }
-    assert.ok(readDefinitions(dir).length <= MAX_KEPT_VERSIONS, 'no more than the bound are kept')
+    assert.equal(readDefinitions(dir).length, MAX_KEPT_VERSIONS + 1)
+    assert.equal(verifiedDefinition(last, ROOT, 0, readDefinitions(dir))?.version, MAX_KEPT_VERSIONS + 1)
+    last = delegated(last)
+    writeDefinition(dir, last.body.version, last)
+    assert.equal(readDefinitions(dir).length, MAX_KEPT_VERSIONS + 1)
+    assert.deepEqual(readDefinitions(dir).slice(0, 2).map((one) => (one as Doc).body.version), [1, 3], 'the root-signed one stays, and the oldest after it goes first')
     assert.equal(verifiedDefinition(last, ROOT, 0, readDefinitions(dir)), null)
     assert.equal(verifiedDefinition(delegated(v1), ROOT, 0, [v1])?.version, 2)
   })
