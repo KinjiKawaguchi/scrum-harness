@@ -80,7 +80,7 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
    * command, since zsh takes a command after more words than the reader knows. What makes it one is the `in` or the `{` after its word, on the same line or a later one, or a word that is a substitution.
    */
   const hasCase = (): boolean =>
-    words.some((one, index) => one === 'case' && !quoted.has(index) && (words[index + 2] === 'in' || words[index + 2] === '{' || (words.length <= index + 2 && (source[reader.index] === '(' || /^(?:\s|\\\n|#[^\n]*\n)*(?:in(?![\w-])|\{)/.test(source.slice(reader.index, reader.index + 2000))))))
+    words.some((one, index) => one === 'case' && !quoted.has(index) && (words[index + 2] === 'in' || words[index + 2]?.startsWith('{') === true || (words.length <= index + 2 && (source[reader.index] === '(' || startsList(source, reader.index)))))
   const endCommand = (): void => {
     endWord()
     if (nested && hasCase()) {
@@ -430,6 +430,13 @@ const unescaped = (inner: string): string => inner.replace(/\\([`\\$])/g, '$1')
 
 /** The words of the shell's syntax that a command may follow. */
 const BEFORE_A_COMMAND = new Set(['if', 'then', 'else', 'elif', 'do', 'while', 'until', '!', '{', 'time'])
+
+/** Whether the first word at `index`, past blanks, line breaks and comments (however many), is the `in` or the opening brace that starts the list of a `case`. */
+const LIST_START = /(?:\s|\\\n|#[^\n]*\n)*(?:in(?![\w-])|\{)/y
+function startsList(source: string, index: number): boolean {
+  LIST_START.lastIndex = index
+  return LIST_START.test(source)
+}
 
 /** How far a parenthesis is looked for to tell `((1+2))` from a subshell in a subshell. */
 const MOST_ARITHMETIC = 2000
