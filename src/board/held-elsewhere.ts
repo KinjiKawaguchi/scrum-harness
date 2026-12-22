@@ -1,4 +1,4 @@
-import type { Config } from '../config.ts'
+import { shortRepo, type Config } from '../config.ts'
 import { makeFinding, type Finding } from '../findings/types.ts'
 import { ELSEWHERE_ENTRY_MINUTES, type KeptElsewhere } from '../agency-runtime/tickets-elsewhere.ts'
 import { fixWith, label } from './rules.ts'
@@ -27,29 +27,43 @@ export function claimsOf(kept: KeptElsewhere | null, now: Date): Elsewhere | nul
 
 const isDoingIssue = (item: BoardItem, config: Config): boolean => item.kind === 'issue' && item.state === 'OPEN' && item.status === config.statuses.doing
 
-/** The labels of the In Progress items that claims leave out of the rule about the assignee: an item with no assignee that another team claims. An item that has an assignee is never in it. */
-export function claimedLeftOut(snapshot: Snapshot | null, config: Config, elsewhere: Elsewhere | null): ReadonlySet<string> {
-  if (elsewhere === null) return new Set()
-  const items = snapshot?.items ?? []
-  return new Set(items.filter((item) => isDoingIssue(item, config) && item.assignee === null && elsewhere.claims.has(label(item))).map(label))
+/**
+ * Whether the label names one item of the board. A claim names an item by the short name of its repository, so when two repositories of the board share a short name the claim
+ * could be about either: it is then taken as about neither.
+ */
+function isUnambiguous(item: BoardItem, items: readonly BoardItem[], config: Config): boolean {
+  const named = label(item)
+  const repos = new Set(items.filter((other) => label(other) === named).map((other) => other.repo))
+  return repos.size <= 1 && config.repos.filter((repo) => shortRepo(repo) === shortRepo(item.repo)).length <= 1
 }
+
+/**
+ * The In Progress issues with no assignee that another team claims and that nothing else already accounts for: not an item of an author the board's rules leave out, and not one
+ * that `held` (the items a running session works on, here or on another machine) names, which the rules about the assignee leave out already.
+ */
+function claimedItems(snapshot: Snapshot | null, config: Config, elsewhere: Elsewhere | null, held: ReadonlySet<string>): readonly BoardItem[] {
+  if (elsewhere === null) return []
+  const items = snapshot?.items ?? []
+  return items.filter((item) => isDoingIssue(item, config) && item.assignee === null && !config.excludeAuthors.includes(item.author ?? '') && !held.has(label(item)) && elsewhere.claims.has(label(item)) && isUnambiguous(item, items, config))
+}
+
+/** The labels of the items that claims leave out of B-DOING-NO-ASSIGNEE: an item with no assignee that another team claims. An item that has an assignee is never in it. */
+export const claimedLeftOut = (snapshot: Snapshot | null, config: Config, elsewhere: Elsewhere | null, held: ReadonlySet<string> = new Set()): ReadonlySet<string> => new Set(claimedItems(snapshot, config, elsewhere, held).map(label))
 
 /**
  * B-DOING-HELD-ELSEWHERE: an In Progress issue with no assignee that a live agent of another team says it holds. It is the word of that team's runtime: the finding names the
  * team and as of when, and says what to do about the board's field. Low, since the item is said to be worked on, and it goes when the node no longer lists the ticket.
  */
-export function lintHeldElsewhere(snapshot: Snapshot | null, config: Config, elsewhere: Elsewhere | null): readonly Finding[] {
-  if (elsewhere === null) return []
-  return (snapshot?.items ?? []).flatMap((item) => {
-    const claims = elsewhere.claims.get(label(item))
-    if (claims === undefined || !isDoingIssue(item, config) || item.assignee !== null) return []
+export function lintHeldElsewhere(snapshot: Snapshot | null, config: Config, elsewhere: Elsewhere | null, held: ReadonlySet<string> = new Set()): readonly Finding[] {
+  return claimedItems(snapshot, config, elsewhere, held).flatMap((item) => {
+    const claims = elsewhere?.claims.get(label(item)) ?? []
     const says = claims.map((claim) => `${claim.team} (as of ${claim.asOf.slice(0, 16)}Z)`).join(', ')
     return [
       makeFinding({
         rule: 'B-DOING-HELD-ELSEWHERE',
         subject: label(item),
         severity: 'low',
-        message: `${label(item)} is In Progress with no assignee, and a live agent of ${says} says it holds it. That is the word of ${claims.length === 1 ? 'that team\'s runtime' : 'those teams\' runtimes'}${elsewhere.isAuthenticated ? '' : ', which the node did not vouch for in the call'}; nobody on this team is assigned to it`,
+        message: `${label(item)} is In Progress with no assignee, and a live agent of ${says} says it holds it. That is the word of ${claims.length === 1 ? 'that team\'s runtime' : 'those teams\' runtimes'}${elsewhere?.isAuthenticated === true ? '' : ', which the node did not vouch for in the call'}; nobody on this team is assigned to it`,
         fix: fixWith(config, item, 'setAssignee', '<assignee>', 'Assign it to whoever works on it, or move it back to Backlog if nobody does'),
       }),
     ]

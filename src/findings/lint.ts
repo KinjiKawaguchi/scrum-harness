@@ -223,14 +223,15 @@ export function lintAll(ctx: LintContext): LintResult {
   const handedWork = dispatchOf(ctx.config).enabled ? new Set(onStandby.filter((one) => one.waitsFor !== undefined).map((one) => one.name)) : new Set<string>()
   const standbyNames = new Set(onStandby.map((one) => one.name))
   // What other teams say their agents hold leaves an item with no assignee out of B-DOING-NO-ASSIGNEE; the unlisted ones carry a note when the list may be a part.
-  const claimed = claimedLeftOut(snapshot, ctx.config, ctx.ticketsElsewhere ?? null)
+  const sessionHeld = new Set([...itemsHeldBySession([...(ctx.ticketSessions ?? []), ...(ctx.otherTeamsTicketSessions ?? [])], snapshot), ...(ctx.remoteHeld ?? []), ...waitedItems])
+  const claimed = claimedLeftOut(snapshot, ctx.config, ctx.ticketsElsewhere ?? null, sessionHeld)
   const withCutNote = (finding: Finding): Finding => (ctx.ticketsElsewhere?.isPartial === true && finding.rule === 'B-DOING-NO-ASSIGNEE' ? { ...finding, message: `${finding.message}${CUT_NOTE}` } : finding)
   const findings = [
     ...lintFreshness(ctx.snapshot, ctx.refreshFailure ?? null, ctx.config, ctx.now),
     ...lintTeamValue(ctx.refreshFailure ?? null),
     ...lintTeamValues(ctx.snapshot ?? null, ctx.teamsInUse ?? [], ctx.config, ctx.now),
-    ...lintBoard(snapshot, ctx.config, ctx.now, new Set([...itemsHeldBySession([...(ctx.ticketSessions ?? []), ...(ctx.otherTeamsTicketSessions ?? [])], snapshot), ...(ctx.remoteHeld ?? []), ...waitedItems, ...claimed])).map(withCutNote),
-    ...lintHeldElsewhere(snapshot, ctx.config, ctx.ticketsElsewhere ?? null),
+    ...lintBoard(snapshot, ctx.config, ctx.now, sessionHeld).filter((finding) => !(finding.rule === 'B-DOING-NO-ASSIGNEE' && claimed.has(finding.subject))).map(withCutNote),
+    ...lintHeldElsewhere(snapshot, ctx.config, ctx.ticketsElsewhere ?? null, sessionHeld),
     ...lintDoingUntouched(ctx.snapshot, ctx.stateMarks ?? [], ctx.config, ctx.now, new Set([...itemsHeldBySession([...(ctx.ticketSessions ?? []), ...(ctx.otherTeamsTicketSessions ?? [])], snapshot), ...(ctx.remoteHeld ?? [])])),
     ...lintTeam(subordinates, snapshot, ctx.config, ctx.now),
     ...lintNoSession(ctx.members, ctx.stateMarks ?? [], ctx.config, ctx.now),

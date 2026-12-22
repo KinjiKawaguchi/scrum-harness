@@ -5,7 +5,8 @@ import { existsSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { claimedLeftOut, claimsOf, CUT_NOTE, lintHeldElsewhere } from '../src/board/held-elsewhere.ts'
-import { lintAll } from '../src/findings/lint.ts'
+import { lintAll, loadContext } from '../src/findings/lint.ts'
+import { saveSnapshot } from '../src/board/snapshot.ts'
 import { lintBoard } from '../src/board/rules.ts'
 import { parseRuntime } from '../src/agency-runtime/config.ts'
 import { runRuntime } from '../src/agency-runtime/handle.ts'
@@ -210,5 +211,36 @@ describe('the list in the findings of a team', () => {
     const context = { snapshot: snapshot([doing(5)]), members: [], acks: [], config: base, now: NOW } as unknown as Parameters<typeof lintAll>[0]
     const found = lintAll(context).active.map((one) => `${one.rule} ${one.subject}`).filter((one) => one.startsWith('B-DOING'))
     assert.deepEqual(found, ['B-DOING-NO-ASSIGNEE app#5'])
+  })
+
+  it('gives no finding for an item a running session already accounts for, or one of an author the rules leave out, or one the lead\'s board names twice', () => {
+    const lintWith = (items: ReturnType<typeof doing>[], extra: object = {}) => lintAll({ snapshot: snapshot(items), members: [], acks: [], config: base, now: NOW, ticketsElsewhere: claimsOf(kept([CLAIM]), NOW), ...extra } as unknown as Parameters<typeof lintAll>[0]).active.map((one) => `${one.rule} ${one.subject}`)
+    assert.deepEqual(lintWith([doing(5)], { remoteHeld: ['app#5'] }).filter((one) => one.startsWith('B-DOING')), [])
+    assert.deepEqual(lintWith([doing(5, { author: 'external-dev' })]).filter((one) => one.startsWith('B-DOING')), [])
+    assert.deepEqual(lintHeldElsewhere(snapshot([doing(5)]), base, claimsOf(kept([CLAIM]), NOW), new Set(['app#5'])), [])
+  })
+
+  it('does not let a claim reach an item of another repository that has the same short name, or take it out of the count of what a person holds', () => {
+    const items = [doing(5), doing(5, { repo: 'other-org/app', assignee: 'SWE1' }), doing(6, { assignee: 'SWE1' })]
+    const found = lintAll({ snapshot: snapshot(items), members: [], acks: [], config: base, now: NOW, ticketsElsewhere: claimsOf(kept([CLAIM]), NOW) } as unknown as Parameters<typeof lintAll>[0]).active.map((one) => one.rule)
+    assert.ok(found.includes('B-DOING-MANY'), 'SWE1 still holds two')
+    assert.ok(found.includes('B-DOING-NO-ASSIGNEE'), 'the claim names the short name only, which two repositories share')
+    assert.equal(found.includes('B-DOING-HELD-ELSEWHERE'), false)
+  })
+
+  it('does not apply a claim either when the team\'s repositories share the short name, whatever is on the board now', () => {
+    const shared = { ...base, repos: ['example-org/app', 'other-org/app'] }
+    assert.deepEqual(lintHeldElsewhere(snapshot([doing(5)]), shared, claimsOf(kept([CLAIM]), NOW)), [])
+    assert.equal(lintHeldElsewhere(snapshot([doing(5)]), base, claimsOf(kept([CLAIM]), NOW)).length, 1)
+  })
+})
+
+describe('from the node\'s view call to the findings', () => {
+  it('keeps what the node handed and raises the finding that names the team', () => {
+    const p = paths(mkdtempSync(join(tmpdir(), 'scrum-elsewhere-end-')))
+    saveSnapshot(p, snapshot([doing(5), doing(6)]))
+    runRuntime(JSON.stringify({ runtime: 'agency-runtime/1', org: 'acme', team: 'app', op: 'view', ticketsElsewhere: [CLAIM] }), { p, config: base, now: NOW, ports: fakePorts(), spawnRefresh: () => undefined, spawnUsageIndex: () => undefined })
+    const found = lintAll(loadContext(p, base, NOW, fakePorts().sessions)).active.map((one) => `${one.rule} ${one.subject}`).filter((one) => one.startsWith('B-DOING'))
+    assert.deepEqual(found, ['B-DOING-NO-ASSIGNEE app#6', 'B-DOING-HELD-ELSEWHERE app#5'])
   })
 })
