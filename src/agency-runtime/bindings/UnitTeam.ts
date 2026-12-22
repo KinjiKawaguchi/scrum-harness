@@ -29,4 +29,9 @@ participants?: { [key in Id]: Id },
  * The working rules every agent of the team follows (capability `agentSettings`): one text, at most
  * `agent_settings::MAX_PRACTICES_BYTES`. Left out while the org says none.
  */
-practices?: string, };
+practices?: string, 
+/**
+ * The settings the team's runtime works with (capability `teamWorkingSettings`): named sections, each a JSON value
+ * the node does not read inside (`working_settings`). Left out while the org says none.
+ */
+workingSettings?: Record<string, unknown>, };

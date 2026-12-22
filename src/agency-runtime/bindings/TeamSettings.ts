@@ -28,4 +28,10 @@ plan?: TeamPlan,
  * The working rules every agent of the team follows (`units[].team.practices`). Left out when the definition says
  * none, and always for a harness that does not list `AGENT_SETTINGS_FEATURE`.
  */
-practices?: string, };
+practices?: string, 
+/**
+ * The team's working settings (`units[].team.workingSettings`), each section as the definition says it, which the
+ * harness checks and the node does not read inside. Left out when the definition says none, and always for a
+ * harness that does not list `WORKING_SETTINGS_FEATURE`.
+ */
+workingSettings?: Record<string, unknown>, };
