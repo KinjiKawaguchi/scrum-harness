@@ -1,7 +1,7 @@
 import { label } from '../board/rules.ts'
 import type { BoardItem, Snapshot } from '../board/types.ts'
 import { SCRUM_CLI } from '../cli-path.ts'
-import { shortRepo, teamMemberNamed, type Config } from '../config.ts'
+import { isAssignedTo, shortRepo, teamMemberNamed, type Config } from '../config.ts'
 import { makeFinding, type Finding } from '../findings/types.ts'
 import { ORPHAN_MINUTES, type Orphans } from './orphans.ts'
 import { labelOf } from './ref.ts'
@@ -117,7 +117,7 @@ function fixOf(ref: string, kind: 'status' | 'no-assignee' | 'other-assignee', m
 
 /**
  * M-TICKET-STATE: a session made for a ticket is running (it has not stopped, ended, or been handed over), and its board item is not In Progress, or is
- * assigned to someone who is no member of the team (a login of GitHub, nobody). Work in progress has one owner who is working on it, and the session is that
+ * assigned to someone who is no member of the team (a login of GitHub, nobody), or to a member other than the one the session was started for. Work in progress has one owner who is working on it, and the session is that
  * work. It goes away when the item is In Progress and a member of the team holds it. A closed issue is left to end.
  */
 export function lintTicketState(sessions: readonly TicketSession[], snapshot: Snapshot | null, config: Config): readonly Finding[] {
@@ -126,25 +126,20 @@ export function lintTicketState(sessions: readonly TicketSession[], snapshot: Sn
     const item = itemOf(session, items)
     if (item === undefined || item.state === 'CLOSED') return []
     const ref = labelOf(session.ticket)
-    const problem =
-      item.status !== config.statuses.doing
-        ? `its item is ${item.status ?? 'without a Status'}, not ${config.statuses.doing}`
-        : item.assignee === null
-          ? `its item has no assignee on the board${session.member === undefined ? '' : `: the Assigned to field probably has no option named ${session.member}`}`
-          : teamMemberNamed(config, item.assignee) === undefined
-            ? `its item is assigned to ${item.assignee}, who is no member of the team`
-            : null
-    if (problem === null) return []
-    return [
-      makeFinding({
-        rule: 'M-TICKET-STATE',
-        subject: session.name,
-        severity: 'medium',
-        message: `The session ${session.name} is running for ${ref}, but ${problem}`,
-        fix: fixOf(ref, item.status !== config.statuses.doing ? 'status' : item.assignee === null ? 'no-assignee' : 'other-assignee', session.member),
-      }),
-    ]
+    const found = stateProblem(item, session, config)
+    if (found === null) return []
+    const fix = found.kind === 'taken-over' ? `stop the session ${session.name} (it may hold work that is not pushed: look at its window first), or give the item back to ${session.member}` : fixOf(ref, found.kind, session.member)
+    return [makeFinding({ rule: 'M-TICKET-STATE', subject: session.name, severity: 'medium', message: `The session ${session.name} is running for ${ref}, but ${found.problem}`, fix })]
   })
+}
+
+/** What is wrong with the board item of a running session, and what kind of way out it has; null when nothing is. */
+function stateProblem(item: BoardItem, session: TicketSession, config: Config): { readonly problem: string; readonly kind: 'status' | 'no-assignee' | 'other-assignee' | 'taken-over' } | null {
+  if (item.status !== config.statuses.doing) return { problem: `its item is ${item.status ?? 'without a Status'}, not ${config.statuses.doing}`, kind: 'status' }
+  if (item.assignee === null) return { problem: `its item has no assignee on the board${session.member === undefined ? '' : `: the Assigned to field probably has no option named ${session.member}`}`, kind: 'no-assignee' }
+  if (teamMemberNamed(config, item.assignee) === undefined) return { problem: `its item is assigned to ${item.assignee}, who is no member of the team`, kind: 'other-assignee' }
+  if (session.member !== undefined && !isAssignedTo(item.assignee, session.member)) return { problem: `its item is now assigned to ${item.assignee}, not to ${session.member}, who started the session: ${item.assignee} and the session work on the same ticket`, kind: 'taken-over' }
+  return null
 }
 
 /**
