@@ -32,8 +32,10 @@ export type TeamContext = {
   readonly members: readonly string[]
   /** The unit above the team's, with its agents, as the definition kept them; null for a unit at the top or when no definition is kept */
   readonly upper: AppliedUpper | null
-  /** Every name (id, participant name, label) of the agents that hold a delegation of the org's root: a section sets nothing they run on */
+  /** Every name (id, participant name, label) of the team's agents, members and ticket agent that hold a delegation of the org's root: a section sets nothing they run on */
   readonly delegated?: readonly string[]
+  /** Who holds a delegation cannot be told: definitions are kept, and none verifies against the pinned root key. A section then gives no `product`, `model` or `effort` to anyone */
+  readonly delegationsUnknown?: true
 }
 
 /**
@@ -115,8 +117,9 @@ export function withOperations(config: Config, state: AppliedState, readers: Sec
   const members = readMembers(config, applied.settings.agents ?? [])
   if (Object.keys(workingSettings).length === 0 && members === null) return config
   const isMembersTaken = members !== null && members.names.length > 0
-  const delegated = namesOfHolders(held, applied.settings.agents ?? [])
-  const team: TeamContext = { repos: config.repos, members: isMembersTaken ? members.names : config.members, upper: readUpper(applied.settings.upper), delegated }
+  const ticketAgent = config.launch?.ticket?.agent
+  const delegated = namesOfHolders(held, applied.settings.agents ?? [], [config.techlead, ...config.members, ...Object.keys(config.launch?.members ?? {}), ...(members?.names ?? []), ...(ticketAgent === undefined ? [] : [ticketAgent])])
+  const team: TeamContext = { repos: config.repos, members: isMembersTaken ? members.names : config.members, upper: readUpper(applied.settings.upper), delegated, ...(held?.isUnverified === true ? { delegationsUnknown: true as const } : {}) }
   const { sections, taken, unread, differs } = readSections(config, workingSettings, readers, team)
   return {
     ...config,

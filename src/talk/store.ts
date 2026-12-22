@@ -1,4 +1,4 @@
-import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync, writeSync } from 'node:fs'
+import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import { withLock } from '../store.ts'
@@ -221,9 +221,27 @@ export function writeDefinitionLocked(dir: string, version: number, signed: unkn
   const kept = definitionFiles(folder)
   const anchor = kept.findLast((file) => file.version <= version && !isDelegatedVersion(file.signed))?.version ?? version
   kept.filter((file) => file.version < anchor).forEach((file) => rmSync(file.path, { force: true }))
-  // The org's own signatures make each version after the anchor, so the chain grows only as fast as the org writes; past the bound the oldest go, the chain
-  // no longer reaches the root, and the harness stays on the version it has until the root key signs one.
-  kept.filter((file) => file.version >= anchor).slice(0, -MAX_KEPT_VERSIONS).forEach((file) => rmSync(file.path, { force: true }))
+  // The org's own signatures make each version after the anchor, so the chain grows only as fast as the org writes; the anchor is never counted against the bound, so
+  // a chain of the bound's length still reaches the root. Past it the oldest go, the chain no longer reaches the root, and the harness stays on the version it has until
+  // the root key signs one.
+  kept.filter((file) => file.version > anchor).slice(0, -MAX_KEPT_VERSIONS).forEach((file) => rmSync(file.path, { force: true }))
+}
+
+/** What the kept definitions are, without reading them: the name, size and time of change of each file. It changes when a version is added, removed or rewritten. */
+export function definitionsStamp(dir: string): string | null {
+  try {
+    const folder = definitionsDir(dir)
+    return readdirSync(folder)
+      .filter((name) => /^\d+\.json$/.test(name))
+      .toSorted()
+      .map((name) => {
+        const info = statSync(join(folder, name))
+        return `${name}:${info.size}:${info.mtimeMs}`
+      })
+      .join(',')
+  } catch {
+    return null
+  }
 }
 
 /** The org definition versions the harness has verified, as the node passed them, kept so that delivery can check a message again. The newest is kept, and with it the versions it is checked from (see `writeDefinition`). */
