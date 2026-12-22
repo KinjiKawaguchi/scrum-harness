@@ -85,6 +85,7 @@ describe('code that names a file of the guard, by the program that runs it', () 
   it('is judged once for a line with many programs, and in a time a hook has', () => {
     const started = Date.now()
     reason(`${'node;'.repeat(2000)}python3 - <<'EOF'\n${'open('.repeat(4000)}'q' config.json\nEOF`)
+    reason(`python3 ${'<<a '.repeat(3700)}\nconfig.json\na`)
     assert.ok(Date.now() - started < 3000, `took ${Date.now() - started} ms`)
   })
 
@@ -106,6 +107,8 @@ describe('code that names a file of the guard, by the program that runs it', () 
   const CARRIERS: Readonly<Record<string, (code: string) => string>> = {
     'here-document': (code) => `python3 - <<'EOF'\n${code}\nEOF`,
     'here-document with an indented end word inside': (code) => `python3 - <<'EOF'\nx = 1\n  EOF\n${code}\nEOF`,
+    'two here-documents on a line': (code) => `cat <<A; python3 - <<B\nB\nA\n${code}\nB`,
+    'two here-documents, the second read after the first': (code) => `cat <<A; python3 - <<B\nx\nA\n${code}\nB`,
     'here-document with a delimiter in two parts': (code) => `python3 - <<E"OF"\n${code}\nEOF`,
     'indented here-document': (code) => `python3 - <<-EOF\n\t${code}\n\tEOF`,
     'here-string': (code) => `python3 <<< "${code}"`,

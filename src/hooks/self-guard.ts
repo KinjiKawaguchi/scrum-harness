@@ -425,16 +425,25 @@ function isCodeOnInputBeyondReading(code: ReturnType<typeof codeOnInput>): boole
   return code.mustOnlyRead.some((one) => one.length > MOST_INTERPRETER_CODE || !isMerelyRead(one)) || code.mustNotChange.some((one) => one.length > MOST_INTERPRETER_CODE || changesOrRuns(one))
 }
 
-/** The bodies of the here-documents of a command line: up to the line that is the delimiter word, as the shell reads it (its quotes and backslashes taken off; with `<<-`, tabs in front of the line too). */
+/**
+ * The bodies of the here-documents of a command line, one text for each line that opens some. The shell reads the bodies of a line in turn, each up to the line that is its delimiter word
+ * (its quotes and backslashes taken off; with `<<-`, tabs in front of the line too), and the next starts after the end of the one before.
+ */
 function hereDocumentBodies(source: string): readonly string[] {
   const bodies: string[] = []
   const lines = source.split('\n')
   for (let index = 0; index < lines.length; index += 1) {
+    let end = index
     for (const opener of (lines[index] as string).matchAll(/(?<!<)<<(?!<)(-?)\s*([^\s;&|()<>]+)/g)) {
       const delimiter = (opener[2] as string).replace(/['"\\]/g, '')
       const isEnd = (line: string): boolean => (opener[1] === '-' ? line.replace(/^\t+/, '') : line) === delimiter
-      const end = lines.findIndex((line, at) => at > index && isEnd(line))
-      bodies.push(lines.slice(index + 1, end === -1 ? lines.length : end).join('\n'))
+      const found = lines.findIndex((line, at) => at > end && isEnd(line))
+      end = found === -1 ? lines.length : found
+      if (found === -1) break
+    }
+    if (end > index) {
+      bodies.push(lines.slice(index + 1, end).join('\n'))
+      index = end
     }
   }
   return bodies
