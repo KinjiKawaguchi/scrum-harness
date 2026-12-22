@@ -66,11 +66,26 @@ describe('an agent that holds a delegation is known by every name it goes by', (
   it('the names are the delegation\'s, the definition\'s id and label, and the participant\'s', () => {
     const applied = [{ participant: 'scout-name', id: 'scout', label: 'Scout (lead)' }, { participant: 'bob', id: 'bob', label: 'Bob' }]
     const held = { holders: ['scout'], agents: [{ id: 'scout', label: 'Scout (lead)' }, { id: 'bob', label: 'Bob' }] }
-    assert.deepEqual([...namesOfHolders(held, applied)].sort(), ['Scout (lead)', 'scout', 'scout-name'])
-    assert.deepEqual([...namesOfHolders(null, [{ ...applied[0] as Agent, holdsDelegation: true }, ...applied.slice(1)])].sort(), ['Scout (lead)', 'scout', 'scout-name'])
-    assert.deepEqual(namesOfHolders(null, applied), [])
-    assert.deepEqual([...namesOfHolders({ ...held, holders: ['Scout (lead)'] }, applied)].sort(), ['Scout (lead)', 'scout', 'scout-name'])
-    assert.deepEqual([...namesOfHolders({ ...held, holders: ['Scout (lead)'] }, [])].sort(), ['Scout (lead)', 'scout'])
+    assert.deepEqual([...namesOfHolders(held, applied, [])].sort(), ['Scout (lead)', 'scout', 'scout-name'])
+    assert.deepEqual([...namesOfHolders(null, [{ ...applied[0] as Agent, holdsDelegation: true }, ...applied.slice(1)], [])].sort(), ['Scout (lead)', 'scout', 'scout-name'])
+    assert.deepEqual(namesOfHolders(null, applied, []), [])
+    assert.deepEqual([...namesOfHolders({ ...held, holders: ['Scout (lead)'] }, applied, [])].sort(), ['Scout (lead)', 'scout', 'scout-name'])
+    assert.deepEqual([...namesOfHolders({ ...held, holders: ['Scout (lead)'] }, [], ['Scout'])].sort(), ['scout'])
+  })
+
+  it('only the team\'s own count: an agent of another team, or the ticket agent and the members the file names, do', () => {
+    const foreign = { holders: ['zed'], agents: [{ id: 'zed', label: 'Zed' }] }
+    assert.deepEqual(namesOfHolders(foreign, [{ participant: 'scout', id: 'scout', label: 'Scout' }], ['Scout', 'Worker']), [])
+    assert.deepEqual(namesOfHolders({ holders: ['worker'], agents: [] }, [], ['Scout', 'Worker']), ['worker'])
+    assert.deepEqual(namesOfHolders({ holders: ['bob'], agents: [] }, [], ['Bob']), ['bob'])
+  })
+})
+
+describe('an agent of another team that holds a delegation does not stop this team\'s sections', () => {
+  it('the defaults of a section are taken when no agent of the team holds one', () => {
+    const config = team({ agents: [scout], holders: ['zed'], workingSettings: { launch: { defaults: DEARER } } })
+    assert.deepEqual(config.orgOperations?.unread, [])
+    assert.deepEqual(runsOn(config.launch?.defaults ?? {}), ['other-model', 'max'])
   })
 })
 
@@ -98,6 +113,13 @@ describe('the agent the ticket sessions run as holds a delegation', () => {
     const config = team({ agents: [worker, bob], holders: ['worker'], workingSettings: { launch: { members: { Bob: DEARER } } } })
     assert.deepEqual(runsOn(ticketSpecOf(config, 'app-7', 'Bob')), ['small-model', 'low'])
     assert.deepEqual(runsOn(specOf(config, 'Bob')), ['small-model', 'low'])
+  })
+
+  it('holds when the agent is none of the definition\'s participants: the ticket agent and the members the file names count', () => {
+    const ticketAgentOnly = team({ agents: [bob], holders: ['worker'], workingSettings: { launch: { members: { Bob: DEARER } } } })
+    assert.deepEqual(runsOn(specOf(ticketAgentOnly, 'Bob')), ['small-model', 'low'])
+    const memberOnly = team({ agents: [scout], holders: ['bob'], workingSettings: { launch: { members: { Bob: DEARER } } } })
+    assert.deepEqual(runsOn(specOf(memberOnly, 'Bob')), ['small-model', 'low'])
   })
 
   it('a section may still give the other keys, and the entries when the ticket agent holds none', () => {
