@@ -59,6 +59,8 @@ export function paths(dir: string = stateDir(), drop: string | undefined = proce
     kpiFigures: join(dir, 'cache', 'kpi-figures.json'),
     /** The teams below this team's unit that the node last said need members, as the last `view` call handed them (see agency-runtime/needs-members.ts) */
     needsBelow: join(dir, 'cache', 'needs-below.json'),
+    /** The tickets that live agents of the org's other teams hold, as the last `view` call handed them (see agency-runtime/tickets-elsewhere.ts) */
+    ticketsElsewhere: join(dir, 'cache', 'tickets-elsewhere.json'),
     /** The members the harness started as the team's operating-system user, and as which user (see members/user-members.ts) */
     memberUsers: join(dir, 'cache', 'member-users.json'),
     /** The login directories of the node's funding sources (see members/funding-dirs.ts) */

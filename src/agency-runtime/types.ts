@@ -160,7 +160,7 @@ export type MessageRequest = {
 }
 
 /** The call `view` with the node's current root-signed org definition, which a harness that takes messages reads to learn the highest version there is. */
-export type ViewRequest = { readonly runtime: string; readonly org: string; readonly team: string; readonly op: 'view'; readonly definition?: unknown; readonly teamTurn?: boolean; readonly figures?: unknown; readonly asOf?: unknown; readonly needsMembersBelow?: unknown }
+export type ViewRequest = { readonly runtime: string; readonly org: string; readonly team: string; readonly op: 'view'; readonly definition?: unknown; readonly teamTurn?: boolean; readonly figures?: unknown; readonly asOf?: unknown; readonly needsMembersBelow?: unknown; readonly ticketsElsewhere?: unknown }
 
 export const MAX_CONVERSATION_LIMIT = 500
 

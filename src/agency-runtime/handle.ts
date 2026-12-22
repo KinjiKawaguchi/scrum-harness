@@ -23,6 +23,7 @@ import { conversation, message, noteDefinition } from './talk.ts'
 import { noteFigures } from './figures.ts'
 import { ticketScope } from '../tickets/scope.ts'
 import { needsMembersOf, noteNeedsBelow } from './needs-members.ts'
+import { noteTicketsElsewhere } from './tickets-elsewhere.ts'
 import { agentMessage } from './agent-message.ts'
 import { createTicket } from './create-ticket.ts'
 import { talkReply } from './talk-reply.ts'
@@ -116,13 +117,14 @@ function serving<T>(answer: RuntimeResponse<T>, deps: RuntimeDeps): RuntimeRespo
 function handle(request: RuntimeInput, deps: RuntimeDeps, trust: FiguresTrust): RuntimeResponse<unknown> {
   if (request.op === 'describe') {
     const version = harnessRelease()
-    const description: Describe & { readonly features: readonly string[] } = { features: ['writeId', ...(offersNodeProof(deps.config) ? ['nodeProof'] : []), 'figures', 'needsMembers', 'needsMembersBelow', 'workingSettings'], runtimes: [RUNTIME_VERSION], ops: opsOf(deps), label: labelOf(request, deps.config), ...(version === null ? {} : { version }) }
+    const description: Describe & { readonly features: readonly string[] } = { features: ['writeId', ...(offersNodeProof(deps.config) ? ['nodeProof'] : []), 'figures', 'needsMembers', 'needsMembersBelow', 'workingSettings', 'ticketsElsewhere'], runtimes: [RUNTIME_VERSION], ops: opsOf(deps), label: labelOf(request, deps.config), ...(version === null ? {} : { version }) }
     return { result: description }
   }
   if (request.op === 'view') {
     noteDefinition(request, deps)
     noteFigures(request, deps, trust)
     noteNeedsBelow(request, deps, trust)
+    noteTicketsElsewhere(request, deps, trust)
     return view(request, deps)
   }
   if (request.op === 'tokenUsage') return tokenUsage(request, deps)

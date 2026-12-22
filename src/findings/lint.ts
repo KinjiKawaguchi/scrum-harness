@@ -89,6 +89,8 @@ import { lintNoSession } from '../team/no-session.ts'
 import { readOrphans, type Orphans } from '../tickets/orphans.ts'
 import { lintTicketEpicShared } from '../tickets/epic-sharing.ts'
 import { heldByOtherTeams } from '../tickets/held.ts'
+import { readTicketsElsewhere } from '../agency-runtime/tickets-elsewhere.ts'
+import { claimedLeftOut, claimsOf, CUT_NOTE, lintHeldElsewhere, type Elsewhere } from '../board/held-elsewhere.ts'
 import { itemsHeldBySession, lintImportFolders, lintTicketDead, lintTicketOrphans, lintTicketPrompt, lintTicketState, lintTicketWorktrees } from '../tickets/rules.ts'
 import { lintTicketRepoUnknown } from '../tickets/repo-names.ts'
 import { readTicketSessions, type TicketSession } from '../tickets/sessions.ts'
@@ -142,6 +144,8 @@ export type LintContext = {
   readonly otherTeamsTicketSessions?: readonly TicketSession[]
   /** The items (`repo#number`) that the fresh reports of other machines say a ticket session works on, for this team and the other teams of this machine (read when an issue is In Progress) */
   readonly remoteHeld?: readonly string[]
+  /** What the node says live agents of the org's other teams hold (`ticketsElsewhere`), by item; null when it handed none that counts */
+  readonly ticketsElsewhere?: Elsewhere | null
   /** The team's state directory (the folders next to it hold the other teams of the machine) */
   readonly stateDir?: string
   /** The high and medium findings of the other teams on this machine that this team's lead reads (`otherTeams`), each named with its team */
@@ -218,11 +222,15 @@ export function lintAll(ctx: LintContext): LintResult {
   const waitedItems = leftOutOfCount(onStandby, ctx.snapshot, ctx.config, ctx.now, ctx.requests ?? [])
   const handedWork = dispatchOf(ctx.config).enabled ? new Set(onStandby.filter((one) => one.waitsFor !== undefined).map((one) => one.name)) : new Set<string>()
   const standbyNames = new Set(onStandby.map((one) => one.name))
+  // What other teams say their agents hold leaves an item with no assignee out of B-DOING-NO-ASSIGNEE; the unlisted ones carry a note when the list may be a part.
+  const claimed = claimedLeftOut(snapshot, ctx.config, ctx.ticketsElsewhere ?? null)
+  const withCutNote = (finding: Finding): Finding => (ctx.ticketsElsewhere?.isPartial === true && finding.rule === 'B-DOING-NO-ASSIGNEE' ? { ...finding, message: `${finding.message}${CUT_NOTE}` } : finding)
   const findings = [
     ...lintFreshness(ctx.snapshot, ctx.refreshFailure ?? null, ctx.config, ctx.now),
     ...lintTeamValue(ctx.refreshFailure ?? null),
     ...lintTeamValues(ctx.snapshot ?? null, ctx.teamsInUse ?? [], ctx.config, ctx.now),
-    ...lintBoard(snapshot, ctx.config, ctx.now, new Set([...itemsHeldBySession([...(ctx.ticketSessions ?? []), ...(ctx.otherTeamsTicketSessions ?? [])], snapshot), ...(ctx.remoteHeld ?? []), ...waitedItems])),
+    ...lintBoard(snapshot, ctx.config, ctx.now, new Set([...itemsHeldBySession([...(ctx.ticketSessions ?? []), ...(ctx.otherTeamsTicketSessions ?? [])], snapshot), ...(ctx.remoteHeld ?? []), ...waitedItems, ...claimed])).map(withCutNote),
+    ...lintHeldElsewhere(snapshot, ctx.config, ctx.ticketsElsewhere ?? null),
     ...lintDoingUntouched(ctx.snapshot, ctx.stateMarks ?? [], ctx.config, ctx.now, new Set([...itemsHeldBySession([...(ctx.ticketSessions ?? []), ...(ctx.otherTeamsTicketSessions ?? [])], snapshot), ...(ctx.remoteHeld ?? [])])),
     ...lintTeam(subordinates, snapshot, ctx.config, ctx.now),
     ...lintNoSession(ctx.members, ctx.stateMarks ?? [], ctx.config, ctx.now),
@@ -362,6 +370,7 @@ export function loadContext(p: Paths, config: Config, now: Date, sessions: Sessi
     memberSources: readMemberSources(p.memberSources),
     ticketSessions: readTicketSessions(p.ticketSessions),
     ...heldByOtherTeams(p, config, snapshot === undefined ? loadSnapshot(p) : snapshot, now),
+    ticketsElsewhere: claimsOf(readTicketsElsewhere(p, now), now),
     stateDir: p.dir,
     stateMarks,
     ticketOrphans: readOrphans(p.ticketOrphans),

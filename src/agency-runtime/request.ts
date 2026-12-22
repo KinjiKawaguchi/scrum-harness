@@ -71,7 +71,7 @@ export function parseRuntimeRequest(input: string): RuntimeInput | RuntimeError 
   const base = { runtime: RUNTIME_VERSION, org: raw.org, team: raw.team }
   if (raw.op === 'view') {
     if (raw.teamTurn !== undefined && typeof raw.teamTurn !== 'boolean') return malformed('teamTurn must be true or false')
-    return { ...base, op: 'view', ...(raw.definition === undefined ? {} : { definition: raw.definition }), ...(raw.teamTurn === true ? { teamTurn: true } : {}), ...(raw.figures === undefined ? {} : { figures: raw.figures }), ...(raw.asOf === undefined ? {} : { asOf: raw.asOf }), ...(raw.needsMembersBelow === undefined ? {} : { needsMembersBelow: raw.needsMembersBelow }) }
+    return { ...base, op: 'view', ...(raw.definition === undefined ? {} : { definition: raw.definition }), ...(raw.teamTurn === true ? { teamTurn: true } : {}), ...(raw.figures === undefined ? {} : { figures: raw.figures }), ...(raw.asOf === undefined ? {} : { asOf: raw.asOf }), ...(raw.needsMembersBelow === undefined ? {} : { needsMembersBelow: raw.needsMembersBelow }), ...(raw.ticketsElsewhere === undefined ? {} : { ticketsElsewhere: raw.ticketsElsewhere }) }
   }
   if (raw.op === 'describe' || raw.op === 'tickets' || raw.op === 'members' || raw.op === 'talkSettings') return { ...base, op: raw.op }
   if (raw.op === 'tokenUsage') {
