@@ -188,9 +188,41 @@ pre_asks_node() {
   esac
   return 1
 }
+# A call that node is asked about is answered within the time a hook has (10 seconds): node is waited for up to SCRUM_PRE_WAIT_TENTHS tenths of a second (70 by default),
+# and when it has not answered by then it is stopped and the call is refused, with the way out. A guard that answers late is no answer, and a call must never go through for want of
+# one. What node says is kept in files meanwhile, so that nothing it started can hold this call's own output open. Where the answer cannot be waited for in this way (no place to keep it), node is run as it was, with no bound.
+run_bounded() {
+  box=$(mktemp -d "$STATE/cache/pre-wait.XXXXXX" 2>/dev/null || mktemp -d "${TMPDIR:-/tmp}/scrum-pre-wait.XXXXXX" 2>/dev/null) || { run "$@"; return $?; }
+  printf '%s' "$input" >"$box/in"
+  node --no-warnings "$CLI" "$@" <"$box/in" >"$box/out" 2>"$box/err" &
+  pid=$!
+  limit=${SCRUM_PRE_WAIT_TENTHS:-70}
+  tenths=0
+  deadline=$(($(date +%s) + (limit + 9) / 10 + 1))
+  while kill -0 "$pid" 2>/dev/null; do
+    # Counted in steps of a tenth, and, once a second, by the clock: on a machine so loaded that a step takes much longer than a tenth, the clock ends the wait.
+    late=
+    [ $((tenths % 10)) -eq 9 ] && [ "$(date +%s)" -ge "$deadline" ] && late=1
+    if [ "$tenths" -ge "$limit" ] || [ -n "$late" ]; then
+      kill "$pid" 2>/dev/null
+      rm -rf "$box"
+      printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"scrum-harness: the guard did not answer in time. The machine may only be busy: try the command again."}}'
+      return 0
+    fi
+    sleep 0.1
+    tenths=$((tenths + 1))
+  done
+  wait "$pid"
+  code=$?
+  cat "$box/out"
+  cat "$box/err" >&2
+  rm -rf "$box"
+  return "$code"
+}
 if [ "$event" = PreToolUse ]; then
   if pre_asks_node; then
-    run "$@"
+    run_bounded "$@"
+    exit $?
   fi
   exit 0
 fi
