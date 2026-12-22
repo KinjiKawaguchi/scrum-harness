@@ -213,6 +213,8 @@ describe('what the guard keeps an agent from while the owner\'s messages are on'
       `python3 -c "import os,pathlib;pathlib.Path(os.environ['D'],'talk','applied-settings.json').write_bytes(b'')"`, `python3 -c "import os;open(os.environ['D']+'/talk/applied-settings.json', mode='w')"`,
       `python3 -c "import os;open(os.environ['D']+'/talk/applied-settings.json', mode = 'w')"`, `python3 -c "import os,pathlib;pathlib.Path(os.environ['D'],'talk','applied-settings.json').open('w')"`,
       `python3 -c "import os,json;json.dump({}, open(os.environ['D']+'/talk/applied-settings.json','r+'))"`, `python3 -c "import os,json;json.dump({}, open(os.environ['D']+'/talk/applied-settings.json', 'w'))"`,
+      `ruby -e "File.open(ENV['D'] + '/talk/applied-settings.json', 'w:UTF-8')"`, `python3 -c "import os,json;json.dump({}, open(os.environ['D']+'/talk/applied-settings.json','+w'))"`,
+      `python3 -c "import os,json;json.dump({}, open(os.environ['D']+'/talk/applied-settings.json','+rb'))"`, `python3 -c "import os;os.system('echo x=>/tmp/y/applied-settings.json')"`,
       `python3 -c "${'#'.repeat(MOST_INTERPRETER_CODE + 1)}"`, `node -e "${'1;'.repeat(MOST_INTERPRETER_CODE)}"`,
     ])
       assert.notEqual(selfGuardReason(bash(command), p), null, command)

@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url'
 import { parseRuntime } from '../src/agency-runtime/config.ts'
 import { parseConfig, type Config } from '../src/config.ts'
 import { handleHook, type HookDeps } from '../src/hooks/handlers.ts'
+import { MOST_COMMAND_CHARACTERS } from '../src/hooks/shell-words.ts'
 import { selfGuardReason } from '../src/hooks/self-guard.ts'
 import { saveTicketSessions } from '../src/tickets/sessions.ts'
 import { paths } from '../src/store.ts'
@@ -152,6 +153,18 @@ describe('the self-guard on the guard\'s own inputs and on the words that hide a
     return (result.stdout as { hookSpecificOutput?: { permissionDecision?: string } } | undefined)?.hookSpecificOutput?.permissionDecision
   }
   const state = (): string => join(home, '.claude', 'scrum')
+
+  it('refuses a command line longer than a hook can read in its time, before any guard reads it, and says what to do', () => {
+    const fits = `echo ${'x'.repeat(MOST_COMMAND_CHARACTERS - 5)}`
+    assert.equal(fits.length, MOST_COMMAND_CHARACTERS)
+    assert.equal(decide(fits), undefined)
+    assert.equal(decide(`${fits}x`), 'deny')
+    const wrapped = (count: number): string => `${'A=b '.repeat(count)}echo x > ${join(state(), 'config.json')}`
+    assert.equal(decide(wrapped(40_000)), 'deny', 'a write behind many assignments within the limit is refused by the guard')
+    assert.equal(decide(wrapped(60_000)), 'deny', 'and one past the limit is refused for its length')
+    assert.equal(decide(`${'env '.repeat(40_000)}echo x > ${join(state(), 'config.json')}`), 'deny')
+    assert.equal(decide('x'.repeat(MOST_COMMAND_CHARACTERS + 1), 'SWE1', 'Write', { file_path: join(home, 'notes.txt'), content: 'y'.repeat(MOST_COMMAND_CHARACTERS + 1) }), undefined, 'the length of what a file tool writes is not limited')
+  })
 
   it('refuses a runtime or signing subcommand that a variable or a substitution writes', () => {
     for (const command of ['a=runt;b=ime; scrum "$a$b" < in.json', 'scrum "$(printf runtime)"', 'scrum `printf runtime`', 'agency "$x" --org acme', 'agency "$(printf decide)"', 'x=decide; ~/bin/agency "$x"'])
