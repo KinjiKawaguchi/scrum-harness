@@ -5,7 +5,7 @@ import { configPath } from '../config.ts'
 import type { Paths } from '../store.ts'
 import type { KeyScope } from '../tickets/key-scope.ts'
 import { KEY_REASON, keysReason, type KeyTools } from './key-guard.ts'
-import { allCommands, effective, executedByFind, SHELLS, TEXT_TOOLS, unwrap, WRITES_ANY, WRITES_LAST } from './command-reach.ts'
+import { allCommands, effective, executedByFind, isInterpreter, SHELLS, TEXT_TOOLS, unwrap, WRITES_ANY, WRITES_LAST } from './command-reach.ts'
 import { gitSubcommand } from './git-commands.ts'
 import { setsCodeLoading } from './loading-variables.ts'
 import { isSubstituted, type SimpleCommand } from './shell-words.ts'
@@ -37,8 +37,6 @@ const SIGNING_COMMANDS = new Set(['decide', 'device-add', 'device-remove', 'devi
 const AGENCY_VALUE_OPTIONS = new Set(['--dir', '--config', '--node', '--org', '--data-dir'])
 /** A tool that can talk to a socket, or run code that can. */
 const SOCKET_TOOLS = new Set(['nc', 'ncat', 'socat', 'curl', 'python', 'python3', 'node', 'ruby', 'perl', 'php'])
-/** A program that runs the code it is given: by its name or by a version of it (`python3.12`, `nodejs`). */
-const isInterpreter = (name: string): boolean => /^(?:python[\d.]*|node(?:js)?|ruby[\d.]*|perl[\d.]*|php[\d.]*|deno|bun|osascript|lua[\d.]*|Rscript)$/.test(name)
 /** Tools whose output flag names the file they write, with the flags: `sort -o f`, `--output=f`, `-of`. */
 const OUTPUT_FLAGS: ReadonlyMap<string, readonly string[]> = new Map([
   ['sort', ['-o', '--output']],

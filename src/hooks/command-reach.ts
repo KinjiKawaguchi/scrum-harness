@@ -131,15 +131,18 @@ function optionValue(words: readonly string[], names: readonly string[]): string
   return null
 }
 
+/** A program that runs the code it is given: by its name or by a version of it (`python3.12`, `nodejs`), and in zsh by `=name`, which is the path of the program. */
+export const isInterpreter = (name: string): boolean => /^=?(?:python[\d.]*|node(?:js)?|ruby[\d.]*|perl[\d.]*|php[\d.]*|deno|bun|osascript|lua[\d.]*|Rscript)$/.test(name)
+
 /** What a command that is not read by name may run among its words, for a program that puts another in front of a command and is not in the list of those: a shell, a guarded program, or a program that writes. */
 const HIDDEN_BEHIND = new Set([...SHELLS, 'eval', 'trap', 'xargs', ...GUARDED_PROGRAMS, ...WRITES_ANY, ...WRITES_LAST, 'dd'])
 
-/** The command that follows, from the first word that can be one, in a line of a program that is not known: judged as if it were the command itself. */
+/** The command that follows, from the first word that can be one (a program that runs another, a guarded program, an interpreter), in a line of a program that is not known (a modifier of a shell such as `noglob`, `repeat 2`): judged as if it were the command itself. */
 function behindUnknown(command: SimpleCommand, words: readonly string[]): SimpleCommand | null {
   const name = basename(words[0] ?? '')
   // The words of a program that shows text, or that writes the files it is given, are names of files: it runs nothing among them.
   if (TEXT_TOOLS.has(name) || WRITES_ANY.has(name) || WRITES_LAST.has(name)) return null
-  const at = words.findIndex((word, index) => index > 0 && HIDDEN_BEHIND.has(basename(word)))
+  const at = words.findIndex((word, index) => index > 0 && (HIDDEN_BEHIND.has(basename(word)) || isInterpreter(basename(word))))
   return at === -1 ? null : { words: words.slice(at), redirects: command.redirects, ...(command.inputs === undefined ? {} : { inputs: command.inputs }) }
 }
 

@@ -37,6 +37,15 @@ const PLACES: readonly string[] = [
   'time X',
   'X && :',
   ': || X',
+  // zsh: a modifier in front of a command, a repeat, a condition without `then`, a block that always runs, a function with two names.
+  'noglob X',
+  'nocorrect X',
+  'repeat 1 X',
+  'repeat 1 { X }',
+  'if [[ -n a ]] X',
+  'if (false) { : } else { X }',
+  '{ : } always { X }',
+  'function f g { X }',
 ]
 
 const COMMANDS: Readonly<Record<string, string>> = {
@@ -45,6 +54,7 @@ const COMMANDS: Readonly<Record<string, string>> = {
   'the runtime command': '\u0073crum runtime',
   'a write by a program': `tee ${p.shellPatterns} < /etc/hostname`,
   'a signing call': 'agency decide x',
+  'code in the command, by the path name of its program': `=python3 -c "open('/h/talk/applied-settings.json', 'w')"`,
 }
 
 describe('a command in the syntax of the shell', () => {
@@ -58,6 +68,11 @@ describe('a command in the syntax of the shell', () => {
   it('lets through a read of a guarded file, wherever the syntax puts it', () => {
     const read = `python3 -c "print(open('/h/talk/applied-settings.json').read())"`
     for (const place of PLACES) assert.equal(guarded(place.replace('X', read)), null, JSON.stringify(place))
+  })
+
+  it('does not refuse ordinary work that names an interpreter or a guarded file', () => {
+    for (const command of ['brew install node', 'noglob ls config.json', 'repeat 2 echo config.json', 'git commit -m "run python3 on config.json"', 'pip install python3 config.json', 'for f in a b; do python3 check.py config.json; done', 'if [[ -n a ]] python3 check.py config.json'])
+      assert.equal(guarded(command), null, command)
   })
 
   it('takes the command after the words of the syntax that stand in front of it', () => {
