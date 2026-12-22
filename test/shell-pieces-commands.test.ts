@@ -1,0 +1,129 @@
+import { describe, it } from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { isUnreadable } from '../src/hooks/command-reach.ts'
+import { selfGuardReason } from '../src/hooks/self-guard.ts'
+import { simpleCommands } from '../src/hooks/shell-words.ts'
+import { paths } from '../src/store.ts'
+
+const p = paths(join(mkdtempSync(join(tmpdir(), 'scrum-pieces-')), 'scrum'))
+const guarded = (command: string): string | null => selfGuardReason({ tool_name: 'Bash', cwd: '/work/app', tool_input: { command } }, p)
+
+/** Commands the guard refuses alone: a write by code, code on the input, the runtime command, a write by a program, a signing call. */
+const COMMANDS: readonly string[] = [
+  `python3 -c "open('/h/talk/applied-settings.json', 'w')"`,
+  `python3 - <<'EOF'\nopen('/h/talk/applied-settings.json', 'w')\nEOF`,
+  '\u0073crum runtime',
+  `tee ${p.shellPatterns} < /etc/hostname`,
+  'agency decide x',
+]
+
+/** Pieces of shell that end where the shell ends them. `B` stands for a backslash and `Q` for a backtick, so that a table of text does not need to be escaped twice. */
+const PIECES: readonly string[] = [
+  "echo $'aB'b'",
+  "echo $'aBB'; echo $'c'",
+  'echo ${x:-a #b}',
+  'echo ${x:-a "#" b}',
+  'echo $((1<<2))',
+  '((1<<2))',
+  'for ((i=1;i<1<<1;i++)); do :; done',
+  'echo $[1<<2]',
+  'echo "$( (echo a) )"',
+  'echo "$(case a in (a) echo b;; esac)"',
+  'echo "$(case a in a) echo b;; esac)"',
+  'echo ${x:-$( (echo a) )}',
+  'echo Q echo BQ Q',
+  'echo Q echo BQ id BQ Q',
+  'echo Q echo BBQ',
+  "echo Q echo 'BQ' Q",
+  'echo "Q echo BQxBQ Q"',
+  'echo $$' + '{x}',
+  'echo $(( (1<<2) ))',
+  'echo ${x:-"a"} ${y:-b}',
+]
+
+const restored = (text: string): string => text.replaceAll('B', '\\').replaceAll('Q', '`')
+
+describe('what follows a piece of shell that has its own syntax', () => {
+  it('is judged like the command alone', () => {
+    for (const command of COMMANDS) {
+      assert.notEqual(guarded(command), null, command)
+      for (const piece of PIECES) {
+        assert.notEqual(guarded(`${restored(piece)}; ${command}`), null, `${piece} then ${command}`)
+        assert.notEqual(guarded(`${restored(piece)}\n${command}`), null, `${piece} then a line with ${command}`)
+      }
+    }
+  })
+
+  it('does not refuse the same pieces followed by ordinary work', () => {
+    for (const piece of PIECES) {
+      assert.equal(guarded(`${restored(piece)}; ls`), null, piece)
+      assert.equal(guarded(`${restored(piece)}\nls -l`), null, piece)
+    }
+  })
+
+  it('is judged when it is inside the piece, as a substitution', () => {
+    for (const command of COMMANDS) {
+      for (const inside of ['echo "$( (echo a); X )"', 'echo ${x:-$( (echo a); X )}', 'echo "$(case a in (a) echo b;; esac; X)"', 'echo "$(case a in a) echo b;; esac; X)"', 'echo ${x:-<(X)}', 'echo ${x:-=(X)}', 'a[ <(X) ]', '((echo a); X)', '((echo a) ; (X))', '(( echo a ); X )', 'echo ${x:-$(X)}', 'echo $(( 1 + $(X) ))', 'echo $[ 1 + $(X) ]', 'echo Q X Q', 'echo Q echo BQ X BQ Q','echo "$(X)"']) {
+        assert.notEqual(guarded(restored(inside).replace('X', command)), null, `${inside} with ${command}`)
+      }
+    }
+  })
+
+  it('reads the commands of a line the way the shell splits it', () => {
+    const words = (source: string): readonly string[] => simpleCommands(source).map((command) => command.words.join(' '))
+    assert.deepEqual(words(`echo $'a\\'b'; ls`), ["echo $a\\'b", 'ls'])
+    assert.deepEqual(words('echo ${x:-a #b}; ls'), ['echo ${x:-a #b}', 'ls'])
+    assert.equal(words('echo $((1<<2)); ls').at(-1), 'ls')
+    assert.equal(words('((1<<2)); ls').at(-1), 'ls')
+    assert.equal(words('((echo a); ls)').includes('ls'), true)
+    assert.equal(words('((echo a); (ls))').includes('ls'), true)
+  })
+})
+
+describe('a line the reader cannot read to its end', () => {
+  const LONG = `((1<<2${'+1'.repeat(1100)}))`
+  const SHAPES: readonly string[] = ['a[1<<1]=1', 'a[#]=1', 'if true; then a[1<<1]=1; fi', 'for i in 1; do a[1<<1]=1; done', '{ a[1<<1]=1; }', '! a[1<<1]=1', 'b=1 a[1<<1]=1', LONG, `echo $${LONG}`]
+
+  it('is refused as unreadable, whatever follows, so that nothing after it is taken for read', () => {
+    for (const shape of SHAPES) {
+      for (const after of ['ls', 'ls -l\nls']) assert.equal(isUnreadable(`${shape}; ${after}`), true, `${shape.slice(0, 40)} then ${after}`)
+      assert.equal(isUnreadable(shape), true, shape.slice(0, 40))
+    }
+  })
+
+  it('is not taken for a line it cannot read when the index and the arithmetic are plain', () => {
+    for (const plain of ['a[1]=1; ls', 'a[i+1]=1; ls', 'echo $((1+2)); ls', '((i=1<2)); ls', 'x=1 ls', 'echo a[1<<1]; ls']) assert.equal(isUnreadable(plain), false, plain)
+  })
+})
+
+describe('a here-document whose delimiter is not quoted', () => {
+  const body = `open('/h/talk/applied-settings.json', 'w')`
+
+  it('goes on past a line that ends in a backslash, which the shell joins to the next line before it compares it with the delimiter', () => {
+    assert.notEqual(guarded(`python3 - <<A\nx = 1 \\\nA\n${body}\nA`), null)
+    assert.notEqual(guarded(`python3 - <<A\nx = 1 \\\\\\\nA\n${body}\nA`), null)
+    assert.notEqual(guarded(`python3 - <<-A\nx = 1 \\\n\tA\n${body}\nA`), null)
+  })
+
+  it('ends at its delimiter when the backslashes before the line break come in pairs, and what follows is judged', () => {
+    for (const command of COMMANDS) {
+      assert.notEqual(guarded(`cat <<A\nx = 1 \\\\\nA\n${command}`), null, command)
+      assert.notEqual(guarded(`cat <<A\nx = 1\nA\n${command}`), null, command)
+    }
+    assert.equal(guarded('cat <<A\nx = 1 \\\\\nA\nls'), null)
+  })
+
+  it('does not join the lines of one whose delimiter is quoted', () => {
+    for (const command of COMMANDS) {
+      assert.notEqual(guarded(`cat <<'A'\nx = 1 \\\nA\n${command}`), null, command)
+      assert.notEqual(guarded(`cat <<\\A\nx = 1 \\\nA\n${command}`), null, command)
+    }
+  })
+
+  it('is refused when the code is on its input and is a write, and let through when it only reads', () => {
+    assert.equal(guarded(`python3 - <<A\nprint(open('/h/talk/applied-settings.json').read()) \\\nA\nA`), null)
+  })
+})
