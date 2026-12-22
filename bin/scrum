@@ -190,11 +190,16 @@ pre_asks_node() {
 }
 # A call that node is asked about is answered within the time a hook has (10 seconds): node is waited for up to SCRUM_PRE_WAIT_TENTHS tenths of a second (70 by default),
 # and when it has not answered by then it is stopped and the call is refused, with the way out. A guard that answers late is no answer, and a call must never go through for want of
-# one. What node says is kept in files meanwhile, so that nothing it started can hold this call's own output open. Where the answer cannot be waited for in this way (no place to keep it), node is run as it was, with no bound.
+# one. What node says is kept in files meanwhile, so that what it says is whole or not there, and nothing it started can hold this call's own output open. Where no place for them can
+# be made, node is given its input through a pipe and says what it says to the call's own output: the bound is the same.
 run_bounded() {
-  box=$(mktemp -d "$STATE/cache/pre-wait.XXXXXX" 2>/dev/null || mktemp -d "${TMPDIR:-/tmp}/scrum-pre-wait.XXXXXX" 2>/dev/null) || { run "$@"; return $?; }
-  printf '%s' "$input" >"$box/in"
-  node --no-warnings "$CLI" "$@" <"$box/in" >"$box/out" 2>"$box/err" &
+  box=$(mktemp -d "$STATE/cache/pre-wait.XXXXXX" 2>/dev/null || mktemp -d "${TMPDIR:-/tmp}/scrum-pre-wait.XXXXXX" 2>/dev/null) || box=
+  if [ -n "$box" ]; then
+    printf '%s' "$input" >"$box/in"
+    node --no-warnings "$CLI" "$@" <"$box/in" >"$box/out" 2>"$box/err" &
+  else
+    printf '%s' "$input" | node --no-warnings "$CLI" "$@" &
+  fi
   pid=$!
   limit=${SCRUM_PRE_WAIT_TENTHS:-70}
   tenths=0
@@ -205,7 +210,7 @@ run_bounded() {
     [ $((tenths % 10)) -eq 9 ] && [ "$(date +%s)" -ge "$deadline" ] && late=1
     if [ "$tenths" -ge "$limit" ] || [ -n "$late" ]; then
       kill "$pid" 2>/dev/null
-      rm -rf "$box"
+      [ -z "$box" ] || rm -rf "$box"
       printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"scrum-harness: the guard did not answer in time. The machine may only be busy: try the command again."}}'
       return 0
     fi
@@ -214,9 +219,11 @@ run_bounded() {
   done
   wait "$pid"
   code=$?
-  cat "$box/out"
-  cat "$box/err" >&2
-  rm -rf "$box"
+  if [ -n "$box" ]; then
+    cat "$box/out"
+    cat "$box/err" >&2
+    rm -rf "$box"
+  fi
   return "$code"
 }
 if [ "$event" = PreToolUse ]; then
