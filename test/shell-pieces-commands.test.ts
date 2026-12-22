@@ -128,6 +128,18 @@ describe('a # where the shells do not agree that it starts a comment', () => {
     'ls *( #qN)',
     'ls *(a| #b)',
     'echo a 2>&1#b',
+    'cat <(echo a)#b',
+    'echo a >(cat)#b',
+    'cat <(echo a)\\\n#b',
+    'a=(1)#b',
+    'echo (a)#b',
+    'echo (a|b)##',
+    'echo =(echo a)#b',
+    'case a in (a)#) :;; esac',
+    '[ a = (a)# ]',
+    '[[ a == ( ]] # b ) ]]',
+    'echo *(\\\n#qN)',
+    'echo *( \\\n #qN)',
     'echo a\r#b',
     'echo (#b)',
     'echo a|#b',
@@ -142,7 +154,7 @@ describe('a # where the shells do not agree that it starts a comment', () => {
 
   it('is judged as a command, and not refused as unreadable, in every place where it is a comment for all of them', () => {
     for (const command of COMMANDS) {
-      for (const comment of ['# a comment\nX', 'ls # a comment\nX', 'ls; # a comment\nX', 'ls & # a comment\nX', '(\n# a comment\nX\n)', '[[ a == a ]] # a comment\nX', '{ ls; } # a comment\nX', 'echo a) # a comment\nX']) {
+      for (const comment of ['# a comment\nX', 'ls # a comment\nX', 'ls; # a comment\nX', 'ls & # a comment\nX', '(\n# a comment\nX\n)', '[[ a == a ]] # a comment\nX', '( [[ a == a ]] # a comment\nX\n)', '{ ls; } # a comment\nX', 'echo a) # a comment\nX']) {
         assert.notEqual(guarded(comment.replace('X', command)), null, `${comment.replace('\n', ' | ')} with ${command}`)
       }
     }
