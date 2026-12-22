@@ -284,7 +284,7 @@ const CODE_PATTERNS: readonly RegExp[] = [PROTECTED_NAMES]
  * evaluates a text, and a way of opening a file that is not a plain read or whose mode is not written out (a name, an expression).
  */
 const NOT_A_READ = new RegExp(
-  `${WRITE_CALLS.source}|replace|truncate|createWriteStream|writelines|\\bdump|copy|move|link|chmod|chown|utimes|mkdir|\\brm\\b|remove|system|exec|spawn|popen|subprocess|child_process|eval|Function\\(|__import__|import\\(|fork|\`|\\$\\(|getattr|compile\\(|openSync|O_WRONLY|O_RDWR|O_CREAT|O_APPEND|O_TRUNC|\\bopen\\([^)]*,\\s*(?!\\w+\\s*=)[^'"\\s)]|mode\\s*=\\s*[^'"\\s]`,
+  `${WRITE_CALLS.source}|replace|truncate|createWriteStream|writelines|\\bdump\\(|copy|move|link|chmod|chown|utimes|mkdir|\\brm\\b|remove|system|exec|spawn|popen|subprocess|child_process|eval|Function\\(|__import__|import\\(|fork|\`|\\$\\(|getattr|compile\\(|openSync|O_WRONLY|O_RDWR|O_CREAT|O_APPEND|O_TRUNC|\\bopen\\([^)]*,\\s*(?!\\w+\\s*=)[^'"\\s)]|mode\\s*=\\s*[^'"\\s]`,
 )
 const isMerelyRead = (code: string): boolean => !NOT_A_READ.test(code)
 
@@ -421,6 +421,9 @@ function bashReason(source: string, p: Paths, scope: GuardScope, startCwd: strin
     }
     return startCwd
   }
+  // What the command line as a whole says when an interpreter is given its code on its input: judged once, however many interpreters the line has.
+  let namesFileByInput: boolean | null = null
+  const inputNamesFile = (): boolean => (namesFileByInput ??= PROTECTED_NAMES.test(source) && (source.length > MOST_INTERPRETER_CODE || !isMerelyRead(source)))
   const tools: KeyTools = { expand: (word) => { const path = expanded(word, p); return path.includes('$') ? null : path }, canonical, subcommand: agencySubcommand }
   for (const command of commands) {
     const words = effective(command.words)
@@ -439,7 +442,7 @@ function bashReason(source: string, p: Paths, scope: GuardScope, startCwd: strin
     if (isRuntimeGuarded && !isTextTool(words) && words.some((word) => SOCKET_TOOLS.has(basename(word))) && words.some((word) => word.includes('.runtime.so'))) return "it talks to the harness's runtime socket, which the node alone uses"
     if (!scope.isStoreGuarded) continue
     if (signs(words)) return 'it signs with a key kept in a file, which would make the words of the owner appear'
-    if (readsCodeFromInput(words) && PROTECTED_NAMES.test(source) && (source.length > MOST_INTERPRETER_CODE || !isMerelyRead(source))) return CODE_REASON
+    if (readsCodeFromInput(words) && inputNamesFile()) return CODE_REASON
     if (writesStore(command, words, p, cwd, false, reassigned)) return namesFileInCode(words) ? CODE_REASON : "it writes the harness's configuration or its message store"
     if (scope.refusesUnknownTargets === true && writesStore(command, words, p, cwd, true, reassigned)) return 'it writes to a path that a variable or a substitution decides, which can be any file: write the path out'
   }
