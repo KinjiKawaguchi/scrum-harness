@@ -31,8 +31,6 @@ const PIECES: readonly string[] = [
   'for ((i=1;i<1<<1;i++)); do :; done',
   'echo $[1<<2]',
   'echo "$( (echo a) )"',
-  'echo "$(case a in (a) echo b;; esac)"',
-  'echo "$(case a in a) echo b;; esac)"',
   'echo ${x:-$( (echo a) )}',
   'echo Q echo BQ Q',
   'echo Q echo BQ id BQ Q',
@@ -66,7 +64,7 @@ describe('what follows a piece of shell that has its own syntax', () => {
 
   it('is judged when it is inside the piece, as a substitution', () => {
     for (const command of COMMANDS) {
-      for (const inside of ['echo "$( (echo a); X )"', 'echo ${x:-$( (echo a); X )}', 'echo "$(case a in (a) echo b;; esac; X)"', 'echo "$(case a in a) echo b;; esac; X)"', 'echo ${x:-<(X)}', 'echo ${x:-=(X)}', 'a[ <(X) ]', '((echo a); X)', '((echo a) ; (X))', '(( echo a ); X )', 'echo ${x:-$(X)}', 'echo $(( 1 + $(X) ))', 'echo $[ 1 + $(X) ]', 'echo Q X Q', 'echo Q echo BQ X BQ Q','echo "$(X)"']) {
+      for (const inside of ['echo "$( (echo a); X )"', 'echo ${x:-$( (echo a); X )}', 'echo ${x:-<(X)}', 'echo ${x:-=(X)}', 'a[ <(X) ]', '((echo a); X)', '((echo a) ; (X))', '(( echo a ); X )', 'echo ${x:-$(X)}', 'echo $(( 1 + $(X) ))', 'echo $[ 1 + $(X) ]', 'echo Q X Q', 'echo Q echo BQ X BQ Q', 'echo "$(X)"']) {
         assert.notEqual(guarded(restored(inside).replace('X', command)), null, `${inside} with ${command}`)
       }
     }
@@ -85,7 +83,25 @@ describe('what follows a piece of shell that has its own syntax', () => {
 
 describe('a line the reader cannot read to its end', () => {
   const LONG = `((1<<2${'+1'.repeat(1100)}))`
-  const SHAPES: readonly string[] = ['a[1<<1]=1', 'a[#]=1', 'if true; then a[1<<1]=1; fi', 'for i in 1; do a[1<<1]=1; done', '{ a[1<<1]=1; }', '! a[1<<1]=1', 'b=1 a[1<<1]=1', LONG, `echo $${LONG}`]
+  const CASES: readonly string[] = [
+    'echo "$(case a in a) echo b;; esac)"',
+    'echo "$(case a in (a) echo b;; esac)"',
+    'x=$(case a in a) echo b;; esac)',
+    'echo "$(case a\nin a) echo b;; esac)"',
+    'echo "$(case a\n\n# a comment\nin a) echo b;; esac)"',
+    'echo "$(case a\nin esac)"',
+    'echo "$(case a in (esac) :;; a) :;; esac)"',
+    'echo "$(case a in "esac") :;; esac)"',
+    'echo "$(case a in a(b|c)) :;; esac)"',
+    'echo "$(case a in a) echo b;; esac; case b in b) :;; esac)"',
+    'echo "$(case a { a) echo b;; }; :)"',
+    'echo "$(case a\n{ a) echo b;; }; :)"',
+    'echo "$(repeat 1 case a in a) :;; esac)"',
+    'echo "$(if [[ a == a ]] case a in a) :;; esac)"',
+    'echo "$(case <(echo a) in a) :;; esac)"',
+    'echo ${x:-$(case a in a) :;; esac)}',
+  ]
+  const SHAPES: readonly string[] = [...CASES, 'a[1<<1]=1', 'a[#]=1', 'if true; then a[1<<1]=1; fi', 'for i in 1; do a[1<<1]=1; done', '{ a[1<<1]=1; }', '! a[1<<1]=1', 'b=1 a[1<<1]=1', LONG, `echo $${LONG}`]
 
   it('is refused as unreadable, whatever follows, so that nothing after it is taken for read', () => {
     for (const shape of SHAPES) {
@@ -94,8 +110,17 @@ describe('a line the reader cannot read to its end', () => {
     }
   })
 
-  it('is not taken for a line it cannot read when the index and the arithmetic are plain', () => {
-    for (const plain of ['a[1]=1; ls', 'a[i+1]=1; ls', 'echo $((1+2)); ls', '((i=1<2)); ls', 'x=1 ls', 'echo a[1<<1]; ls']) assert.equal(isUnreadable(plain), false, plain)
+  it('is not taken for a line it cannot read when the index and the arithmetic are plain, or a case is not in a substitution', () => {
+    for (const plain of ['case a in a) ls;; esac', 'case a in a) ls;; esac; ls', 'echo "$(ls)"; case a in a) ls;; esac', 'echo "$(echo "case" a in)"; ls', 'case a\nin a) x=$(ls);; esac', 'a[1]=1; ls', 'a[i+1]=1; ls', 'echo $((1+2)); ls', '((i=1<2)); ls', 'x=1 ls', 'echo a[1<<1]; ls']) assert.equal(isUnreadable(plain), false, plain)
+  })
+})
+
+describe('a case that is not in a substitution', () => {
+  it('is read to its end, and what is in it and after it is judged', () => {
+    for (const command of COMMANDS) {
+      assert.notEqual(guarded(`case a in a)\n${command}\n;; esac`), null, command)
+      assert.notEqual(guarded(`case a in a) :;; esac; ${command}`), null, command)
+    }
   })
 })
 

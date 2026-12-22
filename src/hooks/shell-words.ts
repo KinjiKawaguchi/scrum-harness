@@ -57,34 +57,42 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
   const pending: { readonly delimiter: string | null; readonly isQuoted: boolean; readonly isTabbed: boolean; readonly sink: string[] }[] = []
   let opened: string[] | null = null
 
+  // The words of the command that had a quote or a backslash in them: `"esac"` is no end of a `case`.
+  const quoted = new Set<number>()
+  let isWordQuoted = false
   const endWord = (): void => {
     if (!hasWord) return
     if (target === 'redirect') redirects.push(word)
     else if (target === 'input') inputs.push(word)
-    else if (target === 'word') words.push(word)
+    else if (target === 'word') {
+      if (isWordQuoted) quoted.add(words.length)
+      words.push(word)
+    }
     target = 'word'
     word = ''
     hasWord = false
+    isWordQuoted = false
   }
-  // The parentheses opened here and not closed yet, the `case`s that are open, and whether the next `)` ends a pattern of one.
+  // The parentheses opened here and not closed yet.
   let open = 0
-  let cases = 0
-  let isPattern = false
+  /**
+   * A `case` in a substitution: its patterns end in a `)` too, and the shells have so many ways to write one that the end of the substitution is not looked for. The word counts in any place of the
+   * command, since zsh takes a command after more words than the reader knows. What makes it one is the `in` or the `{` after its word, on the same line or a later one, or a word that is a substitution.
+   */
+  const hasCase = (): boolean =>
+    words.some((one, index) => one === 'case' && !quoted.has(index) && (words[index + 2] === 'in' || words[index + 2] === '{' || (words.length <= index + 2 && (source[reader.index] === '(' || /^(?:\s|\\\n|#[^\n]*\n)*(?:in(?![\w-])|\{)/.test(source.slice(reader.index, reader.index + 2000))))))
   const endCommand = (): void => {
     endWord()
-    const first = words.findIndex((one) => !BEFORE_A_COMMAND.has(one))
-    if (words[first] === 'case' && words[first + 2] === 'in' && !words.includes('esac', first + 3)) {
-      cases += 1
-      isPattern = true
-    } else if (words[first] === 'esac' && cases > 0) {
-      cases -= 1
-      isPattern = false
+    if (nested && hasCase()) {
+      reader.isTooDeep = true
+      reader.index = source.length
     }
     if (words.length > 0 || redirects.length > 0 || inputs.length > 0 || opened !== null) {
       reader.out.push({ words, redirects, ...(inputs.length === 0 ? {} : { inputs }), ...(opened === null ? {} : { heredocs: opened }), ...(reader.scope.length === 0 ? {} : { scope: reader.scope }) })
     }
     opened = null
     words = []
+    quoted.clear()
     redirects = []
     inputs = []
     target = 'word'
@@ -310,6 +318,7 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
   while (reader.index < source.length) {
     const c = source[reader.index] as string
     const next = source[reader.index + 1]
+    if ((c === '\\' && next !== '\n') || c === "'" || c === '"' || (c === '$' && (next === "'" || next === '"'))) isWordQuoted = true
     if (c === '$' && next === '$') {
       word += '$$'
       hasWord = true
@@ -352,20 +361,15 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
     } else if (c === ')') {
       endCommand()
       reader.index += 1
-      if (isPattern) isPattern = false
-      else if (open > 0) {
+      if (open > 0) {
         open -= 1
         reader.scope = reader.scope.slice(0, -1)
       } else if (nested) return
     } else if (c === '(' || c === ';' || c === '|' || (c === '&' && next !== '>')) {
       endCommand()
-      if (c === '(' && !isPattern) {
+      if (c === '(') {
         open += 1
         reader.scope = [...reader.scope, `${(reader.count += 1)}g`]
-      }
-      if (c === ';' && cases > 0 && (next === ';' || next === '&' || next === '|')) {
-        isPattern = true
-        reader.index += 1
       }
       reader.index += 1
     } else if (c === '\n') {
