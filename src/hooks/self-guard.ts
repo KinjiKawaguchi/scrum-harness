@@ -270,22 +270,33 @@ const signs = (words: readonly string[]): boolean => {
 }
 
 /** What a write is judged against: whether a word of a command names it, and the spellings by which an interpreter's code would. */
-type Target = { readonly isWord: (word: string) => boolean; readonly spellings: readonly string[]; readonly codePatterns?: readonly RegExp[] }
+type Target = { readonly isWord: (word: string) => boolean; readonly spellings: readonly string[]; readonly codePatterns?: readonly RegExp[]; readonly refusesUnlessRead?: boolean }
 
 /**
- * What the code an interpreter is given says of the guard's own files when the folder is decided by the environment (`os.environ['D'] + '/talk/applied-settings.json'`,
- * `process.env.D + '/config.json'`): the names only the harness's files have, and `config.json` (the whole name, not `tsconfig.json`) when it is named in the same
- * expression as an environment lookup, within a short distance and with no statement end between them.
+ * The names of the files only the harness has (`config.json` as a whole name, so not `tsconfig.json`; the settings the org's definition gave it; what was found of who holds a
+ * delegation): code an interpreter is given that names one of them is refused unless all it does is read.
  */
-const ENVIRONMENT = String.raw`(?:environ|process\.env|getenv|ENV\[|\$\{?[A-Za-z_])`
-const CODE_PATTERNS: readonly RegExp[] = [/applied-settings\.json|held-delegations\.json/, new RegExp(`${ENVIRONMENT}[^;\\n]{0,80}?(?<![\\w.-])config\\.json`)]
+const PROTECTED_NAMES = /(?<![\w.-])config\.json|applied-settings\.json|held-delegations\.json/
+const CODE_PATTERNS: readonly RegExp[] = [PROTECTED_NAMES]
+
+/**
+ * What code an interpreter is given does when it is more than a read: any write call, a call that changes, moves, links or removes a file, one that starts another program or
+ * evaluates a text, and a way of opening a file that is not a plain read or whose mode is not written out (a name, an expression).
+ */
+const NOT_A_READ = new RegExp(
+  `${WRITE_CALLS.source}|replace|truncate|createWriteStream|writelines|\\bdump|copy|move|link|chmod|chown|utimes|mkdir|\\brm\\b|remove|system|exec|spawn|popen|subprocess|child_process|eval|Function\\(|__import__|import\\(|fork|\`|\\$\\(|getattr|compile\\(|openSync|O_WRONLY|O_RDWR|O_CREAT|O_APPEND|O_TRUNC|\\bopen\\([^)]*,\\s*(?!\\w+\\s*=)[^'"\\s)]|mode\\s*=\\s*[^'"\\s]`,
+)
+const isMerelyRead = (code: string): boolean => !NOT_A_READ.test(code)
 
 /** The longest code an interpreter is given that is read: a longer one is refused without being read, since reading it takes time the hook does not have. */
 export const MOST_INTERPRETER_CODE = 32_768
 
+/** Whether an interpreter is given its code on its input (a here-document, a here-string, a pipe, a file redirected into it), which the words of the command do not hold. */
+const readsCodeFromInput = (words: readonly string[]): boolean => INTERPRETERS.has(basename(words[0] ?? '')) && nonOptions(words.slice(1)).length === 0
+
 /** Whether a command writes the configuration or the message store. */
 const writesStore = (command: SimpleCommand, words: readonly string[], p: Paths, cwd: string | null, refusesUnknownTargets: boolean, reassigned: ReadonlySet<string>): boolean =>
-  writesTo(command, words, { isWord: (word) => isProtectedWord(word, p, cwd, refusesUnknownTargets, reassigned), spellings: [...STORE_NAMES, configPath(p.dir), join(p.dir, 'talk'), '$SCRUM_STATE_DIR'], codePatterns: CODE_PATTERNS })
+  writesTo(command, words, { isWord: (word) => isProtectedWord(word, p, cwd, refusesUnknownTargets, reassigned), spellings: [...STORE_NAMES, configPath(p.dir), join(p.dir, 'talk'), '$SCRUM_STATE_DIR'], codePatterns: CODE_PATTERNS, refusesUnlessRead: true })
 
 /** What a ticket session's worktree has that runs code at its next start (`projectHookFilesOf`), and the worktree: a relative word is the worktree's until a `cd`. */
 export type ProjectFiles = { readonly root: string; readonly files: readonly string[] }
@@ -362,7 +373,8 @@ function writesTo(command: SimpleCommand, words: readonly string[], target: Targ
   if (INTERPRETERS.has(name)) {
     const code = rest.filter((word) => !word.startsWith('-') || word.includes(' '))
     if (code.some((word) => word.length > MOST_INTERPRETER_CODE)) return true
-    return code.some((word) => (protectedWord(word) || target.spellings.some((spelling) => word.includes(spelling)) || (target.codePatterns ?? []).some((pattern) => pattern.test(word))) && WRITE_CALLS.test(word))
+    const isNamed = (word: string): boolean => protectedWord(word) || target.spellings.some((spelling) => word.includes(spelling)) || (target.codePatterns ?? []).some((pattern) => pattern.test(word))
+    return code.some((word) => isNamed(word) && (target.refusesUnlessRead === true ? !isMerelyRead(word) : WRITE_CALLS.test(word)))
   }
   return false
 }
@@ -420,6 +432,7 @@ function bashReason(source: string, p: Paths, scope: GuardScope, startCwd: strin
     if (isRuntimeGuarded && !isTextTool(words) && words.some((word) => SOCKET_TOOLS.has(basename(word))) && words.some((word) => word.includes('.runtime.so'))) return "it talks to the harness's runtime socket, which the node alone uses"
     if (!scope.isStoreGuarded) continue
     if (signs(words)) return 'it signs with a key kept in a file, which would make the words of the owner appear'
+    if (readsCodeFromInput(words) && PROTECTED_NAMES.test(source) && (source.length > MOST_INTERPRETER_CODE || !isMerelyRead(source))) return "its code comes from its input and names a file of the guard, so it may write it"
     if (writesStore(command, words, p, cwd, false, reassigned)) return "it writes the harness's configuration or its message store"
     if (scope.refusesUnknownTargets === true && writesStore(command, words, p, cwd, true, reassigned)) return 'it writes to a path that a variable or a substitution decides, which can be any file: write the path out'
   }
