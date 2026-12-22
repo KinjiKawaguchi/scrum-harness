@@ -106,6 +106,29 @@ describe('an MCP tool call that writes the board', () => {
   })
 })
 
+describe('the hooks that stop a call when they fail', () => {
+  const hooksOf = (event: string) => (((withHooks({}, '/x/scrum-harness/bin/scrum').hooks ?? {}) as unknown as Record<string, { hooks: { onFailure?: string; command?: string }[] }[]>)[event] ?? []).flatMap((group) => group.hooks)
+
+  it('stops a tool call whose PreToolUse hook fails, and leaves the other hooks as they were', () => {
+    assert.deepEqual(hooksOf('PreToolUse').map((hook) => hook.onFailure), ['block'])
+    for (const event of ['SessionStart', 'UserPromptSubmit', 'PostToolUse', 'Stop', 'StopFailure', 'Notification', 'SessionEnd'])
+      assert.deepEqual(hooksOf(event).filter((hook) => hook.onFailure !== undefined), [], event)
+  })
+
+  it('is written by `scrum install`, and kept the next time', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'scrum-onfailure-'))
+    const settings = join(dir, 'settings.json')
+    writeFileSync(settings, '{}')
+    const state = paths(mkdtempSync(join(tmpdir(), 'scrum-onfailure-state-')))
+    writeFileSync(join(state.dir, 'config.json'), '{}')
+    for (let times = 0; times < 2; times += 1) {
+      installCommand(state, true, [settings], [])
+      const written = JSON.parse(readFileSync(settings, 'utf8')).hooks.PreToolUse as { hooks: { onFailure?: string }[] }[]
+      assert.deepEqual(written.flatMap((group) => group.hooks.map((hook) => hook.onFailure)), ['block'])
+    }
+  })
+})
+
 describe('the hooks\' tool matcher', () => {
   const matcherOf = (tools?: readonly string[]) => (withHooks({}, '/x/scrum-harness/bin/scrum', tools).hooks?.PreToolUse?.[0] as { matcher?: string }).matcher
 
