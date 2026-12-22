@@ -11,12 +11,14 @@ import type { AppliedAgent } from './check.ts'
 export type HeldDelegations = {
   readonly holders: readonly string[]
   readonly agents: readonly { readonly id: string; readonly label: string | null }[]
+  /** Definitions are kept but none of them verifies (the chain does not reach the pinned root key, or it is another org's): who holds a delegation is not known, and holders is empty */
+  readonly isUnverified?: true
 }
 
 /**
  * Who holds a delegation, read from the newest verified definition the harness keeps (the one the node passed on a `view` call), and not from the settings applied
  * before: a version that only grants a delegation reaches the harness with `view` alone, and the applied settings are written only when the settings change. Null when
- * messages are off or no definition that verifies against the pinned root key is kept; the applied settings' own mark is then what there is.
+ * messages are off or no definition is kept; the applied settings' own mark is then what there is. When definitions are kept and none verifies against the pinned root key, the answer says so (`isUnverified`): a rule about the holders then has nothing it can trust, and whoever holds one must be taken as unknown.
  */
 export function readHeldDelegations(talkDir: string, config: Config): HeldDelegations | null {
   const talk = talkOf(config)
@@ -35,7 +37,7 @@ function verifiedHeld(talkDir: string, rootKey: string, org: string): HeldDelega
   const kept = readLatestDefinition(talkDir)
   if (kept === null) return null
   const definition = verifiedDefinition(kept, rootKey, 0, readDefinitions(talkDir))
-  if (definition === null || definition.org !== org) return null
+  if (definition === null || definition.org !== org) return { holders: [], agents: [], isUnverified: true }
   return { holders: definition.delegatedAgents, agents: definition.agents.map((agent) => ({ id: agent.id, label: agent.label })) }
 }
 

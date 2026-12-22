@@ -10,6 +10,9 @@ import { talkConfig, world, type World } from './talk-fixture.ts'
 
 type Obj = Record<string, unknown>
 
+/** Definitions are kept and none verifies: it cannot be told who holds a delegation. */
+const UNVERIFIED = { holders: [], agents: [], isUnverified: true }
+
 const body = (w: World, version: number, holders: readonly string[], org = 'acme'): Obj => ({
   org, label: 'Acme', version, prev: 'a'.repeat(64),
   root: { account: 'alice', publicKey: w.root.publicKey, sequencer: w.root.publicKey, agentDelegations: holders.map((agent) => ({ unit: 'app', agent, publicKey: w.root.publicKey, wholeSubtree: true, units: [], agents: [], externals: [], weeklyBudgetCeilingUsd: 0 })) },
@@ -36,8 +39,8 @@ describe('who holds a delegation is read from a definition the pinned root key s
     const other = world()
     const dir = folder()
     writeDefinition(dir, 5, other.signedDefinition(body(other, 5, ['scout'])))
-    assert.equal(readHeldDelegations(dir, talkConfig(baseConfig, pinned)), null)
-    assert.notEqual(readHeldDelegations(dir, talkConfig(baseConfig, other)), null)
+    assert.deepEqual(readHeldDelegations(dir, talkConfig(baseConfig, pinned)), UNVERIFIED)
+    assert.deepEqual(readHeldDelegations(dir, talkConfig(baseConfig, other))?.holders, ['scout'])
   })
 
   it('reads nothing from a definition of another org, or when messages are off, or when none is kept', () => {
@@ -45,7 +48,7 @@ describe('who holds a delegation is read from a definition the pinned root key s
     const dir = folder()
     assert.equal(readHeldDelegations(dir, talkConfig(baseConfig, w)), null)
     writeDefinition(dir, 5, w.signedDefinition(body(w, 5, ['scout'], 'other-org')))
-    assert.equal(readHeldDelegations(dir, talkConfig(baseConfig, w)), null)
+    assert.deepEqual(readHeldDelegations(dir, talkConfig(baseConfig, w)), UNVERIFIED)
     writeDefinition(dir, 6, w.signedDefinition(body(w, 6, ['scout'])))
     assert.equal(readHeldDelegations(dir, baseConfig), null)
   })
@@ -75,11 +78,11 @@ describe('what the last check found is remembered while nothing is written', () 
     readHeldDelegations(dir, config)
     const record = remembered(dir)
     writeFileSync(join(dir, 'held-delegations.json'), JSON.stringify({ ...record, held: { holders: ['kept-text'], agents: [] } }))
-    assert.equal(readHeldDelegations(dir, talkConfig(baseConfig, world())), null)
+    assert.deepEqual(readHeldDelegations(dir, talkConfig(baseConfig, world())), UNVERIFIED)
     const sameKey = talkConfig(baseConfig, w)
     const otherOrg = { ...sameKey, runtime: { ...sameKey.runtime, talk: { ...sameKey.runtime?.talk, org: 'other-org' } } } as typeof sameKey
     writeFileSync(join(dir, 'held-delegations.json'), JSON.stringify({ ...record, held: { holders: ['kept-text'], agents: [] } }))
-    assert.equal(readHeldDelegations(dir, otherOrg), null)
+    assert.deepEqual(readHeldDelegations(dir, otherOrg), UNVERIFIED)
     for (const held of [{ holders: [1], agents: [] }, { holders: [], agents: [{ id: 3 }] }, 'text', 7]) {
       writeFileSync(join(dir, 'held-delegations.json'), JSON.stringify({ ...record, held }))
       assert.deepEqual(readHeldDelegations(dir, config)?.holders, ['scout'], JSON.stringify(held))
@@ -93,8 +96,8 @@ describe('what the last check found is remembered while nothing is written', () 
     const other = world()
     const dir = folder()
     writeDefinition(dir, 5, other.signedDefinition(body(other, 5, ['scout'])))
-    assert.equal(readHeldDelegations(dir, talkConfig(baseConfig, pinned)), null)
-    assert.equal(remembered(dir).held, null)
+    assert.deepEqual(readHeldDelegations(dir, talkConfig(baseConfig, pinned)), UNVERIFIED)
+    assert.deepEqual(remembered(dir).held, UNVERIFIED)
     writeDefinition(dir, 6, pinned.signedDefinition(body(pinned, 6, ['scout'])))
     assert.deepEqual(readHeldDelegations(dir, talkConfig(baseConfig, pinned))?.holders, ['scout'])
     writeFileSync(join(dir, 'held-delegations.json'), JSON.stringify({ ...remembered(dir), held: null }))

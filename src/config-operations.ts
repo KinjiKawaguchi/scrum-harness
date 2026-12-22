@@ -34,6 +34,8 @@ export type TeamContext = {
   readonly upper: AppliedUpper | null
   /** Every name (id, participant name, label) of the team's agents, members and ticket agent that hold a delegation of the org's root: a section sets nothing they run on */
   readonly delegated?: readonly string[]
+  /** Who holds a delegation cannot be told: definitions are kept, and none verifies against the pinned root key. A section then gives no `product`, `model` or `effort` to anyone */
+  readonly delegationsUnknown?: true
 }
 
 /**
@@ -117,7 +119,7 @@ export function withOperations(config: Config, state: AppliedState, readers: Sec
   const isMembersTaken = members !== null && members.names.length > 0
   const ticketAgent = config.launch?.ticket?.agent
   const delegated = namesOfHolders(held, applied.settings.agents ?? [], [...config.members, ...(members?.names ?? []), ...(ticketAgent === undefined ? [] : [ticketAgent])])
-  const team: TeamContext = { repos: config.repos, members: isMembersTaken ? members.names : config.members, upper: readUpper(applied.settings.upper), delegated }
+  const team: TeamContext = { repos: config.repos, members: isMembersTaken ? members.names : config.members, upper: readUpper(applied.settings.upper), delegated, ...(held?.isUnverified === true ? { delegationsUnknown: true as const } : {}) }
   const { sections, taken, unread, differs } = readSections(config, workingSettings, readers, team)
   return {
     ...config,
