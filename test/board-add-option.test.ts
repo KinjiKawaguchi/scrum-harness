@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { addFieldOption } from '../src/adapters/github/add-option.ts'
@@ -17,8 +17,8 @@ type Stored = { id: string; name: string; color: string; description: string }
  * A board's single-select field as GitHub keeps it: writing the options replaces them, an option written with the id of one there is that option, and one written
  * without an id is a new option, so the items that had an option the write does not name by its id lose their value. `mode` makes the board do other than it should.
  */
-function fakeBoard(options: readonly Stored[], values: readonly (string | null)[], mode: 'keeps' | 'forgets-ids' | 'clears-values' = 'keeps') {
-  const state = { options: [...options], values: [...values], next: 100 }
+function fakeBoard(options: readonly Stored[], values: readonly (string | null)[], mode: 'keeps' | 'forgets-ids' | 'clears-values' | 'swaps-values' | 'adds-during-count' = 'keeps') {
+  const state = { options: [...options], values: [...values], next: 100, isCounted: false }
   const calls: string[] = []
   const entry = /\{(?:id:("(?:[^"\\]|\\.)*"),)?name:("(?:[^"\\]|\\.)*"),color:([A-Z_]+),description:("(?:[^"\\]|\\.)*")\}/g
   const run: GhRun = (args) => {
@@ -30,12 +30,19 @@ function fakeBoard(options: readonly Stored[], values: readonly (string | null)[
       const kept = new Set(next.map((one) => one.id))
       state.values = state.values.map((value) => (value !== null && kept.has(value) && mode !== 'clears-values' ? value : null))
       state.options = next
+      if (mode === 'swaps-values') {
+        const lostAt = state.values.findIndex((value) => value !== null)
+        const gainedAt = state.values.findIndex((value) => value === null)
+        state.values = state.values.map((value, index) => (index === lostAt ? null : index === gainedAt ? 'id-alice' : value))
+      }
       return JSON.stringify({ data: { updateProjectV2Field: { projectV2Field: { id: 'field-1' } } } })
     }
     if (query.includes('items(')) {
       const after = Number(args.find((one) => one.startsWith('after='))?.slice('after='.length) ?? '0')
+      if (mode === 'adds-during-count' && !state.isCounted) state.options = [...state.options, { id: 'id-carol', name: 'carol', color: 'GREEN', description: '' }]
+      state.isCounted = true
       const page = state.values.slice(after, after + 100)
-      return JSON.stringify({ data: { node: { items: { pageInfo: { hasNextPage: after + 100 < state.values.length, endCursor: String(after + 100) }, nodes: page.map((value) => ({ value: value === null ? null : { optionId: value } })) } } } })
+      return JSON.stringify({ data: { node: { items: { pageInfo: { hasNextPage: after + 100 < state.values.length, endCursor: String(after + 100) }, nodes: page.map((value, index) => ({ id: `item-${after + index}`, content: { number: after + index + 1 }, value: value === null ? null : { optionId: value } })) } } } })
     }
     return JSON.stringify({ data: { node: { field: { id: 'field-1', options: state.options } } } })
   }
@@ -62,12 +69,43 @@ describe('adding an option to a single-select field of the board', () => {
 
   it('says so, and names what was lost, when the board makes the options anew', () => {
     const board = fakeBoard([ONE, TWO], ['id-alice', 'id-bob'], 'forgets-ids')
-    assert.throws(() => addFieldOption(board.run, config, 'Assigned to', 'carol'), /2 of the 2 there were are not as they were \(alice, bob\)/)
+    assert.throws(() => addFieldOption(board.run, config, 'Assigned to', 'carol'), /2 of the 2 there were are not as they were \(alice, bob\): the items that had them have lost their value: #1 \(alice\), #2 \(bob\)/)
   })
 
-  it('says so when the board keeps the options and clears the values of the items', () => {
+  it('says so when the board keeps the options and clears the values of the items, and which items had which option', () => {
     const board = fakeBoard([ONE, TWO], ['id-alice', 'id-bob', 'id-bob'], 'clears-values')
-    assert.throws(() => addFieldOption(board.run, config, 'Assigned to', 'carol'), /3 items lost the value/)
+    assert.throws(() => addFieldOption(board.run, config, 'Assigned to', 'carol'), /3 items lost the value in it: #1 \(alice\), #2 \(bob\), #3 \(bob\)/)
+  })
+
+  it('says so when one item lost its value and another got one, so that the number of items with a value is the same', () => {
+    const board = fakeBoard([ONE, TWO], ['id-bob', null, 'id-alice'], 'swaps-values')
+    assert.throws(() => addFieldOption(board.run, config, 'Assigned to', 'carol'), /1 item lost the value in it: #1 \(bob\)/)
+  })
+
+  it('keeps an option that someone added while the items were read', () => {
+    const board = fakeBoard([ONE, TWO], ['id-alice', 'id-bob'], 'adds-during-count')
+    assert.equal(addFieldOption(board.run, config, 'Assigned to', 'dave'), 'added')
+    assert.deepEqual(board.state.options.map((one) => one.name), ['alice', 'bob', 'carol', 'dave'])
+    assert.deepEqual(board.state.values, ['id-alice', 'id-bob'])
+  })
+
+  it('says the name is an option already when someone added it while the items were read', () => {
+    const board = fakeBoard([ONE, TWO], ['id-alice'], 'adds-during-count')
+    assert.equal(addFieldOption(board.run, config, 'Assigned to', 'carol'), 'exists')
+    assert.equal(board.calls.includes('write'), false)
+  })
+
+  it('adds one at a time on a machine: a second add while one runs is refused, and the lock is let go afterwards', () => {
+    const lockDir = mkdtempSync(join(tmpdir(), 'scrum-add-option-lock-'))
+    writeFileSync(join(lockDir, 'add-option.lock'), String(process.ppid))
+    const board = fakeBoard([ONE], ['id-alice'])
+    assert.throws(() => addFieldOption(board.run, config, 'Assigned to', 'carol', lockDir), /another add-option is running on this machine/)
+    assert.deepEqual(board.calls, [])
+    rmSync(join(lockDir, 'add-option.lock'))
+    assert.equal(addFieldOption(board.run, config, 'Assigned to', 'carol', lockDir), 'added')
+    assert.equal(existsSync(join(lockDir, 'add-option.lock')), false)
+    assert.throws(() => addFieldOption(() => { throw new Error('gh failed') }, config, 'Assigned to', 'dave', lockDir), /gh failed/)
+    assert.equal(existsSync(join(lockDir, 'add-option.lock')), false)
   })
 
   it('counts the items of every page', () => {
