@@ -1,6 +1,6 @@
 import { label } from '../board/rules.ts'
 import { loadSnapshot } from '../board/snapshot.ts'
-import { releaseItem, takeItem, takeProblem } from '../board/take.ts'
+import { takeItem, takeProblem, undoTake } from '../board/take.ts'
 import type { BoardItem, Snapshot } from '../board/types.ts'
 import type { Config } from '../config.ts'
 import type { Ports } from '../ports/index.ts'
@@ -29,32 +29,36 @@ export function claimProblem(config: Config, deps: TicketDeps, repo: string, ref
   return takeProblem(snapshot, item, deps.starter, config)
 }
 
+/** What taking the item came to: why it was not taken, and the item as it was before, when it was taken (what is put back when the session does not start). */
+export type Claim = { readonly problem: string | null; readonly before: BoardItem | null }
+
 /**
- * Before a session starts: the item is In Progress, assigned to the member who starts it, written the way `scrum board take` writes it. The reason it was not taken, or null when it
- * was (or nothing is known of it: no copy of the board, or no member to take it for). When it is not taken, no session starts: an item In Progress that the board does not show
- * assigned is one that another member, working from the board, takes up too. A board whose Assigned to field has no option for the member keeps no assignee, and says so here.
+ * Before a session starts: the item is In Progress, assigned to the member who starts it, written the way `scrum board take` writes it. The reason it was not taken (null when it was, or
+ * when nothing is known of it: no copy of the board, or no member to take it for), and the item as it was before it was taken. When it is not taken, no session starts: an item In
+ * Progress that the board does not show assigned is one that another member, working from the board, takes up too. A board whose Assigned to field has no option for the member keeps no assignee, and says so here.
  */
-export function claimItem(config: Config, ports: Ports, deps: TicketDeps, repo: string, ref: TicketRef): string | null {
+export function claimItem(config: Config, ports: Ports, deps: TicketDeps, repo: string, ref: TicketRef): Claim {
   const found = boardItemOf(deps, repo, ref)
-  if (found === null || deps.starter === undefined || deps.paths === undefined) return null
+  if (found === null || deps.starter === undefined || deps.paths === undefined) return { problem: null, before: null }
   const take = { p: deps.paths, config, writer: ports.writer, board: ports.board, now: deps.now() }
   try {
-    return takeItem(take, found.snapshot, found.item, deps.starter)
+    const problem = takeItem(take, found.snapshot, found.item, deps.starter)
+    return { problem, before: problem === null ? found.item : null }
   } catch (error) {
-    return `the board was not written: ${(error instanceof Error ? error.message : String(error)).slice(0, 200)}`
+    return { problem: `the board was not written: ${(error instanceof Error ? error.message : String(error)).slice(0, 200)}`, before: null }
   }
 }
 
 /**
- * After the session could not be started: the item taken for it is given back (Status to Next, assignee cleared), so that it is ready work again and no one holds it. What is told of
- * it when that could not be done, else an empty text.
+ * After the session could not be started: the item this start took is put back as it was (its Status and its assignee, not Next with no one), so that what the start did not take is
+ * left alone. What is told of it when that could not be done, else an empty text.
  */
-export function giveBackItem(config: Config, ports: Ports, deps: TicketDeps, repo: string, ref: TicketRef): string {
+export function giveBackItem(config: Config, ports: Ports, deps: TicketDeps, repo: string, ref: TicketRef, before: BoardItem): string {
   const found = boardItemOf(deps, repo, ref)
   if (found === null || deps.starter === undefined || deps.paths === undefined) return ''
   const take = { p: deps.paths, config, writer: ports.writer, board: ports.board, now: deps.now() }
   try {
-    const problem = releaseItem(take, found.snapshot, found.item, deps.starter)
+    const problem = undoTake(take, found.snapshot, before, deps.starter)
     return problem === null ? '' : `; the item stays taken for ${deps.starter}: ${problem}`
   } catch (error) {
     return `; the item stays taken for ${deps.starter}: ${(error instanceof Error ? error.message : String(error)).slice(0, 200)}`

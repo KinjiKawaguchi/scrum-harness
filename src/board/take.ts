@@ -86,6 +86,31 @@ export function moveToDoingAlone(deps: TakeDeps, snapshot: Snapshot, item: Board
   return null
 }
 
+/** Whether taking the item for the member changes its assignee or its Status: it does not for an item that is the member's and In Progress already. */
+const takeMoves = (item: BoardItem, member: string, config: Config): boolean => item.status !== config.statuses.doing || !isAssignedTo(item.assignee, member)
+
+/**
+ * Puts the item back as `item` (as it was before it was taken) shows it: the assignee the member was written as is cleared (an item that was another's is not taken, so there was none), and the Status is the one it had.
+ * What is left as it was is not written. The reason it could not be put back, or null when it was. A write that fails throws, as the writer does.
+ */
+export function undoTake(deps: TakeDeps, snapshot: Snapshot, item: BoardItem, member: string): string | null {
+  const { p, config, writer, now, board } = deps
+  if (!takeMoves(item, member, config)) return null
+  const isAssigneeChanged = !isAssignedTo(item.assignee, member)
+  const isStatusChanged = item.status !== config.statuses.doing
+  const status = item.status ?? config.statuses.backlog
+  const clear = config.scripts.clearValue
+  if (isAssigneeChanged && clear === undefined) return 'the assignee cannot be cleared from here (scripts.clearValue is not configured)'
+  if (isAssigneeChanged) writer.assign(item, clear ?? '')
+  if (isStatusChanged) writer.setStatus(item, status)
+  const commands = [
+    ...(isAssigneeChanged ? [{ kind: 'set-assignee', label: label(item), assignee: null } as const] : []),
+    ...(isStatusChanged ? [{ kind: 'set-status', label: label(item), status } as const] : []),
+  ] as const
+  recordBoardWrite(p, board, snapshot, commands, config, now)
+  return null
+}
+
 /** Gives the item back: Status to Next (when it is In Progress) and the assignee cleared. Only its assignee can. The reason it was not released, or null when it was. A write that fails throws, as the writer does. */
 export function releaseItem(deps: TakeDeps, snapshot: Snapshot, item: BoardItem, member: string): string | null {
   const { p, config, writer, now, board } = deps

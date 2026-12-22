@@ -61,9 +61,21 @@ export function startTicket(config: Config, ports: Ports, deps: TicketDeps, text
   const branch = freshBranchOf(ports, repo, found.branch)
   if (typeof branch !== 'string') return `${name}: not started: ${branch.problem}`
   // The item is taken before the session starts, so that a board that cannot hold the assignee stops the start and no one else takes the item up from the board.
-  const claimed = isDryRun ? null : claimItem(config, ports, claiming, repo, ref)
-  if (claimed !== null) return `${name}: not started: ${claimed}`
+  const claim = isDryRun ? { problem: null, before: null } : claimItem(config, ports, claiming, repo, ref)
+  if (claim.problem !== null) return `${name}: not started: ${claim.problem}`
   const options = { found, branch, read, base: base.branch, from: base.branch, ...(deps.starter === undefined ? {} : { member: deps.starter }), isDryRun }
-  const launched = launchSession(config, ports, deps, options)
-  return launched.includes(': not started') && !isDryRun ? `${launched}${giveBackItem(config, ports, claiming, repo, ref)}` : launched
+  // What the start took is put back when no session exists after it, whatever way it failed (the text it answers, or an exception), and only what this start took.
+  const { before } = claim
+  const giveBack = (): string => (before === null || sessionExists(deps, name) ? '' : giveBackItem(config, ports, claiming, repo, ref, before))
+  let launched: string
+  try {
+    launched = launchSession(config, ports, deps, options)
+  } catch (error) {
+    giveBack()
+    throw error
+  }
+  return `${launched}${giveBack()}`
 }
+
+/** Whether a session of that name is recorded as one of the team's. */
+const sessionExists = (deps: TicketDeps, name: string): boolean => deps.paths !== undefined && readTicketSessions(deps.paths.ticketSessions).some((one) => one.name === name)

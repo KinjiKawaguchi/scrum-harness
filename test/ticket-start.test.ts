@@ -472,6 +472,38 @@ describe('scrum ticket start and the board', () => {
     assert.deepEqual(b.written, ['assign 42 Alice', 'status 42 In Progress', 'assign 42 None', 'status 42 Next'])
   })
 
+  it('gives the item back whatever way the session failed to start: the text it answers does not say not started, or an exception', () => {
+    const failing = boardWorld({ status: 'Next' })
+    const cannotStart = { ...failing.ports, members: { ...failing.ports.members, start: () => { throw new Error('no window') } } }
+    assert.match(startTicket(config, cannotStart, { ...depsOf(failing.p), starter: 'Alice' }, 'app#42', false), /could not start: no window/)
+    assert.deepEqual(failing.written, ['assign 42 Alice', 'status 42 In Progress', 'assign 42 None', 'status 42 Next'])
+    const throwing = boardWorld({ status: 'Next' })
+    const unreadable = { ...throwing.ports, tickets: { ...throwing.ports.tickets, baseCommitOf: () => { throw new Error('no such commit') } } }
+    assert.throws(() => startTicket(config, unreadable, { ...depsOf(throwing.p), starter: 'Alice' }, 'app#42', false), /no such commit/)
+    assert.deepEqual(throwing.written, ['assign 42 Alice', 'status 42 In Progress', 'assign 42 None', 'status 42 Next'])
+  })
+
+  it('puts back only what the start took, and as it was: a Status that was not Next, an assignee it had, nothing when it took nothing', () => {
+    const refuse = (b: ReturnType<typeof boardWorld>) => ({ ...b.ports, worktrees: { ...b.ports.worktrees, add: () => { throw new Error('disk full') } } })
+    const starter = (b: ReturnType<typeof boardWorld>) => ({ ...depsOf(b.p), starter: 'Alice' })
+    const backlog = boardWorld({ status: 'Backlog' })
+    startTicket(config, refuse(backlog), starter(backlog), 'app#42', false)
+    assert.deepEqual(backlog.written, ['assign 42 Alice', 'status 42 In Progress', 'assign 42 None', 'status 42 Backlog'])
+    const own = boardWorld({ status: 'Next', assignee: 'Alice' })
+    startTicket(config, refuse(own), starter(own), 'app#42', false)
+    assert.deepEqual(own.written, ['status 42 In Progress', 'status 42 Next'])
+    const going = boardWorld({ status: 'In Progress', assignee: 'Alice' })
+    assert.match(startTicket(config, refuse(going), starter(going), 'app#42', false), /not started: the worktree could not be made/)
+    assert.deepEqual(going.written, [])
+  })
+
+  it('leaves the item alone when a session of the ticket is there after the start was refused', () => {
+    const b = boardWorld({ status: 'Next' })
+    const there = { ...b.ports, worktrees: { ...b.ports.worktrees, add: () => { saveTicketSessions(b.p.ticketSessions, [{ name: 'app-42', ticket: { repo: 'app', number: 42 }, branch: 'ticket/app-42', base: 'main', worktree: '/wt/app-42', startedAt: NOW.toISOString(), member: 'Alice' }]); throw new Error('another start made it') } } }
+    startTicket(config, there, { ...depsOf(b.p), starter: 'Alice' }, 'app#42', false)
+    assert.deepEqual(b.written, ['assign 42 Alice', 'status 42 In Progress'])
+  })
+
   it('says so when the item taken for a session that did not start could not be given back', () => {
     const b = boardWorld({ status: 'Next' })
     const refusing = { ...b.ports, worktrees: { ...b.ports.worktrees, add: () => { throw new Error('disk full') } }, writer: { ...b.ports.writer, assign: (it: BoardItem, who: string) => { if (who === 'None') throw new Error('no such option'); b.written.push(`assign ${it.number} ${who}`) } } }
