@@ -66,20 +66,26 @@ const GUARDED_PROGRAMS = new Set(['scrum', 'scrum.sh', 'agency', 'nc', 'ncat', '
 const MOST_SHELL_DEPTH = 3
 const UNREAD: SimpleCommand = { words: [TOO_DEEP], redirects: [] }
 
+/** The words of the shell's own syntax that stand in front of a command and are not part of it: it is what follows them that runs (`if`, `then`, `else`, `elif`, `do`, `while`, `until`, `!`, `{`). */
+const COMMAND_KEYWORDS = new Set(['if', 'then', 'else', 'elif', 'do', 'while', 'until', '!', '{'])
+
 const isAssignment = (word: string): boolean => /^[A-Za-z_][A-Za-z0-9_]*=/.test(word)
 
 /** Whether a command is named by an expansion (`$X`, `${X}`, `$(...)`, a backtick), so that what it runs is not in the text. */
 const isNamedByExpansion = (command: SimpleCommand): boolean => (unwrap(command.words).rest[0] ?? '').startsWith('$')
 const nonOptions = (words: readonly string[]): readonly string[] => words.filter((word) => !word.startsWith('-'))
 
-/** What a command is, once what runs it is taken off: the assignments in front of it, `sudo`, `env`, `nohup` and the like; and which of those stood in front. */
+/** What a command is, once what runs it is taken off: the assignments in front of it, the words of the shell's syntax (`if`, `then`, `{`), `sudo`, `env`, `nohup` and the like; and which of those stood in front. */
 export function unwrap(words: readonly string[]): { readonly rest: readonly string[]; readonly wrappers: ReadonlySet<string> } {
   // The position moves along `words`, and the rest is cut out once at the end: cutting it again for each wrapper or assignment takes time that grows with the square of their number.
   let at = 0
   const wrappers = new Set<string>()
   while (at < words.length) {
     const first = words[at] as string
-    if (isAssignment(first)) at += 1
+    if (isAssignment(first) || COMMAND_KEYWORDS.has(first)) at += 1
+    // `function name {` and `coproc name {` put a name, and a brace, in front of the commands of the body; `coproc` alone is followed by the command.
+    else if (first === 'function') at += words[at + 2] === '{' ? 3 : 2
+    else if (first === 'coproc') at += words[at + 2] === '{' ? 3 : 1
     else if (WRAPPERS.has(basename(first))) {
       wrappers.add(basename(first))
       const valued = WRAPPERS.get(basename(first)) as ReadonlySet<string>
