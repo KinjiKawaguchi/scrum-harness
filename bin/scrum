@@ -121,6 +121,8 @@ if [ "$1" != hook ] && [ "$1" != watch ] && [ "$1" != statusline ]; then
   exec node --no-warnings "$CLI" "$@"
 fi
 
+# The time a PreToolUse call has begins here, before anything is read: the wait for node is counted from this moment, not from when node is started.
+case ${2:-$1} in PreToolUse) started=$(date +%s) ;; esac
 input=$(cat)
 event=${2:-$1}
 
@@ -188,9 +190,40 @@ pre_asks_node() {
   esac
   return 1
 }
+# A call that node is asked about is answered within the time a hook has (10 seconds): node is waited for up to SCRUM_PRE_WAIT_SECONDS (7 by default, and at most 7; a
+# value that is not a whole number of seconds from 1 to 7 is 7), counted by the clock from the start of the call and looked at before every step, and by the steps too, so that
+# neither a machine whose steps take long nor a clock that is set back stretches it. When node has not answered by then it is stopped, and a call is refused when node ends
+# with anything but its two answers (0 and 2). A refusal here is the exit code 2 with a sentence on the error output, which stops the call whatever was written on the output
+# before it: a guard that answers late, or fails, is no answer, and a call must never go through for want of one. Node is given its input through a pipe and says what it
+# says to the call's own output: nothing is written to disk for it.
+NO_ANSWER='scrum-harness: the guard did not answer. The machine may only be busy: try the command again.'
+run_bounded() {
+  limit=${SCRUM_PRE_WAIT_SECONDS:-7}
+  case $limit in '' | *[!0-9]*) limit=7 ;; esac
+  { [ "$limit" -ge 1 ] && [ "$limit" -le 7 ]; } 2>/dev/null || limit=7
+  : "${started:=$(date +%s)}"
+  printf '%s' "$input" | node --no-warnings "$CLI" "$@" &
+  pid=$!
+  steps=0
+  while kill -0 "$pid" 2>/dev/null; do
+    if [ "$steps" -ge $((limit * 10)) ] || [ $(($(date +%s) - started)) -ge "$limit" ]; then
+      kill "$pid" 2>/dev/null
+      printf '%s\n' "$NO_ANSWER" >&2
+      return 2
+    fi
+    sleep 0.1
+    steps=$((steps + 1))
+  done
+  wait "$pid"
+  code=$?
+  case $code in 0 | 2) return "$code" ;; esac
+  printf '%s\n' "$NO_ANSWER" >&2
+  return 2
+}
 if [ "$event" = PreToolUse ]; then
   if pre_asks_node; then
-    run "$@"
+    run_bounded "$@"
+    exit $?
   fi
   exit 0
 fi
