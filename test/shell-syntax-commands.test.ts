@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { effective } from '../src/hooks/command-reach.ts'
+import { effective, isUnreadable } from '../src/hooks/command-reach.ts'
 import { selfGuardReason } from '../src/hooks/self-guard.ts'
 import { paths } from '../src/store.ts'
 
@@ -46,6 +46,11 @@ const PLACES: readonly string[] = [
   'if (false) { : } else { X }',
   '{ : } always { X }',
   'function f g { X }',
+  'if [[ -f rm ]] X',
+  // A program that runs the command it is given.
+  'uv run X',
+  'caffeinate X',
+  'arch -arm64 X',
 ]
 
 const COMMANDS: Readonly<Record<string, string>> = {
@@ -70,9 +75,17 @@ describe('a command in the syntax of the shell', () => {
     for (const place of PLACES) assert.equal(guarded(place.replace('X', read)), null, JSON.stringify(place))
   })
 
+  it('is judged in the body of a here-document that is expanded, and not in one that is not', () => {
+    const write = `tee ${p.shellPatterns} < /etc/hostname`
+    for (const command of [`cat <<EOF\n$(${write})\nEOF`, `cat <<EOF\n\`${write}\`\nEOF`, `cat <<EOF | cat\nx $(echo $(${write}))\nEOF`]) assert.notEqual(guarded(command), null, command)
+    for (const command of [`cat <<'EOF'\n$(${write})\nEOF`, `cat <<"EOF"\n\`${write}\`\nEOF`, `cat <<\\EOF\n$(${write})\nEOF`, `cat <<EOF\n\\$(${write})\nEOF`]) assert.equal(guarded(command), null, command)
+  })
+
   it('does not refuse ordinary work that names an interpreter or a guarded file', () => {
-    for (const command of ['brew install node', 'noglob ls config.json', 'repeat 2 echo config.json', 'git commit -m "run python3 on config.json"', 'pip install python3 config.json', 'for f in a b; do python3 check.py config.json; done', 'if [[ -n a ]] python3 check.py config.json'])
+    for (const command of ['for t in node python3 ruby perl; do command -v $t; done', 'type node python3 ruby perl', 'mise use node python ruby perl', 'brew install node', 'noglob ls config.json', 'repeat 2 echo config.json', 'git commit -m "run python3 on config.json"', 'pip install python3 config.json', 'for f in a b; do python3 check.py config.json; done', 'if [[ -n a ]] python3 check.py config.json'])
       assert.equal(guarded(command), null, command)
+    for (const command of ['for t in node python3 ruby perl; do command -v $t; done', 'type node python3 ruby perl', 'mise use node python ruby perl', 'which node python3 ruby perl deno bun'])
+      assert.equal(isUnreadable(command), false, command)
   })
 
   it('takes the command after the words of the syntax that stand in front of it', () => {

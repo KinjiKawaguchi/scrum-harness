@@ -423,64 +423,14 @@ function isCodeOnInputBeyondReading(code: ReturnType<typeof codeOnInput>): boole
   return code.mustOnlyRead.some((one) => one.length > MOST_INTERPRETER_CODE || !isMerelyRead(one)) || code.mustNotChange.some((one) => one.length > MOST_INTERPRETER_CODE || changesOrRuns(one))
 }
 
-/** The index of the first line after `after` that is `word`, or -1: `lines` holds where each line of a text is. */
-function lineAfter(lines: ReadonlyMap<string, readonly number[]>, word: string, after: number): number {
-  const at = lines.get(word) ?? []
-  let low = 0
-  let high = at.length
-  while (low < high) {
-    const middle = (low + high) >> 1
-    if ((at[middle] as number) > after) high = middle
-    else low = middle + 1
-  }
-  return at[low] ?? -1
-}
-
-/**
- * The bodies of the here-documents of a command line, one text for each line that seems to open some. The shell reads the bodies of a line in turn, each up to the line that is its
- * delimiter word (its quotes and backslashes taken off; with `<<-`, tabs in front of the line too), and the next starts after the end of the one before. Every line is looked at,
- * since what looks like an opener (in a comment, or after a backslash) may not be one; a line in a body that looks like an opener makes a body of its own. A text with more body
- * than it can judge is given whole.
- */
-function hereDocumentBodies(source: string): readonly string[] {
-  const bodies: string[] = []
-  const lines = source.split('\n')
-  const plain = new Map<string, number[]>()
-  const untabbed = new Map<string, number[]>()
-  lines.forEach((line, at) => {
-    for (const [map, key] of [[plain, line], [untabbed, line.replace(/^\t+/, '')]] as const) {
-      const known = map.get(key)
-      if (known === undefined) map.set(key, [at])
-      else known.push(at)
-    }
-  })
-  let total = 0
-  for (let index = 0; index < lines.length; index += 1) {
-    let end = index
-    for (const opener of (lines[index] as string).matchAll(/(?<!<)<<(?!<)(-?)\s*([^\s;&|()<>]+)/g)) {
-      const delimiter = (opener[2] as string).replace(/['"\\]/g, '')
-      const found = lineAfter(opener[1] === '-' ? untabbed : plain, delimiter, end)
-      end = found === -1 ? lines.length : found
-      if (found === -1) break
-    }
-    if (end > index) {
-      const body = lines.slice(index + 1, end).join('\n')
-      total += body.length
-      if (total > 4 * source.length) return [source]
-      bodies.push(body)
-    }
-  }
-  return bodies
-}
-
 /**
  * What an interpreter on a command line may take as its code from its input: the bodies of its here-documents, what a printing command says, and what a command is redirected from.
  * Code can also reach it from a variable, a group, another program, so every code word of every command is looked at for what changes or runs, too.
  */
-function codeOnInput(source: string, commands: readonly SimpleCommand[]): { readonly mustOnlyRead: readonly string[]; readonly mustNotChange: readonly string[] } {
+function codeOnInput(commands: readonly SimpleCommand[]): { readonly mustOnlyRead: readonly string[]; readonly mustNotChange: readonly string[] } {
   const feeders = commands.filter((command) => ['echo', 'printf', 'cat'].includes(basename(command.words[0] ?? ''))).flatMap((command) => command.words.slice(1).filter(isCodeWord))
   return {
-    mustOnlyRead: [...hereDocumentBodies(source), ...(source.includes('\\\n') ? hereDocumentBodies(source.replaceAll('\\\n', '')) : []), ...feeders, ...commands.flatMap((command) => command.inputs ?? [])],
+    mustOnlyRead: [...commands.flatMap((command) => command.heredocs ?? []), ...feeders, ...commands.flatMap((command) => command.inputs ?? [])],
     mustNotChange: commands.flatMap((command) => command.words.filter(isCodeWord)),
   }
 }
@@ -503,7 +453,7 @@ function bashReason(source: string, p: Paths, scope: GuardScope, startCwd: strin
   // feeds it (`echo "..." |`), or what it is redirected from; it is judged when the line names a file of the guard.
   let namesFileByInput: boolean | null = null
   const inputNamesFile = (): boolean =>
-    (namesFileByInput ??= (PROTECTED_NAMES.test(source) || storeSpellings(p).some((spelling) => source.includes(spelling))) && isCodeOnInputBeyondReading(codeOnInput(source, commands)))
+    (namesFileByInput ??= (PROTECTED_NAMES.test(source) || storeSpellings(p).some((spelling) => source.includes(spelling))) && isCodeOnInputBeyondReading(codeOnInput(commands)))
   const tools: KeyTools = { expand: (word) => { const path = expanded(word, p); return path.includes('$') ? null : path }, canonical, subcommand: agencySubcommand }
   for (const command of commands) {
     const words = effective(command.words)

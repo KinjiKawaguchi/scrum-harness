@@ -4,7 +4,7 @@
  * `$(`, but not inside quotes, a here-document's body is not read as commands, and a command substitution is a command of its own and leaves `$()` in the word it
  * stood in. It is not a shell: it reads enough to tell what a command starts with, which is all the guard needs, and it never runs anything.
  */
-export type SimpleCommand = { readonly words: readonly string[]; readonly redirects: readonly string[]; /** The files its input is read from (`< file`) */ readonly inputs?: readonly string[]; /** Which subshells, command substitutions and backticks it runs in, outermost first (the ids are unique in the line); none when it runs at the top. What it changes in its shell, such as the working folder, does not reach the shell around it */ readonly scope?: readonly string[] }
+export type SimpleCommand = { readonly words: readonly string[]; readonly redirects: readonly string[]; /** The files its input is read from (`< file`) */ readonly inputs?: readonly string[]; /** The bodies of the here-documents it opens, in order, each up to the line that is its delimiter word as the shell reads it */ readonly heredocs?: readonly string[]; /** Which subshells, command substitutions and backticks it runs in, outermost first (the ids are unique in the line); none when it runs at the top. What it changes in its shell, such as the working folder, does not reach the shell around it */ readonly scope?: readonly string[] }
 
 type Out = SimpleCommand[]
 const SUBSTITUTION = '$()'
@@ -53,7 +53,9 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
   let word = ''
   let hasWord = false
   let target: 'word' | 'redirect' | 'input' = 'word'
-  const heredocs: string[] = []
+  // The here-documents opened on the line, whose bodies start on the next one: the delimiter (null when no line can be it), whether tabs in front of its line are ignored, and where the body goes.
+  const pending: { readonly delimiter: string | null; readonly isQuoted: boolean; readonly isTabbed: boolean; readonly sink: string[] }[] = []
+  let opened: string[] | null = null
 
   const endWord = (): void => {
     if (!hasWord) return
@@ -66,7 +68,10 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
   }
   const endCommand = (): void => {
     endWord()
-    if (words.length > 0 || redirects.length > 0 || inputs.length > 0) reader.out.push({ words, redirects, ...(inputs.length === 0 ? {} : { inputs }), ...(reader.scope.length === 0 ? {} : { scope: reader.scope }) })
+    if (words.length > 0 || redirects.length > 0 || inputs.length > 0 || opened !== null) {
+      reader.out.push({ words, redirects, ...(inputs.length === 0 ? {} : { inputs }), ...(opened === null ? {} : { heredocs: opened }), ...(reader.scope.length === 0 ? {} : { scope: reader.scope }) })
+    }
+    opened = null
     words = []
     redirects = []
     inputs = []
@@ -76,15 +81,96 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
     word += SUBSTITUTION
     hasWord = true
   }
-  const skipHeredocs = (): void => {
-    for (const delimiter of heredocs.splice(0)) {
-      for (;;) {
-        if (reader.index >= source.length) return
+  /** The word after `<<` as the shell takes it for a delimiter: quotes and backslashes taken off, and a continued line joined. It is null when it has a newline in it, which no line is. */
+  const readDelimiter = (): { readonly text: string | null; readonly isQuoted: boolean } => {
+    let text = ''
+    let isQuoted = false
+    while (reader.index < source.length) {
+      const c = source[reader.index] as string
+      const next = source[reader.index + 1]
+      if (c === '\\') {
+        if (next !== '\n') {
+          text += next ?? ''
+          isQuoted = true
+        }
+        reader.index += 2
+      } else if (c === "'") {
+        isQuoted = true
+        const close = source.indexOf("'", reader.index + 1)
+        text += source.slice(reader.index + 1, close === -1 ? source.length : close)
+        reader.index = close === -1 ? source.length : close + 1
+      } else if (c === '"') {
+        isQuoted = true
+        reader.index += 1
+        while (reader.index < source.length && source[reader.index] !== '"') {
+          const d = source[reader.index] as string
+          const after = source[reader.index + 1] ?? ''
+          if (d === '\\' && after === '\n') reader.index += 2
+          else if (d === '\\' && '$`"\\'.includes(after)) {
+            text += after
+            reader.index += 2
+          } else {
+            text += d
+            reader.index += 1
+          }
+        }
+        reader.index += 1
+      } else if (c === '$' && (next === "'" || next === '"')) {
+        isQuoted = true
+        reader.index += 1
+      }
+      else if (/[\s;&|()<>]/.test(c)) break
+      else {
+        text += c
+        reader.index += 1
+      }
+    }
+    return { text: text.includes('\n') ? null : text, isQuoted }
+  }
+  /** The commands that a body expands: those of its `$(...)` and backticks, which are commands of their own. */
+  const readExpansions = (body: string): void => {
+    const bodyReader = new Reader(body, reader.depth)
+    bodyReader.scope = [...reader.scope, `${(reader.count += 1)}h`]
+    while (bodyReader.index < body.length) {
+      const c = body[bodyReader.index] as string
+      if (c === '\\') bodyReader.index += 2
+      else if (c === '$' && body[bodyReader.index + 1] === '(') {
+        bodyReader.index += 2
+        const outer = bodyReader.scope
+        bodyReader.scope = [...outer, `${(bodyReader.count += 1)}s`]
+        readCommands(bodyReader, true)
+        bodyReader.scope = outer
+      } else if (c === '`') {
+        const close = body.indexOf('`', bodyReader.index + 1)
+        const nestedReader = new Reader(body.slice(bodyReader.index + 1, close === -1 ? body.length : close), bodyReader.depth)
+        nestedReader.scope = [...bodyReader.scope, `${(bodyReader.count += 1)}b`]
+        readCommands(nestedReader, false)
+        bodyReader.out.push(...nestedReader.out)
+        if (nestedReader.isTooDeep) bodyReader.isTooDeep = true
+        bodyReader.index = close === -1 ? body.length : close + 1
+      } else bodyReader.index += 1
+    }
+    reader.out.push(...bodyReader.out)
+    if (bodyReader.isTooDeep) reader.isTooDeep = true
+  }
+  /** Moves past blanks and continued lines. */
+  const skipBlanks = (): void => {
+    while (source[reader.index] === ' ' || source[reader.index] === '\t' || (source[reader.index] === '\\' && source[reader.index + 1] === '\n')) reader.index += source[reader.index] === '\\' ? 2 : 1
+  }
+  /** Reads the bodies of the here-documents opened on the line that ended: each to the line that is its delimiter (or to the end when none is). */
+  const readHeredocs = (): void => {
+    for (const { delimiter, isQuoted, isTabbed, sink } of pending.splice(0)) {
+      const body: string[] = []
+      while (reader.index < source.length) {
         const end = source.indexOf('\n', reader.index)
         const line = source.slice(reader.index, end === -1 ? source.length : end)
         reader.index = end === -1 ? source.length : end + 1
-        if (line.trim() === delimiter) break
+        if ((isTabbed ? line.replace(/^\t+/, '') : line) === delimiter) break
+        body.push(line)
       }
+      sink.push(body.join('\n'))
+      // The body of a here-document whose delimiter is not quoted is expanded: what it substitutes runs.
+      if (!isQuoted) readExpansions(body.join('\n'))
     }
   }
   const readDouble = (): void => {
@@ -160,7 +246,7 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
     } else if (c === '\n') {
       endCommand()
       reader.index += 1
-      skipHeredocs()
+      readHeredocs()
     } else if (c === ' ' || c === '\t' || c === '\r') {
       endWord()
       reader.index += 1
@@ -181,15 +267,18 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
       } else target = 'redirect'
     } else if (c === '<') {
       endWord()
-      if (next === '<' && source[reader.index + 2] !== '<') {
-        reader.index += 2
-        if (source[reader.index] === '-') reader.index += 1
-        while (source[reader.index] === ' ' || source[reader.index] === '\t') reader.index += 1
-        const start = reader.index
-        while (reader.index < source.length && !/[\s;&|()<>]/.test(source[reader.index] as string)) reader.index += 1
-        heredocs.push(source.slice(start, reader.index).replace(/['"\\]/g, ''))
+      // A line continued with a backslash is not a break between the two `<` of `<<`.
+      const second = skipContinued(source, reader.index + 1)
+      if (source[second] === '<' && source[skipContinued(source, second + 1)] !== '<') {
+        reader.index = second + 1
+        const isTabbed = source[reader.index] === '-'
+        if (isTabbed) reader.index += 1
+        skipBlanks()
+        opened ??= []
+        const delimiter = readDelimiter()
+        pending.push({ delimiter: delimiter.text, isQuoted: delimiter.isQuoted, isTabbed, sink: opened })
       } else {
-        reader.index += next === '<' ? 3 : 1
+        reader.index = source[second] === '<' ? second + 2 : reader.index + 1
         target = 'input'
       }
     } else {
@@ -199,6 +288,13 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
     }
   }
   endCommand()
+}
+
+/** The index after any lines continued with a backslash that start at `index`. */
+function skipContinued(source: string, index: number): number {
+  let at = index
+  while (source[at] === '\\' && source[at + 1] === '\n') at += 2
+  return at
 }
 
 export function simpleCommands(source: string): readonly SimpleCommand[] {
