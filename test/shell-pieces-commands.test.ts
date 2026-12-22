@@ -118,6 +118,47 @@ describe('a line the reader cannot read to its end', () => {
   })
 })
 
+describe('a # where the shells do not agree that it starts a comment', () => {
+  const UNCLEAR: readonly string[] = [
+    'ls *(#qN)',
+    '[[ a == (#i)A ]]',
+    '[[ a == (a|#b) ]]',
+    '[[ a == ( a # b ) ]]',
+    'case a in (#i)a) :;; esac',
+    'ls *( #qN)',
+    'ls *(a| #b)',
+    'echo a 2>&1#b',
+    'echo a\r#b',
+    'echo (#b)',
+    'echo a|#b',
+  ]
+
+  it('is refused as unreadable, whatever follows, so that nothing after it is taken for read', () => {
+    for (const shape of UNCLEAR) {
+      for (const after of ['ls', 'ls -l\nls']) assert.equal(isUnreadable(`${shape}; ${after}`), true, `${shape} then ${after}`)
+      assert.equal(isUnreadable(shape), true, shape)
+    }
+  })
+
+  it('is judged as a command, and not refused as unreadable, in every place where it is a comment for all of them', () => {
+    for (const command of COMMANDS) {
+      for (const comment of ['# a comment\nX', 'ls # a comment\nX', 'ls; # a comment\nX', 'ls & # a comment\nX', '(\n# a comment\nX\n)', '[[ a == a ]] # a comment\nX', '{ ls; } # a comment\nX', 'echo a) # a comment\nX']) {
+        assert.notEqual(guarded(comment.replace('X', command)), null, `${comment.replace('\n', ' | ')} with ${command}`)
+      }
+    }
+    for (const plain of ['# a comment\nls', 'ls # a comment\nls', 'ls; # a comment\nls', '[[ a == a ]] # a comment\nls', 'echo a#b; ls', 'echo "#"; ls', "echo '#'; ls", 'echo \\#; ls', 'echo $#; ls', 'echo ${#x}; ls']) {
+      assert.equal(isUnreadable(plain), false, plain)
+    }
+  })
+
+  it('takes no time, however many lines of comments there are', () => {
+    const started = Date.now()
+    assert.equal(isUnreadable(`${'# a comment\n'.repeat(60_000)}ls`), false)
+    assert.equal(isUnreadable(`[[ a == a ]]\n${'# a comment\n'.repeat(60_000)}ls`), false)
+    assert.ok(Date.now() - started < 5_000)
+  })
+})
+
 describe('a case that is not in a substitution', () => {
   it('is read to its end, and what is in it and after it is judged', () => {
     for (const command of COMMANDS) {

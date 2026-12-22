@@ -60,12 +60,16 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
   // The words of the command that had a quote or a backslash in them: `"esac"` is no end of a `case`.
   const quoted = new Set<number>()
   let isWordQuoted = false
+  // Whether what is read stands between `[[` and `]]`, where zsh takes a `#` for a part of a pattern.
+  let isInTest = false
   const endWord = (): void => {
     if (!hasWord) return
     if (target === 'redirect') redirects.push(word)
     else if (target === 'input') inputs.push(word)
     else if (target === 'word') {
       if (isWordQuoted) quoted.add(words.length)
+      else if (word === '[[') isInTest = true
+      else if (word === ']]') isInTest = false
       words.push(word)
     }
     target = 'word'
@@ -379,6 +383,9 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
     } else if (c === ' ' || c === '\t' || c === '\r') {
       endWord()
       reader.index += 1
+    } else if (c === '#' && !hasWord && (isInTest || isUnclearComment(source, reader.index))) {
+      reader.isTooDeep = true
+      reader.index = source.length
     } else if (c === '#' && !hasWord) {
       const end = source.indexOf('\n', reader.index)
       reader.index = end === -1 ? source.length : end
@@ -427,6 +434,17 @@ function backtickEnd(source: string, from: number): number {
 
 /** What a shell reads between backticks: a backslash in front of a backtick, a backslash or a dollar is taken off. */
 const unescaped = (inner: string): string => inner.replace(/\\([`\\$])/g, '$1')
+
+/**
+ * Whether the shells differ on `#` at `index`, where a word could start: it opens a comment after a blank, a line break, `;`, `&` or `)`, but zsh takes it for a part of a pattern after a parenthesis or a `|`
+ * (`*(#qN)`, `[[ a == (#i)A ]]`), and after a redirection such as `2>&1` it goes on with a word.
+ */
+function isUnclearComment(source: string, index: number): boolean {
+  if (index > 0 && !/[ \t\n;&)]/.test(source[index - 1] as string)) return true
+  let before = index - 1
+  while (before >= 0 && (source[before] === ' ' || source[before] === '\t')) before -= 1
+  return source[before] === '(' || source[before] === '|'
+}
 
 /** The words of the shell's syntax that a command may follow. */
 const BEFORE_A_COMMAND = new Set(['if', 'then', 'else', 'elif', 'do', 'while', 'until', '!', '{', 'time'])
