@@ -59,9 +59,6 @@ export function dispatchStep(
   ports: DispatchPorts,
 ): DispatchOutcome | null {
   if (!dispatchOf(config).enabled || !ports.writer.canAssign || isBackingOff(p, now)) return null
-  // A member the board refused a hand-over for is not tried again for a while: it is the member's, not the item's, that the board cannot hold (no option for them in the Assigned to field), so every item would be refused alike.
-  const refused = readRefused(p.dispatchRefused)
-  if (heldBack(refused, now).has(memberName)) return null
   const quick = loadContext(p, config, now, ports.sessions)
   const quickMember = quick.members.find((member) => member.name === memberName)
   // A member the lead parked to save the week's usage is neither handed work nor nudged, whatever it has In Progress.
@@ -82,6 +79,9 @@ export function dispatchStep(
     // While the weekly budget is used no new work is handed out; a nudge to move the member's own work forward still goes.
     // The lead's freeze of new work holds the same way.
     if (action.kind === 'dispatch' && (isHandOverHeld(p.budget, now) || activeFreeze(readFreeze(p.freeze), now) !== null)) return null
+    // A member the board refused a hand-over for is not handed work again for a while: it is the member's, not the item's, that the board cannot hold (no option for them in the Assigned to field), so every item would be refused alike. A nudge still goes.
+    const refused = readRefused(p.dispatchRefused)
+    if (action.kind === 'dispatch' && heldBack(refused, now).has(memberName)) return null
     const { item } = action
     if (action.kind === 'nudge') {
       writeSeen(p, observe(seen, memberName, label(item), action.token, now))

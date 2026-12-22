@@ -55,6 +55,14 @@ describe('a hand-over that the board does not keep', () => {
     assert.equal((errors().match(/was not handed to/g) ?? []).length, 1)
   })
 
+  it('still nudges the member about their own item while no work is handed over', () => {
+    dispatchStep(p, enabled, 'SWE1', NOW, ports())
+    saveSnapshot(p, snapshot([issue(11, { status: 'In Progress', assignee: 'SWE1', title: 'First' })]))
+    const nudge = dispatchStep(p, enabled, 'SWE1', at(2), ports())
+    assert.equal(nudge?.record.kind, 'nudge')
+    assert.deepEqual(assigned, ['11 SWE1'])
+  })
+
   it('tries the member again when the hour is over', () => {
     dispatchStep(p, enabled, 'SWE1', NOW, ports())
     dispatchStep(p, enabled, 'SWE1', at(61), ports())
