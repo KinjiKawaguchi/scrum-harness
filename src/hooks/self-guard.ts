@@ -299,9 +299,14 @@ const readsCodeFromInput = (words: readonly string[]): boolean => {
 /** What is said when interpreter code is refused for naming a file of the guard: why, and the way out for a file that is not the harness's own. */
 const CODE_REASON = "its code names a file of the guard (config.json, applied-settings.json or held-delegations.json) and does more than read it. A file that is not the harness's own, such as a project's config.json, can be written with the Write or Edit tool instead"
 
-/** Whether an interpreter is given code in its words that names a file of the guard and does more than read. */
-const namesFileInCode = (words: readonly string[]): boolean =>
-  isInterpreter(basename(words[0] ?? '')) && nonOptions(words.slice(1)).some((word) => PROTECTED_NAMES.test(word) && (word.length > MOST_INTERPRETER_CODE || !isMerelyRead(word)))
+/** Whether a word of an interpreter's command is code: it has a space, a parenthesis or a quote in it, or is an option that carries code (`-e...`, `--eval=...`). Code too long to judge counts. A file's name is not code. */
+const isCodeWord = (word: string): boolean => word.length > MOST_INTERPRETER_CODE || /[\s()'"]/.test(word) || (/^-[ceE]./.test(word) && /[^\w.\/=-]/.test(word)) || /^--(?:eval|command|print)=/.test(word)
+
+/** Whether any of the code in an interpreter's words does more than read, or is too long to judge. */
+const hasCodeBeyondReading = (words: readonly string[]): boolean => words.slice(1).filter(isCodeWord).some((word) => word.length > MOST_INTERPRETER_CODE || !isMerelyRead(word))
+
+/** Whether an interpreter is given code in its words that does more than read. */
+const namesFileInCode = (words: readonly string[]): boolean => isInterpreter(basename(words[0] ?? '')) && hasCodeBeyondReading(words)
 
 /** The spellings by which code names the harness's store: the names under the state directory, its configuration, its `talk` folder, and the variable that holds the folder. */
 const storeSpellings = (p: Paths): readonly string[] => [...STORE_NAMES, configPath(p.dir), join(p.dir, 'talk'), '$SCRUM_STATE_DIR']
@@ -383,10 +388,12 @@ function writesTo(command: SimpleCommand, words: readonly string[], target: Targ
   if (name === 'perl' && isInPlace) return true
   if (name === 'curl' || name === 'wget') return rest.some((word) => protectedWord(word)) && rest.some((word) => /^(-[a-zA-Z]*[oO]|--output)/.test(word))
   if (isInterpreter(name)) {
-    const code = rest.filter((word) => !word.startsWith('-') || word.includes(' '))
+    const code = rest.filter(isCodeWord)
     if (code.some((word) => word.length > MOST_INTERPRETER_CODE)) return true
     const isNamed = (word: string): boolean => protectedWord(word) || target.spellings.some((spelling) => word.includes(spelling)) || (target.codePatterns ?? []).some((pattern) => pattern.test(word))
-    return code.some((word) => isNamed(word) && (target.refusesUnlessRead === true ? !isMerelyRead(word) : WRITE_CALLS.test(word)))
+    // A guarded file may be named by a word of the command (an argument, a variable set in front of it) and not by the code: the code is then judged as well.
+    if (target.refusesUnlessRead === true) return command.words.some(isNamed) && hasCodeBeyondReading(words)
+    return code.some((word) => isNamed(word) && WRITE_CALLS.test(word))
   }
   return false
 }
@@ -412,6 +419,25 @@ export type GuardScope = {
   readonly project?: ProjectFiles
 }
 
+/** The bodies of the here-documents of a command line. */
+function hereDocumentBodies(source: string): readonly string[] {
+  const bodies: string[] = []
+  const lines = source.split('\n')
+  for (let index = 0; index < lines.length; index += 1) {
+    for (const opener of (lines[index] as string).matchAll(/(?<!<)<<(?!<)-?\s*(?:\\|['"])?(\w+)/g)) {
+      const end = lines.findIndex((line, at) => at > index && line.trim() === opener[1])
+      bodies.push(lines.slice(index + 1, end === -1 ? lines.length : end).join('\n'))
+    }
+  }
+  return bodies
+}
+
+/** What an interpreter on a command line may take as its code from its input: the bodies of its here-documents, what a printing command says, and what a command is redirected from. */
+function codeOnInput(source: string, commands: readonly SimpleCommand[]): readonly string[] {
+  const feeders = commands.filter((command) => ['echo', 'printf', 'cat'].includes(basename(command.words[0] ?? ''))).flatMap((command) => command.words.slice(1).filter(isCodeWord))
+  return [...hereDocumentBodies(source), ...feeders, ...commands.flatMap((command) => command.inputs ?? [])]
+}
+
 function bashReason(source: string, p: Paths, scope: GuardScope, startCwd: string | null): string | null {
   const isRuntimeGuarded = scope.isRuntimeGuarded ?? scope.isStoreGuarded
   const commands = allCommands(source)
@@ -426,9 +452,11 @@ function bashReason(source: string, p: Paths, scope: GuardScope, startCwd: strin
     }
     return startCwd
   }
-  // What the command line as a whole says when an interpreter is given its code on its input: judged once, however many interpreters the line has.
+  // What the line says when an interpreter is given its code on its input: judged once, however many interpreters the line has. The code is a here-document's body, a word that
+  // feeds it (`echo "..." |`), or what it is redirected from; it is judged when the line names a file of the guard.
   let namesFileByInput: boolean | null = null
-  const inputNamesFile = (): boolean => (namesFileByInput ??= (PROTECTED_NAMES.test(source) || storeSpellings(p).some((spelling) => source.includes(spelling))) && (source.length > MOST_INTERPRETER_CODE || !isMerelyRead(source, true)))
+  const inputNamesFile = (): boolean =>
+    (namesFileByInput ??= (PROTECTED_NAMES.test(source) || storeSpellings(p).some((spelling) => source.includes(spelling))) && codeOnInput(source, commands).some((code) => code.length > MOST_INTERPRETER_CODE || !isMerelyRead(code)))
   const tools: KeyTools = { expand: (word) => { const path = expanded(word, p); return path.includes('$') ? null : path }, canonical, subcommand: agencySubcommand }
   for (const command of commands) {
     const words = effective(command.words)

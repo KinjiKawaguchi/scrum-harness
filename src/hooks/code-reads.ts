@@ -3,15 +3,12 @@
  * one of a short list of calls that read (and the way it opens a file is a plain read), and not when it merely makes none of the calls the guard knows to write.
  */
 
-/**
- * Calls and words that change, move, link or remove a file, start another program, or evaluate a text, in the code outside its strings (a name in a string is a value; what
- * calls it by a computed name makes a call that the list of words below refuses).
- */
+/** Calls and words that change, move, link or remove a file, start another program, or evaluate a text, wherever they stand in the code: a string and a comment included. */
 const CHANGES_OR_RUNS =
-  /writeFile|writeSync|appendFile|copyFile|rename|symlink|unlink|rmSync|\.write\b|write_text|write_bytes|shutil|replace|truncate|createWriteStream|writelines|\bdump\(|copy|move|\blink\b|chmod|chown|utimes|mkdir|\brm\b|remove|system|exec|spawn|popen|subprocess|eval|Function\(|__import__|import\(|fork|getattr|compile\(|openSync|O_WRONLY|O_RDWR|O_CREAT|O_APPEND|O_TRUNC/
+  /writeFile|writeSync|appendFile|copyFile|rename|symlink|unlink|rmSync|\.write\b|write_text|write_bytes|shutil|replace|truncate|createWriteStream|writelines|\bdump\(|copy(?!right)|cpSync|\bcp\b|move(?!d|ment)|\blink\b|FileUtils|File\.new|IO\.(?:new|popen|sysopen)|sysopen|chmod|chown|utimes|mkdir|\brm\b|remove|system|exec|spawn|popen|subprocess|eval|Function\(|__import__|import\(|fork|getattr|compile\(|openSync|O_WRONLY|O_RDWR|O_CREAT|O_APPEND|O_TRUNC/
 
-/** What starts another program, wherever it stands in the code, a string included. */
-const RUNS_ANYWHERE = /child_process|`|\$\(/
+/** What starts another program or opens a pipe to one, wherever it stands in the code. */
+const RUNS_ANYWHERE = /child_process|`|\$\(|\(\s*["']\s*\|/
 
 /** What the code of every language says that is not a name: words that shape it, and the names of what it reads with. */
 const WORDS = new Set(
@@ -35,11 +32,24 @@ const WORDS = new Set(
     .split(' '),
 )
 
-/** The code without its string literals (a string is a value, not a call), with an empty one in its place, and without comments. Quotes are matched within a line. */
+const STRING = /'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"/g
+
+/** What runs inside a string that has braces in it (`f"{x}"`, `"#{x}"`, `"@{[x]}"`, `"${x}"`): the code in the braces, strings of it emptied. */
+const inBraces = (inner: string): string => (inner.match(/[#$@]?\{[^}]*\}/g) ?? []).map((part) => withoutStrings(part)).join(' ')
+
+/**
+ * The code with the text of its strings emptied (a string is a value, not a call; the code in the braces of one is kept), a letter that marks a string (`f`, `r`, `b`, `u`) taken
+ * off, and the lines that are a comment from their first character taken out. Quotes are matched within a line.
+ */
 function withoutStrings(code: string): string {
   return code
     .split('\n')
-    .map((line) => line.replace(/'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"/g, '""').replace(/(?:^|\s)(?:#|\/\/).*$/, ''))
+    .map((line) =>
+      line
+        .replace(/(?<![\w$.])[rbfuRBFU]{1,2}(?=['"])/g, '')
+        .replace(STRING, (one) => (one.includes('{') ? `"${inBraces(one.slice(1, -1))}"` : '""'))
+        .replace(/^\s*(?:#|\/\/).*$/, ''),
+    )
     .join('\n')
 }
 
@@ -47,11 +57,11 @@ function withoutStrings(code: string): string {
 function definedIn(bare: string): ReadonlySet<string> {
   const names = new Set<string>()
   const take = (list: string | undefined): void => {
-    for (const name of (list ?? '').split(/[\s,()*]+/)) if (name !== '') names.add(name)
+    for (const name of (list ?? '').split(/[\s,()*[\]{}]+/)) if (name !== '') names.add(name)
   }
   for (const match of bare.matchAll(/([A-Za-z_$][\w$]*(?:\s*,\s*[A-Za-z_$][\w$]*)*)\s*(?:=(?!=|>)|:=|\+=)/g)) take(match[1])
-  for (const match of bare.matchAll(/\b(?:as|let|const|var|function|def|catch)\s+\(?([\w$,\s]*)/g)) take(match[1])
-  for (const match of bare.matchAll(/\bfor\s+\(?([\w$,\s()]*?)\s+(?:in|of)\b/g)) take(match[1])
+  for (const match of bare.matchAll(/\b(?:as|let|const|var|function|def|catch)\b\s*[[{(]?([\w$,\s]*)/g)) take(match[1])
+  for (const match of bare.matchAll(/\bfor\s+\(?([\w$,\s()[\]{}]*?)\s+(?:in|of)\b/g)) take(match[1])
   for (const match of bare.matchAll(/\blambda\s+([\w,\s*]*):/g)) take(match[1])
   for (const match of bare.matchAll(/([A-Za-z_$][\w$]*|\([\w$,\s]*\))\s*=>/g)) take(match[1])
   for (const match of bare.matchAll(/\|([\w,\s]*)\|/g)) take(match[1])
@@ -68,12 +78,17 @@ function usesOnlyReadingWords(code: string): boolean {
     const name = match[1] as string
     const before = bare[(match.index ?? 0) - 1]
     const after = bare.slice((match.index ?? 0) + match[0].length)
+    const isCalled = /^\s*\(/.test(after)
+    // A name after a dot is a call of what was read when it is called, and a key of it when it is not; a name the code made itself is not a call of anything on the list.
+    if (before === '.') {
+      if (isCalled || /^\s+(?:""|[\w$@%&-])/.test(after)) {
+        if (!WORDS.has(name)) return false
+      }
+      continue
+    }
     // A name the code made itself is not called: it can stand for anything the code was given, an alias of a call that writes.
-    if (before !== '.' && !WORDS.has(name) && /^\s*\(/.test(after) && !match[0].startsWith('$')) return false
+    if (isCalled && !WORDS.has(name)) return false
     if (WORDS.has(name) || defined.has(name) || /^[A-Z][A-Z0-9_]*$/.test(name)) continue
-    // A name after a dot that is not called is a key of what was read, which anything can be called.
-    const isCalled = /^\s*\(/.test(after) || /^\s+(?:""|[\w$@%&-])/.test(after)
-    if (before === '.' && !isCalled) continue
     if (match[0].startsWith('$') || match[0].startsWith('@')) continue
     return false
   }
@@ -113,8 +128,6 @@ function opensOnlyToRead(code: string): boolean {
 }
 
 /** Whether the code does nothing but read: it changes or runs nothing the guard knows of, opens a file only to read it, and makes no call but the calls that read. */
-export function isMerelyRead(code: string, isCommandLine = false): boolean {
-  // The code of a command line may stand in a quoted word of the shell (`echo "..." | node`), so what is changed or run is looked for in all of it, strings included.
-  const outsideStrings = isCommandLine ? code : withoutStrings(code)
-  return !RUNS_ANYWHERE.test(code) && !CHANGES_OR_RUNS.test(outsideStrings) && opensOnlyToRead(code) && usesOnlyReadingWords(code)
+export function isMerelyRead(code: string): boolean {
+  return !RUNS_ANYWHERE.test(code) && !CHANGES_OR_RUNS.test(code) && opensOnlyToRead(code) && usesOnlyReadingWords(code)
 }

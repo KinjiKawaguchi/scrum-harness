@@ -18,6 +18,8 @@ const CHANGES = [
   "pathlib.Path('/h/config.json').write_text('x')", 'p.touch()', "x = f.write\nx('a')", "fn(open('/h/config.json'))(1)", "open('/h/config.json','r+')", "require('fs').appendFileSync('/h/config.json','x')",
   "require(m).run('/h/config.json')", "Deno.writeTextFileSync('/h/config.json','x')", "Bun.write('/h/config.json','x')", "File.delete '/h/config.json'", "FileUtils.rm '/h/config.json'",
   "os.chmod('/h/config.json', 0o777)", "import os\nos.truncate('/h/config.json', 0)", "open('/h/config.json')\nopen('/h/config.json', mode = 'w')", "require('child_process').foo('/h/config.json')", 'x = `cp a /h/config.json`',
+  "x=4 //2;os.replace('a','/h/config.json')", 'puts "#{File.rename(\'a\',\'/h/config.json\')}"', 'print "@{[unlink \'/h/config.json\']}"', "$g='rename';$g('a','/h/config.json');",
+  "cpSync=1;fs.cpSync('a','/h/config.json')", "$g='file_put_contents';$g('/h/config.json','x');", "File.new('/h/config.json','w')", 'IO.readlines("|id")', 'open("|id")', "print(f'{p.touch()}')",
   "const c = require('child_process')\nconsole.log(require('/h/config.json'))", "const fs = require('fs'); const w = fs['write' + 'FileSync']; w('/h/config.json', 'x')", "const o = require('fs').createWriteStream; o('/h/config.json')", "import os\nos.open('/h/config.json', os.O_WRONLY)",
 ]
 
@@ -27,6 +29,7 @@ const READS = [
   "console.log(JSON.parse(require('fs').readFileSync('/h/config.json','utf8')).workingSettings.staffing)", "const fs=require('fs');console.log(JSON.parse(fs.readFileSync(process.env.D+'/config.json','utf8')).map(k=>k))",
   "puts File.read('/h/config.json')", "puts JSON.parse(File.read('/h/config.json'))['a']", "echo file_get_contents('/h/config.json');", 'open(F,"<","/h/config.json"); while(<F>){print}',
   "import os\nprint(open(os.environ['D']+'/talk/applied-settings.json').read())", "print(list(map(lambda k: k, open('applied-settings.json'))))", "print(open('/h/config.json', encoding='utf8').read())",
+  "d = {'a': 1}\nprint(f\"{d['a']}\", rb'x', 'copyright moved')", "const d = {a: 1}\nfor (const [k, v] of Object.entries(d)) console.log(k, v)\nconst {a} = d\nconsole.log(a)", '# a note\nprint(1)',
   'open(F,"<","/h/config.json"); print $_ while <F>', 'open(F,"<","/h/config.json"); my @all = <F>; print @all',
   "console.log(require('/h/config.json'))", "import json\nwith open('/h/config.json') as f:\n    data = json.load(f)\nprint(data['a'])", "import json\nprint(json.load(open('/h/config.json'))['links'])", 'print(1)',
 ]
@@ -38,8 +41,8 @@ describe('code that does nothing but read', () => {
   })
 
   it('reads the whole of a command line for what it changes, where the code may stand in a quoted word', () => {
-    assert.equal(isMerelyRead(`echo "require('fs').writeFileSync('/h/config.json','x')" | node`, true), false)
-    assert.equal(isMerelyRead(`echo "print(open('/h/config.json').read())" | python3 -`, true), true)
+    assert.equal(isMerelyRead(`echo "require('fs').writeFileSync('/h/config.json','x')" | node`), false)
+    assert.equal(isMerelyRead(`echo "print(open('/h/config.json').read())" | python3 -`), true)
   })
 
   it('is judged in a time a hook has for code with a name after name and a quote that never closes', () => {
@@ -83,6 +86,20 @@ describe('code that names a file of the guard, by the program that runs it', () 
     const started = Date.now()
     reason(`${'node;'.repeat(2000)}python3 - <<'EOF'\n${'open('.repeat(4000)}'q' config.json\nEOF`)
     assert.ok(Date.now() - started < 3000, `took ${Date.now() - started} ms`)
+  })
+
+  it('is not refused for a file it is given to read as an argument, and is refused when what runs with it does more than read', () => {
+    for (const command of ['python3 check.py config.json', 'node build.js --config config.json', 'python3 -m json.tool config.json', 'ruby -rjson tool.rb config.json'])
+      assert.equal(reason(command), null, command)
+    for (const command of ['F=/h/config.json python3 -c "open(__import__(\'os\').environ[\'F\'], \'w\')"', 'python3 -c "import foo;foo.run()" config.json', "perl -e'unlink@ARGV' config.json"])
+      assert.notEqual(reason(command), null, command)
+  })
+
+  it('judges the code of a here-document by its body, not by the rest of the line', () => {
+    assert.equal(reason(`cd app\ngit diff -- config.json\npython3 - <<'EOF'\nprint(1)\nEOF`), null)
+    assert.equal(reason(`git diff -- config.json && python3 - <<'EOF'\nimport json\nprint(json.load(open('config.json')))\nEOF`), null)
+    assert.notEqual(reason(`python3 - config.json <<'EOF'\nopen(sys.argv[1], 'w')\nEOF`), null)
+    assert.notEqual(reason(`git diff -- config.json && python3 - <<'EOF'\nopen('/h/config.json', 'w')\nEOF`), null)
   })
 
   it('lets a script run by its file name, and the code that does not name a file of the guard', () => {
