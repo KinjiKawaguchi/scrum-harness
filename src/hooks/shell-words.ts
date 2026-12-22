@@ -73,39 +73,20 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
     hasWord = false
     isWordQuoted = false
   }
-  // The parentheses opened here and not closed yet, the `case`s that are open, and whether the next `)` ends a pattern of one.
+  // The parentheses opened here and not closed yet.
   let open = 0
-  let cases = 0
-  let isPattern = false
-  // The `in` of a `case` that is on a line of its own after the line that names the word; and whether the pattern being read was opened with a parenthesis (then a `esac` in it is a pattern).
-  let isAwaitingIn = false
-  let isPatternOpened = false
-  const trackCase = (): void => {
-    const at = (index: number): string | undefined => (quoted.has(index) ? undefined : words[index])
-    const first = words.findIndex((one, index) => quoted.has(index) || !BEFORE_A_COMMAND.has(one))
-    if (isAwaitingIn) {
-      if (words.length === 0) return
-      isAwaitingIn = false
-      if (at(0) === 'in') {
-        cases += 1
-        isPattern = true
-      }
-    } else if (at(first) === 'case' && words.length === first + 2) isAwaitingIn = true
-    else if (at(first) === 'case' && at(first + 2) === 'in' && !words.includes('esac', first + 3)) {
-      cases += 1
-      isPattern = true
-    } else if (at(first) === 'case' && at(first + 2) === '{' && (nested || open > 0)) {
-      // The form with braces ends at a `}` that cannot be told from the end of a group inside it.
-      reader.isTooDeep = true
-      reader.index = source.length
-    } else if (at(first) === 'esac' && cases > 0 && !isPatternOpened) {
-      cases -= 1
-      isPattern = false
-    }
-  }
+  /**
+   * A `case` in a substitution: its patterns end in a `)` too, and the shells have so many ways to write one that the end of the substitution is not looked for. The word counts in any place of the
+   * command, since zsh takes a command after more words than the reader knows. What makes it one is the `in` or the `{` after its word, on the same line or a later one, or a word that is a substitution.
+   */
+  const hasCase = (): boolean =>
+    words.some((one, index) => one === 'case' && !quoted.has(index) && (words[index + 2] === 'in' || words[index + 2] === '{' || (words.length <= index + 2 && (source[reader.index] === '(' || /^(?:\s|\\\n|#[^\n]*\n)*(?:in(?![\w-])|\{)/.test(source.slice(reader.index, reader.index + 2000))))))
   const endCommand = (): void => {
     endWord()
-    trackCase()
+    if (nested && hasCase()) {
+      reader.isTooDeep = true
+      reader.index = source.length
+    }
     if (words.length > 0 || redirects.length > 0 || inputs.length > 0 || opened !== null) {
       reader.out.push({ words, redirects, ...(inputs.length === 0 ? {} : { inputs }), ...(opened === null ? {} : { heredocs: opened }), ...(reader.scope.length === 0 ? {} : { scope: reader.scope }) })
     }
@@ -380,23 +361,15 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
     } else if (c === ')') {
       endCommand()
       reader.index += 1
-      if (isPattern) {
-        isPattern = false
-        isPatternOpened = false
-      } else if (open > 0) {
+      if (open > 0) {
         open -= 1
         reader.scope = reader.scope.slice(0, -1)
       } else if (nested) return
     } else if (c === '(' || c === ';' || c === '|' || (c === '&' && next !== '>')) {
       endCommand()
-      if (c === '(' && isPattern) isPatternOpened = true
-      if (c === '(' && !isPattern) {
+      if (c === '(') {
         open += 1
         reader.scope = [...reader.scope, `${(reader.count += 1)}g`]
-      }
-      if (c === ';' && cases > 0 && (next === ';' || next === '&' || next === '|')) {
-        isPattern = true
-        reader.index += 1
       }
       reader.index += 1
     } else if (c === '\n') {
