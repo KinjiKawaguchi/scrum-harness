@@ -46,7 +46,7 @@ const OUTPUT_FLAGS: ReadonlyMap<string, readonly string[]> = new Map([
   ['zip', []],
 ])
 /** What an interpreter's code does to a file it writes. */
-const WRITE_CALLS = /(?:writeFile|writeSync|appendFile|copyFile|rename|symlink|unlink|rmSync|\.write\(|write_text|write_bytes|shutil|\bopen\([^)]*(?:,\s*|mode=)['"][wax+]|\bopen\([\s\S]*,\s*['"](?:[wax][+b]*|>>?)['"]|>>?\s*['"]?\$?[~/\w])/
+const WRITE_CALLS = /(?:writeFile|writeSync|appendFile|copyFile|rename|symlink|unlink|rmSync|\.write\(|write_text|write_bytes|shutil|\bopen\([\s\S]*?['"](?:[wax][bt+]*|r[bt]*\+[bt]*|>>?)['"]|(?<![=\-])>>?\s*['"]?\$?[~/\w])/
 
 /** The names under the state directory that only the message store has, which are written relative to it after a `cd`. */
 const STORE_NAMES = ['cache/shell-patterns', 'talk/messages', 'talk/inbox', 'talk/agent-messages', 'talk/agent-inbox', 'talk/definitions', 'talk/awaiting', 'talk/feed', 'talk/queued', 'talk/definition-version', 'cache/ticket-sessions.json', 'cache/node-proof', 'cache/kpi-figures']
@@ -274,10 +274,14 @@ type Target = { readonly isWord: (word: string) => boolean; readonly spellings: 
 
 /**
  * What the code an interpreter is given says of the guard's own files when the folder is decided by the environment (`os.environ['D'] + '/talk/applied-settings.json'`,
- * `process.env.D + '/config.json'`): the names only the harness's files have, and `config.json` where the code looks something up in the environment.
+ * `process.env.D + '/config.json'`): the names only the harness's files have, and `config.json` (the whole name, not `tsconfig.json`) when it is named in the same
+ * expression as an environment lookup, within a short distance and with no statement end between them.
  */
 const ENVIRONMENT = String.raw`(?:environ|process\.env|getenv|ENV\[|\$\{?[A-Za-z_])`
-const CODE_PATTERNS: readonly RegExp[] = [/applied-settings\.json|held-delegations\.json/, new RegExp(`${ENVIRONMENT}[\\s\\S]*config\\.json|config\\.json[\\s\\S]*${ENVIRONMENT}`)]
+const CODE_PATTERNS: readonly RegExp[] = [/applied-settings\.json|held-delegations\.json/, new RegExp(`${ENVIRONMENT}[^;\\n]{0,80}?(?<![\\w.-])config\\.json`)]
+
+/** The longest code an interpreter is given that is read: a longer one is refused without being read, since reading it takes time the hook does not have. */
+export const MOST_INTERPRETER_CODE = 32_768
 
 /** Whether a command writes the configuration or the message store. */
 const writesStore = (command: SimpleCommand, words: readonly string[], p: Paths, cwd: string | null, refusesUnknownTargets: boolean, reassigned: ReadonlySet<string>): boolean =>
@@ -357,6 +361,7 @@ function writesTo(command: SimpleCommand, words: readonly string[], target: Targ
   if (name === 'curl' || name === 'wget') return rest.some((word) => protectedWord(word)) && rest.some((word) => /^(-[a-zA-Z]*[oO]|--output)/.test(word))
   if (INTERPRETERS.has(name)) {
     const code = rest.filter((word) => !word.startsWith('-') || word.includes(' '))
+    if (code.some((word) => word.length > MOST_INTERPRETER_CODE)) return true
     return code.some((word) => (protectedWord(word) || target.spellings.some((spelling) => word.includes(spelling)) || (target.codePatterns ?? []).some((pattern) => pattern.test(word))) && WRITE_CALLS.test(word))
   }
   return false

@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { parseRuntime } from '../src/agency-runtime/config.ts'
 import { configPath, type Config } from '../src/config.ts'
 import { handleHook, type HookDeps } from '../src/hooks/handlers.ts'
-import { selfGuardReason } from '../src/hooks/self-guard.ts'
+import { MOST_INTERPRETER_CODE, selfGuardReason } from '../src/hooks/self-guard.ts'
 import { paths, type Paths } from '../src/store.ts'
 import { fakePorts } from './fake-ports.ts'
 import { config as baseConfig } from './helpers.ts'
@@ -210,11 +210,17 @@ describe('what the guard keeps an agent from while the owner\'s messages are on'
       `node -e "require('fs').writeFileSync(process.env.D+'/talk/applied-settings.json','')"`, `node -e "require('fs').writeFileSync(process.env.SCRUM_STATE_DIR+'/config.json','{}')"`,
       `python3 -c "import os;open(os.environ['D']+'/config.json','w')"`, `ruby -e "File.write(ENV['D'] + '/config.json', 'x')"`, `perl -e 'open(F, ">", $ENV{D}."/talk/applied-settings.json")'`,
       `python3 -c "import os;open(os.environ['D']+'/talk/held-delegations.json','wb')"`,
+      `python3 -c "import os,pathlib;pathlib.Path(os.environ['D'],'talk','applied-settings.json').write_bytes(b'')"`, `python3 -c "import os;open(os.environ['D']+'/talk/applied-settings.json', mode='w')"`,
+      `python3 -c "import os;open(os.environ['D']+'/talk/applied-settings.json', mode = 'w')"`, `python3 -c "import os,pathlib;pathlib.Path(os.environ['D'],'talk','applied-settings.json').open('w')"`,
+      `python3 -c "import os,json;json.dump({}, open(os.environ['D']+'/talk/applied-settings.json','r+'))"`, `python3 -c "import os,json;json.dump({}, open(os.environ['D']+'/talk/applied-settings.json', 'w'))"`,
+      `python3 -c "${'#'.repeat(MOST_INTERPRETER_CODE + 1)}"`, `node -e "${'1;'.repeat(MOST_INTERPRETER_CODE)}"`,
     ])
       assert.notEqual(selfGuardReason(bash(command), p), null, command)
     for (const command of [
       `python3 -c "print(open('applied-settings.json').read())"`, `python3 -c "import os;print(open(os.environ['D']+'/talk/applied-settings.json').read())"`, `node -e "console.log(require('fs').readFileSync(process.env.D+'/talk/applied-settings.json','utf8'))"`,
-      `python3 -c "import json;json.dump({}, open('config.json','w'))"`, `node -e "require('fs').writeFileSync('config.json','{}')"`,
+      `python3 -c "import json;json.dump({}, open('config.json','w'))"`, `python3 -c "import os;open(os.environ['D']+'/tsconfig.json','w')"`, `node -e "require('fs').writeFileSync(process.env.D+'/jsconfig.json','{}')"`,
+      `node -e "const port=process.env.PORT; require('fs').writeFileSync('config.json', '{}')"`, `node -e "console.log(JSON.parse(require('fs').readFileSync(process.env.D+'/talk/applied-settings.json','utf8')).map(k=>k))"`,
+      `python3 -c "print(list(map(lambda k: k, open('applied-settings.json'))))"`, `python3 -c "${'#'.repeat(MOST_INTERPRETER_CODE)}"`, `node -e "require('fs').writeFileSync('config.json','{}')"`,
     ])
       assert.equal(selfGuardReason(bash(command), p), null, command)
   })
