@@ -183,6 +183,32 @@ describe('scrum epic-team create', () => {
     assert.match(createEpicTeam({ epics: own, template, talkDir: p.talk, remote: noRemote, localMachine: 'box', keys: NO_KEYS, schedule: noSchedule, repos: ['example-org/app'] }, 'app#808').text, /exists already/)
   })
 
+  it('makes the worker an option of the Assigned to field before anything else, and says so only when it was added', () => {
+    const { p, template } = state([['epic808worker', 'epic-808']], ['epic-808'])
+    const asked: string[] = []
+    const base = { template, talkDir: p.talk, remote: noRemote, localMachine: 'box', keys: NO_KEYS, schedule: noSchedule, repos: ['example-org/app'] }
+    const own = epicsIn()
+    const made = createEpicTeam({ ...base, epics: own, addAssigneeOption: (name) => (asked.push(name), existsSync(join(own.dir, 'epic-808')) ? 'exists' : 'added') }, 'app#808')
+    assert.equal(made.isOk, true, made.text)
+    assert.deepEqual(asked, ['Epic808Worker'])
+    assert.match(made.text, /Epic808Worker is now an option of Assigned to/)
+    const there = createEpicTeam({ ...base, epics: epicsIn(), addAssigneeOption: () => 'exists' }, 'app#808')
+    assert.doesNotMatch(there.text, /option of Assigned to/)
+  })
+
+  it('makes no team when the worker could not be made an option, and says that the board cannot when it has no way to', () => {
+    const { p, template } = state([['epic808worker', 'epic-808']], ['epic-808'])
+    const base = { template, talkDir: p.talk, remote: noRemote, localMachine: 'box', keys: NO_KEYS, schedule: noSchedule, repos: ['example-org/app'] }
+    const own = epicsIn()
+    const refused = createEpicTeam({ ...base, epics: own, addAssigneeOption: () => { throw new Error('gh failed') } }, 'app#808')
+    assert.equal(refused.isOk, false)
+    assert.match(refused.text, /Epic808Worker could not be made an option of the Assigned to field: gh failed/)
+    assert.equal(existsSync(join(own.dir, 'epic-808')), false)
+    const without = createEpicTeam({ ...base, epics: epicsIn() }, 'app#808')
+    assert.equal(without.isOk, true, without.text)
+    assert.match(without.text, /cannot add Epic808Worker to the options of Assigned to from here: add it before the team starts a ticket/)
+  })
+
   it('stops when the org has not the unit or the worker, and writes what to add, in the form org-apply takes, without making the team', () => {
     const { p, template } = state([['lead', 'app']], ['app'])
     const own = epicsIn()

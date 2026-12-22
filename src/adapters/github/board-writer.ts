@@ -7,6 +7,7 @@ import { dispatchOf, type Config } from '../../config.ts'
 import type { BoardWriter } from '../../ports/index.ts'
 import type { Mark } from '../../sprint/marks.ts'
 import { ghEnv, type GhRun } from './gh.ts'
+import { addFieldOption } from './add-option.ts'
 import { addIssueToBoard, addNewIssueToBoard, setItemPriority, setItemTeam } from './team-writer.ts'
 
 /** Runs the script that rewrites the board. Throws on failure. */
@@ -106,6 +107,7 @@ export function githubBoardWriter(config: Config, exec: Exec, run: GhRun): Board
     },
     addToBoard: (repo, number) => addIssueToBoard(run, config, repo, number),
     addNewToBoard: (repo, number) => addNewIssueToBoard(run, config, repo, number),
+    addAssigneeOption: (name) => addFieldOption(run, config, config.fields.assignee, name),
     setTeam: (item, team) => setItemTeam(run, config, item, team),
     setPriority: (item, priority) => setItemPriority(run, config, item, priority),
     ...(config.sprint === undefined ? {} : { setPoints: (item: BoardItem, points: number) => writePoints(run, config, item, points) }),

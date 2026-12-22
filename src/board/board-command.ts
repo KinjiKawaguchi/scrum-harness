@@ -13,6 +13,7 @@ export const BOARD_USAGE = `scrum board: put work on the board and hand it to a 
   scrum board add <N|repo#N>                        Add an issue to the board (Status Backlog, and this team's value when the board is shared)
   scrum board move <N|repo#N> --team <name>         Hand an item to another team (it leaves this team's part of the board at the next refresh)
   scrum board move --unassigned --team <name>       Give every item that has no team to that team (the first step of sharing a board)
+  scrum board add-option <name>                     Add a name to the options of the Assigned to field (a ticket Worker has to be one), keeping the options there are and the items that have them
   scrum board take <N|repo#N> [--as <member>]       Start an item: In Progress, assigned to you (SCRUM_NAME, or --as); not an item of someone else, not past the In Progress limit
   scrum board take <N|repo#N> --as <member> --status-only  Only the Status, for a member the Assigned to field has no option for (a ticket Worker): the assignee is left as it is
   scrum board release <N|repo#N> [--as <member>]    Give your item back: Next, no assignee`
@@ -34,6 +35,18 @@ function addCommand(config: Config, ports: Ports, positional: readonly string[])
     return `could not add ${shortRepo(ref.repo)}#${ref.number}: ${failure(error)}`
   }
   return `added ${shortRepo(ref.repo)}#${ref.number}. ${REFRESH_NOTE}`
+}
+
+function addOptionCommand(config: Config, ports: Ports, positional: readonly string[]): string {
+  const name = (positional[1] ?? '').trim()
+  if (name === '') return 'pass the name to add: scrum board add-option <name>'
+  const { addAssigneeOption } = ports.writer
+  if (addAssigneeOption === undefined) return 'this board cannot add an option from here'
+  try {
+    return addAssigneeOption(name) === 'exists' ? `"${name}" is an option of "${config.fields.assignee}" already` : `added "${name}" to the options of "${config.fields.assignee}"; the options there were and the items that have them are as they were`
+  } catch (error) {
+    return `could not add "${name}": ${failure(error)}`
+  }
 }
 
 function moveTargets(p: Paths, config: Config, positional: readonly string[], flags: Flags): readonly BoardItem[] | string {
@@ -73,6 +86,8 @@ export function boardCommand(p: Paths, config: Config, ports: Ports, positional:
   switch (positional[0]) {
     case 'add':
       return addCommand(config, ports, positional)
+    case 'add-option':
+      return addOptionCommand(config, ports, positional)
     case 'move':
       return moveCommand(p, config, ports, positional, flags)
     case 'take':
