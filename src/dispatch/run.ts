@@ -39,12 +39,6 @@ function linkBranch(p: Paths, code: Ports['code'], item: BoardItem): LinkOutcome
   }
 }
 
-const refusalKey = (memberName: string, item: BoardItem): string => `${memberName} ${label(item)}`
-
-/** The issues the board refused to be handed over to the member, which are still held back at `now`. */
-const refusedLabels = (refused: ReturnType<typeof readRefused>, memberName: string, now: Date): readonly string[] =>
-  [...heldBack(refused, now)].filter((key) => key.startsWith(`${memberName} `)).map((key) => key.slice(memberName.length + 1))
-
 function isBackingOff(p: Paths, now: Date): boolean {
   const failedAt = readJson<string | null>(p.dispatchFailure, null)
   return failedAt !== null && now.getTime() - Date.parse(failedAt) < FAILURE_BACKOFF_MS
@@ -65,6 +59,9 @@ export function dispatchStep(
   ports: DispatchPorts,
 ): DispatchOutcome | null {
   if (!dispatchOf(config).enabled || !ports.writer.canAssign || isBackingOff(p, now)) return null
+  // A member the board refused a hand-over for is not tried again for a while: it is the member's, not the item's, that the board cannot hold (no option for them in the Assigned to field), so every item would be refused alike.
+  const refused = readRefused(p.dispatchRefused)
+  if (heldBack(refused, now).has(memberName)) return null
   const quick = loadContext(p, config, now, ports.sessions)
   const quickMember = quick.members.find((member) => member.name === memberName)
   // A member the lead parked to save the week's usage is neither handed work nor nudged, whatever it has In Progress.
@@ -77,9 +74,7 @@ export function dispatchStep(
     if (member === undefined || ctx.snapshot === null || !idleGate(member, ctx.acks, config, now).isDue) return null
     const seen = readSeen(p)
     const waited = waitedByMember(ctx.standby ?? [], ctx.snapshot, config, memberName, now, ctx.requests ?? [])
-    // An item the board refused to be handed over to this member is left out for a while (see `refusedLabels`), so that the member is handed the next one.
-    const refused = readRefused(p.dispatchRefused)
-    const action = decideAction(ctx.snapshot, member, ctx.dispatches ?? [], config, now, tokenWith(ports.code.activity), seen, new Set([...waited, ...refusedLabels(refused, memberName, now)]))
+    const action = decideAction(ctx.snapshot, member, ctx.dispatches ?? [], config, now, tokenWith(ports.code.activity), seen, waited)
     if (action.kind === 'none') {
       if (action.reason === 'progressing') writeSeen(p, observe(seen, memberName, label(action.item), action.token, now))
       return null
@@ -99,8 +94,8 @@ export function dispatchStep(
     if (takeProblem(ctx.snapshot, item, memberName, config) !== null) return null
     const refusal = takeItem({ p, config, writer: ports.writer, board: ports.board, now }, ctx.snapshot, item, memberName)
     if (refusal !== null) {
-      // The rules allow it and the board does not: it is said once, in the log, with what to do, and the item is not tried for this member again for a while.
-      saveRefused(p.dispatchRefused, withRefusal(refused, refusalKey(memberName, item), refusal, now))
+      // The rules allow it and the board does not: it is said once, in the log, with what to do, and the member is not handed work again for a while.
+      saveRefused(p.dispatchRefused, withRefusal(refused, memberName, refusal, now))
       logError(p, 'dispatch', new Error(`${label(item)} was not handed to ${memberName}: ${refusal}`))
       return null
     }

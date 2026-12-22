@@ -2,7 +2,7 @@ import { label } from '../board/rules.ts'
 import { loadSnapshot } from '../board/snapshot.ts'
 import { takeItem, takeProblem, undoTake } from '../board/take.ts'
 import type { BoardItem, Snapshot } from '../board/types.ts'
-import type { Config } from '../config.ts'
+import { isAssignedTo, type Config } from '../config.ts'
 import type { Ports } from '../ports/index.ts'
 import type { TicketRef } from './ref.ts'
 import type { TicketDeps } from './launch.ts'
@@ -50,12 +50,14 @@ export function claimItem(config: Config, ports: Ports, deps: TicketDeps, repo: 
 }
 
 /**
- * After the session could not be started: the item this start took is put back as it was (its Status and its assignee, not Next with no one), so that what the start did not take is
+ * After the session could not be started: the item this start took, if it is still as the start left it (In Progress, the member's), is put back as it was (its Status and its assignee, not Next with no one), so that what the start did not take is
  * left alone. What is told of it when that could not be done, else an empty text.
  */
 export function giveBackItem(config: Config, ports: Ports, deps: TicketDeps, repo: string, ref: TicketRef, before: BoardItem): string {
   const found = boardItemOf(deps, repo, ref)
   if (found === null || deps.starter === undefined || deps.paths === undefined) return ''
+  // The board is looked at again: what someone moved while the session was being started (to another member, to review) is theirs and is not written over.
+  if (found.item.status !== config.statuses.doing || !isAssignedTo(found.item.assignee, deps.starter)) return ''
   const take = { p: deps.paths, config, writer: ports.writer, board: ports.board, now: deps.now() }
   try {
     const problem = undoTake(take, found.snapshot, before, deps.starter)

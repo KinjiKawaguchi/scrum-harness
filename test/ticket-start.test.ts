@@ -504,6 +504,15 @@ describe('scrum ticket start and the board', () => {
     assert.deepEqual(b.written, ['assign 42 Alice', 'status 42 In Progress'])
   })
 
+  it('does not write over what someone moved the item to while the session was being started', () => {
+    for (const moved of [{ status: 'In Progress', assignee: 'Bob' }, { status: 'In Review', assignee: 'Alice' }, { status: 'Next', assignee: null }]) {
+      const b = boardWorld({ status: 'Next' })
+      const failing = { ...b.ports, members: { ...b.ports.members, start: () => { saveSnapshot(b.p, snapshot([issue(42, moved)])); throw new Error('no window') } } }
+      assert.match(startTicket(config, failing, { ...depsOf(b.p), starter: 'Alice' }, 'app#42', false), /could not start: no window/)
+      assert.deepEqual(b.written, ['assign 42 Alice', 'status 42 In Progress'], JSON.stringify(moved))
+    }
+  })
+
   it('says so when the item taken for a session that did not start could not be given back', () => {
     const b = boardWorld({ status: 'Next' })
     const refusing = { ...b.ports, worktrees: { ...b.ports.worktrees, add: () => { throw new Error('disk full') } }, writer: { ...b.ports.writer, assign: (it: BoardItem, who: string) => { if (who === 'None') throw new Error('no such option'); b.written.push(`assign ${it.number} ${who}`) } } }
