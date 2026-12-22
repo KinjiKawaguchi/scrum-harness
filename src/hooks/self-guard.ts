@@ -294,6 +294,13 @@ export const MOST_INTERPRETER_CODE = 32_768
 /** Whether an interpreter is given its code on its input (a here-document, a here-string, a pipe, a file redirected into it), which the words of the command do not hold. */
 const readsCodeFromInput = (words: readonly string[]): boolean => INTERPRETERS.has(basename(words[0] ?? '')) && nonOptions(words.slice(1)).length === 0
 
+/** What is said when interpreter code is refused for naming a file of the guard: why, and the way out for a file that is not the harness's own. */
+const CODE_REASON = "its code names a file of the guard (config.json, applied-settings.json or held-delegations.json) and does more than read it. A file that is not the harness's own, such as a project's config.json, can be written with the Write or Edit tool instead"
+
+/** Whether an interpreter is given code in its words that names a file of the guard and does more than read. */
+const namesFileInCode = (words: readonly string[]): boolean =>
+  INTERPRETERS.has(basename(words[0] ?? '')) && nonOptions(words.slice(1)).some((word) => PROTECTED_NAMES.test(word) && !isMerelyRead(word))
+
 /** Whether a command writes the configuration or the message store. */
 const writesStore = (command: SimpleCommand, words: readonly string[], p: Paths, cwd: string | null, refusesUnknownTargets: boolean, reassigned: ReadonlySet<string>): boolean =>
   writesTo(command, words, { isWord: (word) => isProtectedWord(word, p, cwd, refusesUnknownTargets, reassigned), spellings: [...STORE_NAMES, configPath(p.dir), join(p.dir, 'talk'), '$SCRUM_STATE_DIR'], codePatterns: CODE_PATTERNS, refusesUnlessRead: true })
@@ -432,8 +439,8 @@ function bashReason(source: string, p: Paths, scope: GuardScope, startCwd: strin
     if (isRuntimeGuarded && !isTextTool(words) && words.some((word) => SOCKET_TOOLS.has(basename(word))) && words.some((word) => word.includes('.runtime.so'))) return "it talks to the harness's runtime socket, which the node alone uses"
     if (!scope.isStoreGuarded) continue
     if (signs(words)) return 'it signs with a key kept in a file, which would make the words of the owner appear'
-    if (readsCodeFromInput(words) && PROTECTED_NAMES.test(source) && (source.length > MOST_INTERPRETER_CODE || !isMerelyRead(source))) return "its code comes from its input and names a file of the guard, so it may write it"
-    if (writesStore(command, words, p, cwd, false, reassigned)) return "it writes the harness's configuration or its message store"
+    if (readsCodeFromInput(words) && PROTECTED_NAMES.test(source) && (source.length > MOST_INTERPRETER_CODE || !isMerelyRead(source))) return CODE_REASON
+    if (writesStore(command, words, p, cwd, false, reassigned)) return namesFileInCode(words) ? CODE_REASON : "it writes the harness's configuration or its message store"
     if (scope.refusesUnknownTargets === true && writesStore(command, words, p, cwd, true, reassigned)) return 'it writes to a path that a variable or a substitution decides, which can be any file: write the path out'
   }
   return null
