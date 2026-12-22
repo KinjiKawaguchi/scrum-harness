@@ -83,7 +83,7 @@ const namesOfApplied = (agent: AppliedAgent): readonly string[] => [agent.partic
  * Every name the holders go by: the name the delegation gives, the id and the label the definition gives the agent, and the participant name, the id and the label of
  * the applied agent that is the same one. A member the harness runs is known by one of them (its label, or the id or participant name the file's member name is
  * written from), so a rule about the agents that hold a delegation must know them all. Only the team's own count: an agent the definition holds a delegation for that is none of
- * the applied agents, nor one of `team` (the names of the members and of the ticket agent), is of another team, and a rule about this team's sessions does not look at it.
+ * the applied agents, nor one of `team` (the names of the lead, the members, the members `launch` names, and the ticket agent), is of another team, and a rule about this team's sessions does not look at it.
  * Without a kept definition (`held` null) the holders are the applied agents marked as such.
  */
 export function namesOfHolders(held: HeldDelegations | null, applied: readonly AppliedAgent[], team: readonly string[]): readonly string[] {

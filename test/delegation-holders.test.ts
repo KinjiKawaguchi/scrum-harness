@@ -28,11 +28,11 @@ const FILE_LAUNCH = {
 const runsOn = (spec: { model?: string; effort?: string }) => [spec.model, spec.effort]
 
 /** A team in a state folder: the file, the settings applied for version 5, and then, when `grantedLater` holds, a version 6 that only adds the delegations, handed with the op named. */
-function team(options: { readonly agents: readonly Agent[]; readonly holders: readonly string[]; readonly workingSettings: Obj; readonly grantedLater?: 'view' | 'applySettings'; readonly fileOrg?: string; readonly thenKept?: (talkDir: string) => void }): Config {
+function team(options: { readonly agents: readonly Agent[]; readonly holders: readonly string[]; readonly workingSettings: Obj; readonly grantedLater?: 'view' | 'applySettings'; readonly fileOrg?: string; readonly launchMembers?: readonly string[]; readonly thenKept?: (talkDir: string) => void }): Config {
   const p = paths(mkdtempSync(join(tmpdir(), 'scrum-holders-')))
   const w = world()
   const talk = { enabled: true, rootKey: w.root.publicKey, owner: 'owner', org: options.fileOrg ?? 'acme', team: 'app' }
-  writeFileSync(configPath(p.dir), JSON.stringify({ ...baseConfig, members: ['Scout', 'Bob'], launch: FILE_LAUNCH, runtime: { talk } }))
+  writeFileSync(configPath(p.dir), JSON.stringify({ ...baseConfig, members: ['Scout', 'Bob'], launch: { ...FILE_LAUNCH, members: { ...FILE_LAUNCH.members, ...Object.fromEntries((options.launchMembers ?? []).map((name) => [name, entry('/tmp/z')])) } }, runtime: { talk } }))
   const participants = { alice: 'owner', ...Object.fromEntries(options.agents.map((one) => [one.participant, one.id])) }
   const body = (version: number, holders: readonly string[]): Obj => ({
     org: 'acme', label: 'Acme', version, prev: 'a'.repeat(64),
@@ -122,6 +122,13 @@ describe('the agent the ticket sessions run as holds a delegation', () => {
     assert.deepEqual(runsOn(specOf(ticketAgentOnly, 'Bob')), ['small-model', 'low'])
     const memberOnly = team({ agents: [scout], holders: ['bob'], workingSettings: { launch: { members: { Bob: DEARER } } } })
     assert.deepEqual(runsOn(specOf(memberOnly, 'Bob')), ['small-model', 'low'])
+  })
+
+  it('the lead, and a member only `launch.members` names, count too', () => {
+    const lead = team({ agents: [scout], holders: [baseConfig.techlead], workingSettings: { launch: { defaults: DEARER } } })
+    assert.deepEqual(lead.orgOperations?.unread, ['launch'])
+    const launchOnly = team({ agents: [scout], holders: ['carol'], workingSettings: { launch: { defaults: DEARER } }, launchMembers: ['Carol'] })
+    assert.deepEqual(launchOnly.orgOperations?.unread, ['launch'])
   })
 
   it('a section may still give the other keys, and the entries when the ticket agent holds none', () => {

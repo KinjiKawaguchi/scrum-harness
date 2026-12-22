@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { readHeldDelegations } from '../src/settings/holders.ts'
@@ -68,6 +68,25 @@ describe('what the last check found is remembered while nothing is written', () 
     assert.deepEqual(readHeldDelegations(dir, config)?.holders, ['kept-text'])
     writeDefinition(dir, 6, w.signedDefinition(body(w, 6, ['scout', 'bob'])))
     assert.deepEqual(readHeldDelegations(dir, config)?.holders, ['scout', 'bob'])
+  })
+
+  it('is read again when a kept file is rewritten under the same name, whether its size or its time of change differs', () => {
+    const w = world()
+    const config = talkConfig(baseConfig, w)
+    const dir = folder()
+    const path = join(dir, 'definitions', '5.json')
+    writeDefinition(dir, 5, w.signedDefinition(body(w, 5, ['scout'])))
+    assert.deepEqual(readHeldDelegations(dir, config)?.holders, ['scout'])
+    const written = statSync(path).mtime
+    const rewrite = (holders: readonly string[], at: Date): void => {
+      writeFileSync(path, `${JSON.stringify(w.signedDefinition(body(w, 5, holders)))}\n`)
+      utimesSync(path, at, at)
+    }
+    rewrite(['scoup'], new Date(written.getTime() + 5000))
+    assert.deepEqual(readHeldDelegations(dir, config)?.holders, ['scoup'])
+    const same = statSync(path)
+    rewrite(['scoup', 'bob'], same.mtime)
+    assert.deepEqual(readHeldDelegations(dir, config)?.holders, ['scoup', 'bob'])
   })
 
   it('is not used for another pinned key or org, and a record that is not shaped as one is read again', () => {

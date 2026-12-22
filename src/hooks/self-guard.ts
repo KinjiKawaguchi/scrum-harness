@@ -88,11 +88,11 @@ function guardInputs(p: Paths): readonly string[] {
   return [p.shellPatterns, dirname(p.shellPatterns), p.dir, ...above]
 }
 
-/** The names that only the guard's own files have, whatever folder a variable stands for in front of them: the configuration, the settings the org's definition gave it (`talk/applied-settings.json`), and the file of patterns. */
-const PROTECTED_FILES = ['config.json', 'applied-settings.json', 'shell-patterns']
+/** The names that only the guard's own files have, whatever folder a variable stands for in front of them: the configuration, the settings the org's definition gave it (`talk/applied-settings.json`), what was found of who holds a delegation (`talk/held-delegations.json`), and the file of patterns. */
+const PROTECTED_FILES = ['config.json', 'applied-settings.json', 'held-delegations.json', 'shell-patterns']
 
-/** The files that make up the configuration a team runs with: the file, and the settings the org's definition gave. */
-const CONFIGURATION_FILES = ['config.json', 'applied-settings.json']
+/** The files that make up the configuration a team runs with: the file, the settings the org's definition gave, and what was found of who holds a delegation in it. */
+const CONFIGURATION_FILES = ['config.json', 'applied-settings.json', 'held-delegations.json']
 
 /** Whether the parts of a path that are written out (what is not a variable or a substitution) name a protected file: `$dir/config.json`, `${base}/talk/inbox/x`. */
 function namesProtected(path: string): boolean {

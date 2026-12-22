@@ -118,7 +118,7 @@ export function withOperations(config: Config, state: AppliedState, readers: Sec
   if (Object.keys(workingSettings).length === 0 && members === null) return config
   const isMembersTaken = members !== null && members.names.length > 0
   const ticketAgent = config.launch?.ticket?.agent
-  const delegated = namesOfHolders(held, applied.settings.agents ?? [], [...config.members, ...(members?.names ?? []), ...(ticketAgent === undefined ? [] : [ticketAgent])])
+  const delegated = namesOfHolders(held, applied.settings.agents ?? [], [config.techlead, ...config.members, ...Object.keys(config.launch?.members ?? {}), ...(members?.names ?? []), ...(ticketAgent === undefined ? [] : [ticketAgent])])
   const team: TeamContext = { repos: config.repos, members: isMembersTaken ? members.names : config.members, upper: readUpper(applied.settings.upper), delegated, ...(held?.isUnverified === true ? { delegationsUnknown: true as const } : {}) }
   const { sections, taken, unread, differs } = readSections(config, workingSettings, readers, team)
   return {
