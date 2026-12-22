@@ -14,8 +14,18 @@ export type TakeDeps = {
   readonly writer: BoardWriter
   readonly now: Date
   readonly board?: BoardSource
-  /** Optional. What the board holds as the item's assignee now, read after the assignee was written: a name, null for none, undefined when it could not be read. A write that the board did not keep (the name is no option of the field) is then not taken for a take. */
+  /** Optional (read from `board` when not given). What the board holds as the item's assignee now, read after the assignee was written: a name, null for none, undefined when it could not be read. A write that the board did not keep (the name is no option of the field) is then not taken for a take. */
   readonly assigneeNow?: (item: BoardItem) => string | null | undefined
+}
+
+/** What the board holds as the assignee of `item` right now, read from the board itself: a name, null for none, undefined when it cannot be read or the item is not in what was read. */
+export function assigneeOnBoard(board: BoardSource, item: BoardItem, now: Date): string | null | undefined {
+  try {
+    const held = board.fetchSnapshot(now).items.find((one) => one.repo === item.repo && one.number === item.number)
+    return held === undefined ? undefined : held.assignee === '' ? null : held.assignee
+  } catch {
+    return undefined
+  }
 }
 
 const isAssigned = (item: BoardItem): boolean => item.assignee !== null && item.assignee !== ''
@@ -46,7 +56,8 @@ export function takeItem(deps: TakeDeps, snapshot: Snapshot, item: BoardItem, me
   if (isReasonMissing) writer.setReason(item, config.reasonNone)
   if (!isAssignedTo(item.assignee, member)) {
     writer.assign(item, member)
-    const held = assigneeNow?.(item)
+    // A write that the board did not keep is found out by reading the item back, whoever takes it: the member of a ticket session, a hand-over, `scrum board take`.
+    const held = assigneeNow !== undefined ? assigneeNow(item) : board === undefined ? undefined : assigneeOnBoard(board, item, now)
     if (held !== undefined && !isAssignedTo(held, member)) return `${label(item)} still has ${held ?? 'no assignee'} on the board after the write: the Assigned to field probably has no option named ${member}; add it to the field, then take the item again (its Status was not changed)`
   }
   if (item.status !== config.statuses.doing) writer.setStatus(item, config.statuses.doing)

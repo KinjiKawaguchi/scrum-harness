@@ -441,12 +441,15 @@ describe('scrum ticket start and the board', () => {
     assert.deepEqual(b.written, ['status 42 In Progress'])
   })
 
-  it('takes an item nobody has for the member who starts it, after the session started and not before', () => {
+  it('takes an item nobody has for the member who starts it, before the session starts, and not when it only shows what it would do', () => {
     const b = boardWorld({ status: 'Next' })
     assert.match(startFor(b, 'Alice', true), /would start/)
     assert.deepEqual(b.written, [])
-    assert.match(startFor(b, 'Alice'), /^app-42: started/)
+    const order: string[] = []
+    const watching = { ...b.ports, worktrees: { ...b.ports.worktrees, add: (...args: Parameters<typeof b.ports.worktrees.add>) => { order.push(`worktree after ${b.written.join(', ')}`); return b.ports.worktrees.add(...args) } } }
+    assert.match(startTicket(config, watching, { ...depsOf(b.p), starter: 'Alice' }, 'app#42', false), /^app-42: started/)
     assert.deepEqual(b.written, ['assign 42 Alice', 'status 42 In Progress'])
+    assert.deepEqual(order, ['worktree after assign 42 Alice, status 42 In Progress'])
   })
 
   it('takes the item for the member the team dispatches for when no member is named, as a started one is', () => {
@@ -462,11 +465,17 @@ describe('scrum ticket start and the board', () => {
     assert.deepEqual(named.written, ['assign 42 Bob', 'status 42 In Progress'])
   })
 
-  it('does not take it when the launch refused after the ticket was found fit', () => {
+  it('gives the item back when the launch refused after the item was taken', () => {
     const b = boardWorld({ status: 'Next' })
     const refusing = { ...b.ports, worktrees: { ...b.ports.worktrees, add: () => { throw new Error('disk full') } } }
     assert.match(startTicket(config, refusing, { ...depsOf(b.p), starter: 'Alice' }, 'app#42', false), /not started: the worktree could not be made/)
-    assert.deepEqual(b.written, [])
+    assert.deepEqual(b.written, ['assign 42 Alice', 'status 42 In Progress', 'assign 42 None', 'status 42 Next'])
+  })
+
+  it('says so when the item taken for a session that did not start could not be given back', () => {
+    const b = boardWorld({ status: 'Next' })
+    const refusing = { ...b.ports, worktrees: { ...b.ports.worktrees, add: () => { throw new Error('disk full') } }, writer: { ...b.ports.writer, assign: (it: BoardItem, who: string) => { if (who === 'None') throw new Error('no such option'); b.written.push(`assign ${it.number} ${who}`) } } }
+    assert.match(startTicket(config, refusing, { ...depsOf(b.p), starter: 'Alice' }, 'app#42', false), /not started: the worktree could not be made[^]*; the item stays taken for Alice: .*no such option/)
   })
 
   it('does not take it when the session was not started', () => {
@@ -476,14 +485,15 @@ describe('scrum ticket start and the board', () => {
     assert.deepEqual(b.written, [])
   })
 
-  it('refuses at the In Progress limit, and tells when the board could not be written after the start', () => {
+  it('refuses at the In Progress limit, and does not start when the board could not be written', () => {
     const limited = { ...config, wipLimit: 1 } as Config
     const full = boardWorld({ status: 'Next' }, [{ status: 'In Progress', assignee: 'Bob' }])
     assert.match(startTicket(limited, full.ports, { ...depsOf(full.p), starter: 'Alice' }, 'app#42', false), /not started: .*at the limit of 1/)
     const b = boardWorld({ status: 'Next' })
     const failing = { ...b.ports, writer: { ...b.ports.writer, assign: () => { throw new Error('gh failed') } } }
     const text = startTicket(config, failing, { ...depsOf(b.p), starter: 'Alice' }, 'app#42', false)
-    assert.match(text, /^app-42: started[^]*app-42: the board was not written: gh failed/)
+    assert.match(text, /^app-42: not started: the board was not written: gh failed/)
+    assert.deepEqual([b.w.added.length, b.w.started.length, b.written.length], [0, 0, 0])
   })
 
   it('starts as before when the board copy is not there, or does not hold the ticket, or no name is known for an item nobody has', () => {
