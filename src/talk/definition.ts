@@ -39,6 +39,8 @@ export type Definition = {
   readonly units: readonly UnitEntry[]
   readonly agents: readonly AgentEntry[]
   /** The KPIs the org states (`kpis`), and the aims of each team of a definition written in departments and teams (`teams[].plan.aims`), by the team's id */
+  /** The agents (by the id, or the name the org gives) that hold a delegation of the root (`root.agentDelegations[].agent`) */
+  readonly delegatedAgents: readonly string[]
   readonly kpis: readonly KpiEntry[]
   readonly teamAims: Readonly<Record<string, readonly AimEntry[]>>
   /** How many entries of each team's `plan.aims` are not shaped as an aim and are left out, by the team's id */
@@ -77,6 +79,12 @@ function talkCustodyOf(unit: Record<string, unknown>): readonly string[] | null 
 const entriesOf = <T>(value: unknown, read: (entry: Record<string, unknown>) => T | null): readonly T[] =>
   Array.isArray(value) ? value.flatMap((entry) => (isRecord(entry) ? (read(entry) ?? []) : [])) : []
 
+/** The agents that hold a delegation: the `agent` of each entry of `root.agentDelegations` that is text. */
+function delegatedAgentsOf(body: Record<string, unknown>): readonly string[] {
+  const delegations = isRecord(body.root) && Array.isArray(body.root.agentDelegations) ? body.root.agentDelegations : []
+  return delegations.flatMap((one) => (isRecord(one) && isText(one.agent) ? [one.agent] : []))
+}
+
 function definitionOf(body: Record<string, unknown>): Definition | null {
   if (!isText(body.org) || typeof body.version !== 'number' || !Number.isSafeInteger(body.version) || body.version < 1) return null
   if (!Array.isArray(body.people) || !Array.isArray(body.revoked) || !body.revoked.every(isText)) return null
@@ -90,6 +98,7 @@ function definitionOf(body: Record<string, unknown>): Definition | null {
     units: entriesOf(body.units, (entry) =>
       isText(entry.id) ? { id: entry.id, parent: isText(entry.parent) ? entry.parent : null, hasTeam: isRecord(entry.team), talkCustody: talkCustodyOf(entry), team: teamEntryOf(entry), targets: targetsOf(entry), aims: aimsOf(entry), skippedAims: skippedAimsOf(entry) } : null,
     ),
+    delegatedAgents: delegatedAgentsOf(body),
     kpis: kpisOf(body),
     teamAims: teamAimsOf(body),
     teamSkippedAims: teamSkippedAimsOf(body),

@@ -22,7 +22,7 @@ import { parseStaffing } from '../src/team/staffing-config.ts'
 type Obj = Record<string, unknown>
 
 const SPRINT_FILE = { checkpoints: ['08:00', '13:00'], utcOffset: '+09:00', pointsField: 'Points', pointBudgets: { '1': 1, '3': 2 } }
-const SPRINT_DEFINED = { checkpoints: ['09:00', '14:00', '21:00'], utcOffset: '+00:00', pointsField: 'Story points', overrunField: 'Overrun', pointBudgets: { '1': 1, '2': 1, '3': 2, '5': 3 } }
+const SPRINT_DEFINED = { checkpoints: ['09:00', '14:00', '21:00'], utcOffset: '+00:00', pointsField: 'Points', pointBudgets: { '1': 1, '2': 1, '3': 2, '5': 3 } }
 const SETTINGS: Obj = { owner: 'owner', participants: [{ name: 'alice', kind: 'member', id: 'owner' }], talkCustody: ['hardware'] }
 
 /** A definition that describes the team `app`: its owner, one participant, and the workingSettings it gives. */
@@ -149,12 +149,13 @@ describe('loadConfig with the settings the definition gave', () => {
     assert.deepEqual(loadConfig(p.dir)?.sprint, SPRINT_DEFINED)
   })
 
-  it('starts story points for a team whose file has no sprint section', () => {
+  it('does not start story points for a team whose file has no sprint section: the names of the fields are the file\'s', () => {
     writeFile({ ...baseConfig })
     assert.equal(loadConfig(p.dir)?.sprint, undefined)
     const workingSettings = { sprint: SPRINT_DEFINED }
     apply({ ...SETTINGS, workingSettings }, definitionBody(w, 5, workingSettings))
-    assert.deepEqual(loadConfig(p.dir)?.sprint, SPRINT_DEFINED)
+    assert.equal(loadConfig(p.dir)?.sprint, undefined)
+    assert.deepEqual(loadConfig(p.dir)?.orgOperations?.unread, ['sprint'])
   })
 
   it('tells a file that is not there from one that is there and cannot be read', () => {
@@ -198,10 +199,10 @@ describe('loadConfig with the settings the definition gave', () => {
     bump()
     assert.deepEqual(current().sprint, SPRINT_DEFINED)
     assert.equal(current().orgOperations?.isUnreadable, true)
-    const next = { sprint: { ...SPRINT_DEFINED, pointsField: 'Next points' } }
+    const next = { sprint: { ...SPRINT_DEFINED, utcOffset: '+02:00' } }
     apply({ ...SETTINGS, workingSettings: next }, definitionBody(w, 6, next))
     bump()
-    assert.equal(current().sprint?.pointsField, 'Next points')
+    assert.equal(current().sprint?.utcOffset, '+02:00')
     assert.equal(current().orgOperations?.isUnreadable, undefined)
   })
 
@@ -337,7 +338,7 @@ describe('the staffing section', () => {
   })
 
   it('reaches every process through loadConfig, with the sprint of the same settings', () => {
-    writeFileSync(configPath(p.dir), JSON.stringify({ ...baseConfig }))
+    writeFileSync(configPath(p.dir), JSON.stringify({ ...baseConfig, sprint: SPRINT_FILE }))
     const workingSettings = { sprint: SPRINT_DEFINED, staffing: { waitHours: 3 } }
     assert.equal(apply({ ...SETTINGS, workingSettings }, definitionBody(w, 5, workingSettings)).result?.applied, 5)
     const loaded = loadConfig(p.dir) as Config
@@ -502,13 +503,13 @@ describe('the otherTeams and upperLead sections', () => {
 })
 
 describe('the dispatch section', () => {
-  const DISPATCH = { enabled: true, baseBranch: 'develop', skipLabels: ['hold'], orderField: 'Order', utcOffset: '+02:00', notes: ['one note'], members: ['SWE1'], linkedBranchPrefix: 'work', unprioritized: 'skip' }
+  const DISPATCH = { enabled: true, baseBranch: 'develop', skipLabels: ['hold'], orderField: 'Order', utcOffset: '+02:00', members: ['SWE1'], linkedBranchPrefix: 'work', unprioritized: 'skip' }
   const file = parseConfig({ ...baseConfig, dispatch: { enabled: false, scriptDir: '/opt/example/scripts' } }) as Config
   const applied = (workingSettings: Obj): AppliedState => ({ kind: 'read', record: { version: 7, settings: { owner: 'owner', participants: [], talkCustody: [], workingSettings } } })
 
   it('is taken from the definition in place of the file\'s, with the defaults the file\'s own text gets, and names a difference', () => {
     const taken = withOperations(file, applied({ dispatch: DISPATCH }), SECTION_READERS)
-    assert.deepEqual({ ...taken.dispatch, scriptDir: undefined }, { ...DISPATCH, scriptDir: undefined })
+    assert.deepEqual({ ...taken.dispatch, scriptDir: undefined }, { ...DISPATCH, notes: [], scriptDir: undefined })
     assert.deepEqual(taken.orgOperations?.differs, ['dispatch'])
     assert.deepEqual(withOperations(file, applied({ dispatch: { enabled: true } }), SECTION_READERS).dispatch, { enabled: true, baseBranch: 'main', skipLabels: [], utcOffset: '+09:00', notes: [], scriptDir: '/opt/example/scripts' })
   })

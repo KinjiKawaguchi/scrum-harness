@@ -216,6 +216,21 @@ export function parseSprint(raw: unknown): SprintConfig | undefined {
   return isValid ? (record as SprintConfig) : undefined
 }
 
+/**
+ * The sprint section as the org's definition gives it, or undefined for a shape it does not have. The names of the fields (`pointsField`, `overrunField`) are said to the
+ * sessions that estimate and to the people the points gate refuses, so they are the file's: a section that gives one that is not the file's own is refused, and a team whose
+ * file has no sprint section has no field to use. The tiers of `pointBudgets` are plain whole numbers.
+ */
+const POINT_TIER = /^[0-9]{1,6}$/
+export function parseSprintFromDefinition(raw: unknown, own: unknown): SprintConfig | undefined {
+  const file = parseSprint(own)
+  const given = parseSprint(raw)
+  if (file === undefined || given === undefined) return undefined
+  if (given.pointsField !== file.pointsField || (given.overrunField !== undefined && given.overrunField !== file.overrunField)) return undefined
+  if (!Object.keys(given.pointBudgets).every((tier) => POINT_TIER.test(tier))) return undefined
+  return { ...given, ...(file.overrunField === undefined ? {} : { overrunField: file.overrunField }) }
+}
+
 const isStringList = (value: unknown): value is readonly string[] => Array.isArray(value) && value.every((one) => typeof one === 'string')
 
 /** Reads the dispatch config. If the shape differs, only this feature is stopped (undefined). Missing items are filled with defaults. */
@@ -253,18 +268,19 @@ function parseDispatch(raw: unknown): DispatchConfig | undefined {
  * the machine: a section that holds it is refused, and the value in use is the configuration file's (`own`), or none. The members it hands to must be members of the team
  * (`team.members`): a name outside the team refuses the section, so a handover cannot be pointed at someone who is not on the team.
  * What the handover says and does with a branch is limited to a plain branch name (`baseBranch`, `linkedBranchPrefix`: no leading `-` or `.`, no spaces, no control characters).
+ * `notes` is free text that is put into the message a member is handed, so it is the file's too: a section that holds it is refused, and the file's notes stay in use.
  * What stops work from being handed over is never given up by the definition: it keeps every label of the file's `skipLabels`, and a file that does not hand over work with no
  * priority (`unprioritized: skip`) keeps it so.
  */
 export function parseDispatchFromDefinition(raw: unknown, own: unknown, team: TeamContext): DispatchConfig | undefined {
-  if (typeof raw !== 'object' || raw === null || 'scriptDir' in raw) return undefined
+  if (typeof raw !== 'object' || raw === null || 'scriptDir' in raw || 'notes' in raw) return undefined
   const parsed = parseDispatch(raw)
   const ownDispatch = typeof own === 'object' && own !== null ? (own as Partial<DispatchConfig>) : {}
   if (parsed === undefined || !(parsed.members ?? []).every((name) => team.members.includes(name))) return undefined
   if (!isBranchName(parsed.baseBranch) || !(parsed.linkedBranchPrefix === undefined || isBranchName(parsed.linkedBranchPrefix))) return undefined
   if (!(ownDispatch.skipLabels ?? []).every((label) => parsed.skipLabels.includes(label))) return undefined
   if (ownDispatch.unprioritized === 'skip' && parsed.unprioritized !== 'skip') return undefined
-  return typeof ownDispatch.scriptDir === 'string' ? { ...parsed, scriptDir: ownDispatch.scriptDir } : parsed
+  return { ...parsed, notes: ownDispatch.notes ?? parsed.notes, ...(typeof ownDispatch.scriptDir === 'string' ? { scriptDir: ownDispatch.scriptDir } : {}) }
 }
 
 /** A branch name that is safe to say in a handover and to pass on: starts with a letter or digit, and holds only letters, digits and . _ - / with no empty or dotted part. */
@@ -354,7 +370,7 @@ export function configPath(dir: string = stateDir()): string {
 
 /** null if the config is absent or broken. The hook finishes without doing anything. */
 /** The sections of the configuration that can be taken from the org's definition, each with the reader its own text goes through. A section is one more entry here. */
-export const SECTION_READERS = { sprint: parseSprint, staffing: parseStaffing, readerGate: (raw: unknown) => parseReaderGate(raw) ?? undefined, alerts: parseAlertsFromDefinition, otherTeams: parseOtherTeamsFromDefinition, upperLead: parseUpperLeadFromDefinition, dispatch: parseDispatchFromDefinition, launch: launchFromDefinition } satisfies SectionReaders
+export const SECTION_READERS = { sprint: parseSprintFromDefinition, staffing: parseStaffing, readerGate: (raw: unknown) => parseReaderGate(raw) ?? undefined, alerts: parseAlertsFromDefinition, otherTeams: parseOtherTeamsFromDefinition, upperLead: parseUpperLeadFromDefinition, dispatch: parseDispatchFromDefinition, launch: launchFromDefinition } satisfies SectionReaders
 
 export function loadConfig(dir: string = stateDir()): Config | null {
   try {

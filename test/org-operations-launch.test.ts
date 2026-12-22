@@ -41,9 +41,9 @@ describe('the launch section', () => {
   it('takes every key it may give, and a value the file already has is no difference', () => {
     const same = take({ members: { SWE1: { product: 'claude-code', model: 'model-a' } }, ticket: { maxSessions: 2, branchPrefix: 'ticket/', handoffLabel: 'merge-ready' } })
     assert.deepEqual(same.orgOperations?.differs, [])
-    const all = take({ members: { SWE1: { product: 'codex', model: 'm', effort: 'low', startupSeconds: 30, startupRetries: 2 } }, ticket: { maxSessions: 3, branchPrefix: 'work/', handoffLabel: 'ready', remoteReportMinutes: 20 } })
+    const all = take({ members: { SWE1: { product: 'codex', model: 'm', effort: 'low', startupSeconds: 30, startupRetries: 2 } }, ticket: { maxSessions: 3, branchPrefix: 'work/', remoteReportMinutes: 20 } })
     assert.deepEqual(all.launch?.members.SWE1, { dir: '/work/swe1', product: 'codex', model: 'm', effort: 'low', startupSeconds: 30, startupRetries: 2 })
-    assert.deepEqual({ ...all.launch?.ticket, repos: undefined, worktrees: undefined }, { ...file.launch?.ticket, maxSessions: 3, branchPrefix: 'work/', handoffLabel: 'ready', remoteReportMinutes: 20, repos: undefined, worktrees: undefined })
+    assert.deepEqual({ ...all.launch?.ticket, repos: undefined, worktrees: undefined }, { ...file.launch?.ticket, maxSessions: 3, branchPrefix: 'work/', remoteReportMinutes: 20, repos: undefined, worktrees: undefined })
   })
 
   it('refuses the whole section for a key that is a place, a program, a permission, an identity or a text typed into a window', () => {
@@ -79,7 +79,7 @@ describe('the launch section', () => {
     }
     const edges = take({ members: { SWE1: { model: 'a'.repeat(100), effort: 'b'.repeat(100), startupSeconds: 5, startupRetries: 0 }, SWE2: { startupSeconds: 600, startupRetries: 5 } }, ticket: { maxSessions: 50, branchPrefix: `${'a'.repeat(49)}/`.repeat(2), remoteReportMinutes: 1440 } })
     assert.deepEqual(edges.orgOperations?.taken, ['launch'])
-    assert.equal(take({ ticket: { maxSessions: 1, remoteReportMinutes: 1, branchPrefix: '', handoffLabel: 'x' } }).orgOperations?.taken.join(), 'launch')
+    assert.equal(take({ ticket: { maxSessions: 1, remoteReportMinutes: 1, branchPrefix: '', handoffLabel: 'merge-ready' } }).orgOperations?.taken.join(), 'launch')
   })
 
   it('lays the automatic start over the file\'s: whom the item is taken for and when a stall is told, and nothing of the machine', () => {
