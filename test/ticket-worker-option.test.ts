@@ -58,27 +58,29 @@ const session = (extra: Partial<TicketSession> = {}): TicketSession => ({
   ...extra,
 })
 
-describe('a started ticket whose Worker has no option in the board\'s Assigned to field', () => {
-  it('moves the item to In Progress anyway, and says why the assignee was not written', () => {
+describe('a ticket whose Worker has no option in the board\'s Assigned to field', () => {
+  it('is not taken, and writes nothing, not even the Status: an item In Progress that the board does not show assigned is taken up by another member', () => {
     const w = world({ assignFails: true })
-    const note = claimItem(config, w.ports, w.deps, 'example-org/app', ref)
-    assert.deepEqual(w.written, ['status 42 In Progress'])
-    assert.match(note ?? '', new RegExp(`the board was not written: ${NO_OPTION}; the item is In Progress without an assignee, and the session holds it`))
-    assert.equal(loadSnapshot(w.p)?.items.find((item) => item.number === 42)?.status, 'In Progress', 'the board copy follows without waiting for the next read')
+    const problem = claimItem(config, w.ports, w.deps, 'example-org/app', ref).problem
+    assert.match(problem ?? '', new RegExp(`the board was not written: ${NO_OPTION}`))
+    assert.deepEqual(w.written, [])
+    assert.equal(loadSnapshot(w.p)?.items.find((item) => item.number === 42)?.status, 'Next')
   })
 
-  it('says so when the Status cannot be moved either, and when the board cannot be written to', () => {
-    const both = world({ assignFails: true, statusFails: true })
-    assert.match(claimItem(config, both.ports, both.deps, 'example-org/app', ref) ?? '', /; the Status was not moved either: status failed/)
-    assert.equal(loadSnapshot(both.p)?.items.find((item) => item.number === 42)?.status, 'Next')
-    const readOnly = world({ assignFails: true })
-    const noStatus = { ...readOnly.ports, writer: { ...readOnly.ports.writer, canSetStatus: false } }
-    assert.match(claimItem(config, noStatus, readOnly.deps, 'example-org/app', ref) ?? '', /scripts\.setStatus is not configured/)
-  })
-
-  it('writes both when the board has the option, as before', () => {
+  it('is not taken either when the board accepts the write and does not keep the assignee', () => {
     const w = world({ assignFails: false })
-    assert.equal(claimItem(config, w.ports, w.deps, 'example-org/app', ref), null)
+    const dropping = { ...w.ports, board: { ...w.ports.board, fetchSnapshot: () => snapshot([next(42)]) } }
+    const problem = claimItem(config, dropping, w.deps, 'example-org/app', ref).problem
+    assert.match(problem ?? '', /still has no assignee on the board after the write: the Assigned to field probably has no option named/)
+    assert.deepEqual(w.written, [`assign 42 ${WORKER}`])
+    assert.equal(loadSnapshot(w.p)?.items.find((item) => item.number === 42)?.status, 'Next')
+    const keeping = { ...w.ports, board: { ...w.ports.board, fetchSnapshot: () => snapshot([issue(42, { status: 'Next', assignee: WORKER })]) } }
+    assert.equal(claimItem(config, keeping, w.deps, 'example-org/app', ref).problem, null)
+  })
+
+  it('writes both before the session starts when the board has the option', () => {
+    const w = world({ assignFails: false })
+    assert.equal(claimItem(config, w.ports, w.deps, 'example-org/app', ref).problem, null)
     assert.deepEqual(w.written, [`assign 42 ${WORKER}`, 'status 42 In Progress'])
   })
 

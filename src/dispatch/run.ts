@@ -4,7 +4,7 @@ import { alertStep } from '../alerts/run.ts'
 import { label } from '../board/rules.ts'
 import type { BoardItem } from '../board/types.ts'
 import { isRefreshDue, refreshSnapshot } from '../board/snapshot.ts'
-import { takeItem } from '../board/take.ts'
+import { takeItem, takeProblem } from '../board/take.ts'
 import { hasCodeChanged, SOURCE_DIR } from '../code-change.ts'
 import { isOnHold, waitedByMember } from '../members/standby.ts'
 import { dispatchOf, type Config } from '../config.ts'
@@ -13,6 +13,7 @@ import { loadContext } from '../findings/lint.ts'
 import type { LinkOutcome, Ports } from '../ports/index.ts'
 import { waitLooking, type Inbox } from '../talk/wait.ts'
 import { appendLine, logError, readJson, releaseLock, tryLock, writeJson, type Paths } from '../store.ts'
+import { heldBack, readRefused, saveRefused, withRefusal } from '../tickets/dispatch-refused.ts'
 import { decideAction } from './decide.ts'
 import { idleGate } from './due.ts'
 import { dispatchMessage, nudgeMessage } from './message.ts'
@@ -78,6 +79,9 @@ export function dispatchStep(
     // While the weekly budget is used no new work is handed out; a nudge to move the member's own work forward still goes.
     // The lead's freeze of new work holds the same way.
     if (action.kind === 'dispatch' && (isHandOverHeld(p.budget, now) || activeFreeze(readFreeze(p.freeze), now) !== null)) return null
+    // A member the board refused a hand-over for is not handed work again for a while: it is the member's, not the item's, that the board cannot hold (no option for them in the Assigned to field), so every item would be refused alike. A nudge still goes.
+    const refused = readRefused(p.dispatchRefused)
+    if (action.kind === 'dispatch' && heldBack(refused, now).has(memberName)) return null
     const { item } = action
     if (action.kind === 'nudge') {
       writeSeen(p, observe(seen, memberName, label(item), action.token, now))
@@ -87,7 +91,14 @@ export function dispatchStep(
       return { message: nudgeMessage(item, memberName, config), record }
     }
     // The item is taken by the rule `scrum board take` follows (the In Progress limit, in-progress by excluded authors counted too; an item of someone else is not taken). If it does not pass, nothing is handed over
-    if (takeItem({ p, config, writer: ports.writer, board: ports.board, now }, ctx.snapshot, item, memberName) !== null) return null
+    if (takeProblem(ctx.snapshot, item, memberName, config) !== null) return null
+    const refusal = takeItem({ p, config, writer: ports.writer, board: ports.board, now }, ctx.snapshot, item, memberName)
+    if (refusal !== null) {
+      // The rules allow it and the board does not: it is said once, in the log, with what to do, and the member is not handed work again for a while.
+      saveRefused(p.dispatchRefused, withRefusal(refused, memberName, refusal, now))
+      logError(p, 'dispatch', new Error(`${label(item)} was not handed to ${memberName}: ${refusal}`))
+      return null
+    }
     const branch = linkBranch(p, ports.code, item)
     const record: DispatchRecord = { at: now.toISOString(), member: memberName, label: label(item), title: item.title, ...(typeof branch === 'object' && branch !== null ? { branch: branch.name } : {}) }
     appendDispatch(p, record)

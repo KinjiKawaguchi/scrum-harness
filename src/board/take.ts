@@ -14,8 +14,18 @@ export type TakeDeps = {
   readonly writer: BoardWriter
   readonly now: Date
   readonly board?: BoardSource
-  /** Optional. What the board holds as the item's assignee now, read after the assignee was written: a name, null for none, undefined when it could not be read. A write that the board did not keep (the name is no option of the field) is then not taken for a take. */
+  /** Optional (read from `board` when not given). What the board holds as the item's assignee now, read after the assignee was written: a name, null for none, undefined when it could not be read. A write that the board did not keep (the name is no option of the field) is then not taken for a take. */
   readonly assigneeNow?: (item: BoardItem) => string | null | undefined
+}
+
+/** What the board holds as the assignee of `item` right now, read from the board itself: a name, null for none, undefined when it cannot be read or the item is not in what was read. */
+export function assigneeOnBoard(board: BoardSource, item: BoardItem, now: Date): string | null | undefined {
+  try {
+    const held = board.fetchSnapshot(now).items.find((one) => one.repo === item.repo && one.number === item.number)
+    return held === undefined ? undefined : held.assignee === '' ? null : held.assignee
+  } catch {
+    return undefined
+  }
 }
 
 const isAssigned = (item: BoardItem): boolean => item.assignee !== null && item.assignee !== ''
@@ -46,7 +56,8 @@ export function takeItem(deps: TakeDeps, snapshot: Snapshot, item: BoardItem, me
   if (isReasonMissing) writer.setReason(item, config.reasonNone)
   if (!isAssignedTo(item.assignee, member)) {
     writer.assign(item, member)
-    const held = assigneeNow?.(item)
+    // A write that the board did not keep is found out by reading the item back, whoever takes it: the member of a ticket session, a hand-over, `scrum board take`.
+    const held = assigneeNow !== undefined ? assigneeNow(item) : board === undefined ? undefined : assigneeOnBoard(board, item, now)
     if (held !== undefined && !isAssignedTo(held, member)) return `${label(item)} still has ${held ?? 'no assignee'} on the board after the write: the Assigned to field probably has no option named ${member}; add it to the field, then take the item again (its Status was not changed)`
   }
   if (item.status !== config.statuses.doing) writer.setStatus(item, config.statuses.doing)
@@ -72,6 +83,31 @@ export function moveToDoingAlone(deps: TakeDeps, snapshot: Snapshot, item: Board
   if (writer.canSetStatus !== true) return 'the Status cannot be written from here (scripts.setStatus is not configured)'
   writer.setStatus(item, config.statuses.doing)
   recordBoardWrite(p, board, snapshot, [{ kind: 'set-status', label: label(item), status: config.statuses.doing }], config, now)
+  return null
+}
+
+/** Whether taking the item for the member changes its assignee or its Status: it does not for an item that is the member's and In Progress already. */
+const takeMoves = (item: BoardItem, member: string, config: Config): boolean => item.status !== config.statuses.doing || !isAssignedTo(item.assignee, member)
+
+/**
+ * Puts the item back as `item` (as it was before it was taken) shows it: the assignee the member was written as is cleared (an item that was another's is not taken, so there was none), and the Status is the one it had.
+ * What is left as it was is not written. The reason it could not be put back, or null when it was. A write that fails throws, as the writer does.
+ */
+export function undoTake(deps: TakeDeps, snapshot: Snapshot, item: BoardItem, member: string): string | null {
+  const { p, config, writer, now, board } = deps
+  if (!takeMoves(item, member, config)) return null
+  const isAssigneeChanged = !isAssignedTo(item.assignee, member)
+  const isStatusChanged = item.status !== config.statuses.doing
+  const status = item.status ?? config.statuses.backlog
+  const clear = config.scripts.clearValue
+  if (isAssigneeChanged && clear === undefined) return 'the assignee cannot be cleared from here (scripts.clearValue is not configured)'
+  if (isAssigneeChanged) writer.assign(item, clear ?? '')
+  if (isStatusChanged) writer.setStatus(item, status)
+  const commands = [
+    ...(isAssigneeChanged ? [{ kind: 'set-assignee', label: label(item), assignee: null } as const] : []),
+    ...(isStatusChanged ? [{ kind: 'set-status', label: label(item), status } as const] : []),
+  ] as const
+  recordBoardWrite(p, board, snapshot, commands, config, now)
   return null
 }
 
