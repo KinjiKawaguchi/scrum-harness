@@ -31,6 +31,8 @@ export type EpicTeamRequest = {
   readonly keys: WorkerKeys
   /** Puts the team's refresh and alerts under the scheduler of this machine, or takes them away */
   readonly schedule: TeamSchedule
+  /** Adds a name to the options of the board's Assigned to field, which the Worker's session is started with. Absent when the board cannot: the team is then made without it, and the text says so. */
+  readonly addAssigneeOption?: (name: string) => 'added' | 'exists'
 }
 
 export type EpicTeamResult = { readonly isOk: boolean; readonly text: string }
@@ -168,6 +170,22 @@ function runSteps(steps: readonly Step[]): string | null {
   return null
 }
 
+/** The Worker as an option of the board's Assigned to field, which the Worker's sessions are started with (the team's sessions are refused without it). It stays when a later step fails: the option does no harm. */
+function assigneeOptionStep(request: EpicTeamRequest, worker: string, added: string[]): Step {
+  return {
+    run: () => {
+      if (request.addAssigneeOption === undefined) return null
+      try {
+        if (request.addAssigneeOption(worker) === 'added') added.push(worker)
+        return null
+      } catch (error) {
+        return `${worker} could not be made an option of the Assigned to field: ${(error as Error).message.slice(0, 300)}`
+      }
+    },
+    undo: () => true,
+  }
+}
+
 const publicKeyLine = (output: string): string | null => /^public-key (\S+)$/m.exec(output)?.[1] ?? null
 
 /** What making the team on one machine takes: the state directory, over ssh unless it is this machine, and the Worker's key where the template says where. */
@@ -282,10 +300,12 @@ export function createEpicTeam(request: EpicTeamRequest, ref: string): EpicTeamR
     run: () => { mkdirSync(dir, { recursive: true }); writeConfigFile(join(dir, 'config.json'), text); return null },
     undo: () => removeTeamConfig(dir, request.keys, undefined, request.schedule).isOk,
   }
-  const why = runSteps([...names.flatMap((name) => machineSteps(request, made, textFor(name), name, publicKeys)), writeHere])
+  const addedOptions: string[] = []
+  const why = runSteps([assigneeOptionStep(request, worker, addedOptions), ...names.flatMap((name) => machineSteps(request, made, textFor(name), name, publicKeys)), writeHere])
   if (why !== null) return { isOk: false, text: `the team of ${ref} is not made: ${why}` }
   const grants = publicKeys.size === 0 ? '' : `; the commands that grant the keys (public halves only) are in ${grantsFile(request, made.config, publicKeys, request.epics.name.replace('{number}', String(parsed.number)))}`
   const where = names.filter((name) => made.config.launch?.ticket?.machines?.[name]?.ssh !== undefined)
   const unscheduled = installSchedules(request, machines, dir, teamName)
-  return { isOk: true, text: `made the team of ${ref}: ${dir}${where.length === 0 ? '' : ` and on ${where.join(', ')}`} (unit ${unit}, worker ${worker})${grants}${unscheduled}` }
+  const option = request.addAssigneeOption === undefined ? `; the board cannot add ${worker} to the options of Assigned to from here: add it before the team starts a ticket` : addedOptions.length === 0 ? '' : `; ${worker} is now an option of Assigned to`
+  return { isOk: true, text: `made the team of ${ref}: ${dir}${where.length === 0 ? '' : ` and on ${where.join(', ')}`} (unit ${unit}, worker ${worker})${option}${grants}${unscheduled}` }
 }

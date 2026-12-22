@@ -97,6 +97,11 @@ export type BoardWriter = {
   readonly setPriority?: (item: BoardItem, priority: Priority | null) => void
   /** Optional (a tracker may have no points field, or a board with no `sprint` section has none to write). Sets the item's story points, the number in the board's points field. Throws when it cannot. */
   readonly setPoints?: (item: BoardItem, points: number) => void
+  /**
+   * Optional (a tracker may have no field of assignees to choose from). Adds a name to the options of the board's Assigned to field, which a member's assignee is written as,
+   * and keeps the options there are and the items that have them. 'exists' when the field has the name already. Throws when it could not be added, or when the board did not keep what it had.
+   */
+  readonly addAssigneeOption?: (name: string) => 'added' | 'exists'
   /** Writes the number of exceeded checkpoints. A single failure does not stop it; returns descriptions of the ones that failed */
   readonly writeOverrun: (marks: readonly Mark[]) => readonly string[]
 }
