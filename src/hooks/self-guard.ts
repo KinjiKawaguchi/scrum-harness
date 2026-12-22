@@ -9,6 +9,7 @@ import { allCommands, effective, executedByFind, SHELLS, TEXT_TOOLS, unwrap, WRI
 import { gitSubcommand } from './git-commands.ts'
 import { setsCodeLoading } from './loading-variables.ts'
 import { isSubstituted, type SimpleCommand } from './shell-words.ts'
+import { isMerelyRead } from './code-reads.ts'
 
 /**
  * What the `PreToolUse` guard refuses an agent of the team while the owner's messages are on: the commands and file writes that would make the owner's
@@ -36,7 +37,8 @@ const SIGNING_COMMANDS = new Set(['decide', 'device-add', 'device-remove', 'devi
 const AGENCY_VALUE_OPTIONS = new Set(['--dir', '--config', '--node', '--org', '--data-dir'])
 /** A tool that can talk to a socket, or run code that can. */
 const SOCKET_TOOLS = new Set(['nc', 'ncat', 'socat', 'curl', 'python', 'python3', 'node', 'ruby', 'perl', 'php'])
-const INTERPRETERS = new Set(['python', 'python3', 'node', 'ruby', 'perl', 'php', 'osascript'])
+/** A program that runs the code it is given: by its name or by a version of it (`python3.12`, `nodejs`). */
+const isInterpreter = (name: string): boolean => /^(?:python[\d.]*|node(?:js)?|ruby[\d.]*|perl[\d.]*|php[\d.]*|deno|bun|osascript|lua[\d.]*|Rscript)$/.test(name)
 /** Tools whose output flag names the file they write, with the flags: `sort -o f`, `--output=f`, `-of`. */
 const OUTPUT_FLAGS: ReadonlyMap<string, readonly string[]> = new Map([
   ['sort', ['-o', '--output']],
@@ -279,31 +281,34 @@ type Target = { readonly isWord: (word: string) => boolean; readonly spellings: 
 const PROTECTED_NAMES = /(?<![\w.-])config\.json|applied-settings\.json|held-delegations\.json/
 const CODE_PATTERNS: readonly RegExp[] = [PROTECTED_NAMES]
 
-/**
- * What code an interpreter is given does when it is more than a read: any write call, a call that changes, moves, links or removes a file, one that starts another program or
- * evaluates a text, and a way of opening a file that is not a plain read or whose mode is not written out (a name, an expression).
- */
-const NOT_A_READ = new RegExp(
-  `${WRITE_CALLS.source}|replace|truncate|createWriteStream|writelines|\\bdump\\(|copy|move|link|chmod|chown|utimes|mkdir|\\brm\\b|remove|system|exec|spawn|popen|subprocess|child_process|eval|Function\\(|__import__|import\\(|fork|\`|\\$\\(|getattr|compile\\(|openSync|O_WRONLY|O_RDWR|O_CREAT|O_APPEND|O_TRUNC|\\bopen\\([^)]*,\\s*(?!\\w+\\s*=)[^'"\\s)]|mode\\s*=\\s*[^'"\\s]`,
-)
-const isMerelyRead = (code: string): boolean => !NOT_A_READ.test(code)
-
 /** The longest code an interpreter is given that is read: a longer one is refused without being read, since reading it takes time the hook does not have. */
 export const MOST_INTERPRETER_CODE = 32_768
 
-/** Whether an interpreter is given its code on its input (a here-document, a here-string, a pipe, a file redirected into it), which the words of the command do not hold. */
-const readsCodeFromInput = (words: readonly string[]): boolean => INTERPRETERS.has(basename(words[0] ?? '')) && nonOptions(words.slice(1)).length === 0
+/** The options of an interpreter that carry code in the command's own words, and the file a script is run from. */
+const CODE_OPTION = /^-[A-Za-z]*[ceEpr]$|^--(?:eval|command|print)$/
+const SCRIPT_FILE = /\.(?:py|js|mjs|cjs|ts|rb|pl|php|sh)$/
+
+/** Whether an interpreter is given its code on its input (a here-document, a here-string, a pipe, a file redirected into it, `-` or `/dev/stdin`), which the words of the command do not hold. */
+const readsCodeFromInput = (words: readonly string[]): boolean => {
+  if (!isInterpreter(basename(words[0] ?? ''))) return false
+  const rest = words.slice(1)
+  if (rest.includes('-') || rest.includes('/dev/stdin')) return true
+  return !rest.some((word) => CODE_OPTION.test(word) || SCRIPT_FILE.test(word) || word === '-m' || word.includes(' '))
+}
 
 /** What is said when interpreter code is refused for naming a file of the guard: why, and the way out for a file that is not the harness's own. */
 const CODE_REASON = "its code names a file of the guard (config.json, applied-settings.json or held-delegations.json) and does more than read it. A file that is not the harness's own, such as a project's config.json, can be written with the Write or Edit tool instead"
 
 /** Whether an interpreter is given code in its words that names a file of the guard and does more than read. */
 const namesFileInCode = (words: readonly string[]): boolean =>
-  INTERPRETERS.has(basename(words[0] ?? '')) && nonOptions(words.slice(1)).some((word) => PROTECTED_NAMES.test(word) && !isMerelyRead(word))
+  isInterpreter(basename(words[0] ?? '')) && nonOptions(words.slice(1)).some((word) => PROTECTED_NAMES.test(word) && (word.length > MOST_INTERPRETER_CODE || !isMerelyRead(word)))
+
+/** The spellings by which code names the harness's store: the names under the state directory, its configuration, its `talk` folder, and the variable that holds the folder. */
+const storeSpellings = (p: Paths): readonly string[] => [...STORE_NAMES, configPath(p.dir), join(p.dir, 'talk'), '$SCRUM_STATE_DIR']
 
 /** Whether a command writes the configuration or the message store. */
 const writesStore = (command: SimpleCommand, words: readonly string[], p: Paths, cwd: string | null, refusesUnknownTargets: boolean, reassigned: ReadonlySet<string>): boolean =>
-  writesTo(command, words, { isWord: (word) => isProtectedWord(word, p, cwd, refusesUnknownTargets, reassigned), spellings: [...STORE_NAMES, configPath(p.dir), join(p.dir, 'talk'), '$SCRUM_STATE_DIR'], codePatterns: CODE_PATTERNS, refusesUnlessRead: true })
+  writesTo(command, words, { isWord: (word) => isProtectedWord(word, p, cwd, refusesUnknownTargets, reassigned), spellings: storeSpellings(p), codePatterns: CODE_PATTERNS, refusesUnlessRead: true })
 
 /** What a ticket session's worktree has that runs code at its next start (`projectHookFilesOf`), and the worktree: a relative word is the worktree's until a `cd`. */
 export type ProjectFiles = { readonly root: string; readonly files: readonly string[] }
@@ -377,7 +382,7 @@ function writesTo(command: SimpleCommand, words: readonly string[], target: Targ
   if (name === 'sed') return isInPlace
   if (name === 'perl' && isInPlace) return true
   if (name === 'curl' || name === 'wget') return rest.some((word) => protectedWord(word)) && rest.some((word) => /^(-[a-zA-Z]*[oO]|--output)/.test(word))
-  if (INTERPRETERS.has(name)) {
+  if (isInterpreter(name)) {
     const code = rest.filter((word) => !word.startsWith('-') || word.includes(' '))
     if (code.some((word) => word.length > MOST_INTERPRETER_CODE)) return true
     const isNamed = (word: string): boolean => protectedWord(word) || target.spellings.some((spelling) => word.includes(spelling)) || (target.codePatterns ?? []).some((pattern) => pattern.test(word))
@@ -423,7 +428,7 @@ function bashReason(source: string, p: Paths, scope: GuardScope, startCwd: strin
   }
   // What the command line as a whole says when an interpreter is given its code on its input: judged once, however many interpreters the line has.
   let namesFileByInput: boolean | null = null
-  const inputNamesFile = (): boolean => (namesFileByInput ??= PROTECTED_NAMES.test(source) && (source.length > MOST_INTERPRETER_CODE || !isMerelyRead(source)))
+  const inputNamesFile = (): boolean => (namesFileByInput ??= (PROTECTED_NAMES.test(source) || storeSpellings(p).some((spelling) => source.includes(spelling))) && (source.length > MOST_INTERPRETER_CODE || !isMerelyRead(source, true)))
   const tools: KeyTools = { expand: (word) => { const path = expanded(word, p); return path.includes('$') ? null : path }, canonical, subcommand: agencySubcommand }
   for (const command of commands) {
     const words = effective(command.words)
