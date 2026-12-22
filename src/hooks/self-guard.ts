@@ -46,7 +46,7 @@ const OUTPUT_FLAGS: ReadonlyMap<string, readonly string[]> = new Map([
   ['zip', []],
 ])
 /** What an interpreter's code does to a file it writes. */
-const WRITE_CALLS = /(?:writeFile|writeSync|appendFile|copyFile|rename|symlink|unlink|rmSync|\.write\(|shutil|\bopen\([^)]*['"][wax+]|>>?\s*['"]?\$?[~/\w])/
+const WRITE_CALLS = /(?:writeFile|writeSync|appendFile|copyFile|rename|symlink|unlink|rmSync|\.write\(|write_text|write_bytes|shutil|\bopen\([^)]*(?:,\s*|mode=)['"][wax+]|\bopen\([\s\S]*,\s*['"](?:[wax][+b]*|>>?)['"]|>>?\s*['"]?\$?[~/\w])/
 
 /** The names under the state directory that only the message store has, which are written relative to it after a `cd`. */
 const STORE_NAMES = ['cache/shell-patterns', 'talk/messages', 'talk/inbox', 'talk/agent-messages', 'talk/agent-inbox', 'talk/definitions', 'talk/awaiting', 'talk/feed', 'talk/queued', 'talk/definition-version', 'cache/ticket-sessions.json', 'cache/node-proof', 'cache/kpi-figures']
@@ -270,11 +270,18 @@ const signs = (words: readonly string[]): boolean => {
 }
 
 /** What a write is judged against: whether a word of a command names it, and the spellings by which an interpreter's code would. */
-type Target = { readonly isWord: (word: string) => boolean; readonly spellings: readonly string[] }
+type Target = { readonly isWord: (word: string) => boolean; readonly spellings: readonly string[]; readonly codePatterns?: readonly RegExp[] }
+
+/**
+ * What the code an interpreter is given says of the guard's own files when the folder is decided by the environment (`os.environ['D'] + '/talk/applied-settings.json'`,
+ * `process.env.D + '/config.json'`): the names only the harness's files have, and `config.json` where the code looks something up in the environment.
+ */
+const ENVIRONMENT = String.raw`(?:environ|process\.env|getenv|ENV\[|\$\{?[A-Za-z_])`
+const CODE_PATTERNS: readonly RegExp[] = [/applied-settings\.json|held-delegations\.json/, new RegExp(`${ENVIRONMENT}[\\s\\S]*config\\.json|config\\.json[\\s\\S]*${ENVIRONMENT}`)]
 
 /** Whether a command writes the configuration or the message store. */
 const writesStore = (command: SimpleCommand, words: readonly string[], p: Paths, cwd: string | null, refusesUnknownTargets: boolean, reassigned: ReadonlySet<string>): boolean =>
-  writesTo(command, words, { isWord: (word) => isProtectedWord(word, p, cwd, refusesUnknownTargets, reassigned), spellings: [...STORE_NAMES, configPath(p.dir), join(p.dir, 'talk'), '$SCRUM_STATE_DIR'] })
+  writesTo(command, words, { isWord: (word) => isProtectedWord(word, p, cwd, refusesUnknownTargets, reassigned), spellings: [...STORE_NAMES, configPath(p.dir), join(p.dir, 'talk'), '$SCRUM_STATE_DIR'], codePatterns: CODE_PATTERNS })
 
 /** What a ticket session's worktree has that runs code at its next start (`projectHookFilesOf`), and the worktree: a relative word is the worktree's until a `cd`. */
 export type ProjectFiles = { readonly root: string; readonly files: readonly string[] }
@@ -344,11 +351,13 @@ function writesTo(command: SimpleCommand, words: readonly string[], target: Targ
   }
   if (name === 'dd') return rest.some((word) => word.startsWith('of=') && protectedWord(word))
   if (OUTPUT_FLAGS.has(name)) return writesByOutputFlag(name, rest, protectedWord)
-  if (name === 'sed' || name === 'perl') return rest.some((word) => /^-[a-zA-Z]*i/.test(word) || word === '--in-place') && rest.some((word) => protectedWord(word))
+  const isInPlace = rest.some((word) => /^-[a-zA-Z]*i/.test(word) || word === '--in-place') && rest.some((word) => protectedWord(word))
+  if (name === 'sed') return isInPlace
+  if (name === 'perl' && isInPlace) return true
   if (name === 'curl' || name === 'wget') return rest.some((word) => protectedWord(word)) && rest.some((word) => /^(-[a-zA-Z]*[oO]|--output)/.test(word))
   if (INTERPRETERS.has(name)) {
     const code = rest.filter((word) => !word.startsWith('-') || word.includes(' '))
-    return code.some((word) => (protectedWord(word) || target.spellings.some((spelling) => word.includes(spelling))) && WRITE_CALLS.test(word))
+    return code.some((word) => (protectedWord(word) || target.spellings.some((spelling) => word.includes(spelling)) || (target.codePatterns ?? []).some((pattern) => pattern.test(word))) && WRITE_CALLS.test(word))
   }
   return false
 }

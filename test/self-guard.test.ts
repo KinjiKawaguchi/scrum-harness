@@ -203,6 +203,22 @@ describe('what the guard keeps an agent from while the owner\'s messages are on'
       assert.equal(selfGuardReason(bash(command), p), null, command)
   })
 
+  it('refuses the code of an interpreter that writes a file of the guard whose folder the environment decides', () => {
+    for (const command of [
+      `python3 -c "import os;open(os.environ['D']+'/talk/applied-settings.json','w').write('{}')"`, `python3 -c "import os;open(os.environ['D']+'/applied-settings.json','w')"`,
+      `python3 -c "import os;open(os.path.join(os.environ['D'],'talk','applied-settings.json'),'w')"`, `python3 -c "import os,pathlib;pathlib.Path(os.environ['D'],'talk','applied-settings.json').write_text('{}')"`,
+      `node -e "require('fs').writeFileSync(process.env.D+'/talk/applied-settings.json','')"`, `node -e "require('fs').writeFileSync(process.env.SCRUM_STATE_DIR+'/config.json','{}')"`,
+      `python3 -c "import os;open(os.environ['D']+'/config.json','w')"`, `ruby -e "File.write(ENV['D'] + '/config.json', 'x')"`, `perl -e 'open(F, ">", $ENV{D}."/talk/applied-settings.json")'`,
+      `python3 -c "import os;open(os.environ['D']+'/talk/held-delegations.json','wb')"`,
+    ])
+      assert.notEqual(selfGuardReason(bash(command), p), null, command)
+    for (const command of [
+      `python3 -c "print(open('applied-settings.json').read())"`, `python3 -c "import os;print(open(os.environ['D']+'/talk/applied-settings.json').read())"`, `node -e "console.log(require('fs').readFileSync(process.env.D+'/talk/applied-settings.json','utf8'))"`,
+      `python3 -c "import json;json.dump({}, open('config.json','w'))"`, `node -e "require('fs').writeFileSync('config.json','{}')"`,
+    ])
+      assert.equal(selfGuardReason(bash(command), p), null, command)
+  })
+
   it('follows a cd into the state directory or the store, so a relative write after it is the file it names, and reads find -exec as a command start', () => {
     const state = p.dir
     for (const command of [
