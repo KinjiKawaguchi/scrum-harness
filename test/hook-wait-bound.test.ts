@@ -8,32 +8,36 @@ import { fileURLToPath } from 'node:url'
 
 const BIN = fileURLToPath(new URL('../bin/scrum', import.meta.url))
 const CALL = JSON.stringify({ session_id: 'sid-1', tool_name: 'Bash', tool_input: { command: 'ls', description: 'x' }, tool_use_id: 't' })
+/** A wait inside the script that stands for node: the `sleep` holds none of the call's output, so that only the script itself is what is waited for. */
+const SLEEP = (seconds: number): string => `/bin/sleep ${seconds} >/dev/null 2>&1 </dev/null`
+type Shims = { readonly clock?: boolean; readonly slowSleep?: boolean }
 
 /** bin/scrum with a `node` that is a script of the test: it reads what it is given, then answers as `body` says. No file of patterns is there, so every PreToolUse call is asked of node. */
-function entry(body: string, clock = false, hasPlace = true) {
+function entry(body: string, shims: Shims = {}) {
   const home = mkdtempSync(join(tmpdir(), 'scrum-wait-'))
   const state = join(home, '.claude', 'scrum')
   mkdirSync(join(state, 'cache'), { recursive: true })
   mkdirSync(join(home, 'bin'))
-  writeFileSync(join(home, 'bin', 'node'), `#!/bin/sh\ncat >/dev/null\n${body}\n`)
-  chmodSync(join(home, 'bin', 'node'), 0o755)
-  // A clock that runs a thousand seconds on each look: a machine whose steps take far longer than they should.
-  if (clock) {
-    writeFileSync(join(home, 'bin', 'date'), `#!/bin/sh\nn=$(cat ${join(home, 'ticks')} 2>/dev/null || echo 0)\necho $((n + 1000)) >${join(home, 'ticks')}\necho $((n + 1000))\n`)
-    chmodSync(join(home, 'bin', 'date'), 0o755)
+  const script = (name: string, text: string): void => {
+    writeFileSync(join(home, 'bin', name), `#!/bin/sh\n${text}\n`)
+    chmodSync(join(home, 'bin', name), 0o755)
   }
-  // With no place to keep what node says: the state directory's cache cannot be written and the temporary folder is not there.
-  if (!hasPlace) chmodSync(join(state, 'cache'), 0o500)
+  script('node', `cat >/dev/null\n${body}`)
+  // A clock that runs a thousand seconds on each look, and a `sleep` that takes a second and a fifth: a machine whose steps take far longer than they should.
+  if (shims.clock === true) script('date', `n=$(cat ${join(home, 'ticks')} 2>/dev/null || echo 0)\necho $((n + 1000)) >${join(home, 'ticks')}\necho $((n + 1000))`)
+  if (shims.slowSleep === true) script('sleep', 'exec /bin/sleep 1.2')
   const ask = (env: Record<string, string> = {}) => {
     const started = Date.now()
-    const done = spawnSync('/bin/sh', [BIN, 'hook', 'PreToolUse'], { input: CALL, env: { PATH: `${join(home, 'bin')}:/usr/bin:/bin`, HOME: home, SCRUM_STATE_DIR: state, ...(hasPlace ? {} : { TMPDIR: join(home, 'no-such-folder') }), ...env }, encoding: 'utf8', timeout: 30_000 })
-    return { status: done.status, stdout: done.stdout, stderr: done.stderr, seconds: (Date.now() - started) / 1000, leftover: readdirSync(join(state, 'cache')).filter((name) => name.startsWith('pre-wait')) }
+    const done = spawnSync('/bin/sh', [BIN, 'hook', 'PreToolUse'], { input: CALL, env: { PATH: `${join(home, 'bin')}:/usr/bin:/bin`, HOME: home, SCRUM_STATE_DIR: state, ...env }, encoding: 'utf8', timeout: 30_000 })
+    return { status: done.status, stdout: done.stdout, stderr: done.stderr, seconds: (Date.now() - started) / 1000, leftover: readdirSync(join(state, 'cache')) }
   }
   return { ask }
 }
 
+const decisionOf = (stdout: string): string => (JSON.parse(stdout) as { hookSpecificOutput: { permissionDecision: string } }).hookSpecificOutput.permissionDecision
+
 describe('the answer of node to a PreToolUse call', () => {
-  it('is passed on as it is when it comes in time: its output, its error output and its exit code', () => {
+  it('is passed on as it is when it comes in time: its output, its error output and its exit code, and nothing is left on disk', () => {
     const quick = entry(`echo '{"answer":"as is"}'\necho 'said on stderr' >&2\nexit 2`).ask()
     assert.equal(quick.stdout, '{"answer":"as is"}\n')
     assert.equal(quick.stderr, 'said on stderr\n')
@@ -42,42 +46,41 @@ describe('the answer of node to a PreToolUse call', () => {
   })
 
   it('is waited for longer than a second by default', () => {
-    const slow = entry(`sleep 1\necho '{"answer":"late but in time"}'`).ask()
+    const slow = entry(`${SLEEP(1)}\necho '{"answer":"late but in time"}'`).ask()
     assert.equal(slow.stdout, '{"answer":"late but in time"}\n')
     assert.equal(slow.status, 0)
   })
 
-  it('is bounded in the same way when there is no place to keep what node says: node is stopped, and what it says in time is passed on', () => {
-    const marks = mkdtempSync(join(tmpdir(), 'scrum-wait-marks-'))
-    const quick = entry(`echo '{"answer":"as is"}'\necho 'said on stderr' >&2\nexit 2`, false, false).ask()
-    assert.deepEqual([quick.stdout, quick.stderr, quick.status], ['{"answer":"as is"}\n', 'said on stderr\n', 2])
-    const refused = entry(`sleep 2\ntouch ${join(marks, 'finished')}\necho '{"answer":"too late"}'`, false, false).ask({ SCRUM_PRE_WAIT_TENTHS: '3' })
-    assert.equal((JSON.parse(refused.stdout) as { hookSpecificOutput: { permissionDecision: string } }).hookSpecificOutput.permissionDecision, 'deny')
-    spawnSync('sleep', ['2.5'])
-    assert.deepEqual(readdirSync(marks), [], 'node was stopped, so it never finished')
-  })
-
-  it('refuses the call by the clock too, when the steps of the wait take far longer than they should', () => {
-    const marks = mkdtempSync(join(tmpdir(), 'scrum-wait-marks-'))
-    const slowClock = entry(`sleep 4\ntouch ${join(marks, 'finished')}\necho '{"answer":"too late"}'`, true)
-    const refused = slowClock.ask()
-    assert.equal((JSON.parse(refused.stdout) as { hookSpecificOutput: { permissionDecision: string } }).hookSpecificOutput.permissionDecision, 'deny')
-    assert.ok(refused.seconds < 3, `answered in ${refused.seconds} seconds`)
-  })
-
   it('refuses the call, with the way out, when it has not come within the time, and stops node', () => {
     const marks = mkdtempSync(join(tmpdir(), 'scrum-wait-marks-'))
-    const never = entry(`sleep 2\ntouch ${join(marks, 'finished')}\necho '{"answer":"too late"}'`)
-    const refused = never.ask({ SCRUM_PRE_WAIT_TENTHS: '3' })
+    const refused = entry(`${SLEEP(3)}\ntouch ${join(marks, 'finished')}\necho '{"answer":"too late"}'`).ask({ SCRUM_PRE_WAIT_SECONDS: '1' })
     const answer = JSON.parse(refused.stdout) as { hookSpecificOutput: { hookEventName: string; permissionDecision: string; permissionDecisionReason: string } }
     assert.equal(answer.hookSpecificOutput.permissionDecision, 'deny')
     assert.equal(answer.hookSpecificOutput.hookEventName, 'PreToolUse')
-    assert.match(answer.hookSpecificOutput.permissionDecisionReason, /did not answer in time.*try the command again/)
+    assert.match(answer.hookSpecificOutput.permissionDecisionReason, /did not answer.*try the command again/)
     assert.equal(refused.status, 0)
-    assert.ok(refused.seconds < 3, `answered in ${refused.seconds} seconds`)
-    assert.deepEqual(refused.leftover, [])
+    assert.ok(refused.seconds < 2.9, `answered in ${refused.seconds} seconds`)
     assert.doesNotMatch(refused.stdout, /too late/)
-    spawnSync('sleep', ['2.5'])
+    spawnSync('sleep', ['3'])
     assert.deepEqual(readdirSync(marks), [], 'node was stopped, so it never finished')
+  })
+
+  it('refuses the call when node ends with anything but its two answers, and passes on 0 and 2', () => {
+    for (const code of [1, 3, 127, 139]) assert.equal(decisionOf(entry(`exit ${code}`).ask().stdout), 'deny', `exit ${code}`)
+    for (const code of [0, 2]) assert.equal(entry(`exit ${code}`).ask().status, code)
+    assert.equal(entry('exit 1').ask().status, 0)
+  })
+
+  it('is counted by the clock before every step, so that steps which take far longer than they should do not stretch the wait', () => {
+    const slowSteps = entry(`${SLEEP(30)}\necho '{"answer":"too late"}'`, { slowSleep: true }).ask({ SCRUM_PRE_WAIT_SECONDS: '2' })
+    assert.equal(decisionOf(slowSteps.stdout), 'deny')
+    assert.ok(slowSteps.seconds < 5, `answered in ${slowSteps.seconds} seconds`)
+  })
+
+  it('takes the setting only as a whole number of seconds from 1 to 7, and otherwise waits 7 seconds at most', () => {
+    for (const setting of ['7 0', '999999', '0', 'abc', '-3', '']) {
+      const refused = entry(`${SLEEP(3)}\necho '{"answer":"too late"}'`, { clock: true }).ask({ SCRUM_PRE_WAIT_SECONDS: setting })
+      assert.equal(decisionOf(refused.stdout), 'deny', JSON.stringify(setting))
+    }
   })
 })

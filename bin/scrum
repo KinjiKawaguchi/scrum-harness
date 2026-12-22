@@ -121,6 +121,8 @@ if [ "$1" != hook ] && [ "$1" != watch ] && [ "$1" != statusline ]; then
   exec node --no-warnings "$CLI" "$@"
 fi
 
+# The time a PreToolUse call has begins here, before anything is read: the wait for node is counted from this moment, not from when node is started.
+case ${2:-$1} in PreToolUse) started=$(date +%s) ;; esac
 input=$(cat)
 event=${2:-$1}
 
@@ -188,44 +190,33 @@ pre_asks_node() {
   esac
   return 1
 }
-# A call that node is asked about is answered within the time a hook has (10 seconds): node is waited for up to SCRUM_PRE_WAIT_TENTHS tenths of a second (70 by default),
-# and when it has not answered by then it is stopped and the call is refused, with the way out. A guard that answers late is no answer, and a call must never go through for want of
-# one. What node says is kept in files meanwhile, so that what it says is whole or not there, and nothing it started can hold this call's own output open. Where no place for them can
-# be made, node is given its input through a pipe and says what it says to the call's own output: the bound is the same.
+# A call that node is asked about is answered within the time a hook has (10 seconds): node is waited for up to SCRUM_PRE_WAIT_SECONDS (7 by default, and at most 7; a
+# value that is not a whole number of seconds from 1 to 7 is 7), counted by the clock from the start of the call and looked at before every step, so that a machine whose steps
+# take long does not take longer. When node has not answered by then it is stopped and the call is refused, with the way out; and a call is refused when node ends with
+# anything but its two answers (0 and 2). A guard that answers late, or fails, is no answer, and a call must never go through for want of one. Node is given its input through a pipe and
+# says what it says to the call's own output: nothing is written to disk for it.
 run_bounded() {
-  box=$(mktemp -d "$STATE/cache/pre-wait.XXXXXX" 2>/dev/null || mktemp -d "${TMPDIR:-/tmp}/scrum-pre-wait.XXXXXX" 2>/dev/null) || box=
-  if [ -n "$box" ]; then
-    printf '%s' "$input" >"$box/in"
-    node --no-warnings "$CLI" "$@" <"$box/in" >"$box/out" 2>"$box/err" &
-  else
-    printf '%s' "$input" | node --no-warnings "$CLI" "$@" &
-  fi
+  limit=${SCRUM_PRE_WAIT_SECONDS:-7}
+  case $limit in '' | *[!0-9]*) limit=7 ;; esac
+  { [ "$limit" -ge 1 ] && [ "$limit" -le 7 ]; } 2>/dev/null || limit=7
+  : "${started:=$(date +%s)}"
+  printf '%s' "$input" | node --no-warnings "$CLI" "$@" &
   pid=$!
-  limit=${SCRUM_PRE_WAIT_TENTHS:-70}
-  tenths=0
-  deadline=$(($(date +%s) + (limit + 9) / 10 + 1))
   while kill -0 "$pid" 2>/dev/null; do
-    # Counted in steps of a tenth, and, once a second, by the clock: on a machine so loaded that a step takes much longer than a tenth, the clock ends the wait.
-    late=
-    [ $((tenths % 10)) -eq 9 ] && [ "$(date +%s)" -ge "$deadline" ] && late=1
-    if [ "$tenths" -ge "$limit" ] || [ -n "$late" ]; then
+    if [ $(($(date +%s) - started)) -ge "$limit" ]; then
       kill "$pid" 2>/dev/null
-      [ -z "$box" ] || rm -rf "$box"
-      printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"scrum-harness: the guard did not answer in time. The machine may only be busy: try the command again."}}'
+      printf '%s\n' "$NO_ANSWER"
       return 0
     fi
     sleep 0.1
-    tenths=$((tenths + 1))
   done
   wait "$pid"
   code=$?
-  if [ -n "$box" ]; then
-    cat "$box/out"
-    cat "$box/err" >&2
-    rm -rf "$box"
-  fi
-  return "$code"
+  case $code in 0 | 2) return "$code" ;; esac
+  printf '%s\n' "$NO_ANSWER"
+  return 0
 }
+NO_ANSWER='{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"scrum-harness: the guard did not answer. The machine may only be busy: try the command again."}}'
 if [ "$event" = PreToolUse ]; then
   if pre_asks_node; then
     run_bounded "$@"
