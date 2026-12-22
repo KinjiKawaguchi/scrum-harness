@@ -86,6 +86,8 @@ describe('code that names a file of the guard, by the program that runs it', () 
     const started = Date.now()
     reason(`${'node;'.repeat(2000)}python3 - <<'EOF'\n${'open('.repeat(4000)}'q' config.json\nEOF`)
     reason(`python3 ${'<<a '.repeat(3700)}\nconfig.json\na`)
+    reason(`python3 -\n${'<<a\n'.repeat(20000)}config.json\na`)
+    reason(`python3 -\n${Array.from({ length: 15000 }, (_, at) => `<<a${at}\n`).join('')}config.json`)
     assert.ok(Date.now() - started < 3000, `took ${Date.now() - started} ms`)
   })
 
@@ -109,6 +111,10 @@ describe('code that names a file of the guard, by the program that runs it', () 
     'here-document with an indented end word inside': (code) => `python3 - <<'EOF'\nx = 1\n  EOF\n${code}\nEOF`,
     'two here-documents on a line': (code) => `cat <<A; python3 - <<B\nB\nA\n${code}\nB`,
     'two here-documents, the second read after the first': (code) => `cat <<A; python3 - <<B\nx\nA\n${code}\nB`,
+    'opener-like text in a comment before the real one': (code) => `echo a # <<E\npython3 - <<B\n"""\nE\n"""\n${code}\nB`,
+    'opener-like text after a backslash before the real one': (code) => `echo a \\<\\<E\npython3 - <<B\n"""\nE\n"""\n${code}\nB`,
+    'opener continued on the next line': (code) => `python3 - <<\\\nEOF\n${code}\nEOF`,
+    'redirect sign continued on the next line': (code) => `python3 - <\\\n<EOF\n${code}\nEOF`,
     'here-document with a delimiter in two parts': (code) => `python3 - <<E"OF"\n${code}\nEOF`,
     'indented here-document': (code) => `python3 - <<-EOF\n\t${code}\n\tEOF`,
     'here-string': (code) => `python3 <<< "${code}"`,
