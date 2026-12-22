@@ -57,34 +57,61 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
   const pending: { readonly delimiter: string | null; readonly isQuoted: boolean; readonly isTabbed: boolean; readonly sink: string[] }[] = []
   let opened: string[] | null = null
 
+  // The words of the command that had a quote or a backslash in them: `"esac"` is no end of a `case`.
+  const quoted = new Set<number>()
+  let isWordQuoted = false
   const endWord = (): void => {
     if (!hasWord) return
     if (target === 'redirect') redirects.push(word)
     else if (target === 'input') inputs.push(word)
-    else if (target === 'word') words.push(word)
+    else if (target === 'word') {
+      if (isWordQuoted) quoted.add(words.length)
+      words.push(word)
+    }
     target = 'word'
     word = ''
     hasWord = false
+    isWordQuoted = false
   }
   // The parentheses opened here and not closed yet, the `case`s that are open, and whether the next `)` ends a pattern of one.
   let open = 0
   let cases = 0
   let isPattern = false
-  const endCommand = (): void => {
-    endWord()
-    const first = words.findIndex((one) => !BEFORE_A_COMMAND.has(one))
-    if (words[first] === 'case' && words[first + 2] === 'in' && !words.includes('esac', first + 3)) {
+  // The `in` of a `case` that is on a line of its own after the line that names the word; and whether the pattern being read was opened with a parenthesis (then a `esac` in it is a pattern).
+  let isAwaitingIn = false
+  let isPatternOpened = false
+  const trackCase = (): void => {
+    const at = (index: number): string | undefined => (quoted.has(index) ? undefined : words[index])
+    const first = words.findIndex((one, index) => quoted.has(index) || !BEFORE_A_COMMAND.has(one))
+    if (isAwaitingIn) {
+      if (words.length === 0) return
+      isAwaitingIn = false
+      if (at(0) === 'in') {
+        cases += 1
+        isPattern = true
+      }
+    } else if (at(first) === 'case' && words.length === first + 2) isAwaitingIn = true
+    else if (at(first) === 'case' && at(first + 2) === 'in' && !words.includes('esac', first + 3)) {
       cases += 1
       isPattern = true
-    } else if (words[first] === 'esac' && cases > 0) {
+    } else if (at(first) === 'case' && at(first + 2) === '{' && (nested || open > 0)) {
+      // The form with braces ends at a `}` that cannot be told from the end of a group inside it.
+      reader.isTooDeep = true
+      reader.index = source.length
+    } else if (at(first) === 'esac' && cases > 0 && !isPatternOpened) {
       cases -= 1
       isPattern = false
     }
+  }
+  const endCommand = (): void => {
+    endWord()
+    trackCase()
     if (words.length > 0 || redirects.length > 0 || inputs.length > 0 || opened !== null) {
       reader.out.push({ words, redirects, ...(inputs.length === 0 ? {} : { inputs }), ...(opened === null ? {} : { heredocs: opened }), ...(reader.scope.length === 0 ? {} : { scope: reader.scope }) })
     }
     opened = null
     words = []
+    quoted.clear()
     redirects = []
     inputs = []
     target = 'word'
@@ -310,6 +337,7 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
   while (reader.index < source.length) {
     const c = source[reader.index] as string
     const next = source[reader.index + 1]
+    if ((c === '\\' && next !== '\n') || c === "'" || c === '"' || (c === '$' && (next === "'" || next === '"'))) isWordQuoted = true
     if (c === '$' && next === '$') {
       word += '$$'
       hasWord = true
@@ -352,13 +380,16 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
     } else if (c === ')') {
       endCommand()
       reader.index += 1
-      if (isPattern) isPattern = false
-      else if (open > 0) {
+      if (isPattern) {
+        isPattern = false
+        isPatternOpened = false
+      } else if (open > 0) {
         open -= 1
         reader.scope = reader.scope.slice(0, -1)
       } else if (nested) return
     } else if (c === '(' || c === ';' || c === '|' || (c === '&' && next !== '>')) {
       endCommand()
+      if (c === '(' && isPattern) isPatternOpened = true
       if (c === '(' && !isPattern) {
         open += 1
         reader.scope = [...reader.scope, `${(reader.count += 1)}g`]

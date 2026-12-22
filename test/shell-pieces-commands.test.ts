@@ -34,6 +34,11 @@ const PIECES: readonly string[] = [
   'echo "$(case a in (a) echo b;; esac)"',
   'echo "$(case a in a) echo b;; esac)"',
   'echo ${x:-$( (echo a) )}',
+  'echo "$(case a\nin a) echo b;; esac)"',
+  'echo "$(case a\n\n# a comment\nin a) echo b;; esac)"',
+  'echo "$(case a in (esac) :;; a) :;; esac)"',
+  'echo "$(case a in a) "esac";; b) :;; esac)"',
+  'echo "$(case a in a) echo \\esac;; b) :;; esac)"',
   'echo Q echo BQ Q',
   'echo Q echo BQ id BQ Q',
   'echo Q echo BBQ',
@@ -66,7 +71,7 @@ describe('what follows a piece of shell that has its own syntax', () => {
 
   it('is judged when it is inside the piece, as a substitution', () => {
     for (const command of COMMANDS) {
-      for (const inside of ['echo "$( (echo a); X )"', 'echo ${x:-$( (echo a); X )}', 'echo "$(case a in (a) echo b;; esac; X)"', 'echo "$(case a in a) echo b;; esac; X)"', 'echo ${x:-<(X)}', 'echo ${x:-=(X)}', 'a[ <(X) ]', '((echo a); X)', '((echo a) ; (X))', '(( echo a ); X )', 'echo ${x:-$(X)}', 'echo $(( 1 + $(X) ))', 'echo $[ 1 + $(X) ]', 'echo Q X Q', 'echo Q echo BQ X BQ Q','echo "$(X)"']) {
+      for (const inside of ['echo "$(case a\nin a) echo b;; esac; X)"', 'echo "$(case a\n\n# a comment\nin a) echo b;; esac; X)"', 'echo "$(case a in (esac) :;; a) X;; esac)"', 'echo "$(case a in a) "esac";; b) :;; esac; X)"', 'echo "$(case a in a) echo \\esac;; b) :;; esac; X)"', 'echo "$(case a in a) case b in b) :;; esac;; c) X;; esac)"', 'echo "$( (echo a); X )"', 'echo ${x:-$( (echo a); X )}', 'echo "$(case a in (a) echo b;; esac; X)"', 'echo "$(case a in a) echo b;; esac; X)"', 'echo ${x:-<(X)}', 'echo ${x:-=(X)}', 'a[ <(X) ]', '((echo a); X)', '((echo a) ; (X))', '(( echo a ); X )', 'echo ${x:-$(X)}', 'echo $(( 1 + $(X) ))', 'echo $[ 1 + $(X) ]', 'echo Q X Q', 'echo Q echo BQ X BQ Q','echo "$(X)"']) {
         assert.notEqual(guarded(restored(inside).replace('X', command)), null, `${inside} with ${command}`)
       }
     }
@@ -85,7 +90,7 @@ describe('what follows a piece of shell that has its own syntax', () => {
 
 describe('a line the reader cannot read to its end', () => {
   const LONG = `((1<<2${'+1'.repeat(1100)}))`
-  const SHAPES: readonly string[] = ['a[1<<1]=1', 'a[#]=1', 'if true; then a[1<<1]=1; fi', 'for i in 1; do a[1<<1]=1; done', '{ a[1<<1]=1; }', '! a[1<<1]=1', 'b=1 a[1<<1]=1', LONG, `echo $${LONG}`]
+  const SHAPES: readonly string[] = ['echo "$(case a { a) echo b;; }; :)"', 'a[1<<1]=1', 'a[#]=1', 'if true; then a[1<<1]=1; fi', 'for i in 1; do a[1<<1]=1; done', '{ a[1<<1]=1; }', '! a[1<<1]=1', 'b=1 a[1<<1]=1', LONG, `echo $${LONG}`]
 
   it('is refused as unreadable, whatever follows, so that nothing after it is taken for read', () => {
     for (const shape of SHAPES) {
