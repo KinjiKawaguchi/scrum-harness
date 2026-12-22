@@ -24,6 +24,7 @@ import { promptLineOf } from './prompt-line.ts'
 import { isAuthRefusal, noteAuthRefusal } from '../team/auth-refusal.ts'
 import { noteShellRun } from '../team/shell-wait.ts'
 import { isUnreadable } from './command-reach.ts'
+import { MOST_COMMAND_CHARACTERS } from './shell-words.ts'
 import { selfGuardReason } from './self-guard.ts'
 import { takeNotices } from '../notices/mailbox.ts'
 import { prOwnerReason } from './pr-owner-guard.ts'
@@ -118,6 +119,7 @@ function selfGuard(input: HookInput, deps: HookDeps): HookResult | null {
 function unreadableLine(input: HookInput, deps: HookDeps): HookResult | null {
   const command = bashCommand(input)
   if (deps.identity === null || command === null) return null
+  if (command.length > MOST_COMMAND_CHARACTERS) return deny(`it is a command line too long to be read in the time a hook has (over ${MOST_COMMAND_CHARACTERS} characters): put the commands in a script file, or write a file with the Write tool`)
   return isUnreadable(command) ? deny('it is a command line that the guard cannot read: write the command itself in the string, or put it in a script file') : null
 }
 
