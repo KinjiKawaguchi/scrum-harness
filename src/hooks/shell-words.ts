@@ -141,8 +141,8 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
         readCommands(bodyReader, true)
         bodyReader.scope = outer
       } else if (c === '`') {
-        const close = body.indexOf('`', bodyReader.index + 1)
-        const nestedReader = new Reader(body.slice(bodyReader.index + 1, close === -1 ? body.length : close), bodyReader.depth)
+        const close = backtickEnd(body, bodyReader.index + 1)
+        const nestedReader = new Reader(unescaped(body.slice(bodyReader.index + 1, close === -1 ? body.length : close)), bodyReader.depth)
         nestedReader.scope = [...bodyReader.scope, `${(bodyReader.count += 1)}b`]
         readCommands(nestedReader, false)
         bodyReader.out.push(...nestedReader.out)
@@ -162,9 +162,16 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
     for (const { delimiter, isQuoted, isTabbed, sink } of pending.splice(0)) {
       const body: string[] = []
       while (reader.index < source.length) {
-        const end = source.indexOf('\n', reader.index)
-        const line = source.slice(reader.index, end === -1 ? source.length : end)
-        reader.index = end === -1 ? source.length : end + 1
+        const parts: string[] = []
+        for (;;) {
+          const end = source.indexOf('\n', reader.index)
+          const part = source.slice(reader.index, end === -1 ? source.length : end)
+          reader.index = end === -1 ? source.length : end + 1
+          const isContinued = !isQuoted && end !== -1 && (/\\*$/.exec(part) as RegExpExecArray)[0].length % 2 === 1
+          parts.push(isContinued ? part.slice(0, -1) : part)
+          if (!isContinued || reader.index >= source.length) break
+        }
+        const line = parts.join('')
         if ((isTabbed ? line.replace(/^\t+/, '') : line) === delimiter) break
         body.push(line)
       }
@@ -198,8 +205,8 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
     reader.index += 1
   }
   const readBacktick = (): void => {
-    const close = source.indexOf('`', reader.index + 1)
-    const inner = source.slice(reader.index + 1, close === -1 ? source.length : close)
+    const close = backtickEnd(source, reader.index + 1)
+    const inner = unescaped(source.slice(reader.index + 1, close === -1 ? source.length : close))
     const nestedReader = new Reader(inner, reader.depth)
     nestedReader.scope = [...reader.scope, `${(reader.count += 1)}b`]
     readCommands(nestedReader, false)
@@ -209,10 +216,103 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
     substitution()
   }
 
+  /** `$'...'`: a quote after a backslash does not close it. */
+  const readAnsi = (): void => {
+    const from = reader.index
+    reader.index += 2
+    while (reader.index < source.length && source[reader.index] !== "'") reader.index += source[reader.index] === '\\' ? 2 : 1
+    reader.index = Math.min(reader.index + 1, source.length)
+    word += `$${source.slice(from + 2, reader.index - 1)}`
+    hasWord = true
+  }
+  /** A part of a word that ends at `close` and in which nothing but a substitution is a command. */
+  const readPart = (close: string, open: string | null): void => {
+    let level = 1
+    while (reader.index < source.length) {
+      const c = source[reader.index] as string
+      const next = source[reader.index + 1]
+      if (c === '\\') {
+        word += next ?? ''
+        reader.index += 2
+      } else if (c === "'") {
+        const end = source.indexOf("'", reader.index + 1)
+        word += source.slice(reader.index + 1, end === -1 ? source.length : end)
+        reader.index = end === -1 ? source.length : end + 1
+      } else if (c === '"') readDouble()
+      else if (c === '`') readBacktick()
+      else if (c === '$' && next === '$') {
+        word += '$$'
+        reader.index += 2
+      } else if (c === '$' && next === "'") readAnsi()
+      else if (c === '$' && next === '(') readDollarParenthesis()
+      else if (c === '$' && next === '{') readBraces()
+      else {
+        reader.index += 1
+        if (c === open) level += 1
+        if (c === close) level -= 1
+        if (level === 0) return
+        word += c
+      }
+    }
+  }
+  const readBraces = (): void => {
+    if (reader.depth >= MOST_DEPTH) {
+      reader.isTooDeep = true
+      reader.index = source.length
+      return
+    }
+    reader.depth += 1
+    word += '${'
+    hasWord = true
+    reader.index += 2
+    readPart('}', null)
+    word += '}'
+    reader.depth -= 1
+  }
+  /** `((...))` from its first parenthesis. */
+  const readArithmetic = (): void => {
+    reader.index += 2
+    readPart(')', '(')
+    reader.index += 1
+  }
+  const readDollarParenthesis = (): void => {
+    if (isArithmetic(source, reader.index + 1)) {
+      reader.index += 1
+      readArithmetic()
+      return
+    }
+    reader.index += 2
+    const outer = reader.scope
+    reader.scope = [...outer, `${(reader.count += 1)}s`]
+    readCommands(reader, true)
+    reader.scope = outer
+    substitution()
+  }
+
   while (reader.index < source.length) {
     const c = source[reader.index] as string
     const next = source[reader.index + 1]
-    if (c === '\\') {
+    if (c === '$' && next === '$') {
+      word += '$$'
+      hasWord = true
+      reader.index += 2
+    } else if (c === '$' && next === "'") readAnsi()
+    else if (c === '$' && next === '{') readBraces()
+    else if (c === '$' && next === '[') {
+      word += '$'
+      hasWord = true
+      reader.index += 2
+      readPart(']', '[')
+    } else if (c === '[' && words.length === 0 && /^[A-Za-z_]\w*$/.test(word)) {
+      word += '['
+      reader.index += 1
+      readPart(']', '[')
+      word += ']'
+    } else if (c === '(' && !hasWord && isArithmetic(source, reader.index)) {
+      readArithmetic()
+      word = ''
+      hasWord = false
+    } else if (c === '\\') {
       if (next !== '\n') {
         word += next ?? ''
         hasWord = true
@@ -228,12 +328,8 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
     } else if (c === '`') {
       readBacktick()
     } else if (c === '$' && next === '(') {
-      reader.index += 2
-      const outer = reader.scope
-      reader.scope = [...outer, `${(reader.count += 1)}s`]
-      readCommands(reader, true)
-      reader.scope = outer
-      substitution()
+      readDollarParenthesis()
+      hasWord = true
     } else if (c === ')' && nested) {
       endCommand()
       reader.index += 1
@@ -288,6 +384,36 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
     }
   }
   endCommand()
+}
+
+/** The index of the backtick that closes one opened before `from`, or -1: one after a backslash does not. */
+function backtickEnd(source: string, from: number): number {
+  for (let index = from; index < source.length; index += source[index] === '\\' ? 2 : 1) if (source[index] === '`') return index
+  return -1
+}
+
+/** What a shell reads between backticks: a backslash in front of a backtick, a backslash or a dollar is taken off. */
+const unescaped = (inner: string): string => inner.replace(/\\([`\\$])/g, '$1')
+
+/** How far a parenthesis is looked for to tell `((1+2))` from a subshell in a subshell. */
+const MOST_ARITHMETIC = 2000
+
+/** Whether `((` at `index` opens arithmetic: the parenthesis that closes the second one has another right after it. */
+function isArithmetic(source: string, index: number): boolean {
+  if (source[index] !== '(' || source[index + 1] !== '(') return false
+  let level = 1
+  for (let at = index + 2; at < source.length && at < index + MOST_ARITHMETIC; at += 1) {
+    const c = source[at] as string
+    if (c === '\\') at += 1
+    else if (c === "'" || c === '"') {
+      const end = source.indexOf(c, at + 1)
+      if (end === -1) return false
+      at = end
+    } else if (c === '(') level += 1
+    else if (c === ')') level -= 1
+    if (level === 0) return source[at + 1] === ')'
+  }
+  return false
 }
 
 /** The index after any lines continued with a backslash that start at `index`. */
