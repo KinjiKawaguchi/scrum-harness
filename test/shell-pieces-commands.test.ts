@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { isUnreadable } from '../src/hooks/command-reach.ts'
 import { selfGuardReason } from '../src/hooks/self-guard.ts'
 import { simpleCommands } from '../src/hooks/shell-words.ts'
 import { paths } from '../src/store.ts'
@@ -29,7 +30,10 @@ const PIECES: readonly string[] = [
   '((1<<2))',
   'for ((i=1;i<1<<1;i++)); do :; done',
   'echo $[1<<2]',
-  'a[1<<1]=1',
+  'echo "$( (echo a) )"',
+  'echo "$(case a in (a) echo b;; esac)"',
+  'echo "$(case a in a) echo b;; esac)"',
+  'echo ${x:-$( (echo a) )}',
   'echo Q echo BQ Q',
   'echo Q echo BQ id BQ Q',
   'echo Q echo BBQ',
@@ -62,7 +66,7 @@ describe('what follows a piece of shell that has its own syntax', () => {
 
   it('is judged when it is inside the piece, as a substitution', () => {
     for (const command of COMMANDS) {
-      for (const inside of ['((echo a); X)', '((echo a) ; (X))', '(( echo a ); X )', 'echo ${x:-$(X)}', 'echo $(( 1 + $(X) ))', 'echo $[ 1 + $(X) ]', 'a[$(X)]=1', 'echo Q X Q', 'echo Q echo BQ X BQ Q','echo "$(X)"']) {
+      for (const inside of ['echo "$( (echo a); X )"', 'echo ${x:-$( (echo a); X )}', 'echo "$(case a in (a) echo b;; esac; X)"', 'echo "$(case a in a) echo b;; esac; X)"', 'echo ${x:-<(X)}', 'echo ${x:-=(X)}', 'a[ <(X) ]', '((echo a); X)', '((echo a) ; (X))', '(( echo a ); X )', 'echo ${x:-$(X)}', 'echo $(( 1 + $(X) ))', 'echo $[ 1 + $(X) ]', 'echo Q X Q', 'echo Q echo BQ X BQ Q','echo "$(X)"']) {
         assert.notEqual(guarded(restored(inside).replace('X', command)), null, `${inside} with ${command}`)
       }
     }
@@ -74,9 +78,24 @@ describe('what follows a piece of shell that has its own syntax', () => {
     assert.deepEqual(words('echo ${x:-a #b}; ls'), ['echo ${x:-a #b}', 'ls'])
     assert.equal(words('echo $((1<<2)); ls').at(-1), 'ls')
     assert.equal(words('((1<<2)); ls').at(-1), 'ls')
-    assert.equal(words('a[1<<1]=1; ls').at(-1), 'ls')
     assert.equal(words('((echo a); ls)').includes('ls'), true)
     assert.equal(words('((echo a); (ls))').includes('ls'), true)
+  })
+})
+
+describe('a line the reader cannot read to its end', () => {
+  const LONG = `((1<<2${'+1'.repeat(1100)}))`
+  const SHAPES: readonly string[] = ['a[1<<1]=1', 'a[#]=1', 'if true; then a[1<<1]=1; fi', 'for i in 1; do a[1<<1]=1; done', '{ a[1<<1]=1; }', '! a[1<<1]=1', 'b=1 a[1<<1]=1', LONG, `echo $${LONG}`]
+
+  it('is refused as unreadable, whatever follows, so that nothing after it is taken for read', () => {
+    for (const shape of SHAPES) {
+      for (const after of ['ls', 'ls -l\nls']) assert.equal(isUnreadable(`${shape}; ${after}`), true, `${shape.slice(0, 40)} then ${after}`)
+      assert.equal(isUnreadable(shape), true, shape.slice(0, 40))
+    }
+  })
+
+  it('is not taken for a line it cannot read when the index and the arithmetic are plain', () => {
+    for (const plain of ['a[1]=1; ls', 'a[i+1]=1; ls', 'echo $((1+2)); ls', '((i=1<2)); ls', 'x=1 ls', 'echo a[1<<1]; ls']) assert.equal(isUnreadable(plain), false, plain)
   })
 })
 

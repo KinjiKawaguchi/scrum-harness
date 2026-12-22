@@ -66,8 +66,20 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
     word = ''
     hasWord = false
   }
+  // The parentheses opened here and not closed yet, the `case`s that are open, and whether the next `)` ends a pattern of one.
+  let open = 0
+  let cases = 0
+  let isPattern = false
   const endCommand = (): void => {
     endWord()
+    const first = words.findIndex((one) => !BEFORE_A_COMMAND.has(one))
+    if (words[first] === 'case' && words[first + 2] === 'in' && !words.includes('esac', first + 3)) {
+      cases += 1
+      isPattern = true
+    } else if (words[first] === 'esac' && cases > 0) {
+      cases -= 1
+      isPattern = false
+    }
     if (words.length > 0 || redirects.length > 0 || inputs.length > 0 || opened !== null) {
       reader.out.push({ words, redirects, ...(inputs.length === 0 ? {} : { inputs }), ...(opened === null ? {} : { heredocs: opened }), ...(reader.scope.length === 0 ? {} : { scope: reader.scope }) })
     }
@@ -245,6 +257,7 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
         reader.index += 2
       } else if (c === '$' && next === "'") readAnsi()
       else if (c === '$' && next === '(') readDollarParenthesis()
+      else if ((c === '<' || c === '>' || c === '=') && next === '(' && close === '}') readDollarParenthesis()
       else if (c === '$' && next === '{') readBraces()
       else {
         reader.index += 1
@@ -276,6 +289,11 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
     reader.index += 1
   }
   const readDollarParenthesis = (): void => {
+    if (isLongArithmetic(source, reader.index + 1)) {
+      reader.isTooDeep = true
+      reader.index = source.length
+      return
+    }
     if (isArithmetic(source, reader.index + 1)) {
       reader.index += 1
       readArithmetic()
@@ -303,11 +321,12 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
       hasWord = true
       reader.index += 2
       readPart(']', '[')
-    } else if (c === '[' && words.length === 0 && /^[A-Za-z_]\w*$/.test(word)) {
-      word += '['
-      reader.index += 1
-      readPart(']', '[')
-      word += ']'
+    } else if (c === '[' && /^[A-Za-z_]\w*$/.test(word) && words.every((one) => BEFORE_A_COMMAND.has(one) || /^[A-Za-z_]\w*(?:\[.*\])?\+?=/s.test(one)) && isUnclearIndex(source, reader.index)) {
+      reader.isTooDeep = true
+      reader.index = source.length
+    } else if (c === '(' && !hasWord && isLongArithmetic(source, reader.index)) {
+      reader.isTooDeep = true
+      reader.index = source.length
     } else if (c === '(' && !hasWord && isArithmetic(source, reader.index)) {
       readArithmetic()
       word = ''
@@ -330,14 +349,24 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
     } else if (c === '$' && next === '(') {
       readDollarParenthesis()
       hasWord = true
-    } else if (c === ')' && nested) {
+    } else if (c === ')') {
       endCommand()
       reader.index += 1
-      return
-    } else if (c === '(' || c === ')' || c === ';' || c === '|' || (c === '&' && next !== '>')) {
+      if (isPattern) isPattern = false
+      else if (open > 0) {
+        open -= 1
+        reader.scope = reader.scope.slice(0, -1)
+      } else if (nested) return
+    } else if (c === '(' || c === ';' || c === '|' || (c === '&' && next !== '>')) {
       endCommand()
-      if (c === '(') reader.scope = [...reader.scope, `${(reader.count += 1)}g`]
-      if (c === ')') reader.scope = reader.scope.slice(0, -1)
+      if (c === '(' && !isPattern) {
+        open += 1
+        reader.scope = [...reader.scope, `${(reader.count += 1)}g`]
+      }
+      if (c === ';' && cases > 0 && (next === ';' || next === '&' || next === '|')) {
+        isPattern = true
+        reader.index += 1
+      }
       reader.index += 1
     } else if (c === '\n') {
       endCommand()
@@ -395,25 +424,47 @@ function backtickEnd(source: string, from: number): number {
 /** What a shell reads between backticks: a backslash in front of a backtick, a backslash or a dollar is taken off. */
 const unescaped = (inner: string): string => inner.replace(/\\([`\\$])/g, '$1')
 
+/** The words of the shell's syntax that a command may follow. */
+const BEFORE_A_COMMAND = new Set(['if', 'then', 'else', 'elif', 'do', 'while', 'until', '!', '{', 'time'])
+
 /** How far a parenthesis is looked for to tell `((1+2))` from a subshell in a subshell. */
 const MOST_ARITHMETIC = 2000
 
 /** Whether `((` at `index` opens arithmetic: the parenthesis that closes the second one has another right after it. */
-function isArithmetic(source: string, index: number): boolean {
-  if (source[index] !== '(' || source[index + 1] !== '(') return false
+const isArithmetic = (source: string, index: number): boolean => arithmeticAt(source, index) === 'yes'
+const isLongArithmetic = (source: string, index: number): boolean => arithmeticAt(source, index) === 'long'
+
+/** Whether `[` at `index` opens an index with a shift or a `#` in it, in front of an assignment. */
+function isUnclearIndex(source: string, index: number): boolean {
+  let level = 0
+  let isUnclear = false
+  for (let at = index; at < source.length; at += 1) {
+    if (at > index + MOST_ARITHMETIC) return isUnclear
+    const c = source[at] as string
+    if (c === '\\') at += 1
+    else if (c === '[') level += 1
+    else if (c === ']') level -= 1
+    else if (c === '#' || (c === '<' && source[at + 1] === '<')) isUnclear = true
+    if (level === 0) return isUnclear && /^\]\+?=/.test(source.slice(at, at + 3))
+  }
+  return false
+}
+
+function arithmeticAt(source: string, index: number): 'yes' | 'no' | 'long' {
+  if (source[index] !== '(' || source[index + 1] !== '(') return 'no'
   let level = 1
   for (let at = index + 2; at < source.length && at < index + MOST_ARITHMETIC; at += 1) {
     const c = source[at] as string
     if (c === '\\') at += 1
     else if (c === "'" || c === '"') {
       const end = source.indexOf(c, at + 1)
-      if (end === -1) return false
+      if (end === -1) return 'no'
       at = end
     } else if (c === '(') level += 1
     else if (c === ')') level -= 1
-    if (level === 0) return source[at + 1] === ')'
+    if (level === 0) return source[at + 1] === ')' ? 'yes' : 'no'
   }
-  return false
+  return index + MOST_ARITHMETIC < source.length ? 'long' : 'no'
 }
 
 /** The index after any lines continued with a backslash that start at `index`. */
