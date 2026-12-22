@@ -60,16 +60,21 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
   // The words of the command that had a quote or a backslash in them: `"esac"` is no end of a `case`.
   const quoted = new Set<number>()
   let isWordQuoted = false
-  // Whether what is read stands between `[[` and `]]`, where zsh takes a `#` for a part of a pattern.
+  // The parentheses opened here and not closed yet.
+  let open = 0
+  // Whether what is read stands between `[[` and `]]` (a `]]` in a parenthesis of the pattern does not end it), where zsh takes a `#` for a part of a pattern.
   let isInTest = false
+  let testOpen = 0
   const endWord = (): void => {
     if (!hasWord) return
     if (target === 'redirect') redirects.push(word)
     else if (target === 'input') inputs.push(word)
     else if (target === 'word') {
       if (isWordQuoted) quoted.add(words.length)
-      else if (word === '[[') isInTest = true
-      else if (word === ']]') isInTest = false
+      else if (word === '[[') {
+        if (!isInTest) testOpen = open
+        isInTest = true
+      } else if (word === ']]' && open <= testOpen) isInTest = false
       words.push(word)
     }
     target = 'word'
@@ -77,8 +82,6 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
     hasWord = false
     isWordQuoted = false
   }
-  // The parentheses opened here and not closed yet.
-  let open = 0
   /**
    * A `case` in a substitution: its patterns end in a `)` too, and the shells have so many ways to write one that the end of the substitution is not looked for. The word counts in any place of the
    * command, since zsh takes a command after more words than the reader knows. What makes it one is the `in` or the `{` after its word, on the same line or a later one, or a word that is a substitution.
@@ -436,13 +439,19 @@ function backtickEnd(source: string, from: number): number {
 const unescaped = (inner: string): string => inner.replace(/\\([`\\$])/g, '$1')
 
 /**
- * Whether the shells differ on `#` at `index`, where a word could start: it opens a comment after a blank, a line break, `;`, `&` or `)`, but zsh takes it for a part of a pattern after a parenthesis or a `|`
- * (`*(#qN)`, `[[ a == (#i)A ]]`), and after a redirection such as `2>&1` it goes on with a word.
+ * Whether the shells differ on `#` at `index`, where a word could start: it opens a comment after a blank, a line break, `;` or `&`, but zsh takes it for a part of a pattern after a parenthesis or a `|`
+ * (`*(#qN)`, `[[ a == (#i)A ]]`), and after a redirection such as `2>&1` or a process substitution it goes on with a word.
  */
 function isUnclearComment(source: string, index: number): boolean {
-  if (index > 0 && !/[ \t\n;&)]/.test(source[index - 1] as string)) return true
-  let before = index - 1
-  while (before >= 0 && (source[before] === ' ' || source[before] === '\t')) before -= 1
+  // A line continued with a backslash is no break: what stands in front of it is.
+  const joined = (at: number): number => {
+    let before = at
+    while (source[before] === '\n' && source[before - 1] === '\\') before -= 2
+    return before
+  }
+  let before = joined(index - 1)
+  if (before >= 0 && !/[ \t\n;&]/.test(source[before] as string)) return true
+  while (before >= 0 && (source[before] === ' ' || source[before] === '\t')) before = joined(before - 1)
   return source[before] === '(' || source[before] === '|'
 }
 
