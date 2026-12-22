@@ -215,16 +215,44 @@ describe('what the guard keeps an agent from while the owner\'s messages are on'
       `python3 -c "import os,json;json.dump({}, open(os.environ['D']+'/talk/applied-settings.json','r+'))"`, `python3 -c "import os,json;json.dump({}, open(os.environ['D']+'/talk/applied-settings.json', 'w'))"`,
       `ruby -e "File.open(ENV['D'] + '/talk/applied-settings.json', 'w:UTF-8')"`, `python3 -c "import os,json;json.dump({}, open(os.environ['D']+'/talk/applied-settings.json','+w'))"`,
       `python3 -c "import os,json;json.dump({}, open(os.environ['D']+'/talk/applied-settings.json','+rb'))"`, `python3 -c "import os;os.system('echo x=>/tmp/y/applied-settings.json')"`,
+      `python3 -c "import json;json.dump({}, open('config.json','w'))"`, `node -e "const port=process.env.PORT; require('fs').writeFileSync('config.json', '{}')"`, `node -e "require('fs').writeFileSync('config.json','{}')"`,
+      `python3 -c "import os;os.replace('/tmp/x', os.environ['D']+'/talk/applied-settings.json')"`, `node -e "require('fs').createWriteStream(process.env.D+'/talk/held-delegations.json').end('{}')"`,
+      `node -e "require('fs').renameSync('/tmp/x', process.env.D+'/config.json')"`, `node -e "const fs=require('fs');fs.closeSync(fs.openSync(process.env.D+'/config.json','w'))"`,
+      `python3 -c "import os;m='w';h=open(os.environ['D']+'/talk/applied-settings.json', m)"`, `python3 -c "import os;h=open(os.environ['D']+'/talk/applied-settings.json', mode=os.environ['M'])"`,
+      `python3 -c "import os,subprocess;subprocess.run(['cp','/tmp/x',os.environ['D']+'/talk/applied-settings.json'])"`, `node -e "require('child_process').execSync('cp /tmp/x ' + process.env.D + '/config.json')"`,
+      `python3 -c "import os;os.system('echo x > ' + os.environ['D'] + '/config.json')"`, `python3 -c "import shutil,os;shutil.copy('/tmp/x', os.environ['D']+'/config.json')"`,
+      "python3 - <<'EOF'\nimport os\nopen('/h/talk/applied-settings.json', 'w').write('x')\nEOF", "python3 - <<'EOF'\nimport os\nos.replace('/tmp/x', '/h/talk/held-delegations.json')\nEOF",
+      `python3 <<< "open('/h/talk/applied-settings.json','w')"`, `python3 - <<'EOF'\n${'# config.json\n'.repeat(MOST_INTERPRETER_CODE)}EOF`, `echo "require('fs').writeFileSync('/h/config.json','x')" | node`, `echo "import os;os.replace('/tmp/x','/h/config.json')" | python3 -`,
+      "node - <<'EOF'\nrequire('fs').createWriteStream('/h/talk/applied-settings.json')\nEOF", "ruby <<'EOF'\nFile.rename('/tmp/x', '/h/config.json')\nEOF",
       `python3 -c "${'#'.repeat(MOST_INTERPRETER_CODE + 1)}"`, `node -e "${'1;'.repeat(MOST_INTERPRETER_CODE)}"`,
     ])
       assert.notEqual(selfGuardReason(bash(command), p), null, command)
     for (const command of [
       `python3 -c "print(open('applied-settings.json').read())"`, `python3 -c "import os;print(open(os.environ['D']+'/talk/applied-settings.json').read())"`, `node -e "console.log(require('fs').readFileSync(process.env.D+'/talk/applied-settings.json','utf8'))"`,
-      `python3 -c "import json;json.dump({}, open('config.json','w'))"`, `python3 -c "import os;open(os.environ['D']+'/tsconfig.json','w')"`, `node -e "require('fs').writeFileSync(process.env.D+'/jsconfig.json','{}')"`,
-      `node -e "const port=process.env.PORT; require('fs').writeFileSync('config.json', '{}')"`, `node -e "console.log(JSON.parse(require('fs').readFileSync(process.env.D+'/talk/applied-settings.json','utf8')).map(k=>k))"`,
-      `python3 -c "print(list(map(lambda k: k, open('applied-settings.json'))))"`, `python3 -c "${'#'.repeat(MOST_INTERPRETER_CODE)}"`, `node -e "require('fs').writeFileSync('config.json','{}')"`,
+      `python3 -c "import os;open(os.environ['D']+'/tsconfig.json','w')"`, `node -e "require('fs').writeFileSync(process.env.D+'/jsconfig.json','{}')"`,
+      `node -e "console.log(JSON.parse(require('fs').readFileSync(process.env.D+'/talk/applied-settings.json','utf8')).map(k=>k))"`,
+      `python3 -c "print(list(map(lambda k: k, open('applied-settings.json'))))"`, `python3 -c "print(open('/h/config.json', encoding='utf8').read())"`, `node -e "console.log(require('/h/config.json'))"`,
+      "python3 - <<'EOF'\nimport json\nprint(json.load(open('/h/talk/applied-settings.json')))\nEOF", "python3 - <<'EOF'\nprint(1)\nEOF", `python3 - <<'EOF'\n${'print(1)\n'.repeat(MOST_INTERPRETER_CODE)}EOF`, `echo "print(open('/h/config.json').read())" | python3 -`, `python3 script.py`, "python3 - <<'EOF'\nopen('/tmp/notes.txt','w').write('x')\nEOF", `python3 -c "${'#'.repeat(MOST_INTERPRETER_CODE)}"`,
     ])
       assert.equal(selfGuardReason(bash(command), p), null, command)
+  })
+
+  it('judges the code a line gives on an interpreter\'s input once, however many interpreters the line has, and in a time a hook has', () => {
+    const line = `${'node;'.repeat(2000)}python3 - <<'EOF'\n${'open('.repeat(4000)}'q' config.json\nEOF`
+    const started = Date.now()
+    selfGuardReason(bash(line), p)
+    assert.ok(Date.now() - started < 3000, `took ${Date.now() - started} ms`)
+    assert.notEqual(selfGuardReason(bash(`${'node;'.repeat(3000)}python3 - <<'EOF'\nopen('/h/config.json','w')\nEOF`), p), null)
+    assert.equal(selfGuardReason(bash(`python3 -c "import json;print(json.dumps(json.load(open('config.json'))))"`), p), null)
+  })
+
+  it('says why interpreter code that names a file of the guard is refused, and the way out', () => {
+    for (const command of [`python3 -c "open('/h/config.json','w')"`, `node -e "require('fs').renameSync('/tmp/x', '/h/talk/applied-settings.json')"`, "python3 - <<'EOF'\nopen('/h/config.json','w')\nEOF"]) {
+      const reason = selfGuardReason(bash(command), p) ?? ''
+      assert.match(reason, /names a file of the guard \(config\.json, applied-settings\.json or held-delegations\.json\) and does more than read it/, command)
+      assert.match(reason, /Write or Edit tool instead/, command)
+    }
+    assert.doesNotMatch(selfGuardReason(bash(`echo x > ${p.dir}/config.json`), p) ?? '', /Write or Edit tool instead/)
   })
 
   it('refuses a write of what was found of who holds a delegation (`talk/held-delegations.json`), as it does of the settings it is read beside', () => {
