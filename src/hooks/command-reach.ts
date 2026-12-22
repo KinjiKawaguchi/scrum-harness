@@ -74,28 +74,29 @@ const nonOptions = (words: readonly string[]): readonly string[] => words.filter
 
 /** What a command is, once what runs it is taken off: the assignments in front of it, `sudo`, `env`, `nohup` and the like; and which of those stood in front. */
 export function unwrap(words: readonly string[]): { readonly rest: readonly string[]; readonly wrappers: ReadonlySet<string> } {
-  let rest = words
+  // The position moves along `words`, and the rest is cut out once at the end: cutting it again for each wrapper or assignment takes time that grows with the square of their number.
+  let at = 0
   const wrappers = new Set<string>()
-  while (rest.length > 0) {
-    const first = rest[0] as string
-    if (isAssignment(first)) rest = rest.slice(1)
+  while (at < words.length) {
+    const first = words[at] as string
+    if (isAssignment(first)) at += 1
     else if (WRAPPERS.has(basename(first))) {
       wrappers.add(basename(first))
       const valued = WRAPPERS.get(basename(first)) as ReadonlySet<string>
-      const arguments_ = rest.slice(1)
+      const from = at + 1
       let start = 0
-      while (start < arguments_.length) {
-        const word = arguments_[start] as string
+      while (from + start < words.length) {
+        const word = words[from + start] as string
         if (word.startsWith('-')) start += PAIR_OPTIONS.get(basename(first))?.has(word) === true ? 3 : valued.has(word) ? 2 : 1
         else if (isAssignment(word) || (basename(first) === 'timeout' && /^\d+[smhd]?$/.test(word))) start += 1
         else break
       }
       const replaced = OWN_WORD_REPLACED_BY.get(basename(first))
-      const own = replaced !== undefined && arguments_.slice(0, start).some((word) => replaced.has(word)) ? 0 : (OWN_WORDS.get(basename(first)) ?? 0)
-      rest = arguments_.slice(Math.min(start + own, arguments_.length))
+      const own = replaced !== undefined && words.slice(from, from + start).some((word) => replaced.has(word)) ? 0 : (OWN_WORDS.get(basename(first)) ?? 0)
+      at = Math.min(from + start + own, words.length)
     } else break
   }
-  return { rest, wrappers }
+  return { rest: at === 0 ? words : words.slice(at), wrappers }
 }
 
 export const effective = (words: readonly string[]): readonly string[] => unwrap(words).rest

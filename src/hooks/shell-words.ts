@@ -11,6 +11,8 @@ const SUBSTITUTION = '$()'
 
 /** How deep substitutions may stand in one another before the line is no longer read. A line that goes deeper is not read at all and is one command, `TOO_DEEP`. */
 export const MOST_DEPTH = 64
+/** The longest Bash command a session of the team may run: a longer one is refused before any guard reads it, so that no guard's reading can take longer than the hook has. */
+export const MOST_COMMAND_CHARACTERS = 200_000
 /** The word of the command that stands for a line nested deeper than `MOST_DEPTH`: no real word has a NUL in it. */
 export const TOO_DEEP = '\u0000too-deep'
 
