@@ -13,6 +13,7 @@ import type { PriorityChoice } from "./PriorityChoice.js";
 import type { RuntimeDecision } from "./RuntimeDecision.js";
 import type { RuntimeMessage } from "./RuntimeMessage.js";
 import type { RuntimeMessageFromAgent } from "./RuntimeMessageFromAgent.js";
+import type { TicketElsewhere } from "./TicketElsewhere.js";
 import type { Timestamp } from "./Timestamp.js";
 import type { WorkStatus } from "./WorkStatus.js";
 
@@ -40,7 +41,12 @@ figures?: Array<KpiFigure>,
  * What the views of the teams below this team's unit say of members they need (`NeedsBelow`), one entry for each team that
  * says so. Left out for a runtime that does not list `NEEDS_BELOW_FEATURE`, and when no team below does.
  */
-needsMembersBelow?: Array<NeedsBelow>, } | { "op": "decide", decision: RuntimeDecision, } | { "op": "tokenUsage", days: number, } | { "op": "activity", since: Timestamp, limit: number, } | { "op": "participantMetrics", days: number, utcOffsetMinutes?: number, } | { "op": "members" } | { "op": "tickets" } | { "op": "talkSettings" } | { "op": "applySettings" } & ApplySettings | { "op": "prioritize", target: string, priority: PriorityChoice, by: Id, byParticipant?: string, } | { "op": "moveTicket", target: string, status: WorkStatus, from: string, } | { "op": "createTicket" } & NewTicket | { "op": "message" } & RuntimeMessage | { "op": "conversation", after?: string, limit: number, waitSeconds?: number, } | { "op": "ask", from: string, 
+needsMembersBelow?: Array<NeedsBelow>, 
+/**
+ * The tickets the live sessions of the org's other teams work on (`TicketElsewhere`), each with its team and the time of the
+ * view it is read from. Left out for a runtime that does not list `TICKETS_ELSEWHERE_FEATURE`, and when there is none.
+ */
+ticketsElsewhere?: Array<TicketElsewhere>, } | { "op": "decide", decision: RuntimeDecision, } | { "op": "tokenUsage", days: number, } | { "op": "activity", since: Timestamp, limit: number, } | { "op": "participantMetrics", days: number, utcOffsetMinutes?: number, } | { "op": "members" } | { "op": "tickets" } | { "op": "talkSettings" } | { "op": "applySettings" } & ApplySettings | { "op": "prioritize", target: string, priority: PriorityChoice, by: Id, byParticipant?: string, } | { "op": "moveTicket", target: string, status: WorkStatus, from: string, } | { "op": "createTicket" } & NewTicket | { "op": "message" } & RuntimeMessage | { "op": "conversation", after?: string, limit: number, waitSeconds?: number, } | { "op": "ask", from: string, 
 /**
  * The idempotency key of the write (see `is_write_id`): sent only to a runtime that lists `writeId` in `features`.
  */
