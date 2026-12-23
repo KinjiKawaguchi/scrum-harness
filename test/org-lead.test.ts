@@ -186,6 +186,23 @@ describe('the lead follows the newest verified definition the harness keeps', ()
     assert.equal(roleOf('LeadB', config()), 'techlead')
   })
 
+  it('is not a member as well when two agents of the team trade labels in a version for which no settings are handed', () => {
+    const agentsOf = (one: string, two: string): readonly Obj[] => [{ id: 'lead-a', label: one, unit: 'app' }, { id: 'lead-b', label: two, unit: 'app' }]
+    const versioned = (version: number, agents: readonly Obj[]): Obj => ({
+      ...body(version, 'lead-a'), agents,
+      units: [{ id: 'app', label: 'App', head: 'lead-a', team: { node: 'https://host.example', owner: 'owner', participants: { alice: 'owner', 'lead-a': 'lead-a', 'lead-b': 'lead-b' } } }],
+    })
+    const settings: Obj = { owner: 'owner', participants: [{ name: 'alice', kind: 'member', id: 'owner' }, { name: 'lead-a', kind: 'agent', id: 'lead-a' }, { name: 'lead-b', kind: 'agent', id: 'lead-b' }], talkCustody: ['hardware'] }
+    const deps: RuntimeDeps = { p, config: talkConfig(baseConfig, w), now: NOW, ports: fakePorts(), spawnRefresh: () => undefined, spawnUsageIndex: () => undefined }
+    const call = (request: Obj): unknown => JSON.parse(runRuntime(JSON.stringify({ runtime: 'agency-runtime/1', org: 'acme', team: 'app', ...request }), deps).stdout)
+    assert.deepEqual(call({ op: 'applySettings', settings, definition: w.signedDefinition(versioned(5, agentsOf('One', 'Two'))) }), { result: { applied: 5 } })
+    assert.deepEqual(config().members, ['Two'])
+    call({ op: 'view', definition: w.signedDefinition(versioned(6, agentsOf('Two', 'One'))) })
+    assert.equal(config().techlead, 'Two')
+    assert.equal(config().members.some((name) => name.toLowerCase() === 'two'), false)
+    assert.equal(roleOf('Two', config()), 'techlead')
+  })
+
   it('is read for the unit the team is: the same kept definition gives another team its own lead', () => {
     const settings: Obj = { owner: 'owner', participants: [{ name: 'alice', kind: 'member', id: 'owner' }], talkCustody: ['hardware'] }
     const deps: RuntimeDeps = { p, config: talkConfig(baseConfig, w), now: NOW, ports: fakePorts(), spawnRefresh: () => undefined, spawnUsageIndex: () => undefined }
@@ -246,6 +263,25 @@ describe('the sessions under a label that two agents have, which leaves them out
 
   it('leave a session outside the team alone', () => {
     assert.equal(decision(taken([{ participant: 'swe', id: 'swe', label: 'LeadA' }]), 'Stranger'), undefined)
+  })
+})
+
+describe('the ticket worker the definition lists for the team', () => {
+  const KEYS = mkdtempSync(join(tmpdir(), 'scrum-worker-keys-'))
+  writeFileSync(join(KEYS, 'one.key'), 'made-up')
+  const file = parseConfig({ ...baseConfig, techlead: 'FileLead', members: ['SWE1'], launch: { tmuxSession: 's', defaults: { model: 'small-model', effort: 'low' }, members: {}, ticket: { worktrees: '/work/tickets', repos: { app: '/work/app' }, agent: 'Worker', maxSessions: 2, branchPrefix: 'ticket/', handoffLabel: 'merge-ready' } }, mergeNotice: { logins: ['merge-bot'], label: 'merge-ready', keyDirs: [KEYS] } }) as Config
+  const state: AppliedState = { kind: 'read', record: { version: 7, settings: { owner: 'owner', participants: [], talkCustody: [], lead: { id: 'lead-a', label: 'LeadA' }, agents: [{ participant: 'worker', id: 'worker', label: 'Worker' }, { participant: 'swe', id: 'swe', label: 'SWE9' }] } as never } }
+  const taken = withOperations(file, state, SECTION_READERS)
+  const p = paths(mkdtempSync(join(tmpdir(), 'scrum-worker-store-')))
+
+  it('is kept from a guarded key although it is no member', () => {
+    assert.deepEqual(taken.members, ['SWE9'])
+    const deps: HookDeps = {
+      p, config: taken, now: new Date(), identity: { sessionId: 'sid-worker', name: 'Worker', pid: null },
+      ports: { actions: fakePorts().actions, code: fakePorts().code, sessions: fakePorts().sessions }, spawnRefresh: () => undefined, spawnMoveRefused: () => undefined, spawnCheckpoint: () => undefined,
+    }
+    const result = handleHook('PreToolUse', { tool_name: 'Bash', tool_input: { command: `cat ${KEYS}/one.key` } }, deps)
+    assert.equal((result.stdout as { hookSpecificOutput?: { permissionDecision?: string } } | undefined)?.hookSpecificOutput?.permissionDecision, 'deny')
   })
 })
 

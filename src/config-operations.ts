@@ -138,8 +138,10 @@ export function withOperations(config: Config, state: AppliedState, readers: Sec
   const lead = leadFrom(rawLead, config)
   const leading: Config = lead === null ? config : { ...config, techlead: lead }
   const agents = applied.settings.agents ?? []
-  // The definition's lead is one agent, known by its id: another agent whose id or participant name is spelled like the lead's label is a member all the same.
-  const members = readMembers(leading, lead, lead === null ? agents : agents.filter((agent) => agent.id !== (rawLead as { id?: unknown }).id), (rawLead as { isShared?: unknown } | null)?.isShared === true ? namedBy(rawLead) : null)
+  // The definition's lead is one agent, known by its id: another agent whose id or participant name is spelled like the lead's label is a member all the same. The labels kept with the
+  // applied settings can be older than the lead: an agent that still has the lead's label there is left out, since the session of that name is the lead's.
+  const isLead = (agent: AppliedAgent): boolean => lead !== null && (agent.id === (rawLead as { id?: unknown }).id || agent.label?.toLowerCase() === lead.toLowerCase())
+  const members = readMembers(leading, lead, agents.filter((agent) => !isLead(agent)), (rawLead as { isShared?: unknown } | null)?.isShared === true ? namedBy(rawLead) : null)
   if (Object.keys(workingSettings).length === 0 && members === null && lead === null) return config
   const isMembersTaken = members !== null && members.names.length > 0
   const ticketAgent = leading.launch?.ticket?.agent
