@@ -8,6 +8,8 @@ import { emptyChoices } from './empty.ts'
 import { evaluateEmpty } from './empty-findings.ts'
 import { epicViews } from './epic.ts'
 import { evaluateEpicStalls } from './epic-findings.ts'
+import { isRisingToUpperLead } from '../otherteams/rise.ts'
+import type { LeadToldRecord } from '../otherteams/tell.ts'
 import { evaluateOwnerUnanswered, type UnansweredMessage } from './owner-unanswered.ts'
 import { evaluateLeadSilent } from './silent.ts'
 import { evaluateMainRed } from '../mainwatch/evaluate.ts'
@@ -35,9 +37,14 @@ export type AlertInput = {
   readonly ticketSessions?: readonly TicketSession[]
   /** The owner's messages that no agent has answered, for the owner's notice of one that waits too long */
   readonly talkUnanswered?: readonly UnansweredMessage[]
+  /** What the team kept of telling the lead above of its findings, for whether what its lead leaves unanswered rises there first */
+  readonly leadTold?: LeadToldRecord | null
   readonly config: Config
   readonly now: Date
 }
+
+/** What the lead leaves unanswered reaches the owner at once, unless it rises to the lead above first: then the finding stays the lead's and the lead above carries it on. */
+const toTheOwnerUnless = (rises: boolean, evaluation: AlertEvaluation): AlertEvaluation => (rises ? { ...evaluation, owner: [] } : evaluation)
 
 const NOTHING: AlertEvaluation = { findings: [], owner: [] }
 
@@ -53,7 +60,8 @@ export function evaluateAlerts(input: AlertInput): AlertEvaluation {
   const red = evaluateMainRed(input.mainChecks ?? null, config, now, input.readerGate)
   const capacity = evaluateCapacity(input.ticketCapacity ?? null, config, now)
   const prompts = evaluateTicketPrompts(input.ticketSessions ?? [], config, now)
-  const silent = evaluateLeadSilent(alerts.silent, config, now)
-  const unanswered = evaluateOwnerUnanswered(input.talkUnanswered ?? [], config, now)
+  const rises = isRisingToUpperLead(config, input.leadTold)
+  const silent = toTheOwnerUnless(rises, evaluateLeadSilent(alerts.silent, config, now))
+  const unanswered = toTheOwnerUnless(rises, evaluateOwnerUnanswered(input.talkUnanswered ?? [], config, now))
   return { findings: [...stalls.findings, ...empties.findings, ...red.findings, ...capacity.findings, ...unanswered.findings, ...silent.findings], owner: [...stalls.owner, ...empties.owner, ...red.owner, ...capacity.owner, ...prompts.owner, ...unanswered.owner, ...silent.owner] }
 }

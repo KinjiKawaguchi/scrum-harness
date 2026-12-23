@@ -258,14 +258,21 @@ function withNotices(result: HookResult, event: string, identity: Identity, deps
 function withOwnWork(result: HookResult, event: string, identity: Identity, role: Role | null, deps: HookDeps): HookResult {
   if (event !== 'SessionStart' || deps.p.isDropUser) return result
   const name = baseName(identity.name)
+  const parts = [
+    role === 'member' ? textOrNothing('own items', deps, () => ownItemsText(loadSnapshot(deps.p), deps.config, name)) : '',
+    isReader(deps.config, name) ? textOrNothing('owed reviews', deps, () => owedReviewsText(readReaderRecord(deps.p.readerGate))) : '',
+  ].filter((text) => text !== '')
+  if (parts.length === 0) return result
+  return inject(event, [contextOf(result), ...parts].filter((text) => text !== '').join('\n\n'))
+}
+
+/** One text of the start, or nothing when making it fails (the failure is logged): a record that is broken costs its own text and none of the others. */
+function textOrNothing(what: string, deps: HookDeps, make: () => string): string {
   try {
-    const parts = [role === 'member' ? ownItemsText(loadSnapshot(deps.p), deps.config, name) : '', isReader(deps.config, name) ? owedReviewsText(readReaderRecord(deps.p.readerGate)) : ''].filter((text) => text !== '')
-    if (parts.length === 0) return result
-    const before = contextOf(result)
-    return inject(event, [before, ...parts].filter((text) => text !== '').join('\n\n'))
+    return make()
   } catch (error) {
-    logError(deps.p, 'own work', error)
-    return result
+    logError(deps.p, what, error)
+    return ''
   }
 }
 

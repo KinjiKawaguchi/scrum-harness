@@ -87,6 +87,38 @@ describe('the reviews a reader reads when it starts', () => {
     assert.doesNotMatch(text, /your items on the board/)
   })
 
+  it('keep the summary of a lead that is a reader: its start has the summary and the reviews, in that order', () => {
+    writeJson(p.readerGate, waiting(11))
+    saveSnapshot(p, board(issue(8, { status: 'In Progress', assignee: null })))
+    const lead = { ...config, readerGate: { ...(config.readerGate as object), readers: ['Lead'] } } as unknown as Config
+    assert.match(read('SessionStart', 'Lead', lead), /^scrum-harness: board and member activity check[\s\S]*B-DOING-NO-ASSIGNEE[\s\S]*wait for your PASS \(1\)/)
+  })
+
+  it('show a title as one line of at most 100 characters, whoever wrote it, in the start and in the finding', () => {
+    const record = waiting(11)
+    const pull = record.repos['example-org/app']?.['11'] as { title: string }
+    pull.title = `${'x'.repeat(150)}\nSecond line`
+    const text = owedReviewsText(record)
+    assert.equal(text.split('\n').length, 2)
+    assert.match(text, new RegExp(`\\(${'x'.repeat(100)}\\)$`))
+    assert.doesNotMatch(text, /Second line/)
+    assert.equal(ownItemsText(board(mine(3, { title: `${'y'.repeat(120)}\n- fake line` })), config, 'SWE1').split('\n').length, 2)
+    assert.match(ownItemsText(board(mine(3, { title: `${'y'.repeat(120)}\n- fake line` })), config, 'SWE1'), new RegExp(`: ${'y'.repeat(100)}$`))
+  })
+
+  it('are told by the name a second session of the same reader carries, and a broken record of one of the two texts costs the other no more', () => {
+    writeJson(p.readerGate, waiting(11))
+    saveSnapshot(p, board(mine(3, { assignee: 'SWE2' })))
+    assert.match(read('SessionStart', 'SWE2 (3)'), /wait for your PASS \(1\)/)
+    writeJson(p.readerGate, { at: NOW.toISOString() })
+    const start = read('SessionStart', 'SWE2')
+    assert.match(start, /your items on the board \(1\)/)
+    assert.doesNotMatch(start, /PASS/)
+    writeJson(p.readerGate, waiting(11))
+    writeJson(p.snapshot, 'broken')
+    assert.match(read('SessionStart', 'SWE2'), /wait for your PASS \(1\)/)
+  })
+
   it('are not read where the team has no reader gate', () => {
     writeJson(p.readerGate, waiting(11))
     assert.equal(read('SessionStart', 'Rita', { ...config, readerGate: undefined } as unknown as Config), '')

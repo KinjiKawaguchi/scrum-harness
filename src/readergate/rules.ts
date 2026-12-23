@@ -1,6 +1,7 @@
 import { SCRUM_CLI } from '../cli-path.ts'
 import type { Config } from '../config.ts'
 import { makeFinding, type Finding } from '../findings/types.ts'
+import { titleLine } from '../title-line.ts'
 import type { ReaderRecord } from './record.ts'
 
 export const READER_RULE = 'M-READER-WAITS'
@@ -32,7 +33,7 @@ export function lintReaderWaits(record: ReaderRecord | null, config: Config, now
           keySuffix: pull.head,
           severity: 'medium',
           minutes,
-          message: `${subject} (head ${pull.head.slice(0, 12)}) is green and has waited ${minutes} minutes for the PASS of ${readers}: ${pull.title}`,
+          message: `${subject} (head ${pull.head.slice(0, 12)}) is green and has waited ${minutes} minutes for the PASS of ${readers}: ${titleLine(pull.title)}`,
           fix: `Send ${readers} the pull request and its head (SendMessage). If one of them is reading it, run ${SCRUM_CLI} ack ${READER_RULE} ${subject} --for 2h --reason "${readerAckReason(subject)}"`,
         }),
       ]
@@ -49,7 +50,7 @@ export function readerWork(record: ReaderRecord | null): readonly string[] {
   return Object.entries(record.repos)
     .flatMap(([repo, waiting]) => Object.entries(waiting).map(([number, pull]) => ({ subject: `${repo}#${number}`, pull })))
     .sort((a, b) => Date.parse(a.pull.since) - Date.parse(b.pull.since))
-    .map(({ subject, pull }) => `${subject} (${pull.title})`)
+    .map(({ subject, pull }) => `${subject} (${titleLine(pull.title)})`)
 }
 
 /** Why an acknowledgement of the rule is refused, or null: the reason is the fixed phrase for the pull request, and it lasts at most two hours. */
