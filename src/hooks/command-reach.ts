@@ -185,15 +185,25 @@ function envString(words: readonly string[]): string | null {
   if (found === -1) return null
   const word = rest[found] as string
   // The letter stands alone, behind others (`-vS`), or with the string stuck to it.
-  if (word === '--split-string' || word.endsWith('S') && /^-[0a-zA-Z]*S$/.test(word)) return rest[found + 1] ?? null
-  return word.startsWith('--split-string=') ? word.slice('--split-string='.length) : word.slice(word.indexOf('S') + 1)
+  // The words behind the string are the arguments of its command.
+  const isAlone = word === '--split-string' || /^-[0a-zA-Z]*S$/.test(word)
+  if (isAlone && rest[found + 1] === undefined) return null
+  const string = isAlone ? (rest[found + 1] as string) : word.startsWith('--split-string=') ? word.slice('--split-string='.length) : word.slice(word.indexOf('S') + 1)
+  return [string, ...rest.slice(found + (isAlone ? 2 : 1))].join(' ')
 }
+
+/** Whether a word is the input of the command itself under the name of a file, or a pattern that can be it. */
+const isInputFile = (word: string): boolean => /^(?:(?:\.{0,2}\/+)*(?:dev|proc)\/.*|(?:\.{1,2}\/+)+)?(?:stdin|fd\/+\d+)$/i.test(word) || /^(?:\.{0,2}\/+)*(?:dev|proc)\/.*[*?[]/i.test(word)
+
+/** Whether the file that a shell is given to run is its input: a number alone is one where the working folder is `/dev/fd`. */
+const runsInputFile = (arguments_: readonly string[]): boolean => arguments_.some(isInputFile) || /^(?:\.{1,2}\/+)*\d+$/.test(namedFiles(arguments_)[0] ?? '')
 
 /** Whether a shell takes its commands from its input: no string, no script file (or `-s`), so what it runs is in a pipe, a here-document or a here-string. */
 function readsItsInput(arguments_: readonly string[]): boolean {
   if (arguments_.some((word) => word === '--version' || word === '--help' || word === '-V')) return false
   if (arguments_.some((word) => /^-[a-zA-Z]*s[a-zA-Z]*$/.test(word))) return true
-  return namedFiles(arguments_).every((word) => word === '-')
+  // A word behind `-o` or `--rcfile` is the value of the option, not a file to run.
+  return namedFiles(arguments_.filter((word, index) => !/^\+./.test(word) && !/^(?:[-+][A-Za-z]*[oO]|--?(?:rcfile|init-file|emulate))$/.test(arguments_[index - 1] ?? ''))).every((word) => word === '-')
 }
 
 /** The words that name a file: the ones that are not options, and not the word `()` that the reader puts where a process substitution stood (its output is the shell's input, not a file). */
@@ -228,16 +238,18 @@ function parallelCommands(arguments_: readonly string[]): { readonly items: read
  * that is not an option. A name of an option (`-o errexit`, `-O extglob`) stands behind the letters or stuck to them, which the shells do not all take the same way, so each word it can be is given.
  */
 export function shellStrings(arguments_: readonly string[]): readonly number[] {
+  // What stands in front of the first option with a `c` does not matter: it may be an option with a value (`--emulate sh`) or an expansion that is empty.
+  const from = Math.max(0, arguments_.findIndex((word) => /^[-+][A-Za-z]*c/.test(word)))
   const lastOf = (skipsNames: boolean): { readonly at: number; readonly hasString: boolean } => {
     let hasString = false
-    let at = 0
+    let at = from
     for (; at < arguments_.length; at += 1) {
       const word = arguments_[at] as string
       if (word === '--' || word === '-') return { at: at + 1, hasString }
       if (!/^[-+]./.test(word)) break
       if (word.startsWith('--')) at += word === '--rcfile' || word === '--init-file' ? 1 : 0
       else {
-        if (word.startsWith('-') && word.includes('c')) hasString = true
+        if (word.includes('c')) hasString = true
         if (skipsNames) at += (word.match(/o/gi) ?? []).length
       }
     }
@@ -270,16 +282,27 @@ function handedOn(command: SimpleCommand, depth: number): readonly SimpleCommand
   const isFilled = (index: number): boolean => command.filled?.includes(index + behind_) === true
   // A shell can stand anywhere behind another program (`find -exec sh -c`, `arch sh -c`), with its string filled in all the same.
   const isAnyShellFilled = command.filled !== undefined && command.words.some((word, index) => SHELLS.has(nameOf(programWord(word))) && shellStrings(command.words.slice(index + 1)).some((at) => command.filled?.includes(index + 1 + at)))
-  const innerOf = (text: string): readonly SimpleCommand[] => [...inner(text), ...(command.filled?.some((index) => (command.words[index] ?? '').includes(text)) === true ? [UNREAD] : [])]
-  const viaEnv = [...(isAnyShellFilled ? [UNREAD] : []), ...(string === null ? [] : innerOf(string)), ...(flockString === null ? [] : innerOf(flockString))]
+  // `eval` behind a word that runs what follows it (`noglob`, `repeat 2`, an empty expansion); a tool that shows text only names it.
+  const isEvalFilled = command.filled !== undefined && !TEXT_TOOLS.has(basename(words[0] ?? '')) && command.words.some((word, index) => nameOf(word) === 'eval' && command.filled?.some((at) => at > index) === true)
+  const innerOf = (text: string): readonly SimpleCommand[] => [...inner(text), ...(command.filled?.some((index) => (command.words[index] ?? '').includes(text) || text.includes(command.words[index] ?? '')) === true ? [UNREAD] : [])]
+  const viaEnv = [...(isAnyShellFilled || isEvalFilled ? [UNREAD] : []), ...(string === null ? [] : innerOf(string)), ...(flockString === null ? [] : innerOf(flockString))]
   if (SHELLS.has(name)) {
+    // Braces with a list put other words in their place, so which one is the string is not in the text. Without an option there is none (`bash {a,b}.sh`).
+    const isListed = (word: string, index: number): boolean => /\{.*(?:,|\.\.).*\}/s.test(word) && command.expanding?.includes(index + 1 + behind_) === true
+    if (arguments_.some(isListed) && arguments_.some((word) => /^(?:[-+]|.*\{.*[-+])/s.test(word))) return [...viaEnv, UNREAD]
     const strings = shellStrings(arguments_)
+    // `xargs -I{} sh -c {}`: the string is what `xargs` reads.
+    const isPutInPlace = wrappers.has('xargs') && strings.some((at) => command.words.some((word, index) => (word === '-I' && command.words[index + 1] === arguments_[at]) || word === `-I${arguments_[at]}`))
+    if (isPutInPlace) return [...viaEnv, UNREAD]
     const asStrings = strings.flatMap((at) => unlessDynamic(inner(arguments_[at] as string)))
-    // Whether the string is there for certain: not where the letters behind an `o` may be the name of an option (`-onoclobber`), nor with an `s`, which dash puts before the `c`, nor where it is left to come (from `xargs`). The shell may read its input then.
-    const isCertain = !arguments_.slice(0, strings.at(-1)).some((word) => /^-[A-Za-z]*(?:s|[oO][A-Za-z])/.test(word)) && !shellStrings([...arguments_, 'next']).includes(arguments_.length)
+    // Whether the string is there for certain: not where the letters behind an `o` may be the name of an option (`-onoclobber`), nor with an `s`, which dash puts before the `c`, nor with a `+c`, which takes the `c` away in ksh, nor where it is left to come (from `xargs`). The shell may read its input then.
+    const isCertain = !arguments_.slice(0, strings.at(-1)).some((word) => /^(?:-[A-Za-z]*(?:s|[oO][A-Za-z])|\+[A-Za-z]*c)/.test(word)) && !shellStrings([...arguments_, 'next']).includes(arguments_.length)
     if (strings.length > 0 && isCertain && !arguments_.slice(0, strings[0]).some(isSubstitutedFile)) return [...viaEnv, ...asStrings]
-    viaEnv.push(...asStrings)
-    return [...viaEnv, ...(readsItsInput(arguments_) || command.inputs !== undefined || arguments_.some(isSubstitutedFile) ? [UNREAD] : [])]
+    // An option that an expansion holds may be `-c`: a word behind it is then the string. And ksh runs a word that is no file it finds as a command line.
+    const behindOption = (arguments_[0] ?? '').startsWith('$') ? arguments_.slice(1, 4).flatMap(inner) : []
+    const asLines = /^ksh/.test(name) ? namedFiles(arguments_).filter((word) => /\s|\$/.test(word)).flatMap(inner) : []
+    const isLineFilled = /^ksh/.test(name) && isFilled(arguments_.indexOf(namedFiles(arguments_)[0] ?? '') + 1)
+    return [...viaEnv, ...asStrings, ...behindOption, ...asLines, ...(isLineFilled || readsItsInput(arguments_) || runsInputFile(arguments_) || command.inputs !== undefined || arguments_.some(isSubstitutedFile) ? [UNREAD] : [])]
   }
   if (name === 'find') return [...viaEnv, ...again(executedByFind(words))]
   if (name === 'eval') return [...viaEnv, ...unlessDynamic(inner(arguments_.join(' '))), ...(arguments_.some((_, index) => isFilled(index + 1)) ? [UNREAD] : [])]
@@ -293,7 +316,8 @@ function handedOn(command: SimpleCommand, depth: number): readonly SimpleCommand
   }
   if (name === 'script' || name === 'su' || name === 'runuser') {
     const text = optionValue(arguments_, ['-c', '--command'])
-    return [...viaEnv, ...(text === null ? [] : innerOf(text))]
+    // On macOS the program stands behind the name of the file (`script -q file sh -ic '…'`).
+    return [...viaEnv, ...(text === null ? [] : innerOf(text)), ...again(behindUnknown(command, words))]
   }
   if (name === 'man') {
     const text = optionValue(arguments_, ['-P', '--pager'])
@@ -313,7 +337,9 @@ function handedOn(command: SimpleCommand, depth: number): readonly SimpleCommand
   if (name === 'parallel') return [...viaEnv, ...parallelRuns(arguments_, again, inner)]
   if (wrappers.has('xargs') && GUARDED_PROGRAMS.has(name) && nonOptions(arguments_).length === 0) return [...viaEnv, UNREAD]
   // A shell that takes its commands from a process substitution (the reader marks it as a word `()`) leaves `source` and `.` with nothing to read.
-  if ((name === 'source' || name === '.') && (namedFiles(arguments_).length === 0 || arguments_.some(isSubstitutedFile))) return [...viaEnv, UNREAD]
+  if ((name === 'source' || name === '.') && (namedFiles(arguments_).length === 0 || arguments_.some(isSubstitutedFile) || runsInputFile(arguments_))) return [...viaEnv, UNREAD]
+  // The same behind a word that runs what follows it (`noglob . /dev/stdin`).
+  if (!TEXT_TOOLS.has(basename(words[0] ?? '')) && words.some((word, index) => index > 0 && (word === 'source' || word === '.') && isInputFile(words[index + 1] ?? ''))) return [...viaEnv, UNREAD]
   const lines = optionCommandLines(name, arguments_, GUARDED_PROGRAMS).flatMap(inner)
   const behind = behindUnknown(command, words)
   return [...viaEnv, ...lines, ...(behind.length === 0 ? [] : again(behind))]
@@ -351,8 +377,8 @@ function namedOtherwise(command: SimpleCommand): readonly SimpleCommand[] {
   const behind = command.words.length - rest.length
   const name = rest[0] ?? ''
   // The words behind the program's move when several words stand in its place, and with them the places of those that the shell expands.
-  const moved = (spelling: readonly string[]): readonly number[] => (command.expanding ?? []).filter((index) => index !== behind).map((index) => (index < behind ? index : index + spelling.length - 1))
-  const others = otherSpellings(name).map((spelling) => ({ ...command, expanding: moved(spelling), words: [...command.words.slice(0, behind), ...spelling, ...rest.slice(1)] }))
+  const moved = (places: readonly number[] | undefined, spelling: readonly string[]): readonly number[] => (places ?? []).filter((index) => index !== behind).map((index) => (index < behind ? index : index + spelling.length - 1))
+  const others = otherSpellings(name).map((spelling) => ({ ...command, expanding: moved(command.expanding, spelling), filled: [...moved(command.filled, spelling), ...spelling.flatMap((word, index) => (word.includes('$') ? [behind + index] : []))], words: [...command.words.slice(0, behind), ...spelling, ...rest.slice(1)] }))
   return isUnclearName(name) ? [...others, UNREAD] : others
 }
 

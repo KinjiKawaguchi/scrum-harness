@@ -9,7 +9,7 @@ export type SimpleCommand = { readonly words: readonly string[]; readonly redire
 type Out = SimpleCommand[]
 const SUBSTITUTION = '$()'
 /** What stands behind a `$` that the shell puts a value in place of. */
-const FILLS = /[\w{@*#?!-]/
+const FILLS = /[\w{@*#?!=~^-]/
 
 /** How deep substitutions may stand in one another before the line is no longer read. A line that goes deeper is not read at all and is one command, `TOO_DEEP`. */
 export const MOST_DEPTH = 64
