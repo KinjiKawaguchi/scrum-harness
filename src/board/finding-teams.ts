@@ -21,10 +21,15 @@ export function isLeadSeen(stateDir: string, lead: string, now: Date): boolean {
   return readStateMarks(paths(stateDir).memberStates).some((mark) => baseName(mark.name) === lead && Date.parse(mark.at) > limit)
 }
 
-/** The team each item of the board is for (the value of its team field), by the label that findings name the item with. */
+/**
+ * The team each item of the board is for (the value of its team field), by the label that findings name the item with. A label names the repository by its short name, so two items can
+ * have the same one: where they are not for the same team, the label tells no team.
+ */
 function teamsByLabel(snapshot: Snapshot | null): ReadonlyMap<string, string> {
-  const items = snapshot?.items ?? []
-  return new Map(items.flatMap((item) => (item.team === undefined || item.team === null || item.team === '' ? [] : [[label(item), item.team] as const])))
+  const items = (snapshot?.items ?? []).map((item) => ({ named: label(item), team: item.team ?? '' }))
+  const first = new Map(items.toReversed().map(({ named, team }) => [named, team]))
+  const unclear = new Set(items.filter(({ named, team }) => first.get(named) !== team).map(({ named }) => named))
+  return new Map([...first].filter(([named, team]) => team !== '' && !unclear.has(named)))
 }
 
 /**

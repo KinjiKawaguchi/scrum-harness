@@ -56,6 +56,15 @@ describe('the findings about an item are for the lead of the team the item is fo
     assert.deepEqual(subjects(routed), ['app#1', 'team-values'])
   })
 
+  it('keeps the findings of a label that two items of different teams have, since it does not tell which one a finding is about', () => {
+    const twin = (repo: string, team: string | null): BoardItem => ({ ...item(1, team), itemId: repo, repo })
+    const routed = (first: string | null, second: string | null): string[] => subjects(routeToTeams([about('app#1')], { items: [twin('acme/app', first), twin('other/app', second)] } as unknown as Snapshot, read({ [DIR]: whole, '/state/web': record() }), DIR, NOW, running))
+    assert.deepEqual(routed('web', null), ['app#1'])
+    assert.deepEqual(routed(null, 'web'), ['app#1'])
+    assert.deepEqual(routed('web', 'api'), ['app#1'])
+    assert.deepEqual(routed('web', 'web'), [])
+  })
+
   it('leaves a finding that is not about an item alone', () => {
     const routed = routeToTeams([about('alice'), about('app#99')], snapshot, read({ [DIR]: whole, '/state/web': record() }), DIR, NOW, running)
     assert.deepEqual(subjects(routed), ['alice', 'app#99'])
