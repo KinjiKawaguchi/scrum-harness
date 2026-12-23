@@ -18,6 +18,30 @@ describe('the options of xargs end at a double minus sign, and a minus sign alon
   })
 })
 
+describe('a word behind the options of xargs that the shell reads as its syntax or as an assignment', () => {
+  it('is the command that comes from the input, so the line is not read', () => {
+    for (const lead of ['nice /usr/bin/xargs', 'env /usr/bin/xargs', 'xargs', 'time xargs']) for (const word of ['!', '{', 'if', 'a=b', 'then', 'while']) for (const named of ['-J', '-I']) {
+      const line = `${INPUT} | ${lead} ${named} ${word} ${word}`
+      assert.equal(isUnreadable(line), true, line)
+    }
+  })
+
+  it('is the program where a double minus sign stands in front of it and the mark is held by a variable', () => {
+    for (const lead of LEADS) for (const held of ['-x', '-y', '-Ix']) for (const named of ['-J', '-I']) {
+      const line = `M=${held}; ${INPUT} | ${lead} ${named} "$M" -- -x`
+      assert.equal(isUnreadable(line), true, line)
+    }
+  })
+
+  it('leaves a command that is written out as it was', () => {
+    for (const lead of LEADS) for (const line of [`ls | ${lead} -I% cp % b`, `ls | ${lead} -- echo hi`, `ls | ${lead} -n1 -- wc -l`]) assert.equal(isUnreadable(line), false, line)
+  })
+
+  it('is not read where a variable holds the program or the options of an ordinary call, which costs a line that was read', () => {
+    for (const line of ['ls | xargs $BIN/tsc -p .', 'ls | xargs "$BIN/tsc" -p .', 'ls | xargs $PROG 10', 'ls | xargs ${PROG:-node} 1']) assert.equal(isUnreadable(line), true, line)
+  })
+})
+
 describe('a mark that starts with a minus sign', () => {
   it('is not read where it stands as the subcommand of a guarded program', () => {
     for (const lead of LEADS) for (const named of ['-I-', '-I -', '-J-', '-0I-', '-tJ -']) for (const program of ['agency', 'scrum']) {

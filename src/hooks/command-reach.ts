@@ -233,8 +233,18 @@ function xargsMarks(words: readonly string[]): readonly string[] {
   return marks.filter((mark) => mark !== '')
 }
 
+/** Whether anything stands behind the options of `xargs`: a command, whatever it is called (`!` and `a=b` are names there, not the shell's syntax). */
+function hasCommandOfXargs(words: readonly string[]): boolean {
+  let at = words.findIndex((word) => nameOf(programWord(word)) === 'xargs') + 1
+  while (at < words.length && (words[at] as string).startsWith('-') && words[at] !== '-') {
+    if (words[at] === '--') return at + 1 < words.length
+    at += xargsOption(words[at] as string, words[at + 1]).length
+  }
+  return at < words.length
+}
+
 /** Whether a word is written as the name of a program: letters in its last part, and no sign that only a mark would have. */
-const isWrittenName = (word: string): boolean => /^[\w.~+/-]+$/.test(word) && /[A-Za-z]/.test(basename(word))
+const isWrittenName = (word: string): boolean => /^[\w.~+/][\w.~+/-]*$/.test(word) && /[A-Za-z]/.test(basename(word))
 
 /** What `xargs` runs behind options that an expansion holds (`xargs $O env x`), with the wrappers in front of it. */
 function behindHeldOptions(words: readonly string[]): ReturnType<typeof unwrap> {
@@ -349,9 +359,10 @@ function handedOn(command: SimpleCommand, depth: number): readonly SimpleCommand
   // A mark that an expansion holds, options of `xargs` that one holds, and a program that is left to come from the input (`xargs env`).
   const isHeld = wrappers.has('xargs') && (marks.some((mark) => /[$`]/.test(mark)) || /^[$`]/.test(words[0] ?? ''))
   // Any word may be the mark then: what stands where the program does is taken for one when it is not written as a name.
-  const held = isHeld ? behindHeldOptions(words) : null
+  // Behind `--` the options have ended, so the first word is the program.
+  const held = !isHeld ? null : command.words[behind_ - 1] === '--' ? { rest: words, wrappers } : behindHeldOptions(words)
   const isMarkUnknown = isHeld && ((held !== null && !(held.rest.length === 0 ? held.wrappers.size === 1 : isWrittenName(held.rest[0] as string))) || envString(command.words) !== null || command.words.some((word) => SHELLS.has(nameOf(programWord(word))) || GUARDED_PROGRAMS.has(nameOf(programWord(word)))))
-  const isProgramRead = wrappers.has('xargs') && words.length === 0 && nameOf(programWord(command.words[behind_ - 1] ?? '')) !== 'xargs' && command.words.slice(command.words.findIndex((word) => nameOf(programWord(word)) === 'xargs') + 1).some((word) => WRAPPERS.has(nameOf(programWord(word))))
+  const isProgramRead = wrappers.has('xargs') && words.length === 0 && hasCommandOfXargs(command.words)
   const isMarkInString = marks.length > 0 && !TEXT_TOOLS.has(basename(words[0] ?? '')) && command.words.some((word, index) => SHELLS.has(nameOf(programWord(word))) && shellStrings(command.words.slice(index + 1)).some((at) => marks.some((mark) => (command.words[index + 1 + at] ?? '').includes(mark))))
   const hasMark = (word: string): boolean => marks.some((mark) => word.includes(mark))
   // The mark as the program, as the subcommand of a guarded one, or in a string of `env -S`.
