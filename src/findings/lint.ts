@@ -99,6 +99,8 @@ import { lintTicketIdle } from '../tickets/idle.ts'
 import { itemsHeldBySession, lintImportFolders, lintTicketDead, lintTicketOrphans, lintTicketPrompt, lintTicketState, lintTicketWorktrees } from '../tickets/rules.ts'
 import { lintTicketRepoUnknown } from '../tickets/repo-names.ts'
 import { readTicketSessions, type TicketSession } from '../tickets/sessions.ts'
+import { UNANSWERED_KEEP_MINUTES, type UnansweredMessage } from '../alerts/owner-unanswered.ts'
+import { readUnansweredMessages } from '../talk/store.ts'
 import { lintTalkUnclaimed, readWaitingMessages, type WaitingMessage } from '../talk/unclaimed.ts'
 import { lintTalkDefinition, readDefinitionRefusal, type DefinitionRefusal } from '../talk/definition-refusal.ts'
 import { applyAcks, type Ack } from './acks.ts'
@@ -204,6 +206,8 @@ export type LintContext = {
   readonly epicTeams?: readonly string[] | null
   /** The owner's messages that wait to be handed to a session (M-TALK-UNCLAIMED) */
   readonly talkWaiting?: readonly WaitingMessage[]
+  /** The owner's messages that no agent has answered yet (M-OWNER-UNANSWERED) */
+  readonly talkUnanswered?: readonly UnansweredMessage[]
   /** The org definition version the node holds that the harness could not verify (M-TALK-DEFINITION) */
   readonly talkDefinitionRefusal?: DefinitionRefusal | null
   /** The folders of `launch.ticket.trustedImports` that are not on this machine (M-TICKET-IMPORT-FOLDER) */
@@ -421,6 +425,7 @@ export function loadContext(p: Paths, config: Config, now: Date, sessions: Sessi
     needsBelow: readNeedsBelow(p, now),
     blockedByUnread: readJson<BlockedByUnread | null>(p.blockedByUnread, null),
     talkWaiting: readWaitingMessages(p.talk),
+    talkUnanswered: readUnansweredMessages(p.talk, now, UNANSWERED_KEEP_MINUTES),
     talkDefinitionRefusal: readDefinitionRefusal(p.talk),
     refreshFailure: readRefreshFailure(p.refreshFailure),
     teamsInUse: teamsInUseOf(now),

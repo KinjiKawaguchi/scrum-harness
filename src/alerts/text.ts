@@ -36,7 +36,7 @@ export function ownerNotice(input: {
   /** One-line description lined up when combining */
   readonly line: string
   /** The target's name and the interval (minutes) for limiting notifications to the owner about the same target to once per minutes */
-  readonly throttle?: { readonly key: string; readonly minutes: number }
+  readonly throttle?: { readonly key: string; readonly minutes: number; readonly renews?: true }
   readonly config: Config
 }): Notice {
   const { key, head, push, waitingLabels, line, throttle, config } = input

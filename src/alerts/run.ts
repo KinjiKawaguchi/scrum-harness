@@ -8,7 +8,7 @@ import { mergeOwner } from './merge.ts'
 import { evaluateAlerts, type AlertInput } from './rules.ts'
 import { advanceSilent } from './silent.ts'
 import { advanceAlertState, writeAlertState } from './state.ts'
-import { applyThrottle, newlyPushed, recordPushed } from './throttle.ts'
+import { applyThrottle, newlyPushed, recordPushed, releaseDue } from './throttle.ts'
 import { EMPTY_ALERT_STATE, type AlertState, type Notice } from './types.ts'
 
 export type AlertOptions = {
@@ -77,17 +77,18 @@ export function alertStep(p: Paths, config: Config, now: Date, options: AlertOpt
     const input: AlertInput = { ...base, alerts: advanced }
     const activeKeys = new Set(lintAll({ ...ctx, alerts: advanced }).active.map((finding) => finding.key))
     const active = evaluateAlerts(input).owner.filter((notice) => activeKeys.has(notice.key))
-    const notices = applyThrottle([...active, ...idleLines(input)], advanced, config, now)
+    const shown = releaseDue(advanced, active, now)
+    const notices = applyThrottle([...active, ...idleLines(input)], shown, config, now)
     const owner = notices.filter((notice) => notice.kind === 'owner')
     const isDesktop = alertsOf(config).isDesktopEnabled
-    const pushed = isDesktop || options.isLiaison ? newlyPushed(owner, advanced) : []
-    const desktopKeys = isDesktop ? sendDesktop(p, owner, advanced.desktopSent, options.notify, config, now) : []
-    const unsentOwner = owner.filter((notice) => !advanced.liaisonSent.includes(notice.key))
-    const unsentOthers = notices.filter((notice) => notice.kind !== 'owner' && !advanced.liaisonSent.includes(notice.key))
+    const pushed = isDesktop || options.isLiaison ? newlyPushed(owner, shown) : []
+    const desktopKeys = isDesktop ? sendDesktop(p, owner, shown.desktopSent, options.notify, config, now) : []
+    const unsentOwner = owner.filter((notice) => !shown.liaisonSent.includes(notice.key))
+    const unsentOthers = notices.filter((notice) => notice.kind !== 'owner' && !shown.liaisonSent.includes(notice.key))
     const mergedOwner = mergeOwner(unsentOwner, config)
     const unsent = [...(mergedOwner === null ? [] : [mergedOwner]), ...unsentOthers]
     const liaisonKeys = options.isLiaison ? [...unsentOwner, ...unsentOthers].map((notice) => notice.key) : []
-    writeAlertState(p, nextState(advanced, notices, { desktopKeys, liaisonKeys, ownerPushedAt: recordPushed(advanced, pushed, config, now) }))
+    writeAlertState(p, nextState(shown, notices, { desktopKeys, liaisonKeys, ownerPushedAt: recordPushed(shown, pushed, config, now) }))
     unsent.forEach((notice) => options.isLiaison && appendLine(p.events, JSON.stringify({ at: now.toISOString(), type: 'alert-liaison', key: notice.key, kind: notice.kind })))
     return options.isLiaison ? unsent : []
   } catch (error) {
