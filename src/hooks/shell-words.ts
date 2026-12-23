@@ -9,7 +9,7 @@ export type SimpleCommand = { readonly words: readonly string[]; readonly redire
 type Out = SimpleCommand[]
 const SUBSTITUTION = '$()'
 /** What stands behind a `$` that the shell puts a value in place of. */
-const FILLS = /[\w{@*#?!-]/
+const FILLS = /[\w{@*#?!=~^-]/
 
 /** How deep substitutions may stand in one another before the line is no longer read. A line that goes deeper is not read at all and is one command, `TOO_DEEP`. */
 export const MOST_DEPTH = 64
@@ -236,8 +236,8 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
           isEnded = true
           break
         }
-        // A last line with the parenthesis behind it, or one that is joined to the line before it.
-        if (delimiter !== null && (withoutTabs(line).startsWith(`${delimiter})`) || (parts.length > 1 && withoutTabs(parts.at(-1) as string).startsWith(delimiter)))) isUnclear = true
+        // A line that starts with the delimiter and goes on (`E )`, `Ex)`), which bash takes for the last one when the parenthesis is on it, or a last line that is joined to the line before it.
+        if (delimiter !== null && ((delimiter !== '' && withoutTabs(line).startsWith(delimiter)) || (parts.length > 1 && withoutTabs(parts.at(-1) as string).startsWith(delimiter)))) isUnclear = true
         body.push(line)
       }
       // In a substitution bash also ends a here-document that has no last line of its own at the parenthesis, and goes on behind it: the line is not read.
@@ -246,6 +246,14 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
         reader.index = source.length
       }
       sink.push(body.join('\n'))
+      // The bash of macOS (3.2) ends the substitution at a parenthesis in the body and goes on behind it, so what stands there is judged as commands too.
+      const behind = nested ? behindParenthesis(body.join('\n')) : null
+      if (behind !== null) {
+        const older = new Reader(behind)
+        older.depth = reader.depth
+        readCommands(older, false)
+        reader.out.push(...older.out)
+      }
       // The body of a here-document whose delimiter is not quoted is expanded: what it substitutes runs.
       if (!isQuoted) readExpansions(body.join('\n'))
     }
@@ -374,9 +382,9 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
       }
       if ((c === '<' || c === '>' || c === '=') && close === '}') {
         const behind = skipContinued(source, reader.index + 1)
-        // Nor is the `=(` of `${x:=(` one: the `=` belongs to what the parameter does.
-        const isOperator = c === '=' && source[behind] === '(' && /\$\{[\w@*#?!-]+(?:\[[^\]]*\])?:?$/.test(word)
-        if ((behind > reader.index + 1 || isOperator) && source[behind] === '(') {
+        // Some shells take it for the start of a process substitution there and others for text: where the parameter ends is the same only when the parenthesis closes in front of the brace. What stands in it is still read, so that a command in it is named in the refusal.
+        if (source[behind] === '(' && (c === '=' || !closesBeforeBrace(source, behind))) reader.isTooDeep = true
+        if (source[behind] === '(' && behind > reader.index + 1) {
           reader.isTooDeep = true
           reader.index = source.length
           return
@@ -743,7 +751,28 @@ function isUnclearArithmetic(source: string, index: number): boolean {
     }
     return -1
   }
-  return endOf(false) !== endOf(true)
+  const end = endOf(false)
+  if (end !== endOf(true)) return true
+  // A comment sign, a shift by a substitution, or a parenthesis, a backslash or another parameter in a parameter: a shell that looks for the end by counting parentheses finds another one than a shell that reads the commands in it.
+  return end !== -1 && /(?:^|\s)#|<<\s*\$\(|\$\{[^}]*(?:[()\\]|\$\{|$)/.test(source.slice(from, end))
+}
+
+/** Whether the parenthesis at `index` closes in front of the next brace, with nothing in between that the shells could read in different ways. */
+function closesBeforeBrace(source: string, index: number): boolean {
+  const brace = source.indexOf('}', index)
+  const text = brace === -1 ? '' : source.slice(index, brace)
+  return /^\([^()#\\]*\)/.test(text)
+}
+
+/** The text behind the first parenthesis that closes more than was opened, or null when there is none. */
+function behindParenthesis(text: string): string | null {
+  let level = 0
+  for (let at = 0; at < text.length; at += 1) {
+    if (text[at] === '(') level += 1
+    else if (text[at] === ')') level -= 1
+    if (level < 0) return text.slice(at + 1)
+  }
+  return null
 }
 
 /** The index after any lines continued with a backslash that start at `index`. */
