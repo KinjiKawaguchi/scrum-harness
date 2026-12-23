@@ -77,6 +77,7 @@ import { lintReaderWaits } from '../readergate/rules.ts'
 import { lintMergeOrder, lintMergeStuck } from '../readergate/stuck.ts'
 import { lintOrphanGrants, lintWorkerKeys, readGrantRecord, type GrantRecord } from '../tickets/grants.ts'
 import { lintLeadTold, type LeadToldRecord } from '../otherteams/tell.ts'
+import { lintTicketLeadsTold, readTicketTold, type TicketToldRecord } from '../otherteams/ticket-leads.ts'
 import { readOtherTeams } from '../otherteams/read.ts'
 import { epicTeamNames } from '../tickets/epics.ts'
 import { lintRemovedAgents } from '../requests/removed-agents.ts'
@@ -94,6 +95,7 @@ import { lintTicketEpicShared } from '../tickets/epic-sharing.ts'
 import { heldByOtherTeams } from '../tickets/held.ts'
 import { readTicketsElsewhere } from '../agency-runtime/tickets-elsewhere.ts'
 import { claimedLeftOut, claimsOf, CUT_NOTE, lintHeldElsewhere, type Elsewhere } from '../board/held-elsewhere.ts'
+import { lintTicketIdle } from '../tickets/idle.ts'
 import { itemsHeldBySession, lintImportFolders, lintTicketDead, lintTicketOrphans, lintTicketPrompt, lintTicketState, lintTicketWorktrees } from '../tickets/rules.ts'
 import { lintTicketRepoUnknown } from '../tickets/repo-names.ts'
 import { readTicketSessions, type TicketSession } from '../tickets/sessions.ts'
@@ -155,6 +157,8 @@ export type LintContext = {
   readonly otherTeams?: readonly Finding[]
   /** What came of telling the lead above of this team's findings (`otherTeams.tell`) */
   readonly leadTold?: LeadToldRecord | null
+  /** What the last telling of the leads of the teams the tickets are for could not do (`cache/ticket-told.json`); null when there is none */
+  readonly ticketTold?: TicketToldRecord | null
   /** The kind of account the configured merge-notice account is, from the latest comment of it that was read */
   readonly noticeAccount?: NoticeAccount | null
   /** What the teams of the machine say of their scopes on the board; null when the teams do not share a folder */
@@ -268,6 +272,7 @@ export function lintAll(ctx: LintContext): LintResult {
     ...lintTicketRepoUnknown(ctx.ticketSessions ?? [], ctx.config),
     ...lintTicketPrompt(ctx.ticketSessions ?? []),
     ...lintTicketState(ctx.ticketSessions ?? [], ctx.snapshot, ctx.config),
+    ...lintTicketIdle(ctx.ticketSessions ?? [], ctx.wholeBoard ?? ctx.snapshot ?? null, ctx.config, ctx.now),
     ...lintTicketOrphans(ctx.ticketOrphans ?? {}, ctx.now),
     ...lintImportFolders(ctx.missingImportFolders ?? []),
     ...lintTalkUnclaimed(ctx.talkWaiting ?? [], ctx.now),
@@ -296,6 +301,7 @@ export function lintAll(ctx: LintContext): LintResult {
     ...(ctx.org === undefined ? [] : [...lintOrg(ctx.org, ctx.config), ...lintRemovedAgents(ctx.requests ?? [], ctx.org)]),
     ...(ctx.otherTeams ?? []),
     ...lintLeadTold(ctx.leadTold ?? null, ctx.config),
+    ...lintTicketLeadsTold(ctx.ticketTold ?? null, ctx.config),
   ]
   // A finding about a ticket that is for another team says so, and carries that team: its lead is told (the finding stays with the team that started the session and holds its records).
   const findings = addressTickets(unaddressed, ctx.ticketSessions ?? [], ctx.wholeBoard ?? ctx.snapshot ?? null, ctx.config.team?.value ?? null)
@@ -420,5 +426,6 @@ export function loadContext(p: Paths, config: Config, now: Date, sessions: Sessi
     teamsInUse: teamsInUseOf(now),
     otherTeams: isReadOnly ? [] : readOtherTeams(p, config, now, sessions),
     leadTold: readJson<LeadToldRecord | null>(p.otherTold, null),
+    ticketTold: readTicketTold(p.ticketTold),
   }
 }

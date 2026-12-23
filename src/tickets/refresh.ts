@@ -4,6 +4,7 @@ import type { Config } from '../config.ts'
 import type { Ports, PullRequestRead, StoppedProcess, TicketRead } from '../ports/index.ts'
 import { daemonWords } from './daemon-words.ts'
 import { endReason, type EndReason, type HandoffRule, type PullRequestState, type TicketId } from './end.ts'
+import { noteCommit } from './idle.ts'
 import { launchSession, type TicketDeps } from './launch.ts'
 import { watchPrompt } from './prompt-wait.ts'
 import { scratchFolders } from './build-config.ts'
@@ -72,6 +73,7 @@ function watchRunning(config: Config, ports: Ports, deps: TicketDeps, budget: Re
     return revive(config, ports, deps, session, found, reading.read, budget)
   }
   if (session.deadSince !== undefined) saveTicketSessions(path, withSession(readTicketSessions(path), withoutDead(session)))
+  noteCommit(ports, session, path)
   const current = readTicketSessions(path).find((one) => one.name === session.name) ?? session
   return watchPrompt(config, ports, current, path, deps.now(), deps.machine)
 }
