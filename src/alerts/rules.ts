@@ -8,6 +8,7 @@ import { emptyChoices } from './empty.ts'
 import { evaluateEmpty } from './empty-findings.ts'
 import { epicViews } from './epic.ts'
 import { evaluateEpicStalls } from './epic-findings.ts'
+import { evaluateOwnerUnanswered, type UnansweredMessage } from './owner-unanswered.ts'
 import { evaluateLeadSilent } from './silent.ts'
 import { evaluateMainRed } from '../mainwatch/evaluate.ts'
 import { evaluateCapacity, type Capacity } from '../tickets/capacity.ts'
@@ -32,6 +33,8 @@ export type AlertInput = {
   readonly ticketCapacity?: Capacity | null
   /** The sessions made for tickets, for the owner's notice of one that waits at a question */
   readonly ticketSessions?: readonly TicketSession[]
+  /** The owner's messages that no agent has answered, for the owner's notice of one that waits too long */
+  readonly talkUnanswered?: readonly UnansweredMessage[]
   readonly config: Config
   readonly now: Date
 }
@@ -51,5 +54,6 @@ export function evaluateAlerts(input: AlertInput): AlertEvaluation {
   const capacity = evaluateCapacity(input.ticketCapacity ?? null, config, now)
   const prompts = evaluateTicketPrompts(input.ticketSessions ?? [], config, now)
   const silent = evaluateLeadSilent(alerts.silent, config, now)
-  return { findings: [...stalls.findings, ...empties.findings, ...red.findings, ...capacity.findings, ...silent.findings], owner: [...stalls.owner, ...empties.owner, ...red.owner, ...capacity.owner, ...prompts.owner, ...silent.owner] }
+  const unanswered = evaluateOwnerUnanswered(input.talkUnanswered ?? [], config, now)
+  return { findings: [...stalls.findings, ...empties.findings, ...red.findings, ...capacity.findings, ...unanswered.findings, ...silent.findings], owner: [...stalls.owner, ...empties.owner, ...red.owner, ...capacity.owner, ...prompts.owner, ...unanswered.owner, ...silent.owner] }
 }

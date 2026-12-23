@@ -95,6 +95,21 @@ export const readQueuedMessages = (dir: string): readonly StoredMessage[] => que
   return message?.state === 'queued' ? [message] : []
 })
 
+/**
+ * The owner's messages that no agent has answered: queued ones, and delivered ones whose answer was not taken (a turn that passes without one counts as answered). Those older
+ * than `keepMinutes` are left out: a message that old is no longer news, and a session that died with one would hold it for 30 days.
+ */
+export function readUnansweredMessages(dir: string, now: Date, keepMinutes: number): readonly { readonly id: string; readonly participant: string; readonly at: string }[] {
+  const folder = join(dir, 'messages')
+  if (!existsSync(folder)) return []
+  const oldest = now.getTime() - keepMinutes * 60_000
+  return readdirSync(folder)
+    .filter((name) => name.endsWith('.json'))
+    .flatMap((name) => readMessage(dir, name.slice(0, -'.json'.length)) ?? [])
+    .filter((message) => (message.state === 'queued' || message.state === 'delivered') && !isAnswered(message) && Date.parse(message.at) >= oldest)
+    .map(({ id, participant, at }) => ({ id, participant, at }))
+}
+
 /** Makes the marker say whether anything is queued. A marker left behind by a crash costs one extra start of node and is put right by the next pass. */
 export function syncQueuedMarker(dir: string): void {
   if (queuedIds(dir).length === 0) rmSync(queuedMarker(dir), { force: true })
