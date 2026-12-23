@@ -65,6 +65,19 @@ describe('pointsGateReason', () => {
     }
   })
 
+  it('holds the program under any spelling of its name where the disk counts the spellings as one name', () => {
+    const real = process.platform
+    try {
+      Object.defineProperty(process, 'platform', { value: 'darwin' })
+      for (const command of ['GIT commit -m x', 'Git push origin HEAD', '/usr/bin/GH pr create --title t', 'env Gh pr edit 9 --add-label merge-ready']) assert.match(held(command) ?? '', /is held/, command)
+      assert.equal(held('GIT status'), null)
+      Object.defineProperty(process, 'platform', { value: 'linux' })
+      for (const command of ['GIT commit -m x', 'Gh pr create --title t']) assert.equal(held(command), null, command)
+    } finally {
+      Object.defineProperty(process, 'platform', { value: real })
+    }
+  })
+
   it('compares the hand-over label as GitHub does: without case, and inside a comma-separated list', () => {
     for (const command of ['gh pr edit 9 --add-label Merge-Ready', 'gh pr edit 9 --add-label=MERGE-READY', 'gh pr edit 9 --add-label bug,merge-ready', 'gh pr edit 9 --add-label "bug, Merge-Ready"', 'gh pr edit 9 --add-label=bug,merge-ready,docs']) {
       assert.match(held(command) ?? '', /is held/, command)

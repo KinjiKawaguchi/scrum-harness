@@ -1,3 +1,4 @@
+import { onDisk } from './disk-names.ts'
 import { bracesExpanded, MOST_WORDS } from './spelled-names.ts'
 
 /** The text that stands in a path for what the reader did not keep of a group in parentheses (the rest of the name is not known). */
@@ -35,7 +36,8 @@ function segmentRegex(segment: string): string {
       const body = segment.slice(index + 1, close)
       const isNegated = body.startsWith('!') || body.startsWith('^')
       const made = `[${isNegated ? '^' : ''}${(isNegated ? body.slice(1) : body).replace(/[\\[\]^]/g, '\\$&')}]`
-      out += isRegex(made) ? made : '[^/]'
+      // A class that is negated or has a range stands for any one character: it is matched by the case of the letters, and what it covers changes when the names are folded.
+      out += isRegex(made) && !isNegated && !body.includes('-') ? made : '[^/]'
       index = close
     } else out += c.replace(/[.+^${}()|\\\]/-]/g, '\\$&')
   }
@@ -50,7 +52,7 @@ function pathRegex(path: string): RegExp {
     if (segment.includes(GROUP)) break
   }
   try {
-    return new RegExp(`^${parts.join('/')}$`, process.platform === 'darwin' ? 'i' : '')
+    return new RegExp(`^${parts.join('/')}$`)
   } catch {
     // A class that the translation cannot make: the path may be anything.
     return /^.*$/
@@ -75,6 +77,23 @@ function withoutDeepStars(path: string): readonly string[] {
  * reaching it, since the words that were cut off are not looked at.
  */
 export function patternReaches(path: string, targets: readonly string[], stores: readonly string[]): boolean {
+  // The shell matches the pattern with the names as they are written, and the disk takes names for the same that are written another way. A pattern reaches when it matches in
+  // any of the readings: as written, with the accents in one piece or in two, or folded as the disk folds names. (Folded alone changes how many characters a name has.)
+  return READINGS.some((read) => reaches(read(path), targets.map(read), stores.map(read)))
+}
+
+/** The ways to read a name that the pattern and the guarded paths are both put through before they are matched. */
+const READINGS: readonly ((text: string) => string)[] = [(text) => text, (text) => text.normalize('NFC'), (text) => text.normalize('NFD'), onDisk, foldedPerCharacter]
+
+/** The name with each character folded as the disk folds it, except one that folds into more than one, which stays as it is: the number of characters is the one the pattern counts. */
+function foldedPerCharacter(text: string): string {
+  return [...text.normalize('NFC')].map((one) => {
+    const folded = onDisk(one).normalize('NFC')
+    return [...folded].length === 1 ? folded : one
+  }).join('')
+}
+
+function reaches(path: string, targets: readonly string[], stores: readonly string[]): boolean {
   const alternatives = bracesExpanded(path)
   if (alternatives.length >= MOST_WORDS) return true
   const deepest = Math.max(...alternatives.map((alternative) => alternative.split('/').filter((segment) => /^\*{2,}$/.test(segment)).length))
