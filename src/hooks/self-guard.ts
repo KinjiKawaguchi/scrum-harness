@@ -649,7 +649,11 @@ function bashReason(source: string, p: Paths, scope: GuardScope, startCwd: strin
     const earlier = possibleIn(inside)
     // A program given by a path is resolved in every folder the command may start in; where a folder is lost, nowhere.
     const startedIn = (earlier.length === 0 ? [null] : earlier).map((folder) => (folder === UNTRACED ? null : folder))
-    const words = startedIn.reduce((named, folder) => linkedProgramNamed(named, folder, canonical), effective(command.words))
+    const words = startedIn.reduce((named, folder) => linkedProgramNamed(named, folder, canonical, 1), effective(command.words))
+    // With the operands named too, one at a time: only for what the command runs or copies. A name put in place of a path or a pattern hides where it leads, so what the command writes to is judged by the
+    // words as they are; and it hides a subcommand that a link has the name of (`runtime`), so the words around the one that is named stay as they are.
+    const named = startedIn.reduce((all, folder) => linkedProgramNamed(all, folder, canonical), words)
+    const readings = [words, ...named.flatMap((name, at) => (name === words[at] ? [] : [words.map((word, index) => (index === at ? name : word))]))]
     // Whether the shell expands a word of `words` into other words (the words in front of them were cut off).
     const isExpanding = (index: number): boolean => command.expanding?.includes(index + command.words.length - words.length) === true
     // What a subshell or a substitution does to the working folder stays in it.
@@ -670,15 +674,15 @@ function bashReason(source: string, p: Paths, scope: GuardScope, startCwd: strin
     if (keyReason !== null) return keyReason
     if (project !== undefined && places.some((folder) => writesProject(command, words, project, p, folder))) return PROJECT_REASON
     if ((isRuntimeGuarded || scope.isStoreGuarded) && retargetsCommands(command.words)) return 'it changes what a name runs or how a command line is read, which ordinary work does not'
-    if (isGuardedSession && places.some((folder) => renamesGuardedProgram(words, source, folder, commands))) return 'it links, copies or moves a program the guard refuses, which would give it a name the guard does not know'
+    if (isGuardedSession && places.some((folder) => readings.some((reading) => renamesGuardedProgram(reading, source, folder, commands)))) return 'it links, copies or moves a program the guard refuses, which would give it a name the guard does not know'
     if ((isRuntimeGuarded || scope.isStoreGuarded) && takesSubcommandFromInput(command.words)) return "its subcommand comes from its input, so it may be the runtime's or a signing call, which are refused"
-    const unknownTool = isRenaming ? asUnknownProgram(words) : words
-    const runWords = programWords(unknownTool, isGitItself)
-    if (unknownTool !== words && mayRunAKeptProgram(unknownTool)) return 'the name of a tool that shows text may stand for another program in this line, which runs what it is given'
-    if (isRuntimeGuarded && runsRuntime(runWords, isExpanding)) return "it calls the harness's runtime command, which the node alone uses"
+    const judged = readings.map((reading) => (isRenaming ? asUnknownProgram(reading) : reading))
+    const runs = judged.map((reading) => programWords(reading, isGitItself))
+    if (judged.some((reading, at) => reading !== readings[at] && mayRunAKeptProgram(reading))) return 'the name of a tool that shows text may stand for another program in this line, which runs what it is given'
+    if (isRuntimeGuarded && runs.some((reading) => runsRuntime(reading, isExpanding))) return "it calls the harness's runtime command, which the node alone uses"
     if (isRuntimeGuarded && !isTextTool(words) && words.some((word) => SOCKET_TOOLS.has(nameOf(word))) && words.some((word) => includesOnDisk(word, '.runtime.so'))) return "it talks to the harness's runtime socket, which the node alone uses"
     if (!scope.isStoreGuarded) continue
-    const signing = signingReason(runWords, isExpanding)
+    const signing = runs.map((reading) => signingReason(reading, isExpanding)).find((reason) => reason !== null) ?? null
     if (signing !== null) return signing
     if (readsCodeFromInput(words) && inputNamesFile()) return CODE_REASON
     if (readsAwkCodeFromInput(words) && (PROTECTED_NAMES.test(onDisk(source)) || storeSpellings(p).some((spelling) => includesOnDisk(source, spelling))) && codeOnInput(commands).mustOnlyRead.some((one) => AWK_MAY_OPEN_A_FILE.test(one))) return CODE_REASON

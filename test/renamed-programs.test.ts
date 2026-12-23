@@ -1,6 +1,6 @@
 import { afterEach, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -217,6 +217,146 @@ describe('a guarded program under another name', () => {
     }
     assert.equal(refused(`${join(bin, 'plain')} runtime serve`), false)
     assert.equal(refused(`${join(bin, 'LINKED')} board list`), false)
+  })
+
+  /** A folder with a program of the guard's, a link to it, and a file that is not. */
+  const folderWithLink = (): { readonly bin: string; readonly LINKED: string } => {
+    const bin = join(root, 'bin2')
+    const program = join(bin, 'scrum')
+    if (!existsSync(program)) {
+      mkdirSync(bin, { recursive: true })
+      writeFileSync(program, '')
+      symlinkSync(program, join(bin, 'LINKED'))
+      symlinkSync(program, join(bin, 'ls'))
+      writeFileSync(join(bin, 'plain'), '')
+    }
+    return { bin, LINKED: join(bin, 'LINKED') }
+  }
+
+  it('is judged by what a link is when it stands behind what runs it, and in a folder that is lost', () => {
+    const { bin, LINKED } = folderWithLink()
+    const WRAPPERS = ['xargs', 'bash', 'sh', 'zsh', 'nice', 'time', 'command', 'exec', 'timeout 5', 'find . -exec', 'env -i', 'sudo']
+    for (const wrapper of WRAPPERS) {
+      assert.equal(refused(`${wrapper} ${LINKED} runtime serve`), true, wrapper)
+      assert.equal(refused(`cd ${bin}; ${wrapper} ./LINKED runtime serve`), true, wrapper)
+      assert.equal(refused(`${wrapper} ${join(bin, 'plain')} runtime serve`), false, wrapper)
+    }
+    // A program without a folder in its name is looked for by the search path, not in the folder the command runs in.
+    for (const line of [`cd ${bin}; ls runtime serve`, `cd ${bin}; LINKED runtime serve`, `cd ${bin}; ls -l`]) assert.equal(refused(line), false, line)
+    for (const lost of ['eval true', 'source x']) assert.equal(refused(`cd ${bin}; ${lost}; ./LINKED runtime serve`), true, lost)
+    for (const reading of [`cat ${LINKED}`, `ls -l ${LINKED}`, `grep x ${LINKED}`, `cd ${bin}; ls LINKED`]) assert.equal(refused(reading), false, reading)
+  })
+
+  it('is judged by what a link is when a pattern stands for it', () => {
+    const { bin } = folderWithLink()
+    for (const pattern of ['LINK*', 'LINKE?', 'L*KED', '*INKED']) {
+      assert.equal(refused(`${join(bin, pattern)} runtime serve`), true, pattern)
+      assert.equal(refused(`cd ${bin}; ./${pattern} runtime serve`), true, pattern)
+      assert.equal(refused(`cd ${bin}; xargs ./${pattern} runtime serve`), true, pattern)
+    }
+    assert.equal(refused(`cd ${bin}; ./NOPE* runtime serve`), false)
+  })
+
+  it('reads a pattern with a character of a regular expression in it as the name it is', () => {
+    const { bin } = folderWithLink()
+    const marks = ['.', '+', '^', '$', '{', '}', '(', ')', '|', '[', ']', '\\']
+    for (const mark of marks) {
+      for (const line of [`grep 'f${mark}*' a`, `ls 'a${mark}*b${mark}'`, `cd ${bin}; ls 'x${mark}*' y`]) assert.equal(refused(line), false, line)
+    }
+    // A link whose name holds such a character is found by a pattern that holds it too.
+    for (const mark of ['.', '+', '(', '[']) {
+      symlinkSync(join(bin, 'scrum'), join(bin, `m${mark}LINK`))
+      assert.equal(refused(`cd ${bin}; './m${mark}L*' runtime serve`), true, mark)
+      assert.equal(refused(`cd ${bin}; './m${mark}Z*' runtime serve`), false, mark)
+    }
+  })
+
+  it('compares a pattern that has many stars with long names in the time of a line', () => {
+    const { bin } = folderWithLink()
+    const crowded = join(root, 'crowded')
+    mkdirSync(crowded, { recursive: true })
+    for (let index = 0; index < 20; index += 1) writeFileSync(join(crowded, `${'a'.repeat(200)}${index}`), '')
+    const started = Date.now()
+    assert.equal(refused(`cd ${crowded}; ./*a*a*a*a*b runtime serve`), false)
+    assert.equal(refused(`cd ${bin}; ./*a*a*a*a*b runtime serve`), false)
+    assert.ok(Date.now() - started < 1500, `took ${Date.now() - started} ms`)
+  })
+
+  describe('a word that also stands for a link', () => {
+    /** A store that holds a link to a program of the guard's, and one that does not; the same lines are put to both. */
+    const storeWith = (name: string, hasLink: boolean): { readonly dir: string; readonly refusedIn: (command: string, cwd?: string) => boolean } => {
+      const dir = join(root, name)
+      const { bin } = folderWithLink()
+      mkdirSync(dir, { recursive: true })
+      writeFileSync(join(dir, ['config', 'json'].join('.')), '{}')
+      if (hasLink && !existsSync(join(dir, 'tool-link'))) symlinkSync(join(bin, 'scrum'), join(dir, 'tool-link'))
+      const own = paths(dir)
+      return {
+        dir,
+        refusedIn: (command, cwd = '/work/app') => isUnreadable(command) || selfGuardReason({ tool_name: 'Bash', cwd, tool_input: { command } }, own, { isStoreGuarded: true, isRuntimeGuarded: true, keys: null, refusesUnknownTargets: true }) !== null,
+      }
+    }
+    const WRITERS = ['echo x | tee WORD', 'truncate -s 0 WORD', 'sed -i.bak s/a/b/ WORD', 'perl -pi -e s/a/b/ WORD', 'touch WORD', 'mv WORD /work/other']
+    const WORDS = ['*', './*', 'c*', '?*']
+
+    it('is judged by the words as they are where it writes, so that a pattern in the store is still one', () => {
+      for (const hasLink of [true, false]) {
+        const { dir, refusedIn } = storeWith(hasLink ? 'st-with-link' : 'st-without-link', hasLink)
+        const { bin } = folderWithLink()
+        const leads = [`cd ${dir};`, `cd ${dir} &&`, `cd ${bin}; cd ${dir};`, `cd ${bin} && cd ${dir} &&`]
+        for (const lead of leads) for (const writer of WRITERS) for (const word of WORDS) {
+          const line = `${lead} ${writer.replace('WORD', word)}`
+          assert.equal(refusedIn(line), true, `${hasLink ? 'link' : 'no link'}: ${line}`)
+        }
+        for (const writer of WRITERS) assert.equal(refusedIn(writer.replace('WORD', `${dir}/*`)), true, `${hasLink ? 'link' : 'no link'}: ${writer}`)
+      }
+    })
+
+    it('leaves ordinary reads and writes of such words alone in a folder that is not the store', () => {
+      const { refusedIn } = storeWith('st-with-link', true)
+      for (const line of ['ls -l *', 'cat *', 'grep -r x *', 'wc -l *', 'git add *', 'touch *', 'echo x | tee *', 'cp plain tool2', 'docker run x LINKED runtime serve']) assert.equal(refusedIn(line), false, line)
+    })
+
+    it('does not make a word with a character of a pattern and a parenthesis or a bracket one that is refused', () => {
+      const { refusedIn } = storeWith('st-with-link', true)
+      for (const line of ["git grep -E 'f(*' a", "grep 'a[*' b", "gh api x --jq '.[] | select(.a[*])'", "ls 'x(?' y", "rg 'a(b*|c)' src"]) assert.equal(refusedIn(line), false, line)
+    })
+  })
+
+  it('still reads the subcommand of a guarded program when a link in the folder has the name of that subcommand', () => {
+    const { bin } = folderWithLink()
+    const folder = join(root, 'ld')
+    mkdirSync(folder, { recursive: true })
+    const agency = join(bin, 'agency')
+    if (!existsSync(agency)) writeFileSync(agency, '')
+    const SIGNING = ['decide', 'device-add', 'device-remove', 'device-reset', 'root-rotate', 'root-recover', 'root-recovery', 'message']
+    for (const [name, program] of [...SIGNING.map((one) => [one, agency] as const), ['runtime', join(bin, 'scrum')] as const]) {
+      if (!existsSync(join(folder, name))) symlinkSync(program, join(folder, name))
+    }
+    for (const lead of [`cd ${folder};`, `cd ${folder} &&`, `cd ${bin}; cd ${folder};`]) {
+      for (const name of SIGNING) for (const call of [`agency ${name} 5`, `agency --org acme ${name} 5`, `env agency ${name} 5`, `sh -c 'agency ${name} 5'`]) assert.equal(refused(`${lead} ${call}`), true, `${lead} ${call}`)
+      for (const call of ['scrum runtime serve', 'env scrum runtime serve']) assert.equal(refused(`${lead} ${call}`), true, `${lead} ${call}`)
+    }
+    // A wrapper that runs a link to the program, with a link that has the name of the subcommand in the same folder: each link is read as what it leads to with the words around it as written.
+    const linked = join(folder, 'LINKED')
+    if (!existsSync(linked)) symlinkSync(join(bin, 'scrum'), linked)
+    const WRAPPERS = ['', 'nice', 'sh', 'bash', 'sh -x', '.', 'caffeinate', 'caffeinate sh', 'find . -name plain -exec sh', 'echo a | xargs sh', 'env']
+    for (const wrapper of WRAPPERS) for (const program of ['./LINKED', './L*', join(bin, 'scrum')]) for (const call of ['runtime serve', '"runtime" serve']) {
+      const line = `cd ${folder}; ${wrapper} ${program} ${call}`
+      assert.equal(refused(line), true, line)
+    }
+    // The same links do not make an ordinary call refused.
+    for (const line of [`cd ${folder}; agency status`, `cd ${folder}; scrum board list`, `cd ${folder}; ls`]) assert.equal(refused(line), false, line)
+  })
+
+  it('judges a copy or a move of a link as one of the program it leads to', () => {
+    const { bin, LINKED } = folderWithLink()
+    for (const maker of ['cp', 'ln -s', 'mv', 'install']) {
+      assert.equal(refused(`${maker} ${LINKED} ./tool`), true, maker)
+      assert.equal(refused(`cd ${bin}; ${maker} LINKED ./tool`), true, maker)
+      assert.equal(refused(`cd ${bin}; ${maker} LINK* ./tool`), true, maker)
+      assert.equal(refused(`cd ${bin}; ${maker} plain ./tool`), false, maker)
+    }
   })
 })
 
