@@ -332,7 +332,7 @@ function runsMade(words: readonly string[], names: ReadonlySet<string>, isMadeIn
 
 /** Whether the line makes a link, a copy or a file whose source or place an expansion decides, and also runs what it may have made. */
 export function makesAndRunsUnclear(commands: readonly SimpleCommand[], effectiveWords: (words: readonly string[]) => readonly string[]): boolean {
-  const all = commands.filter((command) => command.isFolderOfMove !== true).map((command) => ({ words: effectiveWords(command.words), isFilledByInput: command.words.some((word) => nameOf(word) === 'xargs') }))
+  const all = commands.filter((command) => command.isOnlyNamed !== true).map((command) => ({ words: effectiveWords(command.words), isFilledByInput: command.words.some((word) => nameOf(word) === 'xargs') }))
   const names = new Set<string>()
   let isMade = false
   for (const { words, isFilledByInput } of all) {
