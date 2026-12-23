@@ -15,7 +15,7 @@ import { isUnclearName, otherSpellings } from './spelled-names.ts'
 export const WRAPPERS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
   ['sudo', new Set(['-u', '-g', '-h', '-p', '-C', '-D', '-R', '-T'])],
   ['env', new Set(['-u', '-C', '-S', '-P'])],
-  ['xargs', new Set(['-I', '-n', '-P', '-L', '-s', '-d', '-E', '-a'])],
+  ['xargs', new Set(['-I', '-J', '-n', '-P', '-L', '-s', '-d', '-E', '-a'])],
   ['nice', new Set(['-n'])],
   ['timeout', new Set(['-s', '-k'])],
   ['exec', new Set(['-a'])],
@@ -192,6 +192,17 @@ function envString(words: readonly string[]): string | null {
   return [string, ...rest.slice(found + (isAlone ? 2 : 1))].join(' ')
 }
 
+/** What `xargs` puts each line in place of: the mark that `-I` or `-J` names (apart or stuck to it), and `{}` for `-i` and `--replace` alone. */
+const xargsMarks = (words: readonly string[]): readonly string[] =>
+  words
+    .flatMap((word, index) => {
+      if (word === '-I' || word === '-J') return [words[index + 1] ?? '']
+      if (/^-[IJi]./.test(word)) return [word.slice(2)]
+      if (word === '-i' || word === '--replace') return ['{}']
+      return word.startsWith('--replace=') ? [word.slice('--replace='.length)] : []
+    })
+    .filter((mark) => mark !== '')
+
 /** Whether a word is the input of the command itself under the name of a file, or a pattern that can be it. */
 const isInputFile = (word: string): boolean => /^(?:(?:\.{0,2}\/+)*(?:dev|proc)\/.*|(?:\.{1,2}\/+)+)?(?:stdin|fd\/+\d+)$/i.test(word) || /^(?:\.{0,2}\/+)*(?:dev|proc)\/.*[*?[]/i.test(word)
 
@@ -284,16 +295,16 @@ function handedOn(command: SimpleCommand, depth: number): readonly SimpleCommand
   const isAnyShellFilled = command.filled !== undefined && command.words.some((word, index) => SHELLS.has(nameOf(programWord(word))) && shellStrings(command.words.slice(index + 1)).some((at) => command.filled?.includes(index + 1 + at)))
   // `eval` behind a word that runs what follows it (`noglob`, `repeat 2`, an empty expansion); a tool that shows text only names it.
   const isEvalFilled = command.filled !== undefined && !TEXT_TOOLS.has(basename(words[0] ?? '')) && command.words.some((word, index) => nameOf(word) === 'eval' && command.filled?.some((at) => at > index) === true)
+  // `xargs` puts each line it reads in place of its mark, wherever the mark stands in a string that a shell is told to run: what it reads is then part of a command line.
+  const marks = wrappers.has('xargs') ? xargsMarks(command.words.slice(0, behind_)) : []
+  const isMarkInString = marks.length > 0 && !TEXT_TOOLS.has(basename(words[0] ?? '')) && command.words.some((word, index) => SHELLS.has(nameOf(programWord(word))) && shellStrings(command.words.slice(index + 1)).some((at) => marks.some((mark) => (command.words[index + 1 + at] ?? '').includes(mark))))
   const innerOf = (text: string): readonly SimpleCommand[] => [...inner(text), ...(command.filled?.some((index) => (command.words[index] ?? '').includes(text) || text.includes(command.words[index] ?? '')) === true ? [UNREAD] : [])]
-  const viaEnv = [...(isAnyShellFilled || isEvalFilled ? [UNREAD] : []), ...(string === null ? [] : innerOf(string)), ...(flockString === null ? [] : innerOf(flockString))]
+  const viaEnv = [...(isAnyShellFilled || isEvalFilled || isMarkInString ? [UNREAD] : []), ...(string === null ? [] : innerOf(string)), ...(flockString === null ? [] : innerOf(flockString))]
   if (SHELLS.has(name)) {
     // Braces with a list put other words in their place, so which one is the string is not in the text. Without an option there is none (`bash {a,b}.sh`).
     const isListed = (word: string, index: number): boolean => /\{.*(?:,|\.\.).*\}/s.test(word) && command.expanding?.includes(index + 1 + behind_) === true
     if (arguments_.some(isListed) && arguments_.some((word) => /^(?:[-+]|.*\{.*[-+])/s.test(word))) return [...viaEnv, UNREAD]
     const strings = shellStrings(arguments_)
-    // `xargs -I{} sh -c {}`: the string is what `xargs` reads.
-    const isPutInPlace = wrappers.has('xargs') && strings.some((at) => command.words.some((word, index) => (word === '-I' && command.words[index + 1] === arguments_[at]) || word === `-I${arguments_[at]}`))
-    if (isPutInPlace) return [...viaEnv, UNREAD]
     const asStrings = strings.flatMap((at) => unlessDynamic(inner(arguments_[at] as string)))
     // Whether the string is there for certain: not where the letters behind an `o` may be the name of an option (`-onoclobber`), nor with an `s`, which dash puts before the `c`, nor with a `+c`, which takes the `c` away in ksh, nor where it is left to come (from `xargs`). The shell may read its input then.
     const isCertain = !arguments_.slice(0, strings.at(-1)).some((word) => /^(?:-[A-Za-z]*(?:s|[oO][A-Za-z])|\+[A-Za-z]*c)/.test(word)) && !shellStrings([...arguments_, 'next']).includes(arguments_.length)
