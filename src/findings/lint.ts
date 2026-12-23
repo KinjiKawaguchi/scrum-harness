@@ -81,6 +81,8 @@ import { lintLeadTold, type LeadToldRecord } from '../otherteams/tell.ts'
 import { lintTicketLeadsTold, readTicketTold, type TicketToldRecord } from '../otherteams/ticket-leads.ts'
 import { readOtherTeams } from '../otherteams/read.ts'
 import { epicTeamNames } from '../tickets/epics.ts'
+import { lintTicketTeams } from '../tickets/ticket-teams.ts'
+import { lintOrgLead } from '../members/org-lead.ts'
 import { lintRemovedAgents } from '../requests/removed-agents.ts'
 import { readBackgrounds, withBackgroundWork } from '../members/background.ts'
 import { lintStuck, readStuck, type Stuck } from '../members/stuck.ts'
@@ -263,6 +265,7 @@ export function lintAll(ctx: LintContext): LintResult {
     ...lintNoticeAccount(ctx.noticeAccount ?? null, ctx.config),
     ...lintScopes(ctx.scopes ?? null, ctx.stateDir ?? '', ctx.now),
     ...lintEpicTeams((ctx.wholeBoard ?? ctx.snapshot)?.items ?? null, ctx.config, ctx.org ?? null, ctx.scopes ?? null),
+    ...lintTicketTeams((ctx.wholeBoard ?? ctx.snapshot)?.items ?? null, ctx.config),
     ...lintReaderWaits(ctx.readerGate ?? null, ctx.config, ctx.now),
     ...lintMergeStuck(ctx.readerGate ?? null, ctx.config, ctx.now, ctx.mainChecks),
     ...lintMergeOrder(ctx.readerGate ?? null, ctx.config),
@@ -304,7 +307,7 @@ export function lintAll(ctx: LintContext): LintResult {
     ...lintOrphanGrants(ctx.grants ?? null, ctx.config, ctx.epicTeams ?? null),
     ...lintUnitSplit(ctx.config),
     ...lintOrgOperations(ctx.config),
-    ...(ctx.org === undefined ? [] : [...lintOrg(ctx.org, ctx.config), ...lintRemovedAgents(ctx.requests ?? [], ctx.org)]),
+    ...(ctx.org === undefined ? [] : [...lintOrg(ctx.org, ctx.config), ...lintOrgLead(ctx.config, ctx.org), ...lintRemovedAgents(ctx.requests ?? [], ctx.org)]),
     ...(ctx.otherTeams ?? []),
     ...lintLeadTold(ctx.leadTold ?? null, ctx.config),
     ...lintTicketLeadsTold(ctx.ticketTold ?? null, ctx.config),
