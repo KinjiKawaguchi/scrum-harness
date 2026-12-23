@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { saveSnapshot } from '../src/board/snapshot.ts'
@@ -148,11 +148,28 @@ describe('a notice is told once when two refreshes run at the same instant', () 
     const record = join(dir, 'record.json')
     const log = join(dir, 'log.txt')
     const script = join(dir, 'child.ts')
-    writeFileSync(script, `import { appendFileSync } from 'node:fs'\nimport { onceUnderLock } from ${JSON.stringify(new URL('../src/store.ts', import.meta.url).href)}\nonceUnderLock(${JSON.stringify(record)}, () => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 800); appendFileSync(${JSON.stringify(log)}, 'child\\n') })\n`)
+    const held = join(dir, 'held')
+    const release = join(dir, 'release')
+    // The child holds the lock until the parent has tried it: it says that it holds it by a file, and waits for a file that says to let go, so that the order of the two does not depend on how fast either runs.
+    writeFileSync(
+      script,
+      [
+        "import { appendFileSync, existsSync, writeFileSync } from 'node:fs'",
+        `import { onceUnderLock } from ${JSON.stringify(new URL('../src/store.ts', import.meta.url).href)}`,
+        `onceUnderLock(${JSON.stringify(record)}, () => {`,
+        `  writeFileSync(${JSON.stringify(held)}, 'held')`,
+        `  for (let waited = 0; !existsSync(${JSON.stringify(release)}) && waited < 60_000; waited += 10) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10)`,
+        `  appendFileSync(${JSON.stringify(log)}, 'child\\n')`,
+        '})',
+        '',
+      ].join('\n'),
+    )
     const child = spawn(process.execPath, ['--experimental-strip-types', script], { stdio: 'ignore' })
     const done = new Promise<void>((resolve) => child.on('exit', () => resolve()))
-    await new Promise((resolve) => setTimeout(resolve, 300))
+    for (let waited = 0; !existsSync(held) && waited < 60_000; waited += 10) await new Promise((resolve) => setTimeout(resolve, 10))
+    assert.ok(existsSync(held), 'the first refresh holds the lock')
     const ran = onceUnderLock(record, () => writeFileSync(log, 'parent\n', { flag: 'a' }))
+    writeFileSync(release, 'go')
     await done
     assert.equal(ran, null, 'the second refresh did not run while the first held the lock')
     assert.equal(readFileSync(log, 'utf8'), 'child\n')
