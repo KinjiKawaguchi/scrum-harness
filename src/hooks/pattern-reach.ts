@@ -46,8 +46,18 @@ function segmentPieces(segment: string): readonly Piece[] | null {
   return out
 }
 
-/** Whether a segment has a bracket that is not closed in it (`[^` and `]*` are the segments of `[^/]*`). bash takes such a bracket for the letter it is. */
-export const hasOpenBracket = (path: string): boolean => path.split('/').some((segment) => segmentPieces(segment) === null)
+/** Whether a segment has a bracket that is not closed in it (`[^` and `]*` are the segments of `[^/]*`). */
+const hasOpenBracket = (path: string): boolean => path.split('/').some((segment) => segmentPieces(segment) === null)
+
+/**
+ * What a path with a bracket that is not closed in its segment is to the shells: bash takes the bracket for the letter it is, and zsh reads a class over the `/` in it (`h[^/]me` is `home`).
+ * Any other path is itself.
+ */
+export function openBracketReadings(path: string): readonly string[] {
+  if (!hasOpenBracket(path)) return [path]
+  const asLetters = (text: string): string => text.split('/').map((segment) => segment.replace(/\[(?!.[^]*\])/g, '[[]')).join('/')
+  return [asLetters(path), asLetters(path.replace(/\[[^\]]*\/[^\]]*\]/g, '?'))]
+}
 
 /** Whether the path with patterns in it is the whole of a target. One with a segment that cannot be read may be anything. */
 function pathMatcher(path: string): (target: string) => boolean {

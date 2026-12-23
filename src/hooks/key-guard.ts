@@ -1,7 +1,7 @@
 import { basename, dirname, join, sep } from 'node:path'
 import type { KeyScope } from '../tickets/key-scope.ts'
 import { fileOfAddress, isQuoted, isQuotedText, readingsOf } from './folder-paths.ts'
-import { hasOpenBracket, patternReaches } from './pattern-reach.ts'
+import { openBracketReadings, patternReaches } from './pattern-reach.ts'
 import { bracesExpanded, MOST_WORDS } from './spelled-names.ts'
 import { isInsideOnDisk, isSameOnDisk, nameOf, onDisk } from './disk-names.ts'
 import { isSubstituted, type SimpleCommand } from './shell-words.ts'
@@ -59,9 +59,9 @@ function reaches(word: string, scope: KeyScope, tools: KeyTools, isRecursive: bo
         const deep = parts.findIndex((part) => /^\*{2,}$/.test(part))
         const front = one.slice(0, Math.max(one.search(GLOBS), 0))
         if (dirs.some((kept) => startsOnDisk(one, `${dirname(kept)}${sep}`) && startsOnDisk(kept, front))) return true
-        // The code of sed has brackets with a `/` in them (`s/[^/]*//`): no name on the way to a key has a bracket in it.
-        if (reading === 'quoted' && hasOpenBracket(one)) return false
-        return (deep > 0 && patternReaches(parts.slice(0, deep).join('/') || '/', dirs, [])) || patternReaches(one, one.includes('()') ? dirs : [], dirs)
+        // The code of sed has brackets with a `/` in them (`s/[^/]*//`), which do not stand for anything: in quotes they are read as the shells read them.
+        const spelled = reading === 'quoted' ? openBracketReadings(one) : [one]
+        return (deep > 0 && patternReaches(parts.slice(0, deep).join('/') || '/', dirs, [])) || spelled.some((path) => patternReaches(path, one.includes('()') ? dirs : [], dirs))
       })
     }
     return isRecursive && targets.some((reading) => dirs.some((one) => isInside(one, reading)))
