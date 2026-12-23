@@ -1,11 +1,13 @@
 import { afterEach, beforeEach, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { bashActionReader } from '../src/adapters/github/action-reader.ts'
 import { parseRuntime } from '../src/agency-runtime/config.ts'
+import { writeShellPatterns } from '../src/cli-commands.ts'
 import { parseConfig, type Config } from '../src/config.ts'
 import { handleHook, type HookDeps } from '../src/hooks/handlers.ts'
 import { MOST_COMMAND_CHARACTERS } from '../src/hooks/shell-words.ts'
@@ -17,7 +19,14 @@ import { config as baseConfig } from './helpers.ts'
 import { ed25519Signer } from './talk-fixture.ts'
 
 const BIN = fileURLToPath(new URL('../bin/scrum', import.meta.url))
-const WHOLE = '\nset-status\n0\n0\nLead\nSWE1\n1\n'
+const WHOLE = '\nset-status\n0\n0\nLead\nSWE1\n1\n0\n'
+
+/** The file of patterns that the harness writes for a team. */
+function patternsOf(config: Config): string {
+  const p = paths(mkdtempSync(join(tmpdir(), 'scrum-entry-patterns-')))
+  writeShellPatterns(p, config, bashActionReader(config))
+  return readFileSync(p.shellPatterns, 'utf8')
+}
 
 /** bin/scrum with a `node` that only records that it was started: what the entry point asks of node for a PreToolUse call, whatever its words look like. */
 function entry(patterns: string | null = WHOLE) {
@@ -108,18 +117,52 @@ describe('what bin/scrum asks of node for a PreToolUse call', () => {
 
   it('asks node for every call when the file is not whole: no line for the words, no line for the guard, or a line for the guard that is not 0 or 1', () => {
     for (const patterns of ['\n\n0\n0\nLead\nSWE1\n1\n', '\nset-status\n0\n0\nLead\nSWE1\n', '\nset-status\n0\n0\nLead\nSWE1\n01\n', '\nset-status\n0\n0\nLead\nSWE1\nyes\n', '\nset-status\n0\n0\nLead\nSWE1\n\n', `\nset-status\n0\n0\nLead\nSWE1\n${'9'.repeat(5000)}\n`, ''])
-      assert.equal(entry(patterns).ran('ls'), true, JSON.stringify(patterns.slice(0, 40)))
+      assert.equal(entry(patterns.split('\n').length > 7 ? `${patterns}0\n` : patterns).ran('ls'), true, JSON.stringify(patterns.slice(0, 40)))
   })
 
   it('reads the line for the guard with the blanks taken off, so that a 1 that looks like a 1 is one', () => {
     for (const line of ['1 ', ' 1', '1\r', '1\t']) {
-      const { ran } = entry(`\nset-status\n0\n0\nLead\nSWE1\n${line}\n`)
+      const { ran } = entry(`\nset-status\n0\n0\nLead\nSWE1\n${line}\n0\n`)
       assert.equal(ran('scrum runtime'), true, JSON.stringify(line))
       assert.equal(ran('ls'), false, `${JSON.stringify(line)} for ordinary work`)
     }
-    const off = entry('\nset-status\n0\n0\nLead\nSWE1\n0\n')
+    const off = entry('\nset-status\n0\n0\nLead\nSWE1\n0\n0\n')
     assert.equal(off.ran('scrum runtime'), false, 'with the guard off the words of the guard do not ask')
     assert.equal(off.ran('s""et-status'), true, 'the words of the other guard still do')
+  })
+
+  it('asks node about every call while the team keeps its agents from a folder of keys, whatever the words of the call are', () => {
+    const guarded = entry(patternsOf({ ...baseConfig, mergeNotice: { logins: ['merge-bot'], ids: [], label: 'merge-ready', keyDirs: ['/k/merge/app'] } }))
+    const free = entry(patternsOf(baseConfig))
+    for (const command of ['cat /k/merge/app/one.pem', 'cat ../merge/app/one.pem', 'cp -r /k/merge out', 'grep -r made', 'cd ..; tar cf out.tar .', 'ls -la', 'git status && git diff']) {
+      assert.equal(guarded.ran(command), true, command)
+      assert.equal(free.ran(command), false, `${command}, with no folder of keys`)
+    }
+    for (const tool of ['Write', 'Edit', 'MultiEdit', 'NotebookEdit']) {
+      const raw = JSON.stringify({ session_id: 's', tool_name: tool, tool_input: { file_path: '/k/merge/app/one.pem', content: 'x' } })
+      assert.equal(guarded.ask(raw), true, tool)
+      assert.equal(free.ask(raw), false, `${tool}, with no folder of keys`)
+    }
+  })
+
+  it('asks node when the line for the folders of keys is not there, or is not a 0', () => {
+    for (const line of ['', '1\n', '01\n', ' 0\n', '\n', 'no\n']) assert.equal(entry(`\nset-status\n0\n0\nLead\nSWE1\n0\n${line}`).ran('ls'), true, JSON.stringify(line))
+  })
+
+  it('refuses a plain read of a guarded key, and lets ordinary work through, with the guard itself behind it', () => {
+    const home = mkdtempSync(join(tmpdir(), 'scrum-entry-real-'))
+    const state = join(home, '.claude', 'scrum')
+    const keys = join(home, 'merge', 'app')
+    for (const folder of [state, keys]) mkdirSync(folder, { recursive: true })
+    writeFileSync(join(state, 'config.json'), JSON.stringify({ ...baseConfig, mergeNotice: { logins: ['merge-bot'], label: 'merge-ready', keyDirs: [keys] } }))
+    writeShellPatterns(paths(state), parseConfig(JSON.parse(readFileSync(join(state, 'config.json'), 'utf8'))) as Config, bashActionReader(baseConfig))
+    const answer = (command: string): string => {
+      const env = { PATH: `${dirname(process.execPath)}:/usr/bin:/bin`, HOME: home, SCRUM_STATE_DIR: state, SCRUM_NAME: baseConfig.members[0] as string }
+      const done = spawnSync('/bin/sh', [BIN, 'hook', 'PreToolUse'], { input: JSON.stringify({ session_id: 'sid-1', cwd: home, tool_name: 'Bash', tool_input: { command }, tool_use_id: 't' }), env, encoding: 'utf8', timeout: 30_000 })
+      return `${done.status} ${done.stdout}`
+    }
+    assert.match(answer(`cat ${join(keys, 'one.pem')}`), /"permissionDecision":"deny"/)
+    assert.equal(answer('ls -la'), '0 ')
   })
 
   it('asks node when the call of the file tools names the file of patterns, the state directory or a folder above it', () => {

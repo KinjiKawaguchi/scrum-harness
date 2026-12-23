@@ -116,6 +116,19 @@ describe('writeShellPatterns', async () => {
     assert.equal(readFileSync(p.shellPatterns, 'utf8').split('\n')[2], '1')
   })
 
+  it('line 8 is 1 only when a session of the team is kept from a folder of keys (it decides whether bin/scrum asks node about every call)', () => {
+    const line = (candidate: typeof config): string | undefined => {
+      const p = paths(mkdtempSync(join(tmpdir(), 'scrum-patterns-')))
+      write(p, candidate)
+      return readFileSync(p.shellPatterns, 'utf8').split('\n')[7]
+    }
+    const notice = { logins: ['merge-bot'], ids: [], label: 'merge-ready' }
+    assert.equal(line(config), '0')
+    assert.equal(line({ ...config, mergeNotice: notice }), '0')
+    assert.equal(line({ ...config, mergeNotice: { ...notice, keyDirs: ['/k/merge/app'] } }), '1')
+    assert.equal(line({ ...config, launch: { ticket: {} } } as unknown as typeof config), '1')
+  })
+
   it('does not rewrite when the content is the same (so it is not written on every hook)', () => {
     const p = paths(mkdtempSync(join(tmpdir(), 'scrum-patterns-')))
     write(p, config)
