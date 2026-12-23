@@ -6,6 +6,8 @@ export type OpenPull = {
   /** The newest commit of its branch */
   readonly headSha: string
   readonly isDraft: boolean
+  /** The names of its labels */
+  readonly labels: readonly string[]
   /** The issues it says it closes (`Closes #12`) */
   readonly closes: readonly number[]
 }

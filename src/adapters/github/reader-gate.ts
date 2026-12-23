@@ -1,12 +1,15 @@
 import type { CheckAt, OpenPull, ReaderGate } from '../../ports/reader-gate.ts'
 import type { GhRun } from './gh.ts'
 
-type RawPull = { readonly number?: unknown; readonly title?: unknown; readonly html_url?: unknown; readonly draft?: unknown; readonly body?: unknown; readonly head?: { readonly sha?: unknown } }
+type RawPull = { readonly number?: unknown; readonly title?: unknown; readonly html_url?: unknown; readonly draft?: unknown; readonly body?: unknown; readonly labels?: unknown; readonly head?: { readonly sha?: unknown } }
 type RawRun = { readonly status?: unknown; readonly conclusion?: unknown; readonly completed_at?: unknown }
 
 const GOOD = new Set(['success', 'neutral', 'skipped'])
 const ESCAPE = /[.*+?^${}()|[\]\\]/g
 const names = (readers: readonly string[]): string => readers.map((one) => one.replace(ESCAPE, '\\$&')).join('|')
+
+/** The names of the labels of a pull request as the code host lists them (`[{ name }]`). */
+const labelNames = (labels: unknown): readonly string[] => (Array.isArray(labels) ? labels.flatMap((one) => (typeof (one as { name?: unknown } | null)?.name === 'string' ? [(one as { name: string }).name] : [])) : [])
 
 /** The issues a pull request says it closes, by the words the code host acts on: `Closes #12`, `fixes #3`, `resolved #4`. */
 export function closesOf(body: unknown): readonly number[] {
@@ -47,7 +50,7 @@ export function githubReaderGate(run: GhRun): ReaderGate {
       read(['api', `repos/${repo}/pulls?state=open&per_page=100`], (value): readonly OpenPull[] =>
         (value as readonly RawPull[]).flatMap((pull): readonly OpenPull[] =>
           typeof pull.number === 'number' && typeof pull.head?.sha === 'string'
-            ? [{ number: pull.number, title: typeof pull.title === 'string' ? pull.title : '', url: typeof pull.html_url === 'string' ? pull.html_url : '', headSha: pull.head.sha, isDraft: pull.draft === true, closes: closesOf(pull.body) }]
+            ? [{ number: pull.number, title: typeof pull.title === 'string' ? pull.title : '', url: typeof pull.html_url === 'string' ? pull.html_url : '', headSha: pull.head.sha, isDraft: pull.draft === true, labels: labelNames(pull.labels), closes: closesOf(pull.body) }]
             : [],
         ),
       ),

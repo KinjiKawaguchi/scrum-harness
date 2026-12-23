@@ -72,6 +72,7 @@ import { readGrantFile, type MadeKey } from '../tickets/grant-file.ts'
 import { readMainRecord, type MainRecord } from '../mainwatch/record.ts'
 import { readReaderRecord, type ReaderRecord } from '../readergate/record.ts'
 import { lintReaderWaits } from '../readergate/rules.ts'
+import { lintMergeOrder, lintMergeStuck } from '../readergate/stuck.ts'
 import { lintOrphanGrants, lintWorkerKeys, readGrantRecord, type GrantRecord } from '../tickets/grants.ts'
 import { lintLeadTold, type LeadToldRecord } from '../otherteams/tell.ts'
 import { readOtherTeams } from '../otherteams/read.ts'
@@ -241,6 +242,8 @@ export function lintAll(ctx: LintContext): LintResult {
     ...lintNoticeAccount(ctx.noticeAccount ?? null, ctx.config),
     ...lintScopes(ctx.scopes ?? null, ctx.stateDir ?? '', ctx.now),
     ...lintReaderWaits(ctx.readerGate ?? null, ctx.config, ctx.now),
+    ...lintMergeStuck(ctx.readerGate ?? null, ctx.config, ctx.now),
+    ...lintMergeOrder(ctx.readerGate ?? null, ctx.config),
     ...lintSprint(snapshot, ctx.history ?? EMPTY_HISTORY, ctx.config, ctx.now, ctx.busyMinutes),
     ...lintDispatch(ctx.dispatches ?? [], ctx.config, ctx.now, subordinates, ctx.snapshot, ctx.seen ?? {}),
     ...evaluateAlerts({ ...ctx, dispatches: ctx.dispatches ?? [], alerts: ctx.alerts ?? EMPTY_ALERT_STATE }).findings,
