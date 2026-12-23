@@ -132,9 +132,9 @@ describe('the hooks that stop a call when they fail', () => {
 describe('the hooks\' tool matcher', () => {
   const matcherOf = (tools?: readonly string[]) => (withHooks({}, '/x/scrum-harness/bin/scrum', tools).hooks?.PreToolUse?.[0] as { matcher?: string }).matcher
 
-  it('is Bash and the tools that write files by default, and adds the configured tools', () => {
-    assert.equal(matcherOf(), 'Bash|Edit|Write|MultiEdit|NotebookEdit')
-    assert.equal(matcherOf(['mcp__tracker__.*', 'mcp__other__set_status']), 'Bash|Edit|Write|MultiEdit|NotebookEdit|mcp__tracker__.*|mcp__other__set_status')
+  it('is Bash and the tools that write and read files by default, and adds the configured tools', () => {
+    assert.equal(matcherOf(), 'Bash|Edit|Write|MultiEdit|NotebookEdit|Read|Grep|Glob')
+    assert.equal(matcherOf(['mcp__tracker__.*', 'mcp__other__set_status']), 'Bash|Edit|Write|MultiEdit|NotebookEdit|Read|Grep|Glob|mcp__tracker__.*|mcp__other__set_status')
   })
 
   it('is written by `scrum install` from the configuration, and replaced the next time', () => {
@@ -147,7 +147,7 @@ describe('the hooks\' tool matcher', () => {
     assert.equal(JSON.parse(readFileSync(settings, 'utf8')).hooks.PreToolUse.length, 1)
     installCommand(state, true, [settings], [])
     const groups = JSON.parse(readFileSync(settings, 'utf8')).hooks.PreToolUse as { matcher: string }[]
-    assert.deepEqual(groups.map((group) => group.matcher), ['Bash|Edit|Write|MultiEdit|NotebookEdit'])
+    assert.deepEqual(groups.map((group) => group.matcher), ['Bash|Edit|Write|MultiEdit|NotebookEdit|Read|Grep|Glob'])
   })
 
   it('is read from `hookTools`, which has to be names, not shell or regex syntax beyond * and .', () => {

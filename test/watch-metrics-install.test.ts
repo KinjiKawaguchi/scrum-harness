@@ -124,7 +124,7 @@ describe('install', () => {
     it('installing from another checkout replaces what an earlier one wrote, and takes a new tool matcher', () => {
       const earlier = withHooks(existing, bin, ['mcp__tracker__.*'])
       const next = withHooks(earlier, other) as unknown as { hooks: Record<string, { matcher?: string; hooks: { command: string }[] }[]> }
-      assert.deepEqual(next.hooks.PreToolUse?.map((group) => group.matcher), ['Bash|Edit|Write|MultiEdit|NotebookEdit'])
+      assert.deepEqual(next.hooks.PreToolUse?.map((group) => group.matcher), ['Bash|Edit|Write|MultiEdit|NotebookEdit|Read|Grep|Glob'])
       const commands = Object.values(next.hooks).flat().flatMap((group) => group.hooks.map((hook) => hook.command))
       assert.deepEqual(commands.filter((command) => command.includes(bin)), [])
       assert.deepEqual(withoutHooks(earlier), existing)
