@@ -65,6 +65,13 @@ describe('the refusal of a line with the mark of xargs in a string', () => {
     assert.match(reason, /_ \{\}/)
   })
 
+  it('names the way out for the name that find puts in place of a mark as well', () => {
+    const reason = reasonOf("find . -exec sh -c 'wc -l {}' \\;")
+    assert.match(reason, /deny/)
+    assert.match(reason, /xargs or find/)
+    assert.match(reason, /pass it as an argument/)
+  })
+
   it('does not refuse the way out itself', () => {
     assert.doesNotMatch(reasonOf("ls | xargs -I% sh -c 'echo \"$1\"' _ %"), /deny/)
   })

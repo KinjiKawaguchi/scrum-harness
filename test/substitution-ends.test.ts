@@ -47,6 +47,21 @@ describe('a process substitution that stands in a parameter', () => {
     }
   })
 
+  it('is not read with a comment behind the call that closes the parameter and the substitution after it', () => {
+    for (const opener of ['<(', '=(']) for (const operator of [':-', ':+', ':=', '-', '+', '=', '#', '%']) for (const call of CALLS) {
+      const line = `echo $(echo \${x${operator}${opener}}); ${call} # )}`
+      assert.equal(refuses(line), true, JSON.stringify(line))
+    }
+  })
+
+  it('is not read in arithmetic that nests parameters, a substitution and a bracket', () => {
+    const parts = ['"$((', '$((${x:=${x/a}))}', '$(($[;]))', '))', '())', '"']
+    for (const call of CALLS) for (const separator of [' ; ', ' && ']) {
+      const line = `false && echo ${parts.join('')}${separator}${call}`
+      assert.equal(refuses(line), true, JSON.stringify(line))
+    }
+  })
+
   it('is read as it was where the parameter holds no such opener', () => {
     for (const line of ['echo ${x:-a} ; ls', 'echo ${x:-(a)} ; ls', 'echo ${x:=b} ; ls', 'diff <(ls a) <(ls b)']) assert.equal(refuses(line), false, JSON.stringify(line))
   })
