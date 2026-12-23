@@ -1,5 +1,6 @@
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
+import { COMMAND_MATCHERS } from './command-tools.ts'
 import { writeJson, type Paths } from './store.ts'
 
 /**
@@ -32,10 +33,10 @@ function groups(bin: string, tools: readonly string[], watchSeconds: number): Re
   return {
     SessionStart: [{ hooks: [hook('SessionStart', 30), watch] }],
     UserPromptSubmit: [{ hooks: [hook('UserPromptSubmit', 15)] }],
-    // Bash, the tools that write files (the guard also refuses an agent a write of the harness's configuration or message store while messages are on), and the tools that read them, which
+    // The tools that run a command line (command-tools.ts), the tools that write files (the guard also refuses an agent a write of the harness's configuration or message store while messages are on), and the tools that read them, which
     // the guard keeps from the folders of keys. It is the guard: a call is stopped
     // when this hook times out, ends with an error, writes what cannot be read, or is not there (Claude Code 2.1.295 and later; an earlier one does not know the setting).
-    PreToolUse: [{ matcher: ['Bash', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'Read', 'Grep', 'Glob', ...tools].join('|'), hooks: [hook('PreToolUse', 10, 'block')] }],
+    PreToolUse: [{ matcher: [...COMMAND_MATCHERS, 'Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'Read', 'Grep', 'Glob', ...tools].join('|'), hooks: [hook('PreToolUse', 10, 'block')] }],
     PostToolUse: [{ hooks: [hook('PostToolUse', 30)] }],
     Stop: [{ hooks: [hook('Stop', 15), watch] }],
     // A turn that ended because the subscription refused it: the harness moves the member to a login with room (see members/move.ts)

@@ -104,14 +104,14 @@ describe('the owner line of a member\'s pull request', () => {
     assert.match(run(`gh pr create --body "${LINE}" && gh pr edit 6 --body "Why"`) ?? '', /must start with the line/)
   })
 
-  it('holds only a member of a team that has a mergeNotice section, and only for the Bash tool', () => {
+  it('holds only a member of a team that has a mergeNotice section, whatever the name of the tool that carries the command', () => {
     const bad = 'gh pr create --title t --body Why'
     assert.notEqual(run(bad), null)
     assert.equal(run(bad, { name: 'TechLead' }), null, 'the lead')
     assert.equal(run(bad, { name: 'app-42' }), null, 'a ticket session')
     assert.equal(run(bad, { name: null }), null)
     assert.equal(run(bad, { cfg: base }), null, 'a team with no mergeNotice')
-    assert.equal(run(bad, { tool: 'Write' }), null)
+    for (const tool of ['Monitor', 'mcp__shell__run']) assert.equal(run(bad, { tool }), run(bad), tool)
   })
 
   it('names the member it is told to name, and does not repeat the body', () => {

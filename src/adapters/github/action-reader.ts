@@ -1,4 +1,5 @@
 import type { BoardCommand } from '../../board/commands.ts'
+import { commandOf, isCommandTool } from '../../command-tools.ts'
 import { shortRepo, type BoardScripts, type Config } from '../../config.ts'
 import type { ActionReader } from '../../ports/index.ts'
 import { programAndArgs, splitCommands } from './shell-words.ts'
@@ -119,11 +120,14 @@ export function parseBoardCommands(command: string, config: Config): readonly Bo
   return hasRaw ? [...parsed, { kind: 'raw-mutation' }] : parsed
 }
 
-/** Reads what is done when Bash rewrites the board with gh and the configured scripts. */
+/** Reads what is done when a command line rewrites the board with gh and the configured scripts. */
 export function bashActionReader(config: Config): ActionReader {
   return {
-    // The GitHub side writes the board with `gh` and the configured scripts, so only Bash calls are read.
-    actionsOf: (call) => (call.tool === 'Bash' && typeof call.input.command === 'string' ? parseBoardCommands(call.input.command, config) : []),
+    // The GitHub side writes the board with `gh` and the configured scripts, so only the tools known to run a command line are read.
+    actionsOf: (call) => {
+      const command = isCommandTool(call.tool) ? commandOf(call.input) : null
+      return command === null ? [] : parseBoardCommands(command, config)
+    },
     shellPatterns: () => shellPatterns(config),
   }
 }
