@@ -32,7 +32,7 @@ describe('the Codex launcher', () => {
     const hooks = settingsOf(argvOf({})).filter(([key]) => key.startsWith('hooks.'))
     assert.deepEqual(hooks.map(([key]) => key), ['hooks.SessionStart', 'hooks.UserPromptSubmit', 'hooks.PreToolUse', 'hooks.PostToolUse', 'hooks.Stop', 'hooks.SessionEnd'])
     const stop = hooks.find(([key]) => key === 'hooks.Stop')?.[1] ?? ''
-    assert.match(stop, /^\[\{hooks=\[\{type="command",command=".*",timeoutSec=15\}\]\}\]$/)
+    assert.match(stop, /^\[\{hooks=\[\{type="command",command=".*",timeout=15\}\]\}\]$/)
     assert.equal(JSON.parse(/command=("(?:[^"\\]|\\.)*")/.exec(stop)?.[1] ?? '""'), `${SCRUM} hook Stop`)
   })
 
@@ -59,6 +59,15 @@ describe('the Codex launcher', () => {
     const argv = argvOf({ permissions: 'skip', sandbox: 'read-only' })
     assert.equal(argv[1], '--dangerously-bypass-approvals-and-sandbox')
     assert.equal(argv.includes('-s'), false)
+  })
+
+  it('runs the commands of every member without a terminal, so that all their input comes with the call the hook judges', () => {
+    const kept = { hidden: ['/keys/a'], readOnly: [] }
+    for (const argv of [argvOf({}), argvOf({ permissions: 'skip' }), argvOf({ sandbox: 'workspace-write' }), codexLauncher({ name: 'A', spec: {}, brief: 'x', kept }, SCRUM)]) {
+      assert.equal(argv[argv.indexOf('--disable') + 1], 'unified_exec_tty')
+      assert.equal(argv.some((word) => word === '--enable' || word.startsWith('features.')), false)
+    }
+    assert.equal(claudeCodeLauncher({ name: 'A', spec: {}, brief: 'x' }).includes('--disable'), false)
   })
 
   it('has no session name flag (the member is known by SCRUM_NAME), and no brief when there is none', () => {
@@ -96,7 +105,7 @@ describe('a Codex member in the launch section', () => {
     const config: Config = { ...base, members: ['CodexA', 'ClaudeB'], launch: parseLaunch({ tmuxSession: 'team', members: { CodexA: { dir, brief, product: 'codex', model: 'gpt-x' }, ClaudeB: { dir, brief } } }) }
     const ports = fakePorts({ members: { windows: () => ['home'], start: () => undefined, stop: () => undefined, screen: () => null, say: () => undefined, press: () => undefined }, launchers: { 'claude-code': claudeCodeLauncher, codex: codexLauncher } })
     const text = memberCommand(config, ports, ['start', 'CodexA', 'ClaudeB'], { 'dry-run': true })
-    assert.match(text, /CodexA: in .*\n  env SCRUM_STATE_DIR=\S+ SCRUM_NAME=CodexA CARGO_TARGET_DIR=\S+ CARGO_INCREMENTAL=0 PATH=<this process's PATH> codex --dangerously-bypass-hook-trust -m gpt-x -c 'hooks\.SessionStart=.*<brief: 15 characters>/)
+    assert.match(text, /CodexA: in .*\n  env SCRUM_STATE_DIR=\S+ SCRUM_NAME=CodexA CARGO_TARGET_DIR=\S+ CARGO_INCREMENTAL=0 PATH=<this process's PATH> codex --dangerously-bypass-hook-trust --disable unified_exec_tty -m gpt-x -c 'hooks\.SessionStart=.*<brief: 15 characters>/)
     assert.match(text, /ClaudeB: in .*\n  env .* claude -n ClaudeB/)
     assert.equal(text.includes('You are CodexA'), false)
   })
