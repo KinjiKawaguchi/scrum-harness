@@ -10,13 +10,13 @@ export type ReaderGateConfig = {
   readonly minutes: number
   /** Minutes between two reads of the code host; between them the last record is used (10 by default) */
   readonly everyMinutes: number
-  /** Minutes a pull request may carry the handoff label and pass the check for a lead train before the lead is told that no train has taken it (90 by default) */
+  /** Minutes a pull request may carry the handoff label and pass the check for a lead train before the lead is told that no train has taken it (60 by default) */
   readonly stuckMinutes: number
 }
 
 export const DEFAULT_READER_MINUTES = 30
 export const DEFAULT_READ_EVERY_MINUTES = 10
-export const DEFAULT_STUCK_MINUTES = 90
+export const DEFAULT_STUCK_MINUTES = 60
 export const DEFAULT_READER_CHECK = 'pr-result'
 
 const REPO = /^[A-Za-z0-9][A-Za-z0-9_.-]*\/[A-Za-z0-9][A-Za-z0-9_.-]*$/

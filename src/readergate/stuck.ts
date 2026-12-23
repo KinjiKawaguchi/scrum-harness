@@ -1,5 +1,7 @@
 import type { Config } from '../config.ts'
 import { makeFinding, type Finding } from '../findings/types.ts'
+import { failingText } from '../mainwatch/evaluate.ts'
+import type { MainRecord } from '../mainwatch/record.ts'
 import type { ReaderRecord } from './record.ts'
 import type { MisorderedPull } from './ready.ts'
 
@@ -12,11 +14,21 @@ const minutesSince = (from: string, now: Date): number => Math.max(0, Math.floor
 const timeText = (iso: string): string => `${iso.slice(0, 16).replace('T', ' ')}Z`
 
 /**
+ * What holds a pull request that passes the check for a lead train, as far as the harness can read it: a red main branch of its repository (a train merges only a fix then), with
+ * the check that fails. What it cannot read (a pause, a held train, a train of one that is not allowed) is named as what to look at when main is green.
+ */
+export function holdText(repo: string, main: MainRecord | null | undefined): string {
+  const state = main?.repos[repo]
+  if (state?.redSince != null) return `Main of ${repo} is red since ${timeText(state.redSince)} (${failingText(state.failing)}), and a train merges only a fix meanwhile.`
+  return state === undefined ? 'Whether main is red is not known here.' : 'Main is green, so look at a pause, a held train, and whether a train of one is allowed.'
+}
+
+/**
  * M-MERGE-READY-STUCK: a pull request (`readerGate.repos`) is open, not a draft, carries the handoff label, and passes the check for a lead train (so no other rule says what
  * stops it), and has carried the label for `readerGate.stuckMinutes` minutes: no train has taken it, and nothing says so. For the lead. The key holds the head, so that a new head
  * is a new finding.
  */
-export function lintMergeStuck(record: ReaderRecord | null, config: Config, now: Date): readonly Finding[] {
+export function lintMergeStuck(record: ReaderRecord | null, config: Config, now: Date, main?: MainRecord | null): readonly Finding[] {
   const gate = config.readerGate
   if (gate === undefined || record?.ready === undefined) return []
   return Object.entries(record.ready).flatMap(([repo, pulls]) =>
@@ -31,7 +43,7 @@ export function lintMergeStuck(record: ReaderRecord | null, config: Config, now:
           keySuffix: pull.head,
           severity: 'medium',
           minutes,
-          message: `${subject} (head ${pull.head.slice(0, 12)}) has carried the handoff label since ${timeText(pull.since)} (${minutes} minutes) and passes the check for a lead train, but no train has taken it: ${pull.title}`,
+          message: `${subject} (head ${pull.head.slice(0, 12)}) has carried the handoff label since ${timeText(pull.since)} (${minutes} minutes) and passes the check for a lead train, but no train has taken it: ${pull.title}. ${holdText(repo, main)}`,
           fix: `Tell the lead, who looks at why the train left it (the label was put on before the go, or the train has not looked again); ${pull.url}`,
         }),
       ]
