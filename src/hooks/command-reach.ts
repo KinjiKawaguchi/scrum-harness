@@ -62,6 +62,8 @@ export const WRITES_ANY = new Set(['mv', 'ln', 'tar', 'touch', 'chmod', 'chown',
 export const WRITES_LAST = new Set(['cp', 'install', 'rsync', 'ditto', 'scp', 'split', 'csplit'])
 /** Commands that only show their arguments or read what they are given, so that a protected program named among them is text and not run. */
 export const TEXT_TOOLS = new Set(['echo', 'printf', 'grep', 'egrep', 'fgrep', 'rg', 'cat', 'head', 'tail', 'wc', 'ls', 'which', 'man', 'diff', 'sort'])
+/** Commands that run none of the words they are given and have no option that names a program to run: a word of theirs that is spelled like a shell is a file, a folder or a name. */
+export const RUNS_NO_WORD = new Set(['mkdir', 'du', 'df', 'stat', 'file', 'basename', 'dirname', 'realpath', 'readlink', 'test', 'type', 'whence', 'whereis', 'pgrep', 'cmp', 'comm', 'cut', 'uniq', 'nl', 'tac', 'rev', 'shasum', 'sha256sum', 'md5', 'md5sum', 'cksum', 'strings', 'xxd', 'od', 'hexdump', 'tree', 'jq', 'ps', 'lsof'])
 /** Programs a guard keeps an agent from, which a program that takes its arguments from its input can be made to run with the word that is refused. */
 export const GUARDED_PROGRAMS = new Set(['scrum', 'scrum.sh', 'agency', 'nc', 'ncat', 'socat'])
 /** How many shells or evals may stand in one another before the line is no longer read. */
@@ -175,6 +177,19 @@ export const isInterpreter = (name: string): boolean => /^=?(?:python[\d.]*|node
 /** What a command that is not read by name may run among its words, for a program that puts another in front of a command and is not in the list of those: a shell, a guarded program, or a program that writes. */
 const HIDDEN_BEHIND = new Set([...SHELLS, 'eval', 'trap', 'xargs', ...GUARDED_PROGRAMS, ...WRITES_ANY, ...WRITES_LAST, 'dd'])
 
+/** Whether a command runs none of its words: one of the list, by its name alone or in a folder of the system, or the shell's own `cd` and `pushd`, which name one folder. */
+function runsNoWord(words: readonly string[]): boolean {
+  const program = words[0] ?? ''
+  if (program === 'cd' || program === 'pushd') return nonOptions(words.slice(1)).length === 1
+  return RUNS_NO_WORD.has(program.replace(/^(?:\/usr)?\/bin\//, ''))
+}
+
+/** Whether a command only asks what a name stands for (`command -v sh`): `command` runs nothing then. */
+function isLookup(words: readonly string[]): boolean {
+  const own = words.slice(words.findIndex((word) => !COMMAND_KEYWORDS.has(word) && !isAssignment(word)))
+  return own[0] === 'command' && /^-p?[vV]$/.test(own[own[1] === '-p' ? 2 : 1] ?? '')
+}
+
 /**
  * The commands that follow, in a line of a program that is not known (a modifier of a shell such as `noglob`, `repeat 2`): from the first word that is a program that runs another
  * or a guarded program, and from the first that is an interpreter, each judged as if it were the command itself. An interpreter reads all its words as code, so what stands
@@ -185,13 +200,13 @@ function behindUnknown(command: SimpleCommand, words: readonly string[]): readon
   const name = basename(words[0] ?? '')
   // The words of a program that shows text, or that writes the files it is given, are names of files: it runs nothing among them.
   if (TEXT_TOOLS.has(name) || WRITES_ANY.has(name) || WRITES_LAST.has(name)) return []
-  // The shell's own `cd` and `pushd` name one folder. It is read all the same, since the name may have been given another meaning out of sight (`. ./file; cd sh`), and marked, for a guard that asks what the line runs.
-  const isFolderOfMove = (words[0] === 'cd' || words[0] === 'pushd') && nonOptions(words.slice(1)).length === 1
+  // The words of a command that runs none are read all the same, since its name may have been given another meaning out of sight (`. ./file; cd sh`), and marked, for a guard that asks what the line runs.
+  const isOnlyNamed = runsNoWord(words)
   const atHidden = words.findIndex((word, index) => index > 0 && HIDDEN_BEHIND.has(nameOf(programWord(word))))
   const atInterpreter = isInterpreter(name) ? -1 : words.findIndex((word, index) => index > 0 && isInterpreter(nameOf(word)))
   return [atHidden, atInterpreter]
     .filter((at) => at !== -1)
-    .map((at) => ({ words: words.slice(at), redirects: command.redirects, ...(command.inputs === undefined ? {} : { inputs: command.inputs }), ...(isFolderOfMove ? { isFolderOfMove } : {}) }))
+    .map((at) => ({ words: words.slice(at), redirects: command.redirects, ...(command.inputs === undefined ? {} : { inputs: command.inputs }), ...(isOnlyNamed ? { isOnlyNamed } : {}) }))
 }
 
 /** The string a `trap` runs when its signal comes: its first word once `--` is taken off. None for a reset (a signal alone, or `-` for the action). */
@@ -431,11 +446,15 @@ function handedOn(command: SimpleCommand, depth: number): readonly SimpleCommand
   if (!TEXT_TOOLS.has(basename(words[0] ?? '')) && words.some((word, index) => index > 0 && (word === 'source' || word === '.') && isInputFile(words[index + 1] ?? ''))) return [...viaEnv, UNREAD]
   const lines = optionCommandLines(name, arguments_, GUARDED_PROGRAMS).flatMap(inner)
   const behind = behindUnknown(command, words)
-  // What is read behind the folder of a `cd` is there only for a `cd` with another meaning, so each command of it says so. In a string for another shell it does not: what that shell loads first is not in the text.
-  const isOfFolder = depth === 0 && behind.some(({ isFolderOfMove }) => isFolderOfMove === true)
-  const read = again(behind).map((one): SimpleCommand => (isOfFolder ? { ...one, isFolderOfMove: true } : one))
-  return [...viaEnv, ...lines, ...read]
+  const read = again(behind)
+  return [...viaEnv, ...lines, ...(depth === 0 && behind.some(({ isOnlyNamed }) => isOnlyNamed === true) ? onlyNamed(read) : read)]
 }
+
+/**
+ * The commands read behind a command that runs none of its words: they are there only for a name with another meaning, so each says so. In a string for another shell they do not:
+ * what that shell loads first is not in the text.
+ */
+const onlyNamed = (commands: readonly SimpleCommand[]): readonly SimpleCommand[] => commands.map((one): SimpleCommand => ({ ...one, isOnlyNamed: true }))
 
 /** The program a tool is told to run in an option's value (`rg --pre`, `sort --compress-program`), when it is a guarded program or a shell: its arguments cannot be told. */
 const PROGRAM_OPTIONS: ReadonlyMap<string, readonly string[]> = new Map([
@@ -479,7 +498,7 @@ function behindQuotedAssignments(commands: readonly SimpleCommand[]): readonly S
 export function allCommands(source: string, depth = 0): readonly SimpleCommand[] {
   const written = simpleCommands(source)
   const commands = [...written, ...written.flatMap(namedOtherwise), ...behindQuotedAssignments(written)]
-  return [...commands, ...commands.flatMap((command) => handedOn(command, depth))]
+  return [...commands, ...commands.flatMap((command) => (depth === 0 && isLookup(command.words) ? onlyNamed(handedOn(command, depth)) : handedOn(command, depth)))]
 }
 
 /** The commands a command may be besides what its program's word says (an empty expansion in the word, a default, braces): the same command with each of the other words in the program's place. */
@@ -516,8 +535,8 @@ const LOADING_COMMANDS = new Set(['enable', 'disable', 'zmodload'])
 const mayStandInFront = (word: string): boolean =>
   /^(?:noglob|nocorrect|repeat|\d+|[-$].*|)$/s.test(word) || isAssignment(word) || COMMAND_KEYWORDS.has(word) || WRAPPERS.has(nameOf(word))
 
-/** Whether the line has anything that can give `cd` or `pushd` another meaning, so that the folder it names may be run. */
-function canRenameMoves(source: string, commands: readonly SimpleCommand[]): boolean {
+/** Whether the line has anything that can give the name of a command that runs none of its words another meaning, so that a word of it may be run. */
+function canRenameAny(source: string, commands: readonly SimpleCommand[]): boolean {
   const read = commands.flatMap(({ words, redirects }): SimpleCommand[] => {
     // The mark of a substitution reads like the parentheses of a definition.
     const written = words.map((word) => word.replaceAll(SUBSTITUTION_MARK, ''))
@@ -529,10 +548,10 @@ function canRenameMoves(source: string, commands: readonly SimpleCommand[]): boo
 
 /**
  * Whether a command line holds something the guards cannot read: a line nested too deeply for the reader of words, or a shell or eval in one another too many times, or a hand-on that the text does not show.
- * A folder with the name of a shell (`cd scripts/sh`) runs nothing, unless the line has something that can give `cd` another meaning.
+ * An argument with the name of a shell of a command that runs none of its words (`cd scripts/sh`, `stat /bin/sh`) is not run, unless the line has something that can give that command another meaning.
  */
 export function isUnreadable(source: string): boolean {
   const commands = allCommands(source)
   const unread = commands.filter((command) => command.words.includes(TOO_DEEP))
-  return unread.some((command) => command.isFolderOfMove !== true) || (unread.length > 0 && canRenameMoves(source, commands))
+  return unread.some((command) => command.isOnlyNamed !== true) || (unread.length > 0 && canRenameAny(source, commands))
 }
