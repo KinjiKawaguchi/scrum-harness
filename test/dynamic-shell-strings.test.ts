@@ -8,12 +8,14 @@ const DYNAMIC: readonly string[] = [
   'sh -c "$X --flag"', 'bash -lc "$X"', 'sudo sh -c "$X"', 'env A=1 bash -c "$X"', 'timeout 5 sh -c "$(cat script)"', 'sh -c "FOO=1 $X"',
   'eval "$X"', 'eval $X', 'eval "$(ssh-agent -s)"', 'eval "$(direnv export json)"', 'eval `echo hi`', 'eval "$X $Y"', 'eval ls "; $X"', 'nohup eval "$X"',
   'sh -c "sh -c \\"$X\\""', "bash -c 'eval \"$X\"'", 'sh -c "$HOME/bin/tool"',
+  // A string the shell fills in before it hands it on holds what the value or the output adds.
+  'sh -c "ls $HOME"', 'bash -c "echo $X"', 'bash -c "x=$(date); echo $x"', 'eval "echo $X"', 'sh -c "grep $PATTERN file"',
 ]
 
-/** The same shells and evals handed a string whose commands are written out: the guards read it, and what an expansion only supplies as an argument is not a command. */
+/** The same shells and evals handed a string whose commands are written out, with no expansion that the shell they stand in makes: the guards read it. */
 const WRITTEN_OUT: readonly string[] = [
-  "bash -c 'echo $HOME'", 'sh -c "ls $HOME"', "bash -c 'cd $dir && make'", 'bash -c "echo $X"', "sh -c 'export A=$(date); echo $A'", "sh -c 'FOO=$(ls) ls'", 'sh -c "ls -l"', 'bash -c "x=$(date); echo $x"',
-  'eval echo hi', 'eval "echo $X"', 'eval "export A=1"', 'sh -c "grep $PATTERN file"', 'bash script.sh "$X"', 'echo "$X" | wc -c', 'ls "$X"', 'cd "$X" && ls',
+  "bash -c 'echo $HOME'", "bash -c 'cd $dir && make'", "sh -c 'export A=$(date); echo $A'", "sh -c 'FOO=$(ls) ls'", 'sh -c "ls -l"',
+  'eval echo hi', 'eval "export A=1"', 'bash script.sh "$X"', 'echo "$X" | wc -c', 'ls "$X"', 'cd "$X" && ls',
 ]
 
 describe('a shell or an eval handed a string that an expansion decides', () => {
@@ -28,4 +30,33 @@ describe('a shell or an eval handed a string that an expansion decides', () => {
       assert.equal(isUnreadable(row), false)
     })
   }
+})
+
+/** What the shell they stand in fills a string with, and where in the string it stands: combined, each is a string that holds a command the text does not show. */
+const FILLERS = ['$X', '${X}', '$(echo hi)', '`echo hi`', '${X:-; ls}']
+/** Where the filling stands as an argument, and where it stands as a command (which an expansion that names a command makes unreadable anywhere). */
+const ARGUMENT_PLACES: readonly ((filler: string) => string)[] = [(filler) => `true ${filler}`, (filler) => `echo x ${filler} y`]
+const PLACES: readonly ((filler: string) => string)[] = [...ARGUMENT_PLACES, (filler) => `${filler} ; ls`]
+const HANDS: readonly ((string: string, quote: string) => string)[] = [
+  (string, quote) => `bash -c ${quote}${string}${quote}`,
+  (string, quote) => `sh -lc ${quote}${string}${quote}`,
+  (string, quote) => `zsh -c ${quote}${string}${quote}`,
+  (string, quote) => `eval ${quote}${string}${quote}`,
+  (string, quote) => `sudo env A=1 bash -c ${quote}${string}${quote}`,
+]
+
+describe('a string that the shell fills in before it hands it to a shell or an eval', () => {
+  it('is unreadable between double quotes, wherever the filling stands in the string', () => {
+    for (const hand of HANDS) for (const place of PLACES) for (const filler of FILLERS) {
+      const line = hand(place(filler), '"')
+      assert.equal(isUnreadable(line), true, line)
+    }
+  })
+
+  it('is read between single quotes, which the shell it is handed to fills in itself', () => {
+    for (const hand of HANDS) for (const place of ARGUMENT_PLACES) for (const filler of FILLERS) {
+      const line = hand(place(filler), "'")
+      assert.equal(isUnreadable(line), false, line)
+    }
+  })
 })
