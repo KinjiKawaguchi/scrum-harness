@@ -11,7 +11,7 @@ import { allCommands, effective, executedByFind, isInterpreter, SHELLS, TEXT_TOO
 import { includesOnDisk, isInsideOnDisk, isSameOnDisk, nameOf, onDisk } from './disk-names.ts'
 import { gitPathsFrom, gitSubcommand } from './git-commands.ts'
 import { checkTime, OutOfTime, startJudging, stopJudging } from './judging-time.ts'
-import { resolved } from './folder-paths.ts'
+import { hasPatternBeforeDots, resolved } from './folder-paths.ts'
 import { asUnknownProgram, canRenameTools, mayRunAKeptProgram, linkedProgramNamed, redefinesTrustedTool, renamesGuardedProgram } from './renamed-programs.ts'
 import { setsCodeLoading } from './loading-variables.ts'
 import { isSubstituted, type SimpleCommand } from './shell-words.ts'
@@ -167,6 +167,7 @@ function reassignedIn(commands: readonly SimpleCommand[]): ReadonlySet<string> {
 function isProtectedWord(word: string, p: Paths, cwd: string | null = null, refusesUnknownTargets = false, reassigned: ReadonlySet<string> = NONE): boolean {
   const path = expanded(word.replace(/^of=/, ''), p, cwd, reassigned)
   if (path.includes('$')) return namesProtected(path) || refusesUnknownTargets
+  if (hasPatternBeforeDots(path)) return true
   if (hasPattern(path) && patternIsGuarded(path, p, cwd)) return true
   // What stands in front of a group is judged as a path of its own too, where the working folder is not known as well.
   const group = path.indexOf('()')
@@ -310,6 +311,9 @@ function ledTo(raw: readonly string[], words: readonly string[], p: Paths, folde
     found.push(movedTo([...raw.slice(0, raw.length - words.length), ...alone], alone, p, folder, reassigned))
     if (folder !== null && folder !== UNTRACED) found.push(resolve(folder.replace(first, () => second)))
   }
+  // With `-P`, `set -P` or zsh's chase_links, and in bash where the path as text is not there, the shell goes where the disk takes `..` to lead.
+  const path = first === undefined ? null : expanded(first, p, folder)
+  if (path !== null && !path.includes('$') && (path.startsWith('/') || (folder !== null && folder !== UNTRACED))) found.push(resolved(folder ?? '/', path))
   return found.filter((one): one is string => one !== null)
 }
 

@@ -30,3 +30,10 @@ export function resolved(folder: string, path: string): string {
   }
   return current === '' ? '/' : current
 }
+
+/** Whether a word has a pattern or braces in a part in front of a `..`: the folders it stands for may be links, and the disk goes up from where one of them leads, which is not known. */
+export function hasPatternBeforeDots(word: string): boolean {
+  const parts = word.split('/')
+  const last = parts.lastIndexOf('..')
+  return last > 0 && parts.slice(0, last).some((part) => /[*?[{]/.test(part))
+}

@@ -53,6 +53,31 @@ describe('a path with `..` behind a link to a folder', () => {
     for (const tool of ['Write', 'Edit']) assert.notEqual(toolJudged(tool, `${work}/${file}`), null, tool)
   })
 
+  it('reaches a file after a cd that follows the disk (-P, set -P), where the folder is not the one the text names', () => {
+    const state = 'home/state/config.json'
+    for (const line of [
+      'cd -P fd; cd ..; cat ../../home/keys/one.key', 'set -P; cd fd; cd ..; cat ../../home/keys/one.key', 'cd -P fd; cd ../..; cat ../home/keys/one.key', 'cd -P fd/../../../home/keys; cat one.key', 'cd fd; cd ..; cat ../home/keys/one.key',
+      `cd -P fd; cd ..; echo x > ../../${state}`, `set -P; cd fd; cd ..; echo x > ../../${state}`, `cd -P fd; cd ../..; echo x > ../${state}`, `pushd -P fd; cd ..; echo x > ../../${state}`,
+    ]) assert.notEqual(judged(line), null, line)
+    for (const line of ['cd -P fd; cd ..; cat ../../home/other/a.txt', 'cd -P fd; cat ../x', 'set -P; cd fd; cd ..; ls']) assert.equal(judged(line), null, line)
+  })
+
+  it('does not follow a word whose folders in front of `..` are a pattern or braces, and refuses it', () => {
+    for (const front of ['f*', './?d', '{fd,x}', 'f[a-z]', '*']) {
+      for (const line of [`cat ${front}/../../../home/keys/one.key`, `echo x > ${front}/../../../home/state/config.json`, `tee ${front}/../../../home/state/config.json < /dev/null`, `cp /dev/null ${front}/../../../home/state/config.json`]) {
+        assert.notEqual(judged(line), null, line)
+      }
+    }
+    for (const line of ['cat f*/x', 'ls ./*/sub', 'echo {a,b}', 'cat ../*.txt', 'cat a/../*']) assert.equal(judged(line), null, line)
+  })
+
+  it('refuses such a word that writes, also where the keys are not kept', () => {
+    const noKeys = (command: string): string | null => selfGuardReason({ tool_name: 'Bash', cwd: work, tool_input: { command } }, p, { isStoreGuarded: true, isRuntimeGuarded: true, keys: null, refusesUnknownTargets: false })
+    for (const front of ['f*', './?d', '{fd,x}', '*']) for (const line of [`echo x > ${front}/../../../home/state/config.json`, `tee ${front}/../../../home/state/config.json < /dev/null`, `cp /dev/null ${front}/../../../home/state/config.json`]) {
+      assert.notEqual(noKeys(line), null, line)
+    }
+  })
+
   it('reaches the folder that an unpacking is put in', () => {
     assert.notEqual(judged(`tar -x -C ${up('state')} -f a.tar`), null)
     assert.equal(judged(`tar -x -C ${up('other')} -f a.tar`), null)

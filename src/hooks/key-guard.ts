@@ -1,6 +1,6 @@
 import { basename, dirname, sep } from 'node:path'
 import type { KeyScope } from '../tickets/key-scope.ts'
-import { resolved } from './folder-paths.ts'
+import { hasPatternBeforeDots, resolved } from './folder-paths.ts'
 import { isInsideOnDisk, isSameOnDisk, nameOf, onDisk } from './disk-names.ts'
 import { isSubstituted, type SimpleCommand } from './shell-words.ts'
 
@@ -66,5 +66,6 @@ export function keysReason(command: SimpleCommand, words: readonly string[], sco
   const isRecursive = RECURSIVE.has(name)
   const spelled = [...rest, ...command.redirects, ...(command.inputs ?? [])]
   const relative = cwd === null ? [] : spelled.filter((word) => !word.startsWith('/') && !word.startsWith('-') && !word.startsWith('~') && !word.includes('$')).map((word) => resolved(cwd, word))
+  if (spelled.some(hasPatternBeforeDots)) return KEY_REASON
   return [...spelled, ...spelled.map(valueOf), ...relative].some((word) => reaches(word, scope, tools, isRecursive)) ? KEY_REASON : null
 }
