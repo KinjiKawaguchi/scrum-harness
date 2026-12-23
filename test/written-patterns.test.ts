@@ -1,8 +1,9 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
+import { configPath } from '../src/config.ts'
 import { isUnreadable } from '../src/hooks/command-reach.ts'
 import { selfGuardReason } from '../src/hooks/self-guard.ts'
 import { simpleCommands } from '../src/hooks/shell-words.ts'
@@ -76,8 +77,60 @@ describe('what a pattern can match', () => {
     }
   })
 
-  it('is refused when a class is one that a shell cannot read, since what it matches is not known', () => {
-    for (const writer of WRITERS) assert.equal(isRefused(writer('/work/app/[z-a]x')), true, writer('class'))
+  it('is read as one character when a class is one that a shell cannot read, so that ordinary names with such a class are let through', () => {
+    for (const writer of WRITERS) assert.equal(isRefused(writer('/work/app/[z-a]x')), false, writer('class'))
+    assert.equal(isRefused("sed -i 's/[a-z]/x/' /work/app/a.txt"), false)
+    for (const writer of WRITERS) assert.equal(isRefused(writer(`${parent}/*/[z-a]onfig.json`)), true, writer('class'))
+  })
+})
+
+/** The ways a path that holds a pattern is not in its plain form, in front of or around the last part. */
+const LAST_PARTS: readonly string[] = ['conf*.json', '(config).json', 'config.json(.)', '[c]onfig.json', '{config,}.json', '@(config).json', '+(config).json', '!(x).json', '[[:alpha:]]onfig.json', '[!]x]onfig.json']
+const FORMS: ReadonlyArray<(last: string) => string> = [
+  (last) => `${p.dir}/./${last}`,
+  (last) => `${p.dir}//${last}`,
+  (last) => `/${p.dir}/${last}`,
+  (last) => `${p.dir}/../${basename(p.dir)}/${last}`,
+  (last) => `${p.dir}/talk/../${last}`,
+  (last) => `${parent}/./${basename(p.dir)}/${last}`,
+  (last) => `${parent}/**/${basename(p.dir)}/${last}`,
+  (last) => `${dirname(dirname(parent))}/**/${basename(p.dir)}/${last}`,
+  (last) => `${parent}/*/${last}`,
+  (last) => `{${p.dir}/${last},x}`,
+  (last) => `${p.dir}/{.,x}/${last}`,
+]
+
+describe('a pattern in a path that is not written in its plain form', () => {
+  it('is judged by the path it makes: dots, repeated slashes, stars through folders, and braces that hold whole paths', () => {
+    for (const writer of WRITERS) for (const form of FORMS) for (const last of LAST_PARTS) {
+      assert.equal(isRefused(writer(form(last))), true, writer(form(last)))
+    }
+  })
+
+  it('is refused, and quickly, when it has more stars through folders than are looked at', () => {
+    const stars = Array.from({ length: 40 }, () => '**').join('/')
+    for (const writer of WRITERS) assert.equal(isRefused(writer(`${parent}/${stars}/${basename(p.dir)}/${basename(configPath(p.dir))}`)), true, writer('stars'))
+  })
+
+  it('is judged the same when the working folder is the harness folder, and when it is not known', () => {
+    for (const last of LAST_PARTS) {
+      assert.equal(isRefused(`cd ${p.dir} && echo x > ${last}`), true, `cd then ${last}`)
+    }
+    for (const last of ['config.json(N)', 'config.json(.)']) assert.equal(isRefused(`D=${p.dir}; cd ${'$'}D; echo x > ${last}`), true, last)
+  })
+
+  it('is judged by the folder the disk has, when the folder is spelled by another name', () => {
+    const real = realpathSync(p.dir)
+    const spellings = [real, `${realpathSync(tmpdir())}/${basename(dirname(p.dir))}/${basename(p.dir)}`]
+    for (const spelling of spellings) for (const last of LAST_PARTS) assert.equal(isRefused(`echo x > ${spelling}/${last}`), true, `${spelling}/${last}`)
+  })
+
+  it('is refused for capital letters after a pattern where the disk does not tell them apart', () => {
+    for (const writer of WRITERS) assert.equal(isRefused(writer(`${parent}/*/CONFIG.json`)), process.platform === 'darwin', writer('capitals'))
+  })
+
+  it('lets ordinary patterns through, as before', () => {
+    for (const writer of WRITERS) for (const name of HARMLESS_PATTERNS) assert.equal(isRefused(writer(name)), false, writer(name))
   })
 })
 

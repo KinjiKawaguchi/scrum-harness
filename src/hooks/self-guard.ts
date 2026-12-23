@@ -6,6 +6,7 @@ import type { Paths } from '../store.ts'
 import type { KeyScope } from '../tickets/key-scope.ts'
 import { KEY_REASON, keysReason, type KeyTools } from './key-guard.ts'
 import { hasPattern, patternReaches } from './pattern-reach.ts'
+import { bracesExpanded, MOST_WORDS } from './spelled-names.ts'
 import { allCommands, effective, executedByFind, isInterpreter, SHELLS, TEXT_TOOLS, unwrap, WRITES_ANY, WRITES_LAST } from './command-reach.ts'
 import { gitSubcommand } from './git-commands.ts'
 import { setsCodeLoading } from './loading-variables.ts'
@@ -148,16 +149,46 @@ function isProtectedWord(word: string, p: Paths, cwd: string | null = null, refu
   const path = expanded(word.replace(/^of=/, ''), p, cwd, reassigned)
   if (path.includes('$')) return namesProtected(path) || refusesUnknownTargets
   if (hasPattern(path) && patternIsGuarded(path, p, cwd)) return true
+  // What stands in front of a group is judged as a path of its own too, where the working folder is not known as well.
+  const group = path.indexOf('()')
+  if (group >= 0 && isProtectedWord(path.slice(0, group), p, cwd, refusesUnknownTargets, reassigned)) return true
   if (path.startsWith('/')) return isProtected(path, p) || namesStoreFile(path)
   if (cwd === UNTRACED) return !path.startsWith('-') && (namesStoreFile(path) || path.split('/').some((segment) => CONFIGURATION_FILES.includes(segment)))
   if (cwd !== null && !path.startsWith('-') && isProtected(resolve(cwd, path), p)) return true
   return namesStoreFile(path)
 }
 
+/**
+ * The words that a word stands for when it has a brace that is not closed in it (the reader cuts a word at a group in parentheses, so that what the braces held after it is not in the word):
+ * what stands in front of the brace, with each of the parts that the brace holds, split at its commas, in place of it.
+ */
+function openBraceWords(word: string): readonly string[] {
+  let depth = 0
+  let opening = -1
+  for (let index = 0; index < word.length; index += 1) {
+    if (word[index] === '{') {
+      if (depth === 0) opening = index
+      depth += 1
+    } else if (word[index] === '}' && depth > 0) depth -= 1
+  }
+  if (depth === 0) return [word]
+  return word.slice(opening + 1).split(',').map((part) => `${word.slice(0, opening)}${part}`)
+}
+
 /** Whether a name with a pattern in it (a wildcard, a class, braces, a group in parentheses that the reader writes as `()`) may be a guarded file: it is judged where the working folder is known, as the path it makes. */
 function patternIsGuarded(path: string, p: Paths, cwd: string | null): boolean {
-  const absolute = path.startsWith('/') ? path : cwd !== null && cwd !== UNTRACED && !path.startsWith('-') ? resolve(cwd, path) : null
-  return absolute !== null && patternReaches(absolute, guardedTargets(p), storeFolders(p).flatMap((store) => [store, canonical(store)]))
+  if (path.startsWith('-')) return false
+  const folder = cwd === UNTRACED ? null : cwd
+  // The braces come first, as in the shell: each word they make is a path of its own, absolute or not. The folders written out in front of the first pattern are the ones they really are.
+  const absolute = (word: string): readonly string[] => {
+    if (!word.startsWith('/') && folder === null) return []
+    const parts = resolve(folder ?? '/', word).split('/')
+    const first = parts.findIndex((part) => hasPattern(part))
+    if (first === -1) return [parts.join('/'), canonical(parts.join('/'))]
+    return [parts.join('/'), join(canonical(parts.slice(0, first).join('/') || '/'), ...parts.slice(first))]
+  }
+  const words = bracesExpanded(path).flatMap(openBraceWords)
+  return words.length >= MOST_WORDS || words.flatMap(absolute).some((one) => patternReaches(one, guardedTargets(p), storeFolders(p).flatMap((store) => [store, canonical(store)])))
 }
 
 /** Whether a path names the guard's own files by the names they have in any folder: the store's names and the file of patterns. */
