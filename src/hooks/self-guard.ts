@@ -14,6 +14,7 @@ import { gitPathsFrom, gitSubcommand } from './git-commands.ts'
 import { mayLeadTo } from './name-chain.ts'
 import { foldersMatching } from './pattern-folders.ts'
 import { checkTime, OutOfTime, startJudging, stopJudging } from './judging-time.ts'
+import { inEachReading, type PlacedCommand } from './folder-shorthands.ts'
 import { foldersOfOptions, hasGroupBeforeDots, hasPatternBeforeDots, isLaterPattern, ledByOptions, readingsOf, resolved } from './folder-paths.ts'
 import { agencySubcommand, isTextTool, mayCallBehindAName, runsRuntime, setIn, signingReason } from './guarded-calls.ts'
 import { asUnknownProgram, linkedProgramNamed, redefinesTrustedTool, renamesGuardedProgram } from './renamed-programs.ts'
@@ -552,9 +553,8 @@ function codeOnInput(commands: readonly SimpleCommand[]): { readonly mustOnlyRea
   }
 }
 
-function bashReason(source: string, p: Paths, scope: GuardScope, startCwd: string | null): string | null {
+function bashReason(source: string, commands: readonly PlacedCommand[], p: Paths, scope: GuardScope, startCwd: string | null): string | null {
   const isRuntimeGuarded = scope.isRuntimeGuarded ?? scope.isStoreGuarded
-  const commands = allCommands(source)
   const reassigned = reassignedIn(commands)
   const isGitItself = runsGitItself(source, commands)
   // A word that can move the working folder where the reading does not follow (a file run in this shell, a function, an `eval`) leaves it unknown for the whole line.
@@ -644,7 +644,7 @@ function bashReason(source: string, p: Paths, scope: GuardScope, startCwd: strin
     // Whether the shell expands a word of `words` into other words (the words in front of them were cut off).
     const isExpanding = (index: number): boolean => command.expanding?.includes(index + command.words.length - words.length) === true
     // What a subshell or a substitution does to the working folder stays in it.
-    const cwd = isFolderUnknown ? UNTRACED : movedTo(command.words, words, p, folderIn(inside), reassigned)
+    const cwd = isFolderUnknown || (command.mayBeElsewhere === true && MOVERS.has(nameOf(words[0] ?? ''))) ? UNTRACED : movedTo(command.words, words, p, folderIn(inside), reassigned)
     folders.set(inside.join('/'), cwd)
     const reached = earlier.flatMap((folder) => ledTo(command.words, words, p, folder, reassigned))
     const every = [...new Set([...earlier, ...reached, ...(cwd === null ? [] : [cwd])])]
@@ -654,7 +654,7 @@ function bashReason(source: string, p: Paths, scope: GuardScope, startCwd: strin
     const optionFolders = foldersOfOptions(command.words)
     const givenByOptions = optionFolders.length === 0 ? [] : [...new Set([cwd, ...every])].flatMap((folder) =>
       ledByOptions(folder === UNTRACED ? null : folder, optionFolders.map((one) => spelledOut(one, folder)).filter((one) => !one.includes('$'))))
-    const judgedIn = [...new Set([cwd, ...every, ...givenByOptions])]
+    const judgedIn = [...new Set([cwd, ...every, ...givenByOptions, ...(command.mayBeElsewhere === true ? [UNTRACED] : [])])]
     // The key check, the worktree check and the copy check are made in every folder the store check is: where the folder is lost they are made with none, and in the last one known.
     judgements += judgedIn.length * (command.words.length + command.redirects.length)
     if (judgedIn.length > 1 && judgements > MOST_JUDGEMENTS) return TOO_LONG
@@ -722,5 +722,5 @@ function judged(input: Record<string, unknown>, p: Paths, scope: GuardScope): st
   const command = commandOfCall(input)
   const hookCwd = typeof input.cwd === 'string' && input.cwd.startsWith('/') ? resolve(input.cwd) : null
   if (command === null) return null
-  return inEitherReading(() => bashReason(command, p, scope, hookCwd), (reason) => reason !== null)
+  return inEitherReading(() => inEachReading(allCommands(command), (commands) => bashReason(command, commands, p, scope, hookCwd)), (reason) => reason !== null)
 }
