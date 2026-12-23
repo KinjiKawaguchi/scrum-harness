@@ -38,6 +38,7 @@ describe('the Team of an open Epic', () => {
     assert.deepEqual(rules(found), ['B-EPIC-NO-TEAM'])
     assert.equal(found[0]?.severity, 'medium')
     assert.match(found[0]?.message ?? '', /3 open Epics have no Team value/)
+    assert.match(found[0]?.message ?? '', /Their tickets that have no Team of their own are for no team/)
     assert.match(found[0]?.message ?? '', /app#2, app#3, app#4/)
   })
 
@@ -63,13 +64,40 @@ describe('the Team of an open Epic', () => {
     const found = lintEpicTeams([epic(1, 'web'), epic(2, 'API'), epic(3, 'shared'), epic(4, 'ghosts')], whole, reading(), null)
     assert.deepEqual(rules(found), ['B-EPIC-TEAM-UNKNOWN'])
     assert.equal(found[0]?.severity, 'medium')
-    assert.match(found[0]?.message ?? '', /2 open Epics have a Team value that is no team of the org's definition \(version 7\): app#3, app#4/)
+    assert.match(found[0]?.message ?? '', /2 open Epics have a Team value that is no team known from the org's definition \(version 7\): app#3 \("shared"\), app#4 \("ghosts"\)/)
   })
 
   it('is a team of the definition by the value that the scope record of its team says', () => {
     const scopes = scopesOf({ a: scopeRecord({ value: 'Frontend', unit: 'web' }), b: scopeRecord({ value: 'Misc', unit: 'shared' }) })
     const found = lintEpicTeams([epic(1, 'frontend'), epic(2, 'misc')], whole, reading(), scopes)
-    assert.match(found[0]?.message ?? '', /1 open Epic has a Team value .*: app#2\./)
+    assert.match(found[0]?.message ?? '', /1 open Epic has a Team value .*: app#2 \("misc"\)\./)
+  })
+
+  it('names the value of each Epic that is not known, and the reach of what is known', () => {
+    const shared = lintEpicTeams([epic(2, 'ghosts')], whole, reading(), scopesOf({}))[0]?.message ?? ''
+    assert.match(shared, /app#2 \("ghosts"\)/)
+    assert.match(shared, /A team of another machine whose value is not the id of its unit is not known here/)
+    assert.match(lintEpicTeams([epic(2, 'ghosts')], whole, reading(), null)[0]?.message ?? '', /Only the ids of the units that have a team, and this team's own value, are known here \(the teams do not share their scopes\)/)
+    assert.match(shared, /look at the value before changing it/)
+  })
+
+  it('knows a unit id written with capitals, and this team\'s own value for its own unit that has a team', () => {
+    const capitals: OrgReading = { kind: 'read', unit: 'Web', definition: { ...definition, units: [unit('Web', true)] } as unknown as Definition, confirmedAt: null, configChangedAt: null }
+    assert.deepEqual(lintEpicTeams([epic(1, 'web'), epic(2, 'WEB')], whole, capitals, null), [])
+    const own = (value: string, orgUnit: string): Config => configOf({ orgUnit, team: { field: 'Team', value, adoptsUnassigned: true } })
+    assert.deepEqual(lintEpicTeams([epic(1, 'Frontend')], own('Frontend', 'web'), reading(), null), [])
+    assert.deepEqual(rules(lintEpicTeams([epic(1, 'Frontend')], own('Frontend', 'shared'), reading(), null)), ['B-EPIC-TEAM-UNKNOWN'])
+  })
+
+  it('says nothing of a value that is no unit\'s id where the records of the teams are not read, or one of them is kept without its unit', () => {
+    const items = [epic(1, 'Frontend'), epic(2, 'shared')]
+    for (const scopes of [{ status: 'missing' }, { status: 'unreadable' }] as const) {
+      const found = lintEpicTeams(items, whole, reading(), scopes)
+      assert.match(found[0]?.message ?? '', /1 open Epic has .*: app#2 \("shared"\)\./, scopes.status)
+    }
+    const old = scopesOf({ a: scopeRecord({ value: 'Other' }) })
+    assert.match(lintEpicTeams(items, whole, reading(), old)[0]?.message ?? '', /1 open Epic has .*: app#2 \("shared"\)\./)
+    assert.deepEqual(lintEpicTeams([epic(1, 'Frontend')], whole, reading(), old), [])
   })
 
   it('gets both findings where an Epic has none and another has a value the definition does not know', () => {
@@ -100,5 +128,15 @@ describe('the Team of an open Epic', () => {
     const state = mkdtempSync(join(tmpdir(), 'scrum-epic-teams-'))
     const context = { ...loadContext(paths(state), whole, NOW, fakePorts().sessions), snapshot: { fetchedAt: NOW.toISOString(), items: [epic(1, null)], openIssues: [] } }
     assert.ok(lintAll(context).active.some((one) => one.rule === 'B-EPIC-NO-TEAM'))
+  })
+
+  it('reads the whole board\'s copy where the team\'s own copy is narrowed: an Epic of another value is not in the narrowed one', () => {
+    const state = mkdtempSync(join(tmpdir(), 'scrum-epic-teams-'))
+    const own = configOf({ team: { field: 'Team', value: 'web', adoptsUnassigned: true } })
+    const base = loadContext(paths(state), own, NOW, fakePorts().sessions)
+    const narrowed = { fetchedAt: NOW.toISOString(), items: [epic(1, 'web')], openIssues: [] }
+    const context = { ...base, org: reading(), snapshot: narrowed, wholeBoard: { items: [epic(1, 'web'), epic(2, 'ghosts')] } }
+    assert.deepEqual(lintAll(context).active.filter((one) => one.rule === 'B-EPIC-TEAM-UNKNOWN').map((one) => one.subject), ['app#2'])
+    assert.deepEqual(lintAll({ ...context, wholeBoard: null }).active.filter((one) => one.rule === 'B-EPIC-TEAM-UNKNOWN'), [])
   })
 })
