@@ -56,6 +56,15 @@ describe('scrum pass check', () => {
     assert.match(check(world(), 'other').line, /does not carry other/)
   })
 
+  it('is not ready while it carries the hold label, whatever else stands', () => {
+    const pull = world().pull as PullFacts
+    const held = check(world({ pull: { ...pull, labels: ['merge-ready', 'hold'] } }))
+    assert.equal(held.code, 1)
+    assert.match(held.line, /example-org\/app#7 is held by the label hold/)
+    assert.equal(held.goOrder, undefined)
+    assert.equal(check(world({ pull: { ...pull, labels: ['merge-ready', 'on-hold'] } })).code, 0)
+  })
+
   it('needs a go that names the head: the newest comment of the one who put the label on, from before the label', () => {
     const cases: [string, readonly PullComment[]][] = [
       ['no comment', []],
