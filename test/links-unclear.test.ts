@@ -151,11 +151,11 @@ describe('a link that the line leads to in a longer way', () => {
   })
 
   it('is refused where an assignment stands in front of the program that runs it', () => {
-    allRefused(['f+=x', 'f+=a/b', 'f=1 g+=2', 'a[0]=x', 'a[0]+=x'].map((front) => `cp "$S" t; ${front} ./t decide 5`), clean)
+    allRefused(['f+=x', 'f+=a/b', 'f=1 g+=2', 'a[0]=x', 'a[0]+=x', 'f+=x env', 'a[0]=x command'].map((front) => `cp "$S" t; ${front} ./t decide 5`), clean)
   })
 
   it('is refused where a program runs the copy, also when a `cd` names it as a folder', () => {
-    allRefused(['cp "$S" t; cd ./t; echo decide 5 | xargs ./t', 'cp "$S" t; false && cd ./t; echo decide 5 | xargs -n9 ./t', 'cp "$S" t; echo decide 5 | xargs ./t; pushd ./t'], clean)
+    allRefused(['cp "$S" t; cd ./t; echo decide 5 | xargs ./t', 'cp "$S" t; false && cd ./t; echo decide 5 | xargs -n9 ./t', 'cp "$S" t; echo decide 5 | xargs ./t; pushd ./t', 'cp "$S" t; cd ./t; echo decide 5 | ./t', 'cp "$S" t; cd ./t; ./t', 'cp "$S" t; ./t; pushd ./t'], clean)
   })
 
   it('is allowed where the line only sets a variable or goes to a folder beside the copy', () => {

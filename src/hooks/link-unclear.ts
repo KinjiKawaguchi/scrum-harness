@@ -330,15 +330,9 @@ function runsMade(words: readonly string[], names: ReadonlySet<string>, isMadeIn
   return /^g?sed$/.test(name) && others.some((word) => SED_RUNS.test(word) && isMadeIn(word))
 }
 
-/** An assignment (`f+=a/b`, `a[0]=x`) runs nothing by itself, whatever the value looks like, and the program stands behind it. */
-const withoutAssignments = (words: readonly string[]): readonly string[] => {
-  const at = words.findIndex((word) => !/^[A-Za-z_]\w*(?:\[[^\]]*\])?\+?=/.test(word))
-  return at === -1 ? [] : words.slice(at)
-}
-
 /** Whether the line makes a link, a copy or a file whose source or place an expansion decides, and also runs what it may have made. */
 export function makesAndRunsUnclear(commands: readonly SimpleCommand[], effectiveWords: (words: readonly string[]) => readonly string[]): boolean {
-  const all = commands.map((command) => ({ words: withoutAssignments(effectiveWords(command.words)), isAlone: command.words.length === 1, isFilledByInput: command.words.some((word) => nameOf(word) === 'xargs') }))
+  const all = commands.map((command) => ({ words: effectiveWords(command.words), isFilledByInput: command.words.some((word) => nameOf(word) === 'xargs') }))
   const names = new Set<string>()
   let isMade = false
   for (const { words, isFilledByInput } of all) {
@@ -352,10 +346,7 @@ export function makesAndRunsUnclear(commands: readonly SimpleCommand[], effectiv
   const known = literalAssignments(commands)
   const shown = (word: string): string => withKnownVariables(word, known) ?? word
   const isMadeIn = madeIn(names)
-  // The reader gives the folder of a `cd` as a command of its own too, which names the folder and runs nothing.
-  const folders = new Set(all.filter(({ words }) => ['cd', 'pushd'].includes(nameOf(words[0] ?? ''))).map(({ words }) => words.at(-1)))
-  // `xargs ./t` is one word too once `xargs` is taken off, and runs it.
-  return isMade && all.some(({ words, isAlone }) => (checkTime(), words.length > 0 && !(isAlone && folders.has(words[0])) && runsMade(words, names, isMadeIn, shown)))
+  return isMade && all.some(({ words }) => (checkTime(), runsMade(words, names, isMadeIn, shown)))
 }
 
 export const REASON_MAKES_AND_RUNS = `it makes a link or a copy whose source or place a variable or a substitution decides, in a line that also runs a file which may be the one it made: ${WAY_OUT}`
