@@ -30,7 +30,7 @@ The answer at the time of picking is stale by the time a train has run its check
 
 1. Run `scrum pass check` again, with the same label.
 2. Merge only on exit code 0. On 1 or 2, take the pull request off the train and leave it as it is.
-3. Merge only the head the line names (`ready: <repo>#<number> at <first 8 characters of the head>`): give the merge that head (`gh pr merge --squash --match-head-commit <head>`), so that a push between the check and the merge is refused by the code host and not merged.
+3. Merge only the head the line names (`ready: <repo>#<number> at <first 8 characters of the head>`). The line gives 8 characters, and the code host takes the whole head: read the head of the pull request from the host (`gh pr view <number> --repo <repo> --json headRefOid --jq .headRefOid`), stop if it does not begin with the 8 characters of the line, and give the merge those 40 characters (`gh pr merge <number> --repo <repo> --squash --match-head-commit <40 characters>`). A push between the check and the merge is then refused by the code host and not merged.
 
 The check and the merge are two calls, and a label put on in between can still be missed for the moment between them. Removing the handoff label is what a person does to stop a pull request for good; `hold` stops it from any train that asks.
 
