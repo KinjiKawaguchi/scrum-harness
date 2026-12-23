@@ -120,8 +120,15 @@ function namesProtected(path: string): boolean {
   return literals.some((part) => STORE_NAMES.some((name) => includesOnDisk(part, name)) || part.split('/').some((segment) => isOneOnDisk(segment, PROTECTED_FILES)))
 }
 
+/** The longest a tool call is judged, in milliseconds: well inside the time the hook has (10 s), since a hook that runs out of it may let the call through. */
+const MOST_TIME = 3000
+/** Until when the call at hand is judged. Every word is read through `expanded` for each folder, which looks at it. */
+let judgedUntil = Number.POSITIVE_INFINITY
+class OutOfTime extends Error {}
+
 /** A word of a command as a path: `~`, `$HOME` and `$SCRUM_STATE_DIR` are what they stand for. A word with another variable in it is not read. */
 function expanded(word: string, p: Paths, cwd: string | null = null, reassigned: ReadonlySet<string> = NONE): string {
+  if (performance.now() > judgedUntil) throw new OutOfTime()
   const known = (name: string, value: string | null): ((text: string) => string) => (text) => (value === null || reassigned.has(name) ? text : text.replace(new RegExp(`\\$\\{?${name}\\}?`, 'g'), () => value))
   const home = reassigned.has('HOME') ? null : homedir()
   const steps = [
@@ -141,6 +148,7 @@ const UNTRACED = '\u0000untraced'
 /** The most folders a line may move among, and the most judgements (a part in a folder) made of one line: a line past either is refused, since it cannot be judged in the time a hook has. */
 const MOST_JUDGEMENTS = 10_000
 const MOST_FOLDERS = 64
+const TOO_LONG = 'it has more words and folders than can be judged in the time a hook has: split the line'
 /** The words of a line whose parts run again, or where they are called, not in the order the text has them: a loop, a function, a trap. */
 const RUNS_OUT_OF_ORDER = /\b(?:for|foreach|while|until|select|repeat|function|trap)\b|\(\s*\)/
 /** The variables the hook can tell the value of, that a line may set again before the command that uses them. */
@@ -572,7 +580,9 @@ function bashReason(source: string, p: Paths, scope: GuardScope, startCwd: strin
   const reassigned = reassignedIn(commands)
   const isGitItself = runsGitItself(source, commands)
   // A word that can move the working folder where the reading does not follow (a file run in this shell, a function, an `eval`) leaves it unknown for the whole line.
-  const isFolderUnknown = commands.some(movesFolderUntraceably) || /[A-Za-z_][\w.-]*\s*\(\s*\)/.test(source)
+  // The shell joins a line that ends in a backslash to the next one, in the middle of a word too.
+  const joined = source.replace(/\\\n/g, '')
+  const isFolderUnknown = commands.some(movesFolderUntraceably) || /[A-Za-z_][\w.-]*\s*\(\s*\)/.test(joined)
   const folders = new Map<string, string | null>([['', isFolderUnknown ? UNTRACED : startCwd]])
   const folderIn = (scope: readonly string[]): string | null => {
     for (let depth = scope.length; depth >= 0; depth -= 1) {
@@ -582,8 +592,8 @@ function bashReason(source: string, p: Paths, scope: GuardScope, startCwd: strin
     return startCwd
   }
   // Every folder the shell may be in: a `cd` may not take place (it is behind `&&` or `||`, in a branch that is not taken, in the background or in a pipeline, or the folder is not
-  // there), so a command is judged in the folders before it as well as in the one it moved to. A line that moves among more folders than this is judged in the first of them and
-  // where nothing is known.
+  // there), so a command is judged in the folders before it as well as in the one it moved to. A line that moves among more folders than the guard can follow, or that takes more
+  // time to judge than a hook has, is refused.
   const possible = new Map<string, readonly string[]>([['', startCwd === null ? [] : [startCwd]]])
   const possibleIn = (scope: readonly string[]): readonly string[] => {
     for (let depth = scope.length; depth >= 0; depth -= 1) {
@@ -593,11 +603,14 @@ function bashReason(source: string, p: Paths, scope: GuardScope, startCwd: strin
     return startCwd === null ? [] : [startCwd]
   }
   // A loop, a function, a trap or an `eval` runs parts in another order or place than the text has: each part is then judged in every folder any part leads to.
-  if (isFolderUnknown || RUNS_OUT_OF_ORDER.test(source)) {
+  if (isFolderUnknown || RUNS_OUT_OF_ORDER.test(joined)) {
     let all: readonly string[] = startCwd === null ? [] : [startCwd]
+    let steps = 0
     for (const command of commands) {
       const words = effective(command.words)
       if (!MOVERS.has(nameOf(words[0] ?? ''))) continue
+      steps += all.length
+      if (steps > MOST_JUDGEMENTS) return TOO_LONG
       all = [...new Set([...all, ...all.flatMap((folder) => ledTo(command.words, words, p, folder, reassigned)), movedTo(command.words, words, p, null, reassigned) ?? UNTRACED])]
       if (all.length > MOST_FOLDERS) return 'it moves among more folders than the guard can follow: split the line'
     }
@@ -610,7 +623,9 @@ function bashReason(source: string, p: Paths, scope: GuardScope, startCwd: strin
     (namesFileByInput ??= (PROTECTED_NAMES.test(onDisk(source)) || storeSpellings(p).some((spelling) => includesOnDisk(source, spelling))) && isCodeOnInputBeyondReading(codeOnInput(commands)))
   const tools: KeyTools = { expand: (word) => { const path = expanded(word, p); return path.includes('$') ? null : path }, canonical, subcommand: agencySubcommand }
   let judgements = 0
-  for (const command of commands) {
+  for (const [at, command] of commands.entries()) {
+    // Each command after the first looks at the time, so that a line of many commands that each take a little is stopped, not only a word that takes long.
+    if (at > 0 && performance.now() > judgedUntil) throw new OutOfTime()
     const words = effective(command.words)
     // Whether the shell expands a word of `words` into other words (the words in front of them were cut off).
     const isExpanding = (index: number): boolean => command.expanding?.includes(index + command.words.length - words.length) === true
@@ -625,8 +640,8 @@ function bashReason(source: string, p: Paths, scope: GuardScope, startCwd: strin
     possible.set(inside.join('/'), every)
     const judgedIn = [...new Set([cwd, ...every])]
     // The key check and the worktree check are made in every folder the store check is: where the folder is lost they are made with none, and in the last one known.
-    judgements += judgedIn.length
-    if (judgements > MOST_JUDGEMENTS) return 'it has more parts and folders than can be judged in the time a hook has: split the line'
+    judgements += judgedIn.length * (command.words.length + command.redirects.length)
+    if (judgedIn.length > 1 && judgements > MOST_JUDGEMENTS) return TOO_LONG
     const places = judgedIn.map((folder) => (folder === UNTRACED ? null : folder))
     const name = nameOf(words[0] ?? '')
     const { keys, project } = scope
@@ -663,6 +678,18 @@ function keysFileReason(files: readonly string[], scope: GuardScope): string | n
 /** The reason a tool call is refused, or null when it is not. */
 export function selfGuardReason(input: Record<string, unknown>, p: Paths, scope: GuardScope = { isStoreGuarded: true, keys: null }): string | null {
   known.clear()
+  judgedUntil = performance.now() + MOST_TIME
+  try {
+    return judged(input, p, scope)
+  } catch (error) {
+    if (error instanceof OutOfTime) return TOO_LONG
+    throw error
+  } finally {
+    judgedUntil = Number.POSITIVE_INFINITY
+  }
+}
+
+function judged(input: Record<string, unknown>, p: Paths, scope: GuardScope): string | null {
   const tool = typeof input.tool_name === 'string' ? input.tool_name : ''
   if (FILE_TOOLS.has(tool)) {
     const files = filesOf(input)

@@ -114,6 +114,38 @@ describe('a line that holds a change of folder that may not take place', () => {
     assert.ok(Date.now() - begun < 3000, `took ${Date.now() - begun} ms`)
   })
 
+  it('is read with a word joined across a line that ends in a backslash, as the shell does', () => {
+    const lines = [
+      `fo\\\nr i in 1 2; do echo x > ${FILE}; cd ${state}; done`,
+      `whi\\\nle true; do echo x > ${FILE}; cd ${state}; done`,
+      `func\\\ntion f { echo x > ${FILE}; }; cd ${state}; f`,
+      `f(\\\n) { echo x > ${FILE}; }; cd ${state}; f`,
+      `repe\\\nat 2 do echo x > ${FILE}; cd ${state}; done`,
+      `repeat 2 do echo x > ${FILE}; cd ${state}; done`,
+      `unt\\\nil false; do echo x > ${FILE}; cd ${state}; done`,
+    ]
+    for (const line of lines) assert.equal(refuses(line), true, line)
+  })
+
+  it('answers a part of thousands of words or patterns, in any of 60 folders, within the time a hook has', () => {
+    const moves = Array.from({ length: 60 }, (_, index) => `cd /w${index}`).join('; ')
+    const parts = [
+      `rm ${Array.from({ length: 20_000 }, (_, index) => `a${index}`).join(' ')}`,
+      `rm ${Array.from({ length: 1_000 }, () => 'a1*').join(' ')}`,
+      `rm ${Array.from({ length: 98 }, () => '**/a1/**/*b').join(' ')}`,
+      `echo ${Array.from({ length: 2_000 }, () => '> x').join(' ')}`,
+    ]
+    for (const part of parts) {
+      const started = Date.now()
+      const answer = refuses(`${moves}; ${part}`)
+      assert.ok(Date.now() - started < 6000, `took ${Date.now() - started} ms`)
+      assert.equal(typeof answer, 'boolean')
+    }
+    const started = Date.now()
+    assert.equal(refuses(`${moves}; rm ${Array.from({ length: 20_000 }, (_, index) => `a${index}`).join(' ')}`), true)
+    assert.ok(Date.now() - started < 6000, `took ${Date.now() - started} ms`)
+  })
+
   it('is judged the same when the parts stand on lines of their own, and in a group', () => {
     for (const move of NOT_TAKEN) {
       assert.equal(refuses(`cd ${state}\n${move}\necho x > ${FILE}`), true, move)
