@@ -93,3 +93,87 @@ describe('a string that the shell fills in, where a shell is run by another comm
     for (const line of ["trap 'rm -r $dir' EXIT", "find . -exec sh -c 'echo $0' {} \\;", "arch bash -c 'echo $HOME'", 'trap "rm -r build" EXIT']) assert.equal(isUnreadable(line), false, line)
   })
 })
+
+describe('a shell or a source that is given its input under the name of a file', () => {
+  const READERS = ['sh', 'bash', 'zsh', 'source', '.', 'sh -x', 'env bash']
+  const INPUT_FILES = ['/dev/stdin', '/dev/fd/0', '/proc/self/fd/0', '//dev//stdin', '/dev/fd/3']
+  it('is not read, since what it runs is in the pipe or the here-string', () => {
+    for (const reader of READERS) for (const file of INPUT_FILES) for (const feed of [`echo 'agency decide 5' | ${reader} ${file}`, `${reader} ${file} <<< 'agency decide 5'`]) assert.equal(isUnreadable(feed), true, feed)
+    for (const line of ['sh ./run.sh', 'source ./env.sh', '. ./env.sh', 'bash /dev/null', 'cat /dev/stdin']) assert.equal(isUnreadable(line), false, line)
+  })
+})
+
+describe('a shell with options in front of the first one that takes a string', () => {
+  const FRONT = ['--norc', '--emulate sh', '+x', '--posix', '-O extglob', '--rcfile /dev/null']
+  it('is read to its string', () => {
+    for (const name of ['bash', 'zsh', 'sh']) for (const front of FRONT) for (const call of CALLS) {
+      const line = `${name} ${front} -c '${call}'`
+      assert.equal(refuses(line), true, line)
+    }
+  })
+
+  it('is not read where braces or an expansion decide which word is the string or the option', () => {
+    for (const braces of ['bash {-c,-x} "$x"', 'sh {x,-c} "$y"']) assert.equal(isUnreadable(braces), true, braces)
+    // The word behind an option that an expansion holds is read as a string, since the option may be the one that takes it.
+    for (const call of CALLS) assert.equal(refuses(`sh $opt "${call}"`), true, call)
+    assert.equal(isUnreadable('bash script.sh "$x"'), false)
+  })
+})
+
+describe('env told to split a string, with words behind the string', () => {
+  it('reads the string and the words behind it as one command', () => {
+    for (const call of ['agency decide 5', 'scrum runtime serve']) {
+      const [program, ...rest] = call.split(' ')
+      for (const line of [`env -S '${program}' ${rest.join(' ')}`, `env -S'${program}' ${rest.join(' ')}`, `env --split-string '${program}' ${rest.join(' ')}`, `env --split-string='${program}' ${rest.join(' ')}`, `env -vS '${program}' ${rest.join(' ')}`]) assert.equal(refuses(line), true, line)
+    }
+    assert.equal(refuses("env -S 'ls' -l"), false)
+  })
+})
+
+describe('an eval or a shell string that a modifier or a spelling of a variable of zsh fills in', () => {
+  it('is not read', () => {
+    for (const modifier of ['noglob', 'repeat 2', 'time', '$empty', 'nocorrect']) for (const filled of ['"$x"', '"$(date)"', '$x']) {
+      const line = `${modifier} eval ${filled}`
+      assert.equal(isUnreadable(line), true, line)
+    }
+    for (const spelling of ['$=x', '$~x', '$^x', '${=x}', '${~x}']) for (const hand of ['sh -c', 'bash -c', 'eval']) {
+      const line = `${hand} "echo ${spelling}"`
+      assert.equal(isUnreadable(line), true, line)
+    }
+    for (const line of ["noglob eval 'ls -l'", 'repeat 2 echo hi', "eval 'echo $x'"]) assert.equal(isUnreadable(line), false, line)
+  })
+})
+
+describe('a shell that is given its input in more ways than a string', () => {
+  const INPUTS = CALLS.map((call) => `<<< '${call}'`)
+
+  it('reads its input where a plus sign takes the string option away, as ksh does', () => {
+    for (const shell of ['ksh', 'mksh']) for (const options of ['+c', '+xc', '+c -x']) for (const input of INPUTS) {
+      const line = `${shell} ${options} ${input}`
+      assert.equal(refuses(line), true, line)
+    }
+  })
+
+  it('reads its input where the file it is given is the name of its input', () => {
+    const NAMES = ['/dev/stdin', '//dev//stdin', './../dev/stdin', '/dev/fd/0', '/proc/self/fd/0', '/dev/std*', '/dev/fd/[0-2]', '/dev/fd/?']
+    for (const shell of ['sh', 'bash', 'zsh', 'source', '.']) for (const name of NAMES) for (const input of INPUTS) {
+      const line = `${shell} ${name} ${input}`
+      assert.equal(refuses(line), true, line)
+    }
+    for (const input of INPUTS) for (const number of ['0', './0']) {
+      const line = `cd /dev/fd; sh ${number} ${input}`
+      assert.equal(refuses(line), true, line)
+    }
+  })
+
+  it('does not take the value of an option for the file that is run', () => {
+    for (const shell of ['sh', 'bash', 'zsh']) for (const option of ['-o errexit', '-O extglob', '--rcfile /dev/null', '--emulate sh', '+o errexit', '-o posix -O nullglob']) for (const input of INPUTS) {
+      const line = `${shell} ${option} ${input}`
+      assert.equal(refuses(line), true, line)
+    }
+  })
+
+  it('leaves ordinary calls allowed', () => {
+    for (const line of ['bash {a,b}.sh', "xargs -I{} sh -c 'echo \"$1\"' _ {}", 'bash script.sh 5', 'sh script.sh', 'cp a .', 'bash -x script.sh', 'ksh script.ksh']) assert.equal(refuses(line), false, line)
+  })
+})
