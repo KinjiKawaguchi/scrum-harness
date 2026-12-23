@@ -153,6 +153,22 @@ describe('a line that holds a change of folder that may not take place', () => {
     }
   })
 
+  it('opens the redirection of a group where the shell is when the group starts, whatever the group does to the folder', () => {
+    const GROUPS: readonly ((inner: string, redirect: string) => string)[] = [
+      (inner, redirect) => `{ ${inner}; } ${redirect}`,
+      (inner, redirect) => `{\n${inner}\n} ${redirect}`,
+      (inner, redirect) => `if true; then ${inner}; fi ${redirect}`,
+      (inner, redirect) => `for i in 1; do ${inner}; done ${redirect}`,
+      (inner, redirect) => `while true; do ${inner}; break; done ${redirect}`,
+      (inner, redirect) => `( ${inner} ) ${redirect}`,
+    ]
+    for (const group of GROUPS) for (const operator of ['>', '>>', '2>', '&>']) for (const inner of ['cd /work/other', 'cd ..', 'pushd /work/other', ':']) {
+      // Where the shell starts is the folder of the guard: the file is opened there.
+      assert.equal(refuses(group(inner, `${operator} ${FILE}`), state), true, `${inner} ${operator}`)
+      assert.equal(refuses(group(inner, `${operator} notes.txt`), state), false, `${inner} ${operator} (an ordinary file)`)
+    }
+  })
+
   it('leaves an ordinary line allowed whose folders are not guarded', () => {
     for (const move of NOT_TAKEN) for (const write of WRITES) assert.equal(refuses(`cd /work/app; ${move}; ${write('notes.txt')}`), false, `${move} ${write('notes.txt')}`)
     assert.equal(refuses('cd /work/app && make > out.log; cd /work/other && echo x > notes.txt'), false)

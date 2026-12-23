@@ -1,6 +1,6 @@
 import { afterEach, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -217,6 +217,54 @@ describe('a guarded program under another name', () => {
     }
     assert.equal(refused(`${join(bin, 'plain')} runtime serve`), false)
     assert.equal(refused(`${join(bin, 'LINKED')} board list`), false)
+  })
+
+  /** A folder with a program of the guard's, a link to it, and a file that is not. */
+  const folderWithLink = (): { readonly bin: string; readonly LINKED: string } => {
+    const bin = join(root, 'bin2')
+    const program = join(bin, 'scrum')
+    if (!existsSync(program)) {
+      mkdirSync(bin, { recursive: true })
+      writeFileSync(program, '')
+      symlinkSync(program, join(bin, 'LINKED'))
+      symlinkSync(program, join(bin, 'ls'))
+      writeFileSync(join(bin, 'plain'), '')
+    }
+    return { bin, LINKED: join(bin, 'LINKED') }
+  }
+
+  it('is judged by what a link is when it stands behind what runs it, and in a folder that is lost', () => {
+    const { bin, LINKED } = folderWithLink()
+    const WRAPPERS = ['xargs', 'bash', 'sh', 'zsh', 'nice', 'time', 'command', 'exec', 'timeout 5', 'find . -exec', 'env -i', 'sudo']
+    for (const wrapper of WRAPPERS) {
+      assert.equal(refused(`${wrapper} ${LINKED} runtime serve`), true, wrapper)
+      assert.equal(refused(`cd ${bin}; ${wrapper} ./LINKED runtime serve`), true, wrapper)
+      assert.equal(refused(`${wrapper} ${join(bin, 'plain')} runtime serve`), false, wrapper)
+    }
+    // A program without a folder in its name is looked for by the search path, not in the folder the command runs in.
+    for (const line of [`cd ${bin}; ls runtime serve`, `cd ${bin}; LINKED runtime serve`, `cd ${bin}; ls -l`]) assert.equal(refused(line), false, line)
+    for (const lost of ['eval true', 'source x']) assert.equal(refused(`cd ${bin}; ${lost}; ./LINKED runtime serve`), true, lost)
+    for (const reading of [`cat ${LINKED}`, `ls -l ${LINKED}`, `grep x ${LINKED}`, `cd ${bin}; ls LINKED`]) assert.equal(refused(reading), false, reading)
+  })
+
+  it('is judged by what a link is when a pattern stands for it', () => {
+    const { bin } = folderWithLink()
+    for (const pattern of ['LINK*', 'LINKE?', 'L*KED', '*INKED']) {
+      assert.equal(refused(`${join(bin, pattern)} runtime serve`), true, pattern)
+      assert.equal(refused(`cd ${bin}; ./${pattern} runtime serve`), true, pattern)
+      assert.equal(refused(`cd ${bin}; xargs ./${pattern} runtime serve`), true, pattern)
+    }
+    assert.equal(refused(`cd ${bin}; ./NOPE* runtime serve`), false)
+  })
+
+  it('judges a copy or a move of a link as one of the program it leads to', () => {
+    const { bin, LINKED } = folderWithLink()
+    for (const maker of ['cp', 'ln -s', 'mv', 'install']) {
+      assert.equal(refused(`${maker} ${LINKED} ./tool`), true, maker)
+      assert.equal(refused(`cd ${bin}; ${maker} LINKED ./tool`), true, maker)
+      assert.equal(refused(`cd ${bin}; ${maker} LINK* ./tool`), true, maker)
+      assert.equal(refused(`cd ${bin}; ${maker} plain ./tool`), false, maker)
+    }
   })
 })
 
