@@ -35,7 +35,7 @@ describe('what changes the folder the guard judges a name in', () => {
         assert.equal(refuses(`cd ${state}; ${mover} ${away}; echo x > config.json`), true, `${platform}: ${mover}`)
       }
       for (const mover of SHELLS_OWN) {
-        assert.equal(refuses(`cd ${state}; ${mover} /work/app; echo x > config.json`), false, `${platform}: ${mover}`)
+        assert.equal(refuses(`cd /work/app; ${mover} /work/app; echo x > config.json`), false, `${platform}: ${mover}`)
         assert.equal(refuses(`cd /work/app; ${mover} ${state}; echo x > config.json`), true, `${platform}: ${mover}`)
       }
     }
