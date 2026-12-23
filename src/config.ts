@@ -310,7 +310,7 @@ export const isHostName = (value: unknown): value is string => typeof value === 
 /** The Claude Code configuration directories, when given, are a non-empty list of absolute paths (or `~/...`); a relative one would mean a different place in every process. */
 const isValidConfigDirs = (value: unknown): boolean => value === undefined || (Array.isArray(value) && value.length > 0 && value.every(isConfigPath))
 
-/** Names of tools besides Bash whose calls the hooks read: each is a tool name or a pattern of name characters and `*`, joined into the hooks' matcher. */
+/** Names of tools besides the harness's own list (install.ts) whose calls the hooks read: each is a tool name or a pattern of name characters and `*`, joined into the hooks' matcher. */
 const isValidHookTools = (value: unknown): boolean => value === undefined || (Array.isArray(value) && value.every((one) => typeof one === 'string' && /^[A-Za-z0-9_.*-]+$/.test(one)))
 
 /** The config file is a system boundary, so a missing value is not used. */

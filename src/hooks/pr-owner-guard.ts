@@ -2,6 +2,7 @@ import { resolved } from './folder-paths.ts'
 import { readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { isAbsolute } from 'node:path'
+import { commandOfCall } from '../command-tools.ts'
 import type { Config } from '../config.ts'
 import { ownerOf } from '../notices/gave-up.ts'
 import { nameOf, onDisk } from './disk-names.ts'
@@ -83,9 +84,9 @@ const fix = (name: string): string =>
  * edit that does not set the body is let through.
  */
 export function prOwnerReason(input: Record<string, unknown>, config: Config, name: string | null): string | null {
-  if (config.mergeNotice === undefined || name === null || !config.members.includes(name) || input.tool_name !== 'Bash') return null
-  const command = (input.tool_input as { command?: unknown } | undefined)?.command
-  if (typeof command !== 'string' || !onDisk(command).includes('gh')) return null
+  if (config.mergeNotice === undefined || name === null || !config.members.includes(name)) return null
+  const command = commandOfCall(input)
+  if (command === null || !onDisk(command).includes('gh')) return null
   const cwd = typeof input.cwd === 'string' ? input.cwd : null
   for (const call of prCalls(simpleCommands(command))) {
     const body = bodyOf(call.args, command, cwd, call.isMoved)

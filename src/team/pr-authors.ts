@@ -37,7 +37,7 @@ function textOf(response: unknown): string {
 /**
  * The pull request a tool call opened: `gh pr create` in a Bash command, or the `create_pull_request` tool of an MCP server, with the pull request's
  * own URL in the result (which names its repository and number, so nothing is guessed from a title or a branch). Null for any other call, and for a
- * result without such a URL.
+ * result without such a URL. Only Bash is read here: a Monitor answers when its command starts, before there is a pull request to name.
  */
 export function openedPullRequest(call: ToolCall): OpenedPullRequest | null {
   const command = call.input.command

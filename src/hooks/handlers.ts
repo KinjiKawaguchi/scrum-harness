@@ -2,6 +2,7 @@ import { talkOf } from '../agency-runtime/config.ts'
 import { offersWorkOps } from '../agency-runtime/work-ops.ts'
 import { checkGuard } from '../board/commands.ts'
 import { loadSnapshot } from '../board/snapshot.ts'
+import { commandOfCall, isCommandTool } from '../command-tools.ts'
 import type { Config } from '../config.ts'
 import type { Ports, ToolCall } from '../ports/index.ts'
 import { logError, type Paths } from '../store.ts'
@@ -73,13 +74,7 @@ function heartbeatState(event: string, input: HookInput): ActivityState | null {
   return HEARTBEAT[event] ?? null
 }
 
-function bashCommand(input: HookInput): string | null {
-  if (input.tool_name !== 'Bash') return null
-  const command = (input.tool_input as { command?: unknown } | undefined)?.command
-  return typeof command === 'string' ? command : null
-}
-
-/** The tool call a hook was given, of any tool (a Bash command or an MCP tool). Null when the input does not name a tool. */
+/** The tool call a hook was given, of any tool (one that runs a command line or an MCP tool). Null when the input does not name a tool. */
 function toolCall(input: HookInput): ToolCall | null {
   if (typeof input.tool_name !== 'string' || input.tool_name === '') return null
   const raw = input.tool_input
@@ -117,7 +112,7 @@ function selfGuard(input: HookInput, deps: HookDeps): HookResult | null {
  * that sees only the part that was read would let the rest through, and so would every guard added later.
  */
 function unreadableLine(input: HookInput, deps: HookDeps): HookResult | null {
-  const command = bashCommand(input)
+  const command = commandOfCall(input)
   if (deps.identity === null || command === null) return null
   if (command.length > MOST_COMMAND_CHARACTERS) return deny(`it is a command line too long to be read in the time a hook has (over ${MOST_COMMAND_CHARACTERS} characters): put the commands in a script file, or write a file with the Write tool`)
   return isUnreadable(command) ? deny('it is a command line that the guard cannot read: write the command itself in the string, or put it in a script file (a string in single quotes is read as it is written; a parameter is written as ${name}, with no space after the brace, since bash 5.3 runs what stands there; where xargs or find puts its input in place of a mark, pass it as an argument: sh -c \'echo "$1"\' _ {})') : null
@@ -147,11 +142,12 @@ function guard(input: HookInput, deps: HookDeps): HookResult {
   if (ownerLine !== null) return deny(ownerLine)
   const call = toolCall(input)
   const snapshot = loadSnapshot(deps.p)
-  const unestimated = pointsGateReason(bashCommand(input) ?? '', ticketSessionOf(deps), snapshot, deps.config)
+  const command = commandOfCall(input) ?? ''
+  const unestimated = pointsGateReason(command, ticketSessionOf(deps), snapshot, deps.config)
   if (unestimated !== null) return deny(unestimated)
   if (call === null || snapshot === null) return NOTHING
-  // The escape `SCRUM_GUARD=off` is a word in a Bash command; no other tool has one.
-  const reason = checkGuard(snapshot, deps.ports.actions.actionsOf(call), deps.config, bashCommand(input) ?? '')
+  // The escape `SCRUM_GUARD=off` is a word in the command line of a tool that is known to run one; no other tool has it.
+  const reason = checkGuard(snapshot, deps.ports.actions.actionsOf(call), deps.config, isCommandTool(input.tool_name) ? command : '')
   if (reason === null) return NOTHING
   return {
     exitCode: 0,

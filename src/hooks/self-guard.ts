@@ -1,6 +1,7 @@
 import { existsSync, readlinkSync, realpathSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, join, resolve, sep } from 'node:path'
+import { commandOfCall } from '../command-tools.ts'
 import { configPath } from '../config.ts'
 import type { Paths } from '../store.ts'
 import type { KeyScope } from '../tickets/key-scope.ts'
@@ -794,8 +795,7 @@ function judged(input: Record<string, unknown>, p: Paths, scope: GuardScope): st
     return keysFileReason(input, scope)
   }
   if (READ_TOOLS.has(tool)) return keysFileReason(input, scope)
-  if (tool !== 'Bash') return null
-  const command = (input.tool_input as { command?: unknown } | undefined)?.command
+  const command = commandOfCall(input)
   const hookCwd = typeof input.cwd === 'string' && input.cwd.startsWith('/') ? resolve(input.cwd) : null
-  return typeof command === 'string' ? bashReason(command, p, scope, hookCwd) : null
+  return command === null ? null : bashReason(command, p, scope, hookCwd)
 }
