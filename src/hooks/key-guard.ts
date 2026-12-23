@@ -105,7 +105,9 @@ export function keysReason(command: SimpleCommand, words: readonly string[], sco
   // Only the operand in the last place is not read: the same folder may also be a source (`rsync a b a`).
   const place = placeWritten(name, rest)
   const at = place === null ? -1 : rest.lastIndexOf(place)
-  const read = written.filter((_word, index) => index !== at)
-  const texts = rest.filter((word, index) => index !== at && isQuotedText(command, word))
-  return isReached(read.filter((word) => !texts.includes(word)), true, false) || isReached(texts, true, true) || (place !== null && isReached([place], false, false)) ? KEY_REASON : null
+  // By place, not by spelling: an input may be spelled like a text of the command.
+  const isTextAt = rest.map((word, index) => index !== at && isQuotedText(command, word))
+  const read = written.filter((_word, index) => index !== at && isTextAt[index] !== true)
+  const texts = rest.filter((_word, index) => isTextAt[index] === true)
+  return isReached(read, true, false) || isReached(texts, true, true) || (place !== null && isReached([place], false, false)) ? KEY_REASON : null
 }

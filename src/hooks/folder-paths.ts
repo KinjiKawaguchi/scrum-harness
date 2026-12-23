@@ -1,5 +1,6 @@
 import { realpathSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
+import { onDisk } from './disk-names.ts'
 import { checkTime } from './judging-time.ts'
 import { patternMatches } from './pattern-reach.ts'
 import type { SimpleCommand } from './shell-words.ts'
@@ -77,9 +78,11 @@ export function isLaterPattern(word: string, folders: readonly string[]): boolea
   const parts = word.split('/')
   const last = parts.lastIndexOf('..')
   if (last <= 0 || !parts.slice(0, last).some((part) => /[*?[{]/.test(part))) return false
-  const next = parts.slice(last + 1).find((part) => part !== '')
-  if (next === undefined) return last === parts.length - 1 || parts[last - 1] === '..'
-  return folders.some((folder) => folder.split('/').some((part) => part !== '' && patternMatches(next, part)))
+  const rest = parts.slice(last + 1).filter((part) => part !== '' && part !== '.')
+  // With nothing after it the word is a folder above, unless it is a replacement of sed (`s/[0-9]/../`).
+  if (rest.length === 0) return !(/(?:^|[^A-Za-z])s$/.test(parts[0] ?? '') && last === parts.length - 2)
+  // Any part counts, not the first alone: a link may stand in front of the one that is the folder's (`../../link/.local`).
+  return folders.some((folder) => folder.split('/').some((part) => part !== '' && rest.some((one) => patternMatches(onDisk(one), onDisk(part)))))
 }
 
 interface Pieces {
