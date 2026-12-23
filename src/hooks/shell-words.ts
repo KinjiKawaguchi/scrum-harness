@@ -4,7 +4,7 @@
  * `$(`, but not inside quotes, a here-document's body is not read as commands, and a command substitution is a command of its own and leaves `$()` in the word it
  * stood in. It is not a shell: it reads enough to tell what a command starts with, which is all the guard needs, and it never runs anything.
  */
-export type SimpleCommand = { readonly words: readonly string[]; readonly redirects: readonly string[]; /** The files its input is read from (`< file`) */ readonly inputs?: readonly string[]; /** The bodies of the here-documents it opens, in order, each up to the line that is its delimiter word as the shell reads it */ readonly heredocs?: readonly string[]; /** Which subshells, command substitutions and backticks it runs in, outermost first (the ids are unique in the line); none when it runs at the top. What it changes in its shell, such as the working folder, does not reach the shell around it */ readonly scope?: readonly string[] }
+export type SimpleCommand = { readonly words: readonly string[]; readonly redirects: readonly string[]; /** The files its input is read from (`< file`) */ readonly inputs?: readonly string[]; /** The bodies of the here-documents it opens, in order, each up to the line that is its delimiter word as the shell reads it */ readonly heredocs?: readonly string[]; /** The places in `words` of the words the shell goes on to expand into other words when it runs the command: a substitution, a glob or a brace that is not in quotes, or all of an array in quotes (what such a word is, is not in the text) */ readonly expanding?: readonly number[]; /** Which subshells, command substitutions and backticks it runs in, outermost first (the ids are unique in the line); none when it runs at the top. What it changes in its shell, such as the working folder, does not reach the shell around it */ readonly scope?: readonly string[] }
 
 type Out = SimpleCommand[]
 const SUBSTITUTION = '$()'
@@ -60,6 +60,9 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
   // The words of the command that had a quote or a backslash in them: `"esac"` is no end of a `case`.
   const quoted = new Set<number>()
   let isWordQuoted = false
+  // The words of the command that the shell expands into other words, and whether the word being read is one.
+  const expanding = new Set<number>()
+  let isWordExpanding = false
   // The parentheses opened here and not closed yet.
   let open = 0
   // Whether what is read stands between `[[` and `]]` (a `]]` in a parenthesis of the pattern does not end it), where zsh takes a `#` for a part of a pattern.
@@ -75,12 +78,14 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
         if (!isInTest) testOpen = open
         isInTest = true
       } else if (word === ']]' && open <= testOpen) isInTest = false
+      if (isWordExpanding) expanding.add(words.length)
       words.push(word)
     }
     target = 'word'
     word = ''
     hasWord = false
     isWordQuoted = false
+    isWordExpanding = false
   }
   /**
    * A `case` in a substitution: its patterns end in a `)` too, and the shells have so many ways to write one that the end of the substitution is not looked for. The word counts in any place of the
@@ -95,11 +100,12 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
       reader.index = source.length
     }
     if (words.length > 0 || redirects.length > 0 || inputs.length > 0 || opened !== null) {
-      reader.out.push({ words, redirects, ...(inputs.length === 0 ? {} : { inputs }), ...(opened === null ? {} : { heredocs: opened }), ...(reader.scope.length === 0 ? {} : { scope: reader.scope }) })
+      reader.out.push({ words, redirects, ...(inputs.length === 0 ? {} : { inputs }), ...(opened === null ? {} : { heredocs: opened }), ...(expanding.size === 0 ? {} : { expanding: [...expanding] }), ...(reader.scope.length === 0 ? {} : { scope: reader.scope }) })
     }
     opened = null
     words = []
     quoted.clear()
+    expanding.clear()
     redirects = []
     inputs = []
     target = 'word'
@@ -225,6 +231,8 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
       } else if (c === '`') {
         readBacktick()
       } else {
+        // All the words of the parameters or of an array, in quotes, are still words of their own.
+        if ((c === '$' && (source[reader.index + 1] === '@' || source[reader.index + 1] === '*')) || ((c === '@' || c === '*') && word.endsWith('['))) isWordExpanding = true
         word += c
         reader.index += 1
       }
@@ -326,6 +334,8 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
     const c = source[reader.index] as string
     const next = source[reader.index + 1]
     if ((c === '\\' && next !== '\n') || c === "'" || c === '"' || (c === '$' && (next === "'" || next === '"'))) isWordQuoted = true
+    // What the shell expands into other words when it is not in quotes: a substitution, a variable, a glob or a brace.
+    if (c === '$' || c === '`' || c === '{' || c === '*' || c === '?' || c === '[') isWordExpanding = true
     if (c === '$' && next === '$') {
       word += '$$'
       hasWord = true

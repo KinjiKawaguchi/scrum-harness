@@ -228,11 +228,13 @@ const isTextTool = (words: readonly string[]): boolean => TEXT_TOOLS.has(basenam
  * Whether a simple command runs the runtime: the program is named anywhere among its words, not only first, since what stands in front of it (`{`, `!`, `time`, a
  * function's body, a keyword) cannot be counted out, and a subcommand of the runtime, or one that is not written out, follows it.
  */
-function runsRuntime(words: readonly string[]): boolean {
+function runsRuntime(words: readonly string[], isExpanding: (index: number) => boolean): boolean {
   if (isTextTool(words)) return false
   return words.some((word, index) => {
     const isProgram = ['scrum', 'scrum.sh'].includes(basename(word)) || basename(word) === 'cli.ts' || (index === 0 && isSubstituted(word))
-    return isProgram && isRuntimeSubcommand(nonOptions(words.slice(index + 1))[0] ?? '')
+    if (!isProgram) return false
+    const rest = words.slice(index + 1)
+    return isRuntimeSubcommand(nonOptions(rest)[0] ?? '') || isExpandedUpTo(rest, rest.findIndex((one) => !one.startsWith('-')), index + 1, isExpanding)
   })
 }
 
@@ -259,20 +261,26 @@ function printsOnlyItsHelp(rest: readonly string[]): boolean {
   return rest.length === at + 2 && HELP_FLAGS.has(rest[at + 1] as string)
 }
 
+/** Whether a word among the first ones of `rest` (up to the word at `last`, all of them when there is none) is one that the shell expands into other words; `from` is where `rest` starts in the words. */
+const isExpandedUpTo = (rest: readonly string[], last: number, from: number, isExpanding: (index: number) => boolean): boolean =>
+  rest.some((_, index) => (last < 0 || index <= last) && isExpanding(from + index))
+
 const SIGNS_REASON = 'it signs with a key kept in a file, which would make the words of the owner appear'
 const SUBSTITUTED_REASON = 'a word named agency is followed by an argument that is decided when the line runs, so it cannot be told whether this signs: write the argument out'
 
 /** Why a command is refused for signing, or null: the subcommand names a signing call (SIGNS_REASON), or it is filled in at run time, so it may (SUBSTITUTED_REASON). */
-const signingReason = (words: readonly string[]): string | null => {
+const signingReason = (words: readonly string[], isExpanding: (index: number) => boolean): string | null => {
   if (isTextTool(words)) return null
   let reason: string | null = null
   words.forEach((word, index) => {
     if (basename(word) !== 'agency' && !(index === 0 && isSubstituted(word))) return
     const rest = words.slice(index + 1)
-    if (printsOnlyItsHelp(rest)) return
     const subcommand = agencySubcommand(rest)
+    // A word in front of the subcommand, or the subcommand itself, that the shell expands into other words can bring the subcommand with it.
+    const isUnknown = isFilledIn(subcommand) || isExpandedUpTo(rest, agencySubcommandIndex(rest), index + 1, isExpanding)
+    if (!isUnknown && printsOnlyItsHelp(rest)) return
     if (SIGNING_COMMANDS.has(subcommand)) reason = SIGNS_REASON
-    else if (isFilledIn(subcommand)) reason ??= SUBSTITUTED_REASON
+    else if (isUnknown) reason ??= SUBSTITUTED_REASON
   })
   return reason
 }
@@ -465,6 +473,8 @@ function bashReason(source: string, p: Paths, scope: GuardScope, startCwd: strin
   const tools: KeyTools = { expand: (word) => { const path = expanded(word, p); return path.includes('$') ? null : path }, canonical, subcommand: agencySubcommand }
   for (const command of commands) {
     const words = effective(command.words)
+    // Whether the shell expands a word of `words` into other words (the words in front of them were cut off).
+    const isExpanding = (index: number): boolean => command.expanding?.includes(index + command.words.length - words.length) === true
     const inside = command.scope ?? []
     // What a subshell or a substitution does to the working folder stays in it.
     const cwd = isFolderUnknown ? UNTRACED : movedTo(words, p, folderIn(inside), reassigned)
@@ -476,10 +486,10 @@ function bashReason(source: string, p: Paths, scope: GuardScope, startCwd: strin
     if (scope.project !== undefined && writesProject(command, words, scope.project, p, knownCwd)) return PROJECT_REASON
     if ((isRuntimeGuarded || scope.isStoreGuarded) && retargetsCommands(command.words)) return 'it changes what a name runs or how a command line is read, which ordinary work does not'
     if ((isRuntimeGuarded || scope.isStoreGuarded) && takesSubcommandFromInput(command.words)) return "its subcommand comes from its input, so it may be the runtime's or a signing call, which are refused"
-    if (isRuntimeGuarded && runsRuntime(words)) return "it calls the harness's runtime command, which the node alone uses"
+    if (isRuntimeGuarded && runsRuntime(words, isExpanding)) return "it calls the harness's runtime command, which the node alone uses"
     if (isRuntimeGuarded && !isTextTool(words) && words.some((word) => SOCKET_TOOLS.has(basename(word))) && words.some((word) => word.includes('.runtime.so'))) return "it talks to the harness's runtime socket, which the node alone uses"
     if (!scope.isStoreGuarded) continue
-    const signing = signingReason(words)
+    const signing = signingReason(words, isExpanding)
     if (signing !== null) return signing
     if (readsCodeFromInput(words) && inputNamesFile()) return CODE_REASON
     if (writesStore(command, words, p, cwd, false, reassigned)) return namesFileInCode(words) ? CODE_REASON : "it writes the harness's configuration or its message store"
