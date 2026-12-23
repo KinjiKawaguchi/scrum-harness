@@ -82,6 +82,9 @@ function readerPassed(comments: readonly PullComment[], readers: readonly string
 const asksReader = (body: string, readers: readonly string[]): boolean =>
   body.split('\n').some((line) => PASS_WORD.test(line) && readers.some((reader) => line.toLowerCase().includes(reader.toLowerCase())))
 
+/** Whether a pull request carries a label: the code host takes `Hold` and `hold` for one label, so does the check. */
+const carries = (labels: readonly string[], label: string): boolean => labels.some((one) => one.toLowerCase() === label.toLowerCase())
+
 /**
  * Whether a pull request may go on a lead train, from the code host's state alone: it is open, not a draft, from a branch of the repository, carries the handoff label and not the hold label, a go that
  * names its newest commit stands, and, when an issue it closes asks for a reader, the reader's newest verdict naming it is a PASS. The signature of a verdict and the
@@ -96,8 +99,8 @@ export function checkPass(config: Config, source: PassCheckSource, target: { rea
   if (pull === null) return unknown(name)
   if (pull.state !== 'open') return no(`not ready: ${name} is ${pull.state}`)
   if (pull.isDraft || !pull.isSameRepo) return no(`not ready: ${name} is ${pull.isDraft ? 'a draft' : 'from a fork'}`)
-  if (!pull.labels.includes(label)) return no(`not ready: ${name} does not carry ${label}`)
-  if (pull.labels.includes(HOLD_LABEL)) return no(`not ready: ${name} is held by the label ${HOLD_LABEL}`)
+  if (!carries(pull.labels, label)) return no(`not ready: ${name} does not carry ${label}`)
+  if (carries(pull.labels, HOLD_LABEL)) return no(`not ready: ${name} is held by the label ${HOLD_LABEL}`)
   const commits = source.commits(target.repo, target.number)
   const events = source.events(target.repo, target.number, label)
   const comments = source.comments(target.repo, target.number)

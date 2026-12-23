@@ -65,6 +65,14 @@ describe('scrum pass check', () => {
     assert.equal(check(world({ pull: { ...pull, labels: ['merge-ready', 'on-hold'] } })).code, 0)
   })
 
+  it('takes a label in any case for the same label: a pull request labelled Hold is held, and one labelled Merge-Ready carries the handoff label', () => {
+    const pull = world().pull as PullFacts
+    for (const hold of ['Hold', 'HOLD', 'hOlD']) assert.equal(check(world({ pull: { ...pull, labels: ['merge-ready', hold] } })).code, 1, hold)
+    assert.equal(check(world({ pull: { ...pull, labels: ['Merge-Ready'] } })).code, 0)
+    assert.match(check(world({ pull: { ...pull, labels: ['Merge-Ready', 'Hold'] } })).line, /is held by the label hold/)
+    assert.match(check(world({ pull: { ...pull, labels: ['other'] } })).line, /does not carry merge-ready/)
+  })
+
   it('needs a go that names the head: the newest comment of the one who put the label on, from before the label', () => {
     const cases: [string, readonly PullComment[]][] = [
       ['no comment', []],

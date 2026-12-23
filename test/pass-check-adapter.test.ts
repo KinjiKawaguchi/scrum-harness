@@ -25,6 +25,13 @@ describe('the GitHub pass check source', () => {
     assert.equal(githubPassCheck(() => '{"state":"open"}').pull('a/b', 1), null)
   })
 
+  it('takes the label of an event in any case for the handoff label', () => {
+    const lines = (...values: object[]) => values.map((value) => JSON.stringify(value)).join('\n')
+    const source = githubPassCheck(() => lines({ event: 'labeled', label: 'Merge-Ready', at: '2026-12-21T10:05:00Z', actor: 'lead' }, { event: 'labeled', label: 'merge-ready-not', at: '2026-12-21T10:06:00Z', actor: 'lead' }))
+    assert.deepEqual(source.events('acme/app', 7, 'merge-ready'), [{ kind: 'label', at: '2026-12-21T10:05:00Z', actor: 'lead' }])
+    assert.deepEqual(source.events('acme/app', 7, 'MERGE-READY'), [{ kind: 'label', at: '2026-12-21T10:05:00Z', actor: 'lead' }])
+  })
+
   it('reads the commits with the shas of their parents, the label and force-push events, the comments and an issue body', () => {
     const calls: (readonly string[])[] = []
     const lines = (...values: object[]) => values.map((value) => JSON.stringify(value)).join('\n')
