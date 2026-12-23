@@ -1,5 +1,6 @@
 import { canonicalJson } from '../talk/canonical.ts'
 import type { Definition } from '../talk/definition.ts'
+import { leadOf, type AppliedLead } from './lead.ts'
 import { readHanded, type Participant } from './handed.ts'
 
 /**
@@ -22,6 +23,8 @@ export type AppliedSettings = {
   readonly agents?: readonly AppliedAgent[]
   /** The unit above the team's unit, with its agents (what the definition says of it, never handed); left out for a unit at the top */
   readonly upper?: AppliedUpper
+  /** The agent that leads the team's unit (its head, or the head of the unit above, up to the org's head); left out when the definition names none that is an agent */
+  readonly lead?: AppliedLead
 }
 
 /** An agent participant: its name in the harness's participants, its id in the org, and the definition's label for it. */
@@ -118,7 +121,8 @@ export function checkSettings(raw: unknown, definition: Definition, team: string
   const talkCustody = [...new Set(handed.talkCustody)].toSorted()
   const agents = handed.participants.filter((one) => one.kind === 'agent').map((one): AppliedAgent => appliedAgent(definition, one))
   const upper = upperOf(definition, unit?.parent ?? null)
-  return { ok: true, settings: { owner, participants: handed.participants, talkCustody, ...(handed.practices === undefined ? {} : { practices: handed.practices }), ...(workingSettings === null ? {} : { workingSettings }), ...(agents.length === 0 ? {} : { agents }), ...(upper === null ? {} : { upper }) } }
+  const lead = leadOf(definition, team)
+  return { ok: true, settings: { owner, participants: handed.participants, talkCustody, ...(handed.practices === undefined ? {} : { practices: handed.practices }), ...(workingSettings === null ? {} : { workingSettings }), ...(agents.length === 0 ? {} : { agents }), ...(upper === null ? {} : { upper }), ...(lead === null ? {} : { lead }) } }
 }
 
 /** An agent participant as the definition describes it: its label, and whether the root holds a delegation to it. */

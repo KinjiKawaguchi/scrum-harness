@@ -8,7 +8,7 @@ import type { AppliedAgent } from './settings/check.ts'
  */
 export type SkippedAgent = { readonly id: string; readonly why: 'name' | 'duplicate' }
 
-const MEMBER_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$/
+export const MEMBER_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$/
 
 export function membersFromAgents(agents: readonly AppliedAgent[], roles: readonly (string | undefined)[]): { readonly names: readonly string[]; readonly skipped: readonly SkippedAgent[] } {
   const lower = (text: string): string => text.toLowerCase()
