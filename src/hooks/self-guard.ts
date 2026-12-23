@@ -326,23 +326,12 @@ function movedTo(raw: readonly string[], words: readonly string[], p: Paths, cwd
   const target = nonOptions(words.slice(1))[0]
   if (target === undefined) return name === 'cd' ? homedir() : cwd
   const path = expanded(target, p, cwd)
-  if (path.includes('$')) return UNTRACED
-  if (hasPattern(path)) return foldersNamedByPattern(path, cwd, cwd) ?? UNTRACED
+  if (path.includes('$') || hasPattern(path)) return UNTRACED
   if (path.startsWith('/')) return resolve(path)
   return cwd === null || cwd === UNTRACED ? cwd : resolve(cwd, path)
 }
 
-/**
- * The folder a `cd` to a pattern goes to, from what the disk holds: the only folder the pattern matches; where it matches none the shell stays where it is (`stay`); `null` where it matches more than one,
- * or where the folder it is read from, or what it stands for, cannot be told.
- */
-function foldersNamedByPattern(path: string, cwd: string | null, stay: string | null): string | null {
-  const found = patternFolders(path, cwd)
-  if (found === null) return null
-  return found.length === 0 ? stay : found.length === 1 ? (found[0] as string) : null
-}
-
-/** The folders a pattern names that is read from a folder: `null` where it cannot be told. */
+/** The folders a pattern names, read from a folder as the disk is before the line runs: `null` where it cannot be told. Each is a folder the `cd` may lead to; the folder after a `cd` to a pattern is not known, since an earlier part of the line may change what the pattern matches. */
 function patternFolders(path: string, cwd: string | null): readonly string[] | null {
   if (!path.startsWith('/') && (cwd === null || cwd === UNTRACED)) return null
   return foldersMatching(path.startsWith('/') ? '/' : (cwd as string), path)

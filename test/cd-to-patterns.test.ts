@@ -39,15 +39,14 @@ describe('a cd to a pattern', () => {
     for (const folder of ['../h*', '../h?*', '../[hw]*']) for (const read of READS) assert.notEqual(inWork(`cd ${folder}; ${read}`), null, `${folder} ${read}`)
   })
 
-  it('knows the folder after the pattern, where it stays or goes to one folder, and does not where it may be any of several', () => {
+  it('leaves the folder not known after a cd to a pattern, whatever the pattern matches, since an earlier part of the line may change what it matches', () => {
     const KEY_PATH = '.local/share/agency/agent-keys/one.key'
-    for (const line of ['cd zz*', 'cd ../hf*', 'cd lfile*', 'cd ../w*/nothing', 'cd ../wor*', 'cd ../w?rk', 'cd ../wor*/']) assert.equal(inWork(`${line}; cat ${KEY_PATH}`), null, line)
-    for (const line of ['cd ../h*', 'cd ../h?*', 'cd {zz,x}']) assert.notEqual(inWork(`${line}; cat ${KEY_PATH}`), null, line)
-    // A link to a file is no folder to go to: the shell stays where it is, and `..` is the folder above it.
-    assert.notEqual(inWork(`cd lfile*; cat ../home/${KEY_PATH}`), null)
+    for (const line of ['cd zz*', 'cd ../hf*', 'cd lfile*', 'cd ../w*/nothing', 'cd ../wor*', 'cd ../w?rk', 'cd ../wor*/', 'cd ../h*', 'cd {zz,x}']) assert.notEqual(inWork(`${line}; cat ${KEY_PATH}`), null, line)
+    // A line that makes the link a pattern then matches, in front of the cd.
+    for (const line of ['ln -s ../home q1; cd q*', 'rmdir zz; ln -s ../home zy; cd z[yz]']) assert.notEqual(inWork(`${line}; cat ../${KEY_PATH}`), null, line)
   })
 
-  it('stays where it is where the pattern matches no folder, or only a file', () => {
+  it('leaves a search alone after a cd to a pattern that matches no folder, or only a file', () => {
     for (const folder of ['zz*', '../hf*', 'nothing/*']) for (const read of READS) assert.equal(inWork(`cd ${folder}; ${read}`), null, `${folder} ${read}`)
   })
 

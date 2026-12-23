@@ -25,6 +25,12 @@ for (let at = 0; at <= MOST_FOLDERS_MATCHED; at += 1) mkdirSync(join(wide, `d${a
 const big = join(root, 'big')
 mkdirSync(big)
 for (let at = 0; at <= MOST_ENTRIES_READ; at += 1) writeFileSync(join(big, `e${at}`), '')
+const hundred = join(root, 'hundred')
+mkdirSync(hundred)
+for (let at = 0; at < MOST_FOLDERS_MATCHED + 40; at += 1) symlinkSync(join(root, 'work', 'src'), join(hundred, `k${at}`))
+const plain = join(root, 'plain')
+mkdirSync(plain)
+for (let at = 0; at <= MOST_FOLDERS_MATCHED * 2; at += 1) writeFileSync(join(plain, `p${at}.ts`), '')
 const deep = join(root, 'deep', ...Array.from({ length: 8 }, () => 'a'))
 mkdirSync(deep, { recursive: true })
 const p = paths(STATE)
@@ -60,7 +66,14 @@ describe('a pattern that matches a link', () => {
     assert.notEqual(judged('grep -r made m*', many), null)
     assert.equal(judged('cat m*/a.ts', many), null)
     assert.equal(judged('cat d*/a.ts', wide), null)
-    assert.notEqual(judged(`cat d*/${NAMES.join('/')}/one.key`, wide), null)
+    assert.equal(judged(`cat d*/${NAMES.join('/')}/one.key`, wide), null)
+  })
+
+  it('counts only the links a pattern matches, not the files or folders: a pattern that matches many plain files is an ordinary one', () => {
+    for (const line of ['cat plain/*.ts', 'wc -l plain/*.ts', 'rm -f plain/*', 'node --test plain/*.ts', 'git add plain/p*', 'grep -r made p*', 'for f in plain/*.ts; do cat $f; done']) assert.equal(judged(line, root), null, line)
+    assert.equal(judged('cat p*.ts', plain), null)
+    // More links than folders may be matched, up to the number of links that is looked at.
+    for (const line of ['cat k*', 'grep -r made k*', 'cat k*/a.ts']) assert.equal(judged(line, hundred), null, line)
   })
 
   it('makes the paths that the links lead to, and says so where it cannot', () => {
@@ -69,6 +82,8 @@ describe('a pattern that matches a link', () => {
     assert.deepEqual(throughLinks(`${work}/src/*`, (path) => realpathSync(path), relevant), [])
     assert.equal(throughLinks(`${many}/m*/x`, (path) => realpathSync(path), relevant), null)
     assert.equal(throughLinks(`${big}/e3276?/x`, (path) => realpathSync(path), relevant), null)
+    assert.equal(throughLinks(`${wide}/d*/x*/y`, (path) => realpathSync(path), relevant), null)
+    assert.deepEqual(throughLinks(`${wide}/d*/x`, (path) => realpathSync(path), relevant), [])
     assert.equal(throughLinks(`${big}/e*/x`, (path) => realpathSync(path), relevant), null)
     assert.deepEqual(throughLinks(`${root}/deep/a*/a*/a*/a*/a*/x`, (path) => realpathSync(path), relevant), [])
     assert.equal(throughLinks(`${root}/deep/a*/a*/a*/a*/a*/a*/a*/x`, (path) => realpathSync(path), relevant), null)
