@@ -27,11 +27,12 @@ const board = (updatedMinutesAgo: number | undefined, extra: object = {}) => sna
 const found = (sessions: readonly TicketSession[], cfg: Config = config, shown = board(undefined)) => lintTicketIdle(sessions, shown, cfg, NOW).map((one) => `${one.rule} ${one.subject}`)
 
 describe('a running ticket session that changed nothing for two hours', () => {
-  it('is a finding, with the hours and the last change in it, and is none before the two hours are over', () => {
+  it('is a finding, with the time of the last change in it, and is none before the two hours are over', () => {
     const [one] = lintTicketIdle([session({ startedAt: ago(200) })], board(undefined), config, NOW)
     assert.equal(one?.rule, 'M-TICKET-IDLE')
     assert.equal(one?.severity, 'medium')
-    assert.match(one?.message ?? '', /app-1 for app#1 has changed nothing for 3 hours/)
+    assert.ok(one?.message.includes(`app-1 for app#1 has changed nothing since ${ago(200)}`), one?.message)
+    assert.equal(lintTicketIdle([session({ startedAt: ago(200) })], board(undefined), config, new Date(NOW.getTime() + 5 * 3_600_000))[0]?.message, one?.message, 'the words stay the same while nothing changes')
     assert.deepEqual(found([session({ startedAt: ago(119) })]), [])
     assert.deepEqual(found([session({ startedAt: ago(120) })]), ['M-TICKET-IDLE app-1'])
   })
@@ -65,6 +66,13 @@ describe('a running ticket session that changed nothing for two hours', () => {
     assert.deepEqual(found([session({ startedAt: ago(500), commitAt: ago(5) })], config, snapshot([])), [])
   })
 
+  it('sees an update of an issue that is in another part of the board, for a team that reads its own part', () => {
+    const context = { ...loadContext(paths(mkdtempSync(join(tmpdir(), 'scrum-idle-whole-'))), config, NOW, fakePorts().sessions), ticketSessions: [session({ startedAt: ago(500) })], snapshot: snapshot([]) }
+    const isIdle = (wholeBoard: ReturnType<typeof board> | null): boolean => lintAll({ ...context, wholeBoard }).active.some((one) => one.rule === 'M-TICKET-IDLE')
+    assert.equal(isIdle(null), true)
+    assert.equal(isIdle(board(30)), false)
+  })
+
   it('is one finding for each session', () => {
     const two = [session({ startedAt: ago(500) }), session({ name: 'app-2', ticket: { repo: 'app', number: 2 }, startedAt: ago(500) })]
     assert.deepEqual(found(two, config, snapshot([issue(1, { status: 'In Progress' }), issue(2, { status: 'In Progress' })])), ['M-TICKET-IDLE app-1', 'M-TICKET-IDLE app-2'])
@@ -96,6 +104,13 @@ describe('the commit of the branch of a session', () => {
     saveTicketSessions(p.ticketSessions, [{ ...session(), commitAt: '2026-12-05T01:00:00.000Z', member: 'Alice' }])
     noteCommit(ports, session({ commitAt: '2026-12-05T01:00:00.000Z' }), p.ticketSessions)
     assert.equal(readTicketSessions(p.ticketSessions)[0]?.member, 'Alice')
+  })
+
+  it('is written into the record as it is now, not as it was when the refresh began', () => {
+    const p = stateOf()
+    saveTicketSessions(p.ticketSessions, [{ ...session(), member: 'Alice' }])
+    noteCommit(fakePorts({ worktrees: fakeWorktrees({ headCommittedAt: () => '2026-12-05T01:00:00.000Z' }) }), session(), p.ticketSessions)
+    assert.deepEqual(readTicketSessions(p.ticketSessions).map((one) => [one.member, one.commitAt]), [['Alice', '2026-12-05T01:00:00.000Z']])
   })
 
   it('is left as it was where it cannot be read', () => {
@@ -137,7 +152,7 @@ describe('the commit time the git adapter reads', () => {
   it('is the time of the commit the branch ends at, as an ISO time', () => {
     const { worktrees, seen } = worktreeAt({ status: 0, stdout: '2026-12-05T10:00:00+09:00\n' })
     assert.equal(worktrees.headCommittedAt('/w/app-1'), '2026-12-05T01:00:00.000Z')
-    assert.ok(seen.some((words) => words.includes('log') && words.includes('-1') && words.includes('HEAD')))
+    assert.ok(seen.some((words) => words.includes('log') && words.includes('-1') && words.includes('--no-show-signature') && words.includes('HEAD')))
   })
 
   it('is null where git does not answer or says no time', () => {

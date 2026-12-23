@@ -77,7 +77,7 @@ import { lintReaderWaits } from '../readergate/rules.ts'
 import { lintMergeOrder, lintMergeStuck } from '../readergate/stuck.ts'
 import { lintOrphanGrants, lintWorkerKeys, readGrantRecord, type GrantRecord } from '../tickets/grants.ts'
 import { lintLeadTold, type LeadToldRecord } from '../otherteams/tell.ts'
-import { lintTicketLeadsTold, type TicketToldRecord } from '../otherteams/ticket-leads.ts'
+import { lintTicketLeadsTold, readTicketTold, type TicketToldRecord } from '../otherteams/ticket-leads.ts'
 import { readOtherTeams } from '../otherteams/read.ts'
 import { epicTeamNames } from '../tickets/epics.ts'
 import { lintRemovedAgents } from '../requests/removed-agents.ts'
@@ -426,6 +426,6 @@ export function loadContext(p: Paths, config: Config, now: Date, sessions: Sessi
     teamsInUse: teamsInUseOf(now),
     otherTeams: isReadOnly ? [] : readOtherTeams(p, config, now, sessions),
     leadTold: readJson<LeadToldRecord | null>(p.otherTold, null),
-    ticketTold: readJson<TicketToldRecord | null>(p.ticketTold, null),
+    ticketTold: readTicketTold(p.ticketTold),
   }
 }

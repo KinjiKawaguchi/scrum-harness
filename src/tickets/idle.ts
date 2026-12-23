@@ -3,7 +3,6 @@ import type { Snapshot } from '../board/types.ts'
 import type { Config } from '../config.ts'
 import { makeFinding, type Finding } from '../findings/types.ts'
 import type { Ports } from '../ports/index.ts'
-import { SCRUM_CLI } from '../cli-path.ts'
 import { livenessOf } from './liveness-config.ts'
 import { labelOf } from './ref.ts'
 import { isRunning, itemOf } from './rules.ts'
@@ -28,7 +27,8 @@ export function lastChangeOf(session: TicketSession, board: Pick<Snapshot, 'item
 /**
  * M-TICKET-IDLE: a running ticket session (it has not stopped, ended or been handed over, and its window does not show an unanswered question, which M-TICKET-PROMPT says) has
  * had no change for `launch.ticket.liveness.idleMinutes` (120): no update of its issue or of a pull request that closes it, and no new commit on its branch. Medium: its work
- * stands still and nobody has been told. It goes away at the next change, or when the session ends.
+ * stands still and nobody has been told. It goes away at the next change, or when the session ends. Its words name the time of the last change and not how long ago it was, so that they
+ * stay the same while the session stands still: the lead of the ticket's team is told again when the words change.
  */
 export function lintTicketIdle(sessions: readonly TicketSession[], board: Pick<Snapshot, 'items'> | null, config: Config, now: Date): readonly Finding[] {
   const { idleMinutes } = livenessOf(config.launch?.ticket?.liveness)
@@ -37,14 +37,13 @@ export function lintTicketIdle(sessions: readonly TicketSession[], board: Pick<S
     if (item?.state === 'CLOSED' || session.waiting?.isReported === true) return []
     const last = lastChangeOf(session, board)
     if (last === null || now.getTime() - last.getTime() < idleMinutes * MINUTE_MS) return []
-    const hours = Math.floor((now.getTime() - last.getTime()) / (60 * MINUTE_MS))
     return [
       makeFinding({
         rule: 'M-TICKET-IDLE',
         subject: session.name,
         severity: 'medium',
-        message: `The session ${session.name} for ${labelOf(session.ticket)} has changed nothing for ${hours} hours (no update of its issue or pull request, and no new commit on ${session.branch}; last change ${last.toISOString()})`,
-        fix: `Look at its window (tmux) and ask what it is doing; if it is stuck, ${SCRUM_CLI} ticket start ${labelOf(session.ticket)} starts it again, or end it by closing the ticket`,
+        message: `The session ${session.name} for ${labelOf(session.ticket)} has changed nothing since ${last.toISOString()} (no update of its issue or pull request, and no new commit on ${session.branch})`,
+        fix: `Look at its window (tmux) and ask what it is doing; if it is stuck, close the window: the next refresh starts the session again. Closing the ticket ends it`,
       }),
     ]
   })

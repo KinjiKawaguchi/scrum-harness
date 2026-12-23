@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { saveSnapshot } from '../src/board/snapshot.ts'
@@ -132,6 +132,34 @@ describe('the lead of the team a ticket is for is told of the findings of the ti
     assert.match(said ?? '', /could not be told/)
     tell(sent)
     assert.equal(sent.length, 2)
+  })
+
+  it('takes a record of fingerprints alone as what was told, in the lint and in the telling: nothing is told twice', () => {
+    const sent: AgentMessageSend[] = []
+    tell(sent)
+    const { told } = JSON.parse(readFileSync(own.ticketTold, 'utf8')) as { told: Record<string, string> }
+    for (const record of [told, {}]) {
+      writeJson(own.ticketTold, record)
+      assert.equal(lintAll(loadContext(own, config, NOW, fakePorts().sessions)).active.some((one) => one.rule === 'M-TICKET-LEAD-NOT-TOLD'), false)
+    }
+    writeJson(own.ticketTold, told)
+    tell(sent)
+    assert.equal(sent.length, 1)
+    assert.deepEqual(JSON.parse(readFileSync(own.ticketTold, 'utf8')), { told, problems: {} })
+  })
+
+  it('takes a reason that is no text as none', () => {
+    writeJson(own.ticketTold, { told: {}, problems: { web: 5 } })
+    assert.equal(lintAll(loadContext(own, config, NOW, fakePorts().sessions)).active.some((one) => one.rule === 'M-TICKET-LEAD-NOT-TOLD'), false)
+  })
+
+  it('takes a record that is not of its form as nothing told', () => {
+    for (const record of [null, [], 'x', { told: 5, problems: null }, { told: { a: 1 } }]) {
+      writeJson(own.ticketTold, record)
+      const sent: AgentMessageSend[] = []
+      tell(sent)
+      assert.equal(sent.length, 1, JSON.stringify(record))
+    }
   })
 
   it('says why it could not, once for each reason: the line is not said again while the reason is the same, and is said again when it changes', () => {

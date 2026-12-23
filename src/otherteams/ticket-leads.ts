@@ -19,7 +19,17 @@ import { findingLine, oneLine } from './tell.ts'
  */
 export type TicketToldRecord = { readonly told: Readonly<Record<string, string>>; readonly problems: Readonly<Record<string, string>> }
 
-const EMPTY: TicketToldRecord = { told: {}, problems: {} }
+const textsOf = (value: unknown): Readonly<Record<string, string>> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value) ? Object.fromEntries(Object.entries(value).filter((entry): entry is [string, string] => typeof entry[1] === 'string')) : {}
+
+/** The record at `path`. A file with the fingerprints alone, at its top level, is read as what was told, so that nothing is told twice; what is not of the form counts as nothing told. */
+export function readTicketTold(path: string): TicketToldRecord {
+  const value = readJson<unknown>(path, null)
+  const isWhole = typeof value === 'object' && value !== null && ('told' in value || 'problems' in value)
+  if (!isWhole) return { told: textsOf(value), problems: {} }
+  const { told, problems } = value as { readonly told?: unknown; readonly problems?: unknown }
+  return { told: textsOf(told), problems: textsOf(problems) }
+}
 
 const NAMED = 5
 const MOST_CHARS = 1500
@@ -68,7 +78,7 @@ function attempt(ports: Ports, key: ReturnType<typeof localKeyPlanOf>, from: str
 }
 
 function tellUnderLock(p: Paths, config: Config, ports: Ports, now: Date, machine: string, directory: string): string | null {
-  const before = readJson<TicketToldRecord>(p.ticketTold, EMPTY)
+  const before = readTicketTold(p.ticketTold)
   // What this team reads of other teams is left out: the team that started the session tells of its tickets itself.
   const current = lintAll({ ...loadContext(p, config, now, ports.sessions), otherTeams: [] }).active.filter(atLeast('medium')).filter((finding) => finding.team !== undefined)
   const scopes = readScopes(directory)
