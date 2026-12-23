@@ -1,3 +1,4 @@
+import { leadAckRefusal } from './alerts/lead-ack.ts'
 import { noSessionAckRefusal } from './team/no-session.ts'
 import { ticketWorkerRows } from './team/worker-rows.ts'
 import { READER_RULE, readerAckRefusal } from './readergate/rules.ts'
@@ -127,6 +128,8 @@ export function ackCommand(
   const waitsOn = idle?.ok === true ? (idle.waitsOn ?? null) : null
   const noSession = rule === 'T-NO-SESSION' ? noSessionAckRefusal(until.getTime() - now.getTime()) : null
   if (noSession !== null) return noSession
+  const leadRefusal = leadAckRefusal(rule, until.getTime() - now.getTime())
+  if (leadRefusal !== null) return leadRefusal
   const readerRefusal = rule === READER_RULE ? readerAckRefusal(subject, reason, until.getTime() - now.getTime()) : null
   if (readerRefusal !== null) return readerRefusal
   const overrun = rule === OVERRUN_RULE ? checkOverrunAck(p, subject, config, now, issues) : null

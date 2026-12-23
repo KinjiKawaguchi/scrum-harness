@@ -7,8 +7,12 @@ import { DEFAULT_LEAD_PUSH_MINUTES, DEFAULT_LEAD_SILENT_MINUTES, leadSilentOf, p
 import { alertStep } from '../src/alerts/run.ts'
 import { advanceSilent, evaluateLeadSilent, LEAD_SILENT_RULE } from '../src/alerts/silent.ts'
 import { readAlertState } from '../src/alerts/state.ts'
+import { releaseDue } from '../src/alerts/throttle.ts'
+import { EMPTY_ALERT_STATE, type Notice } from '../src/alerts/types.ts'
 import type { SilentEntry } from '../src/alerts/types.ts'
 import { saveSnapshot } from '../src/board/snapshot.ts'
+import { ackCommand } from '../src/cli-commands.ts'
+import { LEAD_ACK_MAX_MINUTES } from '../src/alerts/lead-ack.ts'
 import { wakeIdleLead } from '../src/otherteams/wake.ts'
 import type { SessionSignal } from '../src/team/types.ts'
 import type { Config } from '../src/config.ts'
@@ -75,6 +79,25 @@ describe('the finding of the lead that leaves findings unanswered', () => {
     assert.match(owner[0]?.desktop?.body ?? '', /Lead has left 1 finding unanswered for 95 min: T-IDLE alice \(95 min\)\./)
     const slow = { ...config, alerts: { ...alerts, leadSilentMinutes: 60, leadPushMinutes: 30 } } as Config
     assert.equal(evaluateLeadSilent({ a: entry(95, 'T-IDLE alice') }, slow, NOW).owner[0]?.throttle?.minutes, 30)
+  })
+})
+
+describe('an acknowledgement of the findings of the lead\'s silence', () => {
+  const p = paths(mkdtempSync(join(tmpdir(), 'scrum-lead-ack-')))
+  const ack = (rule: string, length: string) => ackCommand(p, [rule, 'lead'], { for: length, reason: 'Intended wait' }, config, NOW)
+
+  it('lasts at most an hour, for the silence and for a message of the owner with no answer', () => {
+    assert.equal(LEAD_ACK_MAX_MINUTES, 60)
+    for (const rule of [LEAD_SILENT_RULE, 'M-OWNER-UNANSWERED']) {
+      assert.match(ack(rule, '2h'), new RegExp(`^A ${rule} acknowledgement lasts at most 1 hour`))
+      assert.match(ack(rule, '61m'), /at most 1 hour/)
+      assert.match(ack(rule, '1h'), /^Acknowledged:/)
+      assert.match(ack(rule, '30m'), /^Acknowledged:/)
+    }
+  })
+
+  it('leaves the acknowledgements of other rules as they were', () => {
+    assert.match(ack('E-STALL', '5h'), /^Acknowledged:/)
   })
 })
 
@@ -145,6 +168,33 @@ describe('a watch round', () => {
     assert.equal(sent.length, 1)
   })
 
+  it('tells the owner again every interval for as long as the finding stands, and not before', () => {
+    step(NOW)
+    step(minutesLater(60))
+    assert.equal(sent.length, 1)
+    step(minutesLater(179))
+    assert.equal(sent.length, 1)
+    step(minutesLater(180))
+    assert.equal(sent.length, 2)
+    step(minutesLater(200))
+    assert.equal(sent.length, 2)
+    step(minutesLater(300))
+    assert.equal(sent.length, 3)
+    assert.match(sent[2]?.[1] ?? '', /Lead has left 1 finding unanswered for 5 h: B-DOING-NO-ASSIGNEE app#7 \(5 h\)\./)
+  })
+
+  it('tells the owner again at the interval the team set, and tells the liaison again with it', () => {
+    const quick = { ...config, alerts: { ...config.alerts!, leadPushMinutes: 30 } } as Config
+    const told: string[] = []
+    const round = (now: Date) => {
+      saveSnapshot(p, { ...snapshot([issue(7, { status: 'In Progress', assignee })]), fetchedAt: now.toISOString() })
+      return alertStep(p, quick, now, { notify, sessions: fakePorts().sessions, isLiaison: true })
+    }
+    for (const at of [NOW, minutesLater(60), minutesLater(89), minutesLater(90), minutesLater(120)]) told.push(...round(at).filter((notice) => notice.key.startsWith('M-LEAD-SILENT')).map(() => at.toISOString()))
+    assert.deepEqual(told, [minutesLater(60), minutesLater(90), minutesLater(120)].map((at) => at.toISOString()))
+    assert.equal(sent.length, 3)
+  })
+
   it('counts a finding from when it was first seen, not from the last round, and forgets one that the lead acknowledged', () => {
     step(NOW)
     step(minutesLater(30))
@@ -202,7 +252,7 @@ describe('the lead that has left findings unanswered', () => {
 
   it('is woken, when it is idle at its prompt and no watch runs, by one line that says so, once, in a team that does not read other teams', () => {
     const line = wake()
-    assert.match(line ?? '', /^scrum-harness: M-LEAD-SILENT: 1 finding of medium or above has stood for 60 minutes or more.*B-DOING-NO-ASSIGNEE app#7 \(1 h 30 min\)|90 min/)
+    assert.match(line ?? '', /^scrum-harness: M-LEAD-SILENT: 1 finding of medium or above has stood for 60 minutes or more.*B-DOING-NO-ASSIGNEE app#7 \((1 h 30 min|90 min)\)/)
     assert.equal(said.length, 1)
     assert.equal(said[0]?.includes('\n'), false)
     assert.equal(wake(), null, 'told once')
@@ -214,5 +264,19 @@ describe('the lead that has left findings unanswered', () => {
     assert.equal(wake('idle', woken, []), null)
     assert.equal(wake('idle', { ...woken, alerts: undefined } as Config), null)
     assert.equal(said.length, 0)
+  })
+})
+
+describe('what is shown again', () => {
+  const notice = (key: string, renews: boolean): Notice => ({ key, kind: 'owner', text: 't', throttle: { key: `t-${key}`, head: 'h', detail: 'd', minutes: 120, ...(renews ? { renews: true as const } : {}) } })
+  const shown = (pushed: Record<string, string>) => ({ ...EMPTY_ALERT_STATE, desktopSent: ['a', 'b'], liaisonSent: ['a', 'b', 'c'], ownerPushedAt: pushed })
+
+  it('is a notice that renews, once its interval has passed since the owner was told or the time was forgotten, and no other', () => {
+    const notices = [notice('a', true), notice('b', false)]
+    assert.deepEqual(releaseDue(shown({ 't-a': minutesAgo(119) }), notices, NOW).desktopSent, ['a', 'b'])
+    const later = releaseDue(shown({ 't-a': minutesAgo(120), 't-b': minutesAgo(500) }), notices, NOW)
+    assert.deepEqual(later.desktopSent, ['b'])
+    assert.deepEqual(later.liaisonSent, ['b', 'c'])
+    assert.deepEqual(releaseDue(shown({}), notices, NOW).desktopSent, ['b'], 'a time that was forgotten counts as passed')
   })
 })

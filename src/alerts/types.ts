@@ -34,7 +34,7 @@ export type Notice = {
   /** The desktop notification (silent). If absent, none is shown */
   readonly desktop?: { readonly title: string; readonly body: string }
   /** A mark for limiting notifications to the owner about the same target (Epic, member) to once per minutes. detail is what the liaison is made to read when it is not sent */
-  readonly throttle?: { readonly key: string; readonly head: string; readonly detail: string; readonly minutes: number }
+  readonly throttle?: { readonly key: string; readonly head: string; readonly detail: string; readonly minutes: number; /** True: the notice is told again after the interval while its finding stands, though its fingerprint was shown already */ readonly renews?: true }
   /** The fingerprints of the combined notification when notifications from one evaluation were combined into one (if none, only this notification's key). The mark for what was shown remembers all the combined items */
   readonly members?: readonly string[]
   /** A one-line description of one notification to the owner, and the target to attach a question to. Used to line up the lines when combining */

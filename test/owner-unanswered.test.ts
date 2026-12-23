@@ -133,6 +133,14 @@ describe('a watch round', () => {
     assert.deepEqual(found(minutesLater(50)), [])
   })
 
+  it('tells the owner again every interval for as long as the message has no answer', () => {
+    const message = stored(ids[0] as string, 'Lead', NOW.toISOString())
+    createMessage(p.talk, message)
+    settle(p.talk, message, { state: 'delivered' })
+    for (const at of [30, 60, 149, 150, 270]) step(minutesLater(at))
+    assert.equal(sent.length, 3)
+  })
+
   it('does not hand the finding on to the lead\'s silence: the owner is told of it once, by its own notice', () => {
     const message = stored(ids[0] as string, 'Lead', NOW.toISOString())
     createMessage(p.talk, message)
