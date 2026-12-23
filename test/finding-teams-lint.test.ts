@@ -97,7 +97,7 @@ describe('a lead that is running', () => {
     assert.equal(isLeadSeen(dir, 'WebLead', NOW), false)
     writeFileSync(marks, line('WebLead', ago(25 * 60)) + line('Other', ago(5)))
     assert.equal(isLeadSeen(dir, 'WebLead', NOW), false)
-    writeFileSync(marks, line('WebLead', ago(25 * 60)) + line('WebLead', ago(60)))
+    writeFileSync(marks, line('WebLead', ago(25 * 60)) + line('WebLead (2)', ago(60)))
     assert.equal(isLeadSeen(dir, 'WebLead', NOW), true)
   })
 })
