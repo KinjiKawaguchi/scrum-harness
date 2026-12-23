@@ -4,6 +4,7 @@ import { basename, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { GUARDED_PROGRAMS, TEXT_TOOLS, effective, isInterpreter } from './command-reach.ts'
 import { nameOf, onDisk } from './disk-names.ts'
+import { checkTime } from './judging-time.ts'
 import { isSubstituted, type SimpleCommand } from './shell-words.ts'
 
 /**
@@ -172,6 +173,7 @@ function matchedBy(word: string, cwd: string | null): readonly string[] {
   const where = folder.startsWith('/') ? folder : cwd === null ? null : resolve(cwd, folder)
   if (where === null) return []
   const wanted = new RegExp(`^${last.replace(CLASS, '?').replace(/[.+^${}()|\]\[\\]/g, '\\$&').replace(/\*/g, '[^/]*').replace(/\?/g, '[^/]')}$`)
+  checkTime()
   try {
     // Only a link can be a guarded program under another name, and a folder has few of them: the pattern is matched against those alone.
     return readdirSync(where, { withFileTypes: true }).filter((entry) => entry.isSymbolicLink()).slice(0, MOST_NAMES_IN_A_FOLDER).filter(({ name }) => wanted.test(name)).map(({ name }) => resolve(where, name))
@@ -205,7 +207,7 @@ export function linkedProgramNamed(words: readonly string[], cwd: string | null,
   const named = words.map((word, index) => {
     // The program of a command is looked for by the search path unless it has a folder in it.
     if (index >= most || (index === 0 && !word.includes('/')) || isKeptProgramFile(word, cwd)) return word
-    const real = filesOf(word, cwd).filter(isLink).map(canonical).find((path) => isKeptProgramFile(path, null) && !isFolder(path, null))
+    const real = filesOf(word, cwd).filter((path) => (checkTime(), isLink(path))).map((path) => (checkTime(), canonical(path))).find((path) => isKeptProgramFile(path, null) && !isFolder(path, null))
     return real === undefined ? word : basename(real)
   })
   return named.every((word, index) => word === words[index]) ? words : named
