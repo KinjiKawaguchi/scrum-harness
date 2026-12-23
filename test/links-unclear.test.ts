@@ -1,10 +1,11 @@
-import { describe, it } from 'node:test'
+import { afterEach, describe, it, mock } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { isUnreadable } from '../src/hooks/command-reach.ts'
-import { MOST_ENTRIES_LOOKED_AT, MOST_FOLDERS_LOOKED_AT, MOST_LINKS_LOOKED_AT } from '../src/hooks/link-unclear.ts'
+import { OutOfTime, startJudging, stopJudging } from '../src/hooks/judging-time.ts'
+import { linkScan, MOST_ENTRIES_LOOKED_AT, MOST_FOLDERS_LOOKED_AT, MOST_LINKS_LOOKED_AT } from '../src/hooks/link-unclear.ts'
 import { selfGuardReason } from '../src/hooks/self-guard.ts'
 import { paths } from '../src/store.ts'
 
@@ -31,10 +32,17 @@ symlinkSync(join(bin, 'scrum'), join(work, 'lb', 'tool'))
 symlinkSync(join(bin, 'scrum'), join(work, 'direct'))
 symlinkSync(join(bin, 'scrum'), join(work, 'three', 'tool'))
 symlinkSync(join(bin, 'agency'), join(work, 'two', 'tool'))
+/** A folder `lf` that is a link to a folder two levels down: what `lf/..` is on the disk is not what it is as text. */
+mkdirSync(join(work, 'a', 'b'), { recursive: true })
+symlinkSync(join(bin, 'scrum'), join(work, 'a', 'tool'))
+symlinkSync(join(work, 'a', 'b'), join(work, 'lf'))
 /** A folder with files and a link to a program that is not the guard's, and nothing that leads to one. */
 const clean = join(root, 'clean')
 file(join(clean, 'sub', 'a.txt'))
 symlinkSync(join(bin, 'plain'), join(clean, 'sub', 'link'))
+/** A folder with nothing in it. */
+const empty = join(root, 'empty')
+mkdirSync(empty, { recursive: true })
 const CALLS = ['runtime serve', 'decide 5']
 
 describe('a program named in a way that cannot be followed, where a link to a guarded program may stand', () => {
@@ -103,5 +111,59 @@ describe('the same lines where no link to a guarded program may stand, and ordin
 
   it('are allowed in the folder that has links, where the word is written out or is not run', () => {
     for (const line of ['echo $PWD/lb/tool', 'ls ./*/tool', 'cat "$X/tool"', 'grep x ./*/tool', 'cp a b', 'ls -l', './lb/plain run', 'sh ./lb/nothing', 'cd lb; ls', 'git status']) assert.equal(refused(line, work), false, line)
+  })
+})
+
+describe('a program that is given as code or as input is not a program named', () => {
+  const CLEAN_LINES = ['python3 -c \'print("$X")\'', 'bash -c \'echo $HOME\'', 'sh -ec \'echo "$X" | wc -c\'', 'perl -e \'print $x\'', 'perl -pe \'s/a/$x/\'', 'node -e \'console.log(1)\'', 'python3 -m pytest', 'python3 - "$X" < /dev/null', 'python3 - $A $B < /dev/null']
+  it('is not refused for what follows the option that is given code, or the lone dash', () => {
+    for (const line of CLEAN_LINES) assert.equal(refused(line, work), false, line)
+  })
+
+  it('is still refused where the file that is run is not known', () => {
+    for (const interpreter of ['python3', 'sh', 'bash', 'perl', 'node']) for (const file of ['$X/tool', '"$X/tool"', './*/tool']) {
+      assert.equal(refused(`${interpreter} ${file} runtime serve`, work), true, `${interpreter} ${file}`)
+      assert.equal(refused(`${interpreter} -x ${file}`, work), true, `${interpreter} -x ${file}`)
+    }
+    assert.equal(refused('x=lb; bash -c "$x/tool runtime serve"', work), true)
+    assert.equal(refused('x=lb; sh -ec "$x/tool runtime serve"', work), true)
+  })
+})
+
+describe('a path with `..` behind a link to a folder is the file that the disk takes it to be', () => {
+  it('is refused when that file is a link to a program of the guard', () => {
+    for (const line of ['lf/../tool runtime serve', 'sh lf/../tool runtime serve', './lf/../tool runtime serve', 'cp lf/../tool out']) assert.equal(refused(line, work), true, line)
+  })
+
+  it('is not refused when it names a plain file, or one that is not there', () => {
+    for (const line of ['lf/../plain-file --help', 'cat lf/../nothing', 'sh lf/../nothing']) assert.equal(refused(line, work), false, line)
+  })
+})
+
+describe('the looking at folders and links stops at the deadline of the guard', () => {
+  afterEach(() => {
+    stopJudging()
+    mock.restoreAll()
+  })
+  /** The deadline is passed after `checks` looks at it. */
+  const passesAfter = (checks: number): void => {
+    let looked = -1
+    mock.method(performance, 'now', () => {
+      looked += 1
+      return looked > checks ? 1e9 : 0
+    })
+    startJudging(1)
+  }
+
+  it('before a folder is read', () => {
+    passesAfter(0)
+    assert.throws(() => linkScan((path) => path, []).mayHold([empty]), OutOfTime)
+  })
+
+  it('before a link is followed', () => {
+    const followed: string[] = []
+    passesAfter(1)
+    assert.throws(() => linkScan((path) => (followed.push(path), path), []).mayHold([join(work, 'lb')]), OutOfTime)
+    assert.deepEqual(followed, [])
   })
 })

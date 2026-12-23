@@ -3,6 +3,7 @@ import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { isInterpreter, SHELLS } from './command-reach.ts'
 import { nameOf } from './disk-names.ts'
+import { checkTime } from './judging-time.ts'
 import { isKeptProgramFile, isMakingAnotherName, PATTERN_CHARACTERS } from './renamed-programs.ts'
 import { isSubstituted, type SimpleCommand } from './shell-words.ts'
 
@@ -41,6 +42,7 @@ interface FolderFacts {
 
 /** Whether a folder holds a link to a guarded program under a name of its own, and the folders directly in it; read with no more than the limit of entries. */
 function factsOf(folder: string, canonical: (path: string) => string): FolderFacts {
+  checkTime()
   let entries
   try {
     entries = readdirSync(folder, { withFileTypes: true })
@@ -49,7 +51,10 @@ function factsOf(folder: string, canonical: (path: string) => string): FolderFac
   }
   const links = entries.filter((entry) => entry.isSymbolicLink())
   if (entries.length > MOST_ENTRIES_LOOKED_AT || links.length > MOST_LINKS_LOOKED_AT) return { holding: 'too-many', inside: [] }
-  const isLinkToKept = (name: string): boolean => !isKeptProgramFile(name, null) && isKeptProgramFile(canonical(join(folder, name)), null)
+  const isLinkToKept = (name: string): boolean => {
+    checkTime()
+    return !isKeptProgramFile(name, null) && isKeptProgramFile(canonical(join(folder, name)), null)
+  }
   const holding = links.some((entry) => isLinkToKept(entry.name)) ? 'link' : 'none'
   return { holding, inside: entries.filter((entry) => entry.isDirectory()).map((entry) => join(folder, entry.name)) }
 }
@@ -106,13 +111,26 @@ export const setsSearchPath = (commands: readonly SimpleCommand[]): boolean => c
 /** Whether the folder a command runs in is decided by an option of what runs it (`env -C dir`, `sudo -D dir`). */
 const isFolderOfOptions = (front: readonly string[]): boolean => front.some((word) => word === '-C' || word === '--chdir' || word === '-D' || /^--chdir=|^-[CD]./.test(word))
 
+/** An option that is given the code to run (`-c`, `-e`, `-E`, `-m`, a cluster that ends in one of them, `--eval`, `--command`): the word after it is code or a module, not a file. */
+const isCodeOption = (word: string): boolean => /^-[A-Za-z]*[ceEm]$/.test(word) || word === '--eval' || word === '--command'
+
+/** The file an interpreter or a shell is given to run: the first word that is not an option, unless the code comes with an option or the program is read from the input (a lone `-`). */
+function fileOfInterpreter(operands: readonly string[]): readonly string[] {
+  for (const [at, word] of operands.entries()) {
+    if (isCodeOption(word) || word === '-') return []
+    if (!word.startsWith('-')) return operands.slice(at, at + 1)
+  }
+  return []
+}
+
 /** The words of a command that may name the program it runs or copies: the program itself, what an interpreter or a shell is given to run, and the sources of a copy. */
 function namingWords(words: readonly string[]): readonly { readonly word: string; readonly isProgram: boolean }[] {
   const program = words[0] ?? ''
   const found = [{ word: program, isProgram: true }]
   const name = nameOf(program)
   const operands = words.slice(1).filter((word) => !word.startsWith('-'))
-  if (isInterpreter(name) || SHELLS.has(name) || ['source', '.', 'eval'].includes(name)) found.push(...operands.slice(0, 1).map((word) => ({ word, isProgram: false })))
+  if (isInterpreter(name) || SHELLS.has(name)) found.push(...fileOfInterpreter(words.slice(1)).map((word) => ({ word, isProgram: false })))
+  else if (['source', '.', 'eval'].includes(name)) found.push(...operands.slice(0, 1).map((word) => ({ word, isProgram: false })))
   if (isMakingAnotherName(name)) found.push(...(operands.length > 1 ? operands.slice(0, -1) : operands).map((word) => ({ word, isProgram: false })))
   return found
 }
