@@ -12,6 +12,9 @@ import { hasHiddenCharacter } from './talk/text-rule.ts'
  * (no `runtime.talk`, or no definition kept yet). The two are compared, and a difference is a finding (M-ORG-OPERATIONS).
  */
 
+/** The head of the team's unit that the definition names and the harness cannot take as the team's lead, and why: its label cannot be a session's name (none, or not letters, digits, `_` and `-` up to 40), it is the liaison's, or another agent has the same label; or, where the settings are not handed over yet, it is listed as a member in the configuration file, or is an agent of another unit. */
+export type UntakenLead = { readonly id: string | null; readonly label: string | null; readonly why: 'name' | 'liaison' | 'shared' | 'member' | 'elsewhere' }
+
 /** What the definition gave the configuration: its version, the sections taken, the ones that were not (unknown, or not shaped as the section is), and the ones that differ from the file's. */
 export type OrgOperations = {
   /** The version of the definition the settings are of; null when the applied settings could not be read */
@@ -23,6 +26,8 @@ export type OrgOperations = {
   readonly differs: readonly string[]
   /** Agents of the definition that were not taken as members: a label that cannot be a member's name, or one that another agent has too */
   readonly skippedAgents?: readonly SkippedAgent[]
+  /** The head of the unit that the definition names and that is not taken as the lead: the file's `techlead` stands */
+  readonly untakenLead?: UntakenLead
 }
 
 /** What a reader may check a section against: what the team is, by the configuration file (the repositories the team's board is connected to) and the unit above it (what the definition says). */
@@ -102,6 +107,16 @@ function namedBy(raw: unknown): string | null {
   return typeof label === 'string' && MEMBER_NAME.test(label) ? label : null
 }
 
+/** Why the head the definition names is not the team's lead, or null when it is taken or the definition names none. The order is the one `leadFrom` reads them in. */
+export function whyLeadNotTaken(raw: unknown, config: Config): UntakenLead | null {
+  if (typeof raw !== 'object' || raw === null) return null
+  const { id, label } = raw as { id?: unknown; label?: unknown }
+  const named = { id: typeof id === 'string' ? id : null, label: typeof label === 'string' ? label : null }
+  if (namedBy(raw) === null) return { ...named, why: 'name' }
+  if ((raw as { isShared?: unknown }).isShared === true) return { ...named, why: 'shared' }
+  return config.alerts?.liaison?.toLowerCase() === named.label?.toLowerCase() ? { ...named, why: 'liaison' } : null
+}
+
 /**
  * The name the team's lead runs under: the label the definition gives the agent that heads the unit, when it can be a session's name and is not the liaison's; null otherwise (the
  * file's `techlead` stands). A label that differs from the file's lead only in case is the file's lead, under the file's spelling, since that is the name the session runs under.
@@ -136,13 +151,14 @@ export function withOperations(config: Config, state: AppliedState, readers: Sec
   // The lead is read from the newest verified definition kept (as who holds a delegation is), since a version that only changes who heads the unit is never handed as settings.
   const rawLead = held !== null && held.isUnverified !== true ? (held.lead ?? null) : (applied.settings.lead ?? null)
   const lead = leadFrom(rawLead, config)
+  const untakenLead = lead === null ? whyLeadNotTaken(rawLead, config) : null
   const leading: Config = lead === null ? config : { ...config, techlead: lead }
   const agents = applied.settings.agents ?? []
   // The definition's lead is one agent, known by its id: another agent whose id or participant name is spelled like the lead's label is a member all the same. The labels kept with the
   // applied settings can be older than the lead: an agent that still has the lead's label there is left out, since the session of that name is the lead's.
   const isLead = (agent: AppliedAgent): boolean => lead !== null && (agent.id === (rawLead as { id?: unknown }).id || agent.label?.toLowerCase() === lead.toLowerCase())
   const members = readMembers(leading, lead, agents.filter((agent) => !isLead(agent)), (rawLead as { isShared?: unknown } | null)?.isShared === true ? namedBy(rawLead) : null)
-  if (Object.keys(workingSettings).length === 0 && members === null && lead === null) return config
+  if (Object.keys(workingSettings).length === 0 && members === null && lead === null && untakenLead === null) return config
   const isMembersTaken = members !== null && members.names.length > 0
   const ticketAgent = leading.launch?.ticket?.agent
   const delegated = namesOfHolders(held, agents, [config.techlead, leading.techlead, ...config.members, ...Object.keys(config.launch?.members ?? {}), ...(members?.names ?? []), ...(ticketAgent === undefined ? [] : [ticketAgent])])
@@ -159,6 +175,7 @@ export function withOperations(config: Config, state: AppliedState, readers: Sec
       unread,
       differs: [...differs, ...(members?.differs === true ? ['members'] : []), ...(lead !== null && lead !== config.techlead ? ['techlead'] : [])],
       ...(members === null || members.skipped.length === 0 ? {} : { skippedAgents: members.skipped }),
+      ...(untakenLead === null ? {} : { untakenLead }),
     },
   }
 }

@@ -1,5 +1,6 @@
 import type { Config } from '../config.ts'
 import { makeFinding, type Finding } from '../findings/types.ts'
+import { untakenLeadFinding } from './org-lead.ts'
 
 /**
  * What the org's definition gave the team to run with (`units[].team.workingSettings`, taken by `loadConfig`) and the configuration file's own sections:
@@ -51,5 +52,6 @@ export function lintOrgOperations(config: Config): readonly Finding[] {
       fix: `Give the agent ${agent.id} a label of its own that is a name of that kind in the next definition version (the label is the name the harness runs it under)`,
     }),
   )
-  return [...unread, ...skipped, ...differs]
+  const untaken = operations.untakenLead === undefined ? [] : [untakenLeadFinding(operations.untakenLead, operations.version, config)]
+  return [...unread, ...skipped, ...untaken, ...differs]
 }

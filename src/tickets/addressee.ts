@@ -16,13 +16,16 @@ function itemsOf(session: TicketSession, items: readonly BoardItem[]): readonly 
   return items.filter((item) => item.kind === 'issue' && item.number === number && shortRepo(item.repo) === repo && (owner === undefined || item.repo.split('/')[0] === owner))
 }
 
+/** The items that the `epic` of an item names: one, or more where a short repository name is two repositories' (owners'). */
+export const epicsNamedBy = (item: BoardItem, items: readonly BoardItem[]): readonly BoardItem[] =>
+  item.epic === undefined || item.epic === null ? [] : items.filter((one) => label(one) === item.epic || (one.number !== null && `${shortRepo(one.repo)}#${one.number}` === item.epic))
+
 /**
  * The team a ticket is for: the team value of the board its Epic has, else the one the ticket itself has. Null where neither has one: the ticket is the team's that started the
  * session. The Epic of an item is the item its `epic` names; where two items of different teams have that name, the ticket is the team's that started the session too.
  */
 export function ticketTeam(item: BoardItem, items: readonly BoardItem[]): string | null {
-  const epics = item.epic === undefined || item.epic === null ? [] : items.filter((one) => label(one) === item.epic || (one.number !== null && `${shortRepo(one.repo)}#${one.number}` === item.epic))
-  const teams = epics.map((one) => nonEmpty(one.team))
+  const teams = epicsNamedBy(item, items).map((one) => nonEmpty(one.team))
   return teams.every((team) => team === null) ? nonEmpty(item.team) : theOneOf(teams)
 }
 
