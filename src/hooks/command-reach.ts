@@ -80,7 +80,6 @@ const nonOptions = (words: readonly string[]): readonly string[] => words.filter
 /** In zsh a word that starts with `=` is the path of the program it names (`=tee` stands for the path of `tee`), so it names that program. */
 export const programWord = (word: string): string => (/^=[A-Za-z_]/.test(word) ? word.slice(1) : word)
 
-/** What a command is, once what runs it is taken off: the assignments in front of it, the words of the shell's syntax (`if`, `then`, `{`), `sudo`, `env`, `nohup` and the like; and which of those stood in front. */
 /** The letters of `xargs` that take a value, stuck to them or in the next word, and its long options that take the next word. */
 const XARGS_VALUED = 'IJnPLsdEaSR'
 const XARGS_LONG_VALUED = new Set(['--arg-file', '--delimiter', '--max-args', '--max-chars', '--max-procs', '--process-slot-var'])
@@ -94,12 +93,15 @@ function xargsOption(word: string, next: string | undefined): { readonly length:
   for (let at = 1; at < word.length; at += 1) {
     const letter = word[at] as string
     const rest = word.slice(at + 1)
+    // An expansion or braces among the letters can name any mark.
+    if (letter === '$' || letter === '`' || letter === '{') return { length: 1, marks: ['$'] }
     if (letter === 'i') return { length: 1, marks: [rest === '' ? '{}' : rest] }
     if (XARGS_VALUED.includes(letter)) return { length: rest === '' ? 2 : 1, marks: letter === 'I' || letter === 'J' ? [rest === '' ? (next ?? '') : rest] : [] }
   }
   return { length: 1, marks: [] }
 }
 
+/** What a command is, once what runs it is taken off: the assignments in front of it, the words of the shell's syntax (`if`, `then`, `{`), `sudo`, `env`, `nohup` and the like; and which of those stood in front. */
 export function unwrap(words: readonly string[]): { readonly rest: readonly string[]; readonly wrappers: ReadonlySet<string> } {
   // The position moves along `words`, and the rest is cut out once at the end: cutting it again for each wrapper or assignment takes time that grows with the square of their number.
   let at = 0
@@ -117,7 +119,14 @@ export function unwrap(words: readonly string[]): { readonly rest: readonly stri
       let start = 0
       while (from + start < words.length) {
         const word = words[from + start] as string
-        if (word.startsWith('-') && nameOf(first) === 'xargs') start += xargsOption(word, words[from + start + 1]).length
+        const isOfXargs = nameOf(first) === 'xargs'
+        // The options of `xargs` end at `--`, and a minus sign alone is its command.
+        if (isOfXargs && word === '--') {
+          start += 1
+          break
+        }
+        if (isOfXargs && word === '-') break
+        if (word.startsWith('-') && isOfXargs) start += xargsOption(word, words[from + start + 1]).length
         else if (word.startsWith('-')) start += PAIR_OPTIONS.get(nameOf(first))?.has(word) === true ? 3 : valued.has(word) ? 2 : 1
         else if (isAssignment(word) || (nameOf(first) === 'timeout' && /^\d+[smhd]?$/.test(word))) start += 1
         else break
@@ -224,6 +233,33 @@ function xargsMarks(words: readonly string[]): readonly string[] {
   return marks.filter((mark) => mark !== '')
 }
 
+/** Whether anything stands behind the options of `xargs`: a command, whatever it is called (`!` and `a=b` are names there, not the shell's syntax). */
+function hasCommandOfXargs(words: readonly string[]): boolean {
+  let at = words.findIndex((word) => nameOf(programWord(word)) === 'xargs') + 1
+  while (at < words.length && (words[at] as string).startsWith('-') && words[at] !== '-') {
+    if (words[at] === '--') return at + 1 < words.length
+    at += xargsOption(words[at] as string, words[at + 1]).length
+  }
+  return at < words.length
+}
+
+/** Whether a word is written as the name of a program: letters in its last part, and no sign that only a mark would have. */
+const isWrittenName = (word: string): boolean => /^[\w.~+/][\w.~+/-]*$/.test(word) && /[A-Za-z]/.test(basename(word))
+
+/** What `xargs` runs behind options that an expansion holds (`xargs $O env x`), with the wrappers in front of it. */
+function behindHeldOptions(words: readonly string[]): ReturnType<typeof unwrap> {
+  const from = words.findIndex((word) => !/^[$`]/.test(word))
+  return unwrap(['xargs', ...(from === -1 ? [] : words.slice(from))])
+}
+
+/** Whether a mark stands among the options of a shell that `find` runs, with a string behind it: what is put in its place may be the option that takes the string. */
+const isMarkOption = (words: readonly string[], marks: readonly string[]): boolean =>
+  executedByFind(words).some((one) => {
+    const [program, ...rest] = unwrap(one.words).rest
+    const at = rest.findIndex((word) => !/^[-+]/.test(word) || marks.includes(word))
+    return SHELLS.has(nameOf(program ?? '')) && at !== -1 && marks.some((mark) => (rest[at] as string).includes(mark)) && marks.some((mark) => (rest[at + 1] ?? '').includes(mark))
+  })
+
 /** Whether a word is the input of the command itself under the name of a file, or a pattern that can be it. */
 const isInputFile = (word: string): boolean => /^(?:(?:\.{0,2}\/+)*(?:dev|proc)\/.*|(?:\.{1,2}\/+)+)?(?:stdin|fd\/+\d+)$/i.test(word) || /^(?:\.{0,2}\/+)*(?:dev|proc)\/.*[*?[]/i.test(word)
 
@@ -318,14 +354,19 @@ function handedOn(command: SimpleCommand, depth: number): readonly SimpleCommand
   const isEvalFilled = command.filled !== undefined && !TEXT_TOOLS.has(basename(words[0] ?? '')) && command.words.some((word, index) => nameOf(word) === 'eval' && command.filled?.some((at) => at > index) === true)
   // `xargs` puts each line it reads in place of its mark, wherever the mark stands in a string that a shell is told to run: what it reads is then part of a command line.
   // `find` puts the name of each file in place of `{}` in the same way.
-  const marks = wrappers.has('xargs') ? xargsMarks(command.words.slice(0, behind_)) : ['find', 'gfind'].includes(name) ? ['{}'] : []
+  const ofXargs = wrappers.has('xargs') ? xargsMarks(command.words.slice(0, behind_)) : []
+  const marks = ['find', 'gfind'].includes(name) ? [...ofXargs, '{}'] : ofXargs
   // A mark that an expansion holds, options of `xargs` that one holds, and a program that is left to come from the input (`xargs env`).
-  const isMarkUnknown = wrappers.has('xargs') && (marks.some((mark) => /[$`]/.test(mark)) || /^[$`]/.test(words[0] ?? '')) && command.words.some((word) => SHELLS.has(nameOf(programWord(word))))
-  const isProgramRead = wrappers.has('xargs') && words.length === 0 && nameOf(programWord(command.words[behind_ - 1] ?? '')) !== 'xargs' && [...wrappers].some((wrapper) => wrapper !== 'xargs' && command.words.lastIndexOf(wrapper) > command.words.indexOf('xargs'))
+  const isHeld = wrappers.has('xargs') && (marks.some((mark) => /[$`]/.test(mark)) || /^[$`]/.test(words[0] ?? ''))
+  // Any word may be the mark then: what stands where the program does is taken for one when it is not written as a name.
+  // Behind `--` the options have ended, so the first word is the program.
+  const held = !isHeld ? null : command.words[behind_ - 1] === '--' ? { rest: words, wrappers } : behindHeldOptions(words)
+  const isMarkUnknown = isHeld && ((held !== null && !(held.rest.length === 0 ? held.wrappers.size === 1 : isWrittenName(held.rest[0] as string))) || envString(command.words) !== null || command.words.some((word) => SHELLS.has(nameOf(programWord(word))) || GUARDED_PROGRAMS.has(nameOf(programWord(word)))))
+  const isProgramRead = wrappers.has('xargs') && words.length === 0 && hasCommandOfXargs(command.words)
   const isMarkInString = marks.length > 0 && !TEXT_TOOLS.has(basename(words[0] ?? '')) && command.words.some((word, index) => SHELLS.has(nameOf(programWord(word))) && shellStrings(command.words.slice(index + 1)).some((at) => marks.some((mark) => (command.words[index + 1 + at] ?? '').includes(mark))))
   const hasMark = (word: string): boolean => marks.some((mark) => word.includes(mark))
   // The mark as the program, as the subcommand of a guarded one, or in a string of `env -S`.
-  const isMarkRun = marks.length > 0 && (hasMark(words[0] ?? '') || (string !== null && hasMark(string)) || (GUARDED_PROGRAMS.has(name) && arguments_.filter((word, index) => !word.startsWith('-') && !(arguments_[index - 1] ?? '').startsWith('--')).slice(0, 1).some(hasMark)))
+  const isMarkRun = marks.length > 0 && (hasMark(words[0] ?? '') || isMarkOption(command.words, marks) || (string !== null && hasMark(string)) || (GUARDED_PROGRAMS.has(name) && arguments_.filter((word, index) => (!word.startsWith('-') || hasMark(word)) && !(arguments_[index - 1] ?? '').startsWith('--')).slice(0, 1).some(hasMark)))
   const innerOf = (text: string): readonly SimpleCommand[] => [...inner(text), ...(hasMark(text) ? [UNREAD] : []), ...(command.filled?.some((index) => (command.words[index] ?? '').includes(text) || text.includes(command.words[index] ?? '')) === true ? [UNREAD] : [])]
   const viaEnv = [...(isAnyShellFilled || isEvalFilled || isMarkInString || isMarkRun || isMarkUnknown || isProgramRead ? [UNREAD] : []), ...(string === null ? [] : innerOf(string)), ...(flockString === null ? [] : innerOf(flockString))]
   if (SHELLS.has(name)) {
@@ -343,7 +384,11 @@ function handedOn(command: SimpleCommand, depth: number): readonly SimpleCommand
     const isLineFilled = /^ksh/.test(name) && isFilled(arguments_.indexOf(namedFiles(arguments_)[0] ?? '') + 1)
     return [...viaEnv, ...asStrings, ...behindOption, ...asLines, ...(isLineFilled || readsItsInput(arguments_) || runsInputFile(arguments_) || command.inputs !== undefined || arguments_.some(isSubstitutedFile) ? [UNREAD] : [])]
   }
-  if (name === 'find') return [...viaEnv, ...again(executedByFind(words))]
+  if (name === 'find') {
+    const executed = executedByFind(words)
+    // The file that `find` names, as the program that runs: it can be any.
+    return [...viaEnv, ...(executed.some((one) => (unwrap(one.words).rest[0] ?? '').includes('{}')) ? [UNREAD] : []), ...again(executed)]
+  }
   if (name === 'eval') return [...viaEnv, ...unlessDynamic(inner(arguments_.join(' '))), ...(arguments_.some((_, index) => isFilled(index + 1)) ? [UNREAD] : [])]
   if (name === 'trap') {
     const text = trapString(arguments_)
