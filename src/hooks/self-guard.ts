@@ -11,6 +11,7 @@ import { allCommands, effective, executedByFind, isInterpreter, SHELLS, TEXT_TOO
 import { includesOnDisk, isInsideOnDisk, isSameOnDisk, nameOf, onDisk } from './disk-names.ts'
 import { gitPathsFrom, gitSubcommand } from './git-commands.ts'
 import { asUnknownProgram, canRenameTools, mayRunAKeptProgram, linkedProgramNamed, redefinesTrustedTool, renamesGuardedProgram } from './renamed-programs.ts'
+import { linkScan, makesAndRunsUnclear, REASON_MAKES_AND_RUNS, unclearLinkReason } from './link-unclear.ts'
 import { setsCodeLoading } from './loading-variables.ts'
 import { isSubstituted, type SimpleCommand } from './shell-words.ts'
 import { changesOrRuns, isMerelyRead } from './code-reads.ts'
@@ -641,6 +642,8 @@ function bashReason(source: string, p: Paths, scope: GuardScope, startCwd: strin
   const isGuardedSession = isRuntimeGuarded || scope.isStoreGuarded
   const isRenaming = isGuardedSession && canRenameTools(source, commands)
   if (isGuardedSession && redefinesTrustedTool(source, commands)) return 'it gives the name of a tool the guard trusts to a function, an alias or a path, so that the name runs something else, in a line that names a program the guard keeps from agents'
+  if (isGuardedSession && makesAndRunsUnclear(commands, effective)) return REASON_MAKES_AND_RUNS
+  const scan = linkScan(canonical, commands)
   let judgements = 0
   for (const [at, command] of commands.entries()) {
     // Each command after the first looks at the time, so that a line of many commands that each take a little is stopped, not only a word that takes long.
@@ -649,11 +652,18 @@ function bashReason(source: string, p: Paths, scope: GuardScope, startCwd: strin
     const earlier = possibleIn(inside)
     // A program given by a path is resolved in every folder the command may start in; where a folder is lost, nowhere.
     const startedIn = (earlier.length === 0 ? [null] : earlier).map((folder) => (folder === UNTRACED ? null : folder))
-    const words = startedIn.reduce((named, folder) => linkedProgramNamed(named, folder, canonical, 1), effective(command.words))
+    const asWritten = effective(command.words)
+    const words = startedIn.reduce((named, folder) => linkedProgramNamed(named, folder, canonical, 1), asWritten)
     // With the operands named too, one at a time: only for what the command runs or copies. A name put in place of a path or a pattern hides where it leads, so what the command writes to is judged by the
     // words as they are; and it hides a subcommand that a link has the name of (`runtime`), so the words around the one that is named stay as they are.
     const named = startedIn.reduce((all, folder) => linkedProgramNamed(all, folder, canonical), words)
-    const readings = [words, ...named.flatMap((name, at) => (name === words[at] ? [] : [words.map((word, index) => (index === at ? name : word))]))]
+    // Each folder the command may start in is read on its own: a link in one of them does not hide the program of another.
+    const readingsIn = (folder: string | null): readonly (readonly string[])[] => {
+      const own = linkedProgramNamed(asWritten, folder, canonical, 1)
+      const all = linkedProgramNamed(own, folder, canonical)
+      return [own, ...all.flatMap((name, at) => (name === own[at] ? [] : [own.map((word, index) => (index === at ? name : word))]))]
+    }
+    const readings = [...new Map([words, ...named.flatMap((name, at) => (name === words[at] ? [] : [words.map((word, index) => (index === at ? name : word))])), ...startedIn.flatMap(readingsIn)].map((reading) => [JSON.stringify(reading), reading])).values()]
     // Whether the shell expands a word of `words` into other words (the words in front of them were cut off).
     const isExpanding = (index: number): boolean => command.expanding?.includes(index + command.words.length - words.length) === true
     // What a subshell or a substitution does to the working folder stays in it.
@@ -668,6 +678,8 @@ function bashReason(source: string, p: Paths, scope: GuardScope, startCwd: strin
     judgements += judgedIn.length * (command.words.length + command.redirects.length)
     if (judgedIn.length > 1 && judgements > MOST_JUDGEMENTS) return TOO_LONG
     const places = judgedIn.map((folder) => (folder === UNTRACED ? null : folder))
+    const unclear = isGuardedSession ? unclearLinkReason({ command, words: asWritten, places, scan }) : null
+    if (unclear !== null) return unclear
     const name = nameOf(words[0] ?? '')
     const { keys, project } = scope
     const keyReason = keys === null ? null : places.map((folder) => keysReason(command, words, keys, folder, tools)).find((reason) => reason !== null) ?? null

@@ -72,6 +72,9 @@ export function redefinesTrustedTool(source: string, commands: readonly SimpleCo
 
 const MAKES_ANOTHER_NAME = new Set(['ln', 'cp', 'mv', 'install', 'rsync'])
 
+/** Whether a program makes another name for a file: a link, a copy or a move. */
+export const isMakingAnotherName = (name: string): boolean => MAKES_ANOTHER_NAME.has(name)
+
 const expandedHome = (word: string): string => (word === '~' || word.startsWith('~/') ? `${homedir()}${word.slice(1)}` : word)
 
 /** Whether a path is a folder that exists: a folder copied under another name is not the program, whatever it is called. */
@@ -86,7 +89,7 @@ function isFolder(word: string, cwd: string | null): boolean {
 }
 
 /** Whether a word names a program the guard keeps an agent from: by its file name, and for `cli.ts` only the harness's own file. */
-function isKeptProgramFile(word: string, cwd: string | null): boolean {
+export function isKeptProgramFile(word: string, cwd: string | null): boolean {
   const name = nameOf(word)
   if (name === 'cli.ts') return (word.startsWith('/') || word.startsWith('~') || cwd !== null) && resolve(cwd ?? '/', expandedHome(word)) === HARNESS_CLI
   return GUARDED_PROGRAMS.has(name)
@@ -159,7 +162,7 @@ const MOST_WORDS_LOOKED_UP = 64
 const MOST_NAMES_IN_A_FOLDER = 4096
 
 /** The characters of a pattern. A class in brackets is taken for any one character. */
-const PATTERN_CHARACTERS = /[*?[]/
+export const PATTERN_CHARACTERS = /[*?[]/
 const CLASS = /\[[!^]?\]?[^\]]*\]/g
 
 /** The links in a folder that a word with a pattern in its last part stands for, as paths, or none when it cannot be told. */
