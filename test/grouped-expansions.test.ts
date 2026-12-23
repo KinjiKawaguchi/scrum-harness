@@ -68,6 +68,17 @@ describe('a subcommand of the agency CLI or of the harness that such a word fill
     }
   })
 
+  it('is refused when the file that is written has a group in its name, in the folder of the harness or above a folder of its own', () => {
+    const WRITERS: readonly string[] = ['echo x >', 'echo x >>', 'echo x >|', 'echo x | tee', 'cp f', 'ln -f f', 'rm -f', 'mv f']
+    const NAMES: readonly string[] = [`${p.dir}/(config).json`,`${p.dir}/(config|x).json`, `${p.dir}/talk/(inbox)/a`]
+    for (const writer of WRITERS) for (const name of NAMES) assert.notEqual(guarded(`${writer} ${name}`), null, `${writer} ${name}`)
+    for (const writer of WRITERS) assert.notEqual(guarded(`cd ${p.dir} && ${writer} (config).json`), null, `${writer} after a cd`)
+  })
+
+  it('lets through a write to a file with a group in its name in a folder that is not the harness', () => {
+    for (const writer of ['echo x >', 'echo x | tee', 'cp f', 'rm -f']) assert.equal(guarded(`${writer} /work/app/(out).txt`), null, writer)
+  })
+
   it('lets ordinary lines through that have a group or a name of a file with a glob after another word', () => {
     for (const command of ['cat src/cli.ts test/*.ts', 'git diff -- "test/*.ts"', 'git log --oneline -- "src/*.ts"', 'ls /work/agency/*.md', 'cd /work/agency && (ls; pwd)', 'f() { ls; }; f', 'x=(a b); echo "${x[@]}"', 'diff <(ls a) <(ls b)']) {
       assert.equal(guarded(command), null, command)

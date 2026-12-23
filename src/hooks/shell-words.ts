@@ -386,7 +386,9 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
     } else if (c === '(' || c === ';' || c === '|' || (c === '&' && next !== '>')) {
       // A parenthesis after a word of a command is a pattern of zsh or a process substitution: the words of the command go on behind it, where they are not read.
       if (c === '(' && next !== ')' && !/^[A-Za-z_]\w*\+?=$/.test(word) && (hasWord || words.some((one) => !BEFORE_A_COMMAND.has(one)))) {
-        if (!hasWord) target = 'word'
+        // A pattern that stands where a file is written (`> (name).json`) still names that file; a substitution of a process (`<(x)`, `>(x)`) is a word of the command.
+        const isWrittenPattern = target === 'redirect' && !hasWord && source[reader.index - 1] !== '>'
+        if (!hasWord && !isWrittenPattern) target = 'word'
         word += '()'
         hasWord = true
         isWordExpanding = true
