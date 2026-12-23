@@ -1,5 +1,6 @@
 import { onDisk } from './disk-names.ts'
 import { ANY_IN_NAME, itself, MANY_ANYWHERE, MANY_IN_NAME, matchesWhole, type Piece } from './glob-match.ts'
+import { checkTime } from './judging-time.ts'
 import { bracesExpanded, MOST_WORDS } from './spelled-names.ts'
 
 /** The text that stands in a path for what the reader did not keep of a group in parentheses (the rest of the name is not known). */
@@ -44,6 +45,53 @@ function segmentPieces(segment: string): readonly Piece[] | null {
     else out.push(...itself(c))
   }
   return out
+}
+
+/** Where the class that starts at a bracket ends, as zsh reads it: a `]` in front is a member, and so are a character behind a backslash and a named class (`[:alpha:]`); -1 for one that is not closed. */
+function endOfClass(text: string, from: number): number {
+  checkTime()
+  let at = from + (/[!^]/.test(text[from + 1] ?? '') ? 2 : 1)
+  if (text[at] === ']') at += 1
+  while (at < text.length && text[at] !== ']') {
+    const named = text[at] === '[' && /[:.=]/.test(text[at + 1] ?? '') ? /^\[([:.=])[^\][]{0,64}\1\]/.exec(text.slice(at, at + 72)) : null
+    at += named !== null ? named[0].length : text[at] === '\\' ? 2 : 1
+  }
+  return at < text.length ? at : -1
+}
+
+/**
+ * The path as a shell reads the brackets in it, for one that reads a class over a `/` and for one that does not: a bracket that is not closed is the letter it is, and `?` stands for a class
+ * that has a `/` or a backslash in it. Any other class stays as it is, with the brackets that are members of it.
+ */
+function withBracketsRead(path: string, isOverSlashes: boolean): string {
+  const out: string[] = []
+  const last = path.lastIndexOf(']')
+  for (let at = 0; at < path.length; at += 1) {
+    if (path[at] !== '[') {
+      out.push(path[at] as string)
+      continue
+    }
+    const end = at < last ? endOfClass(path, at) : -1
+    const text = path.slice(at, end + 1)
+    if (end === -1 && isOverSlashes && /^\[[!^]\]/.test(path.slice(at, at + 3))) {
+      // zsh takes `[^]` for any character where no other `]` closes it.
+      out.push('?')
+      at += 2
+    } else if (end === -1 || (text.includes('/') && !isOverSlashes)) out.push('[[]')
+    else {
+      out.push(/[/\\]/.test(text) ? '?' : text)
+      at = end
+    }
+  }
+  return out.join('')
+}
+
+/**
+ * What a path with a bracket in it is to the shells: bash takes a bracket that is not closed in its segment for the letter it is (`[^` and `]*` are the segments of `[^/]*`), and zsh reads a class
+ * over the `/` in it (`h[^/]me` is `home`). Any other path is itself.
+ */
+export function bracketReadings(path: string): readonly string[] {
+  return path.includes('[') ? [...new Set([withBracketsRead(path, false), withBracketsRead(path, true)])] : [path]
 }
 
 /** Whether the path with patterns in it is the whole of a target. One with a segment that cannot be read may be anything. */
