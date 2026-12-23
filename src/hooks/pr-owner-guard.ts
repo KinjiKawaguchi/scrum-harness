@@ -1,6 +1,7 @@
+import { resolved } from './folder-paths.ts'
 import { readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { isAbsolute, resolve } from 'node:path'
+import { isAbsolute } from 'node:path'
 import type { Config } from '../config.ts'
 import { ownerOf } from '../notices/gave-up.ts'
 import { nameOf, onDisk } from './disk-names.ts'
@@ -37,7 +38,7 @@ function fileText(path: string, cwd: string | null, isMoved: boolean): string | 
   if (path === '-' || isSubstituted(path)) return null
   const expanded = path.startsWith('~/') ? `${homedir()}${path.slice(1)}` : path
   if (!isAbsolute(expanded) && (isMoved || cwd === null)) return null
-  const target = resolve(cwd ?? '/', expanded)
+  const target = resolved(cwd ?? '/', expanded)
   try {
     return statSync(target).size > MAX_FILE_BYTES ? null : readFileSync(target, 'utf8')
   } catch {

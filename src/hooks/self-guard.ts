@@ -11,6 +11,7 @@ import { allCommands, effective, executedByFind, isInterpreter, SHELLS, TEXT_TOO
 import { includesOnDisk, isInsideOnDisk, isSameOnDisk, nameOf, onDisk } from './disk-names.ts'
 import { gitPathsFrom, gitSubcommand } from './git-commands.ts'
 import { checkTime, OutOfTime, startJudging, stopJudging } from './judging-time.ts'
+import { resolved } from './folder-paths.ts'
 import { asUnknownProgram, canRenameTools, mayRunAKeptProgram, linkedProgramNamed, redefinesTrustedTool, renamesGuardedProgram } from './renamed-programs.ts'
 import { setsCodeLoading } from './loading-variables.ts'
 import { isSubstituted, type SimpleCommand } from './shell-words.ts'
@@ -66,7 +67,7 @@ function canonical(path: string): string {
   return real
 }
 function canonicalNow(path: string): string {
-  let existing = resolve(path)
+  let existing = resolved(process.cwd(), path)
   const rest: string[] = []
   while (!existsSync(existing) && dirname(existing) !== existing) {
     rest.unshift(basename(existing))
@@ -75,7 +76,7 @@ function canonicalNow(path: string): string {
   try {
     return join(realpathSync(existing), ...rest)
   } catch {
-    return resolve(path)
+    return resolved(process.cwd(), path)
   }
 }
 
@@ -87,7 +88,7 @@ function isProtected(path: string, p: Paths): boolean {
   const stores = storeFolders(p)
   const inStore = isInsideOnDisk
   const isExact = (target: string): boolean => guardInputs(p).some((one) => isSameOnDisk(target, one) || isSameOnDisk(target, canonical(one)))
-  return [resolve(path), canonical(path)].some((target) => isSameOnDisk(target, resolve(configPath(p.dir))) || isSameOnDisk(target, canonical(configPath(p.dir))) || isExact(target) || stores.some((store) => inStore(target, store) || inStore(target, canonical(store))))
+  return [resolved(process.cwd(), path), canonical(path)].some((target) => isSameOnDisk(target, resolve(configPath(p.dir))) || isSameOnDisk(target, canonical(configPath(p.dir))) || isExact(target) || stores.some((store) => inStore(target, store) || inStore(target, canonical(store))))
 }
 
 /** The folders of the message store and the files kept beside it, in which what is there is guarded. */
@@ -172,7 +173,7 @@ function isProtectedWord(word: string, p: Paths, cwd: string | null = null, refu
   if (group >= 0 && isProtectedWord(path.slice(0, group), p, cwd, refusesUnknownTargets, reassigned)) return true
   if (path.startsWith('/')) return isProtected(path, p) || namesStoreFile(path)
   if (cwd === UNTRACED) return !path.startsWith('-') && (namesStoreFile(path) || path.split('/').some((segment) => isOneOnDisk(segment, CONFIGURATION_FILES)))
-  if (cwd !== null && !path.startsWith('-') && isProtected(resolve(cwd, path), p)) return true
+  if (cwd !== null && !path.startsWith('-') && isProtected(resolved(cwd, path), p)) return true
   return namesStoreFile(path)
 }
 
@@ -200,7 +201,7 @@ function patternIsGuarded(path: string, p: Paths, cwd: string | null): boolean {
   // The braces come first, as in the shell: each word they make is a path of its own, absolute or not. The folders written out in front of the first pattern are the ones they really are.
   const absolute = (word: string): readonly string[] => {
     if (!word.startsWith('/') && folder === null) return []
-    const parts = resolve(folder ?? '/', word).split('/')
+    const parts = resolved(folder ?? '/', word).split('/')
     const first = parts.findIndex((part) => hasPattern(part))
     if (first === -1) return [parts.join('/'), canonical(parts.join('/'))]
     return [parts.join('/'), join(canonical(parts.slice(0, first).join('/') || '/'), ...parts.slice(first))]
@@ -468,7 +469,7 @@ function projectTarget(project: ProjectFiles, p: Paths, cwd: string | null): Tar
   const isWord = (word: string): boolean => {
     const path = expanded(word.replace(/^of=/, ''), p)
     if (path.includes('$') || path.startsWith('-')) return false
-    const absolute = resolve(cwd ?? project.root, path)
+    const absolute = resolved(cwd ?? project.root, path)
     return isInside(absolute) || isInside(canonical(absolute))
   }
   return { isWord, spellings: project.files }
@@ -481,7 +482,7 @@ const extracts = (rest: readonly string[]): boolean => rest.some((word, index) =
 function unpackedInto(rest: readonly string[], cwd: string | null, root: string): string {
   const at = rest.findIndex((word) => word === '-C' || word === '-d' || word.startsWith('--directory='))
   const word = at === -1 ? undefined : rest[at]?.startsWith('--directory=') ? rest[at]?.slice('--directory='.length) : rest[at + 1]
-  return resolve(cwd ?? root, word ?? '.')
+  return resolved(cwd ?? root, word ?? '.')
 }
 
 /**
@@ -696,7 +697,7 @@ function filesOf(input: Record<string, unknown>): readonly string[] {
 function keysFileReason(files: readonly string[], scope: GuardScope): string | null {
   const dirs = scope.keys?.dirs ?? []
   const isInKeys = (path: string): boolean =>
-    [resolve(path), canonical(path)].some((target) => dirs.some((dir) => [dir, canonical(dir)].some((one) => isInsideOnDisk(target, one))))
+    [resolved(process.cwd(), path), canonical(path)].some((target) => dirs.some((dir) => [dir, canonical(dir)].some((one) => isInsideOnDisk(target, one))))
   return files.some(isInKeys) ? KEY_REASON : null
 }
 

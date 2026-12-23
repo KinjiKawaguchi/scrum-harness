@@ -1,0 +1,32 @@
+import { realpathSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
+import { checkTime } from './judging-time.ts'
+
+/**
+ * A path for a file that a word names, as the disk reads it. The disk goes up from the folder that a link leads to when `..` stands behind a link to a folder, and `resolve` takes `..`
+ * out as text, which names the folder that holds the link: another file than the one that is opened. The folders in front of each `..` are looked at on the disk first, where they are
+ * there; what is not there is read as text.
+ */
+
+/** The real path of a folder that is there, or the path as it is. */
+function physical(path: string): string {
+  checkTime()
+  try {
+    return realpathSync.native(path)
+  } catch {
+    return path
+  }
+}
+
+/** The path from the folder, with `..` applied the way the disk applies it, and `.` and empty parts left out. */
+export function resolved(folder: string, path: string): string {
+  const full = path.startsWith('/') ? path : `${folder}/${path}`
+  if (!full.split('/').includes('..')) return resolve(full)
+  let current = ''
+  for (const segment of full.split('/')) {
+    if (segment === '' || segment === '.') continue
+    current = segment === '..' ? (current === '' ? '' : dirname(physical(current))) : `${current}/${segment}`
+    if (current === '/') current = ''
+  }
+  return current === '' ? '/' : current
+}
