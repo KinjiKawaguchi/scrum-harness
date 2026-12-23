@@ -251,12 +251,14 @@ describe('the self-guard on the guard\'s own inputs and on the words that hide a
     assert.notEqual(at('cd ..; : > config.json', join(stateDir, 'cache')), null)
     assert.equal(at(': > config.json', '/work/app'), null)
     assert.equal(at('cp a testdata/releases/x/data/alice/config.json', '/work/app'), null)
-    assert.equal(at('cd /tmp; : > config.json', stateDir), null)
-    assert.equal(at('cd /work/app; : > config.json', stateDir), null)
+    // A `cd` may not take place, so a line that starts in the state folder is judged there as well as where it went.
+    assert.notEqual(at('cd /tmp; : > config.json', stateDir), null)
+    assert.notEqual(at('cd /work/app; : > config.json', stateDir), null)
+    assert.equal(at('cd /tmp; : > config.json', '/work/app'), null)
     assert.equal(at(': > config.json', null), null)
     for (const command of [`CDPATH=${dirname(stateDir)} cd ${basename(stateDir)}; : > config.json`, `export CDPATH=${dirname(stateDir)}; cd ${basename(stateDir)}; : > config.json`, 'popd; : > config.json', 'cd -; : > config.json', 'pushd +1; : > config.json', 'pushd; : > config.json', 'cd /work/app; popd; : > config.json'])
       assert.notEqual(at(command, '/work/app'), null, command)
-    assert.equal(at('cd; : > config.json', stateDir), null)
+    assert.equal(at('cd; : > config.json', '/work/app'), null)
     const project = { root: '/w/app', files: ['/w/app/.claude/settings.json'] }
     const inProject = (command: string): string | null => selfGuardReason({ tool_name: 'Bash', cwd: '/w/app', tool_input: { command } }, paths(stateDir), { isStoreGuarded: true, isRuntimeGuarded: true, keys: null, project })
     assert.notEqual(inProject('cd "$(pwd)"; : > .claude/settings.json'), null)
@@ -292,8 +294,8 @@ describe('the self-guard on the guard\'s own inputs and on the words that hide a
     for (const [command, cwd] of [
       [`(cd ${stateDir}); : > config.json`, '/tmp'],
       [`echo $(cd ${stateDir}); : > config.json`, '/tmp'],
-      [`(cd /tmp; : > config.json)`, stateDir],
-      ['cd /tmp; : > config.json', stateDir],
+      [`(cd /tmp; : > config.json)`, '/work/app'],
+      ['cd /tmp; : > config.json', '/work/app'],
       ['ls . > out.txt', '/work/app'],
       ['command -v node > out.txt', '/work/app'],
     ] as const) assert.equal(at(command, cwd), null, command)

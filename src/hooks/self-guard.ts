@@ -130,6 +130,8 @@ function expanded(word: string, p: Paths, cwd: string | null = null, reassigned:
 const NONE: ReadonlySet<string> = new Set()
 /** What the working folder is after a `cd` whose target the line does not show: relative words and `$PWD` stand for nothing that can be told. */
 const UNTRACED = '\u0000untraced'
+/** The most folders a line is judged in at once. */
+const MOST_FOLDERS = 24
 /** The variables the hook can tell the value of, that a line may set again before the command that uses them. */
 const KNOWN_VARIABLES = ['HOME', 'TMPDIR', 'PWD', 'SCRUM_STATE_DIR', 'CDPATH']
 
@@ -252,8 +254,9 @@ function movesUntraceably(words: readonly string[], reassigned: ReadonlySet<stri
   const name = nameOf(words[0] ?? '')
   const rest = words.slice(1)
   if (name === 'popd') return true
-  if (name === 'cd') return rest.includes('-') || reassigned.has('CDPATH')
-  if (name === 'pushd') return rest.length === 0 || rest.some((word) => /^[+-]\d+$/.test(word))
+  // In zsh `cd old new` puts `new` in the place of `old` in the folder's path.
+  if (name === 'cd') return rest.includes('-') || reassigned.has('CDPATH') || nonOptions(rest).length > 1
+  if (name === 'pushd') return rest.length === 0 || rest.some((word) => /^[+-]\d+$/.test(word)) || nonOptions(rest).length > 1
   return false
 }
 
@@ -554,15 +557,16 @@ function bashReason(source: string, p: Paths, scope: GuardScope, startCwd: strin
     }
     return startCwd
   }
-  // The last folder the reading knew, kept when a word makes the folder unknown: a command is judged there as well as where nothing is known, since a name that is guarded only by
-  // where it is would pass in the unknown folder.
-  const lastKnown = new Map<string, string | null>([['', startCwd]])
-  const lastKnownIn = (scope: readonly string[]): string | null => {
+  // Every folder the shell may be in: a `cd` may not take place (it is behind `&&` or `||`, in a branch that is not taken, in the background or in a pipeline, or the folder is not
+  // there), so a command is judged in the folders before it as well as in the one it moved to. A line that moves among more folders than this is judged in the first of them and
+  // where nothing is known.
+  const possible = new Map<string, readonly string[]>([['', startCwd === null ? [] : [startCwd]]])
+  const possibleIn = (scope: readonly string[]): readonly string[] => {
     for (let depth = scope.length; depth >= 0; depth -= 1) {
-      const known = lastKnown.get(scope.slice(0, depth).join('/'))
+      const known = possible.get(scope.slice(0, depth).join('/'))
       if (known !== undefined) return known
     }
-    return startCwd
+    return startCwd === null ? [] : [startCwd]
   }
   // What the line says when an interpreter is given its code on its input: judged once, however many interpreters the line has. The code is a here-document's body, a word that
   // feeds it (`echo "..." |`), or what it is redirected from; it is judged when the line names a file of the guard.
@@ -578,10 +582,13 @@ function bashReason(source: string, p: Paths, scope: GuardScope, startCwd: strin
     // What a subshell or a substitution does to the working folder stays in it.
     const cwd = isFolderUnknown ? UNTRACED : movedTo(command.words, words, p, folderIn(inside), reassigned)
     folders.set(inside.join('/'), cwd)
-    const traced = movedTo(command.words, words, p, lastKnownIn(inside), reassigned)
-    lastKnown.set(inside.join('/'), traced === UNTRACED ? lastKnownIn(inside) : traced)
-    const rememberedCwd = lastKnownIn(inside)
-    const judgedIn = cwd === UNTRACED && rememberedCwd !== null ? [cwd, rememberedCwd] : [cwd]
+    const earlier = possibleIn(inside)
+    const reached = earlier.map((folder) => movedTo(command.words, words, p, folder, reassigned)).filter((folder): folder is string => folder !== null && folder !== UNTRACED)
+    const every = [...new Set([...earlier, ...reached])]
+    // Past the most, the folders are not all kept, and what is left of them stands for any folder: the line is judged where nothing is known as well.
+    const nowPossible = every.length > MOST_FOLDERS ? [...new Set([...every.slice(0, MOST_FOLDERS - 1), UNTRACED])] : every
+    possible.set(inside.join('/'), nowPossible)
+    const judgedIn = [...new Set([cwd, ...nowPossible])]
     // The key check and the worktree check are made in every folder the store check is: where the folder is lost they are made with none, and in the last one known.
     const places = judgedIn.map((folder) => (folder === UNTRACED ? null : folder))
     const name = nameOf(words[0] ?? '')
