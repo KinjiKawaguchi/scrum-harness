@@ -183,13 +183,13 @@ function behindUnknown(command: SimpleCommand, words: readonly string[]): readon
   const name = basename(words[0] ?? '')
   // The words of a program that shows text, or that writes the files it is given, are names of files: it runs nothing among them.
   if (TEXT_TOOLS.has(name) || WRITES_ANY.has(name) || WRITES_LAST.has(name)) return []
-  // The shell's own `cd` and `pushd` name a folder; a file of that name (`./cd`) is another program.
-  if (words[0] === 'cd' || words[0] === 'pushd') return []
+  // The shell's own `cd` and `pushd` name one folder. It is read all the same, since the name may have been given another meaning out of sight (`. ./file; cd sh`), and marked, for a guard that asks what the line runs.
+  const isFolderOfMove = (words[0] === 'cd' || words[0] === 'pushd') && nonOptions(words.slice(1)).length === 1
   const atHidden = words.findIndex((word, index) => index > 0 && HIDDEN_BEHIND.has(nameOf(programWord(word))))
   const atInterpreter = isInterpreter(name) ? -1 : words.findIndex((word, index) => index > 0 && isInterpreter(nameOf(word)))
   return [atHidden, atInterpreter]
     .filter((at) => at !== -1)
-    .map((at) => ({ words: words.slice(at), redirects: command.redirects, ...(command.inputs === undefined ? {} : { inputs: command.inputs }) }))
+    .map((at) => ({ words: words.slice(at), redirects: command.redirects, ...(command.inputs === undefined ? {} : { inputs: command.inputs }), ...(isFolderOfMove ? { isFolderOfMove } : {}) }))
 }
 
 /** The string a `trap` runs when its signal comes: its first word once `--` is taken off. None for a reset (a signal alone, or `-` for the action). */
@@ -451,10 +451,29 @@ function parallelRuns(
   return again([{ words: [...template, ...items], redirects: [] }])
 }
 
+/** More words than this that may each be the program, and the line is not read; and the most text that is read again for them, so that a long line is judged in the time a hook has. */
+const MOST_LIKE_ASSIGNMENTS = 16
+const MOST_READ_AGAIN = 100_000
+
+/** The places of the words in front of a command that look like assignments and may be files: `'f+=a/t' go` runs the file `t` of the folder `f+=a`, and the reader does not keep the quotes. */
+function placesLikeAssignments(command: SimpleCommand): readonly number[] {
+  const front = command.words.length - unwrap(command.words).rest.length
+  if (front === command.words.length) return []
+  return command.words.slice(0, front).flatMap((word, index) => (word.includes('/') && isAssignment(word) && !/^\w+=/.test(word) ? [index] : []))
+}
+
+/** The commands of a line once more for each word that looks like an assignment and may be the program: `./` in front of it says the same file and is no assignment. */
+function behindQuotedAssignments(commands: readonly SimpleCommand[]): readonly SimpleCommand[] {
+  const found = commands.map((command) => ({ command, places: placesLikeAssignments(command) })).filter(({ places }) => places.length > 0)
+  const again = found.reduce((sum, { command, places }) => sum + places.length * command.words.reduce((length, word) => length + word.length + 1, 0), 0)
+  if (again > MOST_READ_AGAIN || found.some(({ places }) => places.length > MOST_LIKE_ASSIGNMENTS)) return [UNREAD]
+  return found.flatMap(({ command, places }) => places.map((place) => ({ ...command, words: command.words.map((word, index) => (index === place ? `./${word}` : word)) })))
+}
+
 /** The commands a line runs, with the ones it hands on to read too. */
 export function allCommands(source: string, depth = 0): readonly SimpleCommand[] {
   const written = simpleCommands(source)
-  const commands = [...written, ...written.flatMap(namedOtherwise)]
+  const commands = [...written, ...written.flatMap(namedOtherwise), ...behindQuotedAssignments(written)]
   return [...commands, ...commands.flatMap((command) => handedOn(command, depth))]
 }
 

@@ -163,6 +163,41 @@ describe('a link that the line leads to in a longer way', () => {
   })
 })
 
+describe('a word that is not what it looks like', () => {
+  const STATE = join(root, 'st', 'config.json')
+  const allRefused = (lines: readonly string[], cwd: string): void => {
+    for (const line of lines) assert.equal(refused(line, cwd), true, line)
+  }
+
+  it('is still read where `cd` was given another meaning out of sight', () => {
+    allRefused([`. ./fn; cd cp a ${STATE}`, `. ./fn; cd sh -c 'cp a ${STATE}'`, `. ./fn; echo 'cp a ${STATE}' | cd sh`, `alias cd=env; eval "cd tee ${STATE}"`, `. ./fn; pushd sh -c 'cp a ${STATE}'`], clean)
+  })
+
+  it('is refused where a program that leads to a guarded one has a path that looks like an assignment', () => {
+    const odd = join(root, 'odd')
+    for (const folder of ['f+=a', 'a[0]=x']) {
+      mkdirSync(join(odd, folder), { recursive: true })
+      symlinkSync(join(bin, 'agency'), join(odd, folder, 't'))
+    }
+    allRefused(["'f+=a/t' decide 5", 'f+\\=a/t decide 5', "'a[0]=x/t' decide 5", "command 'f+=a/t' decide 5", "f=1 'f+=a/t' decide 5"], odd)
+    for (const line of ['f+=a/t', 'f+=a/b ls', 'PATH+=:/opt/x/bin ls']) assert.equal(refused(line, odd), false, line)
+  })
+
+  it('is not read as a program where more of them stand in front than are looked at', () => {
+    assert.equal(isUnreadable(`${'f+=a/b '.repeat(16)}ls`), false)
+    assert.equal(isUnreadable(`${'f+=a/b '.repeat(17)}ls`), true)
+  })
+
+  it('is not read where reading it again would take longer than a hook has', () => {
+    assert.equal(isUnreadable(`${'f+=a/b '.repeat(16)}ls ${'x '.repeat(1000)}`), false)
+    for (const line of [`${'f+=a/b '.repeat(16)}ls ${'x '.repeat(200_000)}`, `${'f+=a/b '.repeat(16)}sh -c '${'ls; '.repeat(25_000)}'`, `${'f+=a/b '.repeat(16)}ls; `.repeat(2000)]) {
+      const started = Date.now()
+      assert.equal(isUnreadable(line), true)
+      assert.ok(Date.now() - started < 4000, `${line.length} characters: ${Date.now() - started} ms`)
+    }
+  })
+})
+
 describe('a variable that holds something else than the line shows, and `..` behind a link', () => {
   it('is refused, since what the line shows is one more place to look in and not the only one', () => {
     const turned = join(root, 'turned')
