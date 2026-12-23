@@ -557,11 +557,13 @@ function bashReason(source: string, p: Paths, scope: GuardScope, startCwd: strin
     lastKnown.set(inside.join('/'), traced === UNTRACED ? lastKnownIn(inside) : traced)
     const rememberedCwd = lastKnownIn(inside)
     const judgedIn = cwd === UNTRACED && rememberedCwd !== null ? [cwd, rememberedCwd] : [cwd]
-    const knownCwd = cwd === UNTRACED ? null : cwd
+    // The key check and the worktree check are made in every folder the store check is: where the folder is lost they are made with none, and in the last one known.
+    const places = judgedIn.map((folder) => (folder === UNTRACED ? null : folder))
     const name = nameOf(words[0] ?? '')
-    const keyReason = scope.keys === null ? null : keysReason(command, words, scope.keys, knownCwd, tools)
+    const { keys, project } = scope
+    const keyReason = keys === null ? null : places.map((folder) => keysReason(command, words, keys, folder, tools)).find((reason) => reason !== null) ?? null
     if (keyReason !== null) return keyReason
-    if (scope.project !== undefined && writesProject(command, words, scope.project, p, knownCwd)) return PROJECT_REASON
+    if (project !== undefined && places.some((folder) => writesProject(command, words, project, p, folder))) return PROJECT_REASON
     if ((isRuntimeGuarded || scope.isStoreGuarded) && retargetsCommands(command.words)) return 'it changes what a name runs or how a command line is read, which ordinary work does not'
     if ((isRuntimeGuarded || scope.isStoreGuarded) && takesSubcommandFromInput(command.words)) return "its subcommand comes from its input, so it may be the runtime's or a signing call, which are refused"
     if (isRuntimeGuarded && runsRuntime(words, isExpanding)) return "it calls the harness's runtime command, which the node alone uses"

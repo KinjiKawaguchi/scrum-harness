@@ -68,6 +68,24 @@ describe('a folder the guard cannot tell', () => {
     }
   })
 
+  it('keeps the folder of a key and of a worktree guarded by where it is, in the last known folder too', () => {
+    const WRITES_ONLY: readonly ((where: string) => string)[] = [(where) => `echo x > ${where}`, (where) => `cp x ${where}`]
+    const READS_TOO: readonly ((where: string) => string)[] = [...WRITES_ONLY, (where) => `cat ${where}`]
+    const PLACES: ReadonlyArray<readonly [string, string, typeof READS_TOO]> = [
+      [dirname(keys), `${basename(keys)}/k.pem`, READS_TOO],
+      [keys, 'k.pem', READS_TOO],
+      [join(project.root, 'sub'), '../.claude/settings.json', WRITES_ONLY],
+      [dirname(project.root), `${basename(project.root)}/.claude/settings.json`, WRITES_ONLY],
+    ]
+    for (const platform of ['darwin', 'linux']) {
+      onPlatform(platform)
+      for (const move of UNKNOWN_MOVES) for (const [folder, name, uses] of PLACES) for (const use of uses) {
+        const line = `cd ${folder}; ${move}; ${use(name)}`
+        assert.equal(refuses(line), true, `${platform}: ${line}`)
+      }
+    }
+  })
+
   it('leaves a line allowed whose last known folder is not guarded', () => {
     for (const move of UNKNOWN_MOVES) for (const write of WRITES) assert.equal(refuses(`cd /work/app; ${move}; ${write('notes.txt')}`), false, `${move} ${write('notes.txt')}`)
   })
