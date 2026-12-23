@@ -134,6 +134,52 @@ describe('the lead of the team a ticket is for is told of the findings of the ti
     assert.equal(sent.length, 2)
   })
 
+  it('says why it could not, once for each reason: the line is not said again while the reason is the same, and is said again when it changes', () => {
+    const sent: AgentMessageSend[] = []
+    const refuse = (reason: string) => (): AgentMessageOutcome => ({ kind: 'unreachable', reason })
+    assert.match(tell(sent, refuse('no node')) ?? '', /no node/)
+    assert.equal(tell(sent, refuse('no node')), null)
+    assert.equal(tell(sent, refuse('no node')), null)
+    assert.match(tell(sent, refuse('node asleep')) ?? '', /node asleep/)
+    assert.equal(sent.length, 4)
+  })
+
+  it('is said again for a reason that came back after the message was taken in between', () => {
+    const sent: AgentMessageSend[] = []
+    const refuse = (): AgentMessageOutcome => ({ kind: 'unreachable', reason: 'no node' })
+    assert.match(tell(sent, refuse) ?? '', /no node/)
+    assert.equal(tell(sent), null)
+    writeJson(own.ticketSessions, [session(1, { deadReason: 'refused again' }), session(2)])
+    assert.match(tell(sent, refuse) ?? '', /no node/)
+  })
+
+  it('stands as a finding of the team while the lead cannot be told, with the reason, and is gone when the message is taken', () => {
+    const rules = (): string[] => lintAll(loadContext(own, config, NOW, fakePorts().sessions)).active.filter((one) => one.rule === 'M-TICKET-LEAD-NOT-TOLD').map((one) => `${one.subject}: ${one.message}`)
+    assert.deepEqual(rules(), [])
+    tell([], () => ({ kind: 'unreachable', reason: 'no node' }))
+    assert.equal(rules().length, 1)
+    assert.match(rules()[0] ?? '', /^web: .*team web.*no node/)
+    tell([], () => ({ kind: 'unreachable', reason: 'no node' }))
+    assert.equal(rules().length, 1)
+    tell([])
+    assert.deepEqual(rules(), [])
+  })
+
+  it('is no finding once the team is no longer set to tell', () => {
+    tell([], () => ({ kind: 'unreachable', reason: 'no node' }))
+    const off = { ...config, otherTeams: { enabled: false, tell: false } } as Config
+    assert.equal(lintAll(loadContext(own, off, NOW, fakePorts().sessions)).active.some((one) => one.rule === 'M-TICKET-LEAD-NOT-TOLD'), false)
+  })
+
+  it('is no finding where the lead is not running, so that nothing was tried', () => {
+    const rules = (): number => lintAll(loadContext(own, config, NOW, fakePorts().sessions)).active.filter((one) => one.rule === 'M-TICKET-LEAD-NOT-TOLD').length
+    tell([], () => ({ kind: 'unreachable', reason: 'no node' }))
+    assert.equal(rules(), 1)
+    seen('WebLead', 25 * 60)
+    tell([], () => ({ kind: 'unreachable', reason: 'no node' }))
+    assert.equal(rules(), 0)
+  })
+
   it('not where no session of the lead was seen in the last day, or the record names no lead or unit, or the team is not on this board, or the records cannot be read', () => {
     seen('WebLead', 25 * 60)
     for (const [over, why] of [[{}, 'lead not seen'], [{ lead: undefined }, 'no lead'], [{ unit: undefined }, 'no unit'], [{ key: 'other' }, 'another board'], [{ at: ago(25 * 60) }, 'stale']] as const) {

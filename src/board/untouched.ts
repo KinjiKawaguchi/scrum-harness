@@ -29,7 +29,7 @@ export function lastActiveAt(marks: readonly StateMark[], name: string, now: Dat
 }
 
 /** The latest time of any sign on the item: its own update, and the update of each pull request that closes it. Null when none was read. */
-function lastTouchedAt(item: BoardItem, items: readonly BoardItem[]): Date | null {
+export function lastTouchedAt(item: BoardItem, items: readonly BoardItem[]): Date | null {
   const own = label(item)
   const times = [item, ...items.filter((one) => one.kind === 'pr' && one.state !== 'CLOSED' && one.closes === own)]
     .flatMap((one) => (one.updatedAt === undefined ? [] : [Date.parse(one.updatedAt)]))

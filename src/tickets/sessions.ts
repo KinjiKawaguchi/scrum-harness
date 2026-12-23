@@ -26,6 +26,8 @@ export type TicketSession = {
   readonly keptWorktreeSince?: string
   /** When a refresh started this session again after it had stopped (the last hour's only): no more than a few starts an hour are made */
   readonly restarts?: readonly string[]
+  /** When the commit its worktree's branch ends at was made, as the last refresh read it: a sign that the session changed something */
+  readonly commitAt?: string
   /** When a refresh first found the session stopped and could not start it again (or would not start it a fourth time in an hour), and why: the finding M-TICKET-DEAD stands while it is set */
   readonly deadSince?: string
   readonly deadReason?: string

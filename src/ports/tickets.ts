@@ -130,6 +130,8 @@ export type Worktrees = {
   readonly fetchCommit: (repoPath: string, repo: string, commit: string) => boolean
   /** null when it cannot be read */
   readonly state: (dir: string) => WorktreeState | null
+  /** When the commit the worktree's branch ends at was made (an ISO time), or null when it cannot be read */
+  readonly headCommittedAt: (dir: string) => string | null
   /**
    * Removes what a removed worktree left in `dir` (a process that still ran there, or a file that could not be deleted at the time): a folder that is there and holds
    * no `.git`, so no work of git's. True when it removed one; false when there is none, or when `dir` is a worktree. Throws when it cannot remove it.

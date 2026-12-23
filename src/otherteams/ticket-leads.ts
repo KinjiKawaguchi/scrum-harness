@@ -4,7 +4,7 @@ import { readScopes, type ScopeRecord } from '../board/scopes.ts'
 import { sharedDir } from '../board/shared.ts'
 import type { Config } from '../config.ts'
 import { lintAll, loadContext } from '../findings/lint.ts'
-import { atLeast, type Finding } from '../findings/types.ts'
+import { atLeast, makeFinding, type Finding } from '../findings/types.ts'
 import { orgUnitOf } from '../members/org-check.ts'
 import type { Ports } from '../ports/index.ts'
 import { onceUnderLock, readJson, writeJson, type Paths } from '../store.ts'
@@ -13,8 +13,13 @@ import { sendProblemOf } from '../talk/send-problem.ts'
 import { basename } from 'node:path'
 import { findingLine, oneLine } from './tell.ts'
 
-/** What was told of each finding of a team's tickets, by the key of the finding: the fingerprint of what it said, so that one that is changed is told again and one that is not is told once. */
-type TicketToldRecord = Readonly<Record<string, string>>
+/**
+ * What was told of each finding of a team's tickets, by the key of the finding: the fingerprint of what it said, so that one that is changed is told again and one that is not is told once.
+ * `problems`: for each team value whose lead could not be told at the last try, why (said once for each reason, and M-TICKET-LEAD-NOT-TOLD stands while it is there).
+ */
+export type TicketToldRecord = { readonly told: Readonly<Record<string, string>>; readonly problems: Readonly<Record<string, string>> }
+
+const EMPTY: TicketToldRecord = { told: {}, problems: {} }
 
 const NAMED = 5
 const MOST_CHARS = 1500
@@ -53,28 +58,50 @@ export function tellTicketLeads(p: Paths, config: Config, ports: Ports, now: Dat
   return onceUnderLock(p.ticketTold, () => tellUnderLock(p, config, ports, now, machine, directory))
 }
 
+/** The reason a lead could not be told, for a team value: the key's own problem, or what the node said of the message. */
+type Attempt = { readonly told: readonly Finding[]; readonly problem: string | null }
+
+function attempt(ports: Ports, key: ReturnType<typeof localKeyPlanOf>, from: string, machine: string, team: string, fresh: readonly Finding[], target: ScopeRecord): Attempt {
+  if ('problem' in key) return { told: [], problem: key.problem }
+  const outcome = ports.agentMessages.send({ key, toTeam: target.unit as string, to: target.lead as string, text: textFor(team, from, machine, fresh) })
+  return outcome.kind === 'taken' ? { told: fresh, problem: null } : { told: [], problem: sendProblemOf(outcome) }
+}
+
 function tellUnderLock(p: Paths, config: Config, ports: Ports, now: Date, machine: string, directory: string): string | null {
-  const told = readJson<TicketToldRecord>(p.ticketTold, {})
+  const before = readJson<TicketToldRecord>(p.ticketTold, EMPTY)
   // What this team reads of other teams is left out: the team that started the session tells of its tickets itself.
   const current = lintAll({ ...loadContext(p, config, now, ports.sessions), otherTeams: [] }).active.filter(atLeast('medium')).filter((finding) => finding.team !== undefined)
   const scopes = readScopes(directory)
   const stillThere = new Set(current.map((finding) => finding.key))
-  const kept: Record<string, string> = Object.fromEntries(Object.entries(told).filter(([key]) => stillThere.has(key)))
+  const told: Record<string, string> = Object.fromEntries(Object.entries(before.told).filter(([key]) => stillThere.has(key)))
+  const problems: Record<string, string> = {}
   const key = localKeyPlanOf(config, machine)
   const from = orgUnitOf(config) ?? basename(p.dir)
   const lines: string[] = []
   for (const team of [...new Set(current.map((finding) => finding.team as string))].toSorted()) {
-    const fresh = current.filter((finding) => finding.team === team && told[finding.key] !== fingerprint(finding))
+    const fresh = current.filter((finding) => finding.team === team && before.told[finding.key] !== fingerprint(finding))
     const target = fresh.length === 0 ? null : recordOfRunningLead(scopes, p.dir, team, now)
     if (target === null || isLeadAbove(config, target.record)) continue
-    if ('problem' in key) {
-      lines.push(`The lead of ${team} could not be told of ${fresh.length} finding${fresh.length === 1 ? '' : 's'} of tickets that are for it: ${key.problem}`)
-      continue
-    }
-    const outcome = ports.agentMessages.send({ key, toTeam: target.record.unit as string, to: target.record.lead as string, text: textFor(team, from, machine, fresh) })
-    if (outcome.kind === 'taken') for (const finding of fresh) kept[finding.key] = fingerprint(finding)
-    else lines.push(`The lead of ${team} could not be told of ${fresh.length} finding${fresh.length === 1 ? '' : 's'} of tickets that are for it (tried again at the next refresh): ${sendProblemOf(outcome)}`)
+    const tried = attempt(ports, key, from, machine, team, fresh, target.record)
+    for (const finding of tried.told) told[finding.key] = fingerprint(finding)
+    if (tried.problem === null) continue
+    problems[team] = tried.problem
+    if (before.problems[team] !== tried.problem) lines.push(`The lead of ${team} could not be told of ${fresh.length} finding${fresh.length === 1 ? '' : 's'} of tickets that are for it (tried again at the next refresh): ${tried.problem}`)
   }
-  writeJson(p.ticketTold, kept)
+  writeJson(p.ticketTold, { told, problems })
   return lines.length === 0 ? null : lines.join('\n')
+}
+
+/** M-TICKET-LEAD-NOT-TOLD (medium): the lead of a team could not be told of the findings of the tickets that are for it (the last agent message was not taken, or this team has no key to send it); the reason is shown. */
+export function lintTicketLeadsTold(record: TicketToldRecord | null, config: Config): readonly Finding[] {
+  if (config.otherTeams?.tell !== true || record === null) return []
+  return Object.entries(record.problems).toSorted(([one], [other]) => one.localeCompare(other)).map(([team, reason]) =>
+    makeFinding({
+      rule: 'M-TICKET-LEAD-NOT-TOLD',
+      subject: team,
+      severity: 'medium',
+      message: `The findings of the tickets that are for team ${team} cannot be told to its lead: ${reason}`,
+      fix: 'Check that the node serves this team and holds its Worker key; the findings are told at the next refresh once it works',
+    }),
+  )
 }
