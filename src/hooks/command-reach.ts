@@ -62,7 +62,7 @@ export const WRITES_LAST = new Set(['cp', 'install', 'rsync', 'ditto', 'scp', 's
 /** Commands that only show their arguments or read what they are given, so that a protected program named among them is text and not run. */
 export const TEXT_TOOLS = new Set(['echo', 'printf', 'grep', 'egrep', 'fgrep', 'rg', 'cat', 'head', 'tail', 'wc', 'ls', 'which', 'man', 'diff', 'sort'])
 /** Programs a guard keeps an agent from, which a program that takes its arguments from its input can be made to run with the word that is refused. */
-const GUARDED_PROGRAMS = new Set(['scrum', 'scrum.sh', 'agency', 'nc', 'ncat', 'socat'])
+export const GUARDED_PROGRAMS = new Set(['scrum', 'scrum.sh', 'agency', 'nc', 'ncat', 'socat'])
 /** How many shells or evals may stand in one another before the line is no longer read. */
 const MOST_SHELL_DEPTH = 3
 const UNREAD: SimpleCommand = { words: [TOO_DEEP], redirects: [] }
@@ -76,13 +76,16 @@ const isAssignment = (word: string): boolean => /^[A-Za-z_][A-Za-z0-9_]*=/.test(
 const isNamedByExpansion = (command: SimpleCommand): boolean => (unwrap(command.words).rest[0] ?? '').startsWith('$')
 const nonOptions = (words: readonly string[]): readonly string[] => words.filter((word) => !word.startsWith('-'))
 
+/** In zsh a word that starts with `=` is the path of the program it names (`=tee` stands for the path of `tee`), so it names that program. */
+export const programWord = (word: string): string => (/^=[A-Za-z_]/.test(word) ? word.slice(1) : word)
+
 /** What a command is, once what runs it is taken off: the assignments in front of it, the words of the shell's syntax (`if`, `then`, `{`), `sudo`, `env`, `nohup` and the like; and which of those stood in front. */
 export function unwrap(words: readonly string[]): { readonly rest: readonly string[]; readonly wrappers: ReadonlySet<string> } {
   // The position moves along `words`, and the rest is cut out once at the end: cutting it again for each wrapper or assignment takes time that grows with the square of their number.
   let at = 0
   const wrappers = new Set<string>()
   while (at < words.length) {
-    const first = words[at] as string
+    const first = programWord(words[at] as string)
     if (isAssignment(first) || COMMAND_KEYWORDS.has(first)) at += 1
     // `function name {` and `coproc name {` put a name, and a brace, in front of the commands of the body; `coproc` alone is followed by the command.
     else if (first === 'function') at += words[at + 2] === '{' ? 3 : 2
@@ -103,7 +106,8 @@ export function unwrap(words: readonly string[]): { readonly rest: readonly stri
       at = Math.min(from + start + own, words.length)
     } else break
   }
-  return { rest: at === 0 ? words : words.slice(at), wrappers }
+  const rest = at === 0 ? words : words.slice(at)
+  return { rest: rest.length > 0 && programWord(rest[0] as string) !== rest[0] ? [programWord(rest[0] as string), ...rest.slice(1)] : rest, wrappers }
 }
 
 export const effective = (words: readonly string[]): readonly string[] => unwrap(words).rest
@@ -147,7 +151,7 @@ function behindUnknown(command: SimpleCommand, words: readonly string[]): readon
   const name = basename(words[0] ?? '')
   // The words of a program that shows text, or that writes the files it is given, are names of files: it runs nothing among them.
   if (TEXT_TOOLS.has(name) || WRITES_ANY.has(name) || WRITES_LAST.has(name)) return []
-  const atHidden = words.findIndex((word, index) => index > 0 && HIDDEN_BEHIND.has(basename(word)))
+  const atHidden = words.findIndex((word, index) => index > 0 && HIDDEN_BEHIND.has(basename(programWord(word))))
   const atInterpreter = isInterpreter(name) ? -1 : words.findIndex((word, index) => index > 0 && isInterpreter(basename(word)))
   return [atHidden, atInterpreter]
     .filter((at) => at !== -1)

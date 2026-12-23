@@ -9,6 +9,7 @@ import { hasPattern, patternReaches } from './pattern-reach.ts'
 import { bracesExpanded, MOST_WORDS } from './spelled-names.ts'
 import { allCommands, effective, executedByFind, isInterpreter, SHELLS, TEXT_TOOLS, unwrap, WRITES_ANY, WRITES_LAST } from './command-reach.ts'
 import { gitSubcommand } from './git-commands.ts'
+import { linkedProgramNamed, redefinesTextTool, renamesGuardedProgram } from './renamed-programs.ts'
 import { setsCodeLoading } from './loading-variables.ts'
 import { isSubstituted, type SimpleCommand } from './shell-words.ts'
 import { changesOrRuns, isMerelyRead } from './code-reads.ts'
@@ -450,10 +451,14 @@ function writesTo(command: SimpleCommand, words: readonly string[], target: Targ
   if (name === 'sed') return isInPlace
   if (name === 'perl' && isInPlace) return true
   if (name === 'curl' || name === 'wget') return rest.some((word) => protectedWord(word)) && rest.some((word) => /^(-[a-zA-Z]*[oO]|--output)/.test(word))
+  const isNamed = (word: string): boolean => protectedWord(word) || target.spellings.some((spelling) => word.includes(spelling)) || (target.codePatterns ?? []).some((pattern) => pattern.test(word))
+  // The code of awk opens files by its own redirections and pipes, and gawk can change a file in place.
+  // A word of its code is looked at for the names a file has, not for a variable of its own (`$1`), which is a field.
+  const isNamedByAwk = (word: string): boolean => (isCodeWord(word) ? target.spellings.some((spelling) => word.includes(spelling)) || (target.codePatterns ?? []).some((pattern) => pattern.test(word)) : protectedWord(word))
+  if (/^[gmn]?awk$/.test(name)) return command.words.some(isNamedByAwk) && (rest.includes('inplace') || rest.filter(isCodeWord).some((word) => /[>|]|\bsystem\s*\(/.test(word)))
   if (isInterpreter(name)) {
     const code = rest.filter(isCodeWord)
     if (code.some((word) => word.length > MOST_INTERPRETER_CODE)) return true
-    const isNamed = (word: string): boolean => protectedWord(word) || target.spellings.some((spelling) => word.includes(spelling)) || (target.codePatterns ?? []).some((pattern) => pattern.test(word))
     // A guarded file may be named by a word of the command (an argument, a variable set in front of it) and not by the code: the code is then judged as well.
     if (target.refusesUnlessRead === true) return command.words.some(isNamed) && hasCodeBeyondReading(words)
     return code.some((word) => isNamed(word) && WRITE_CALLS.test(word))
@@ -519,20 +524,25 @@ function bashReason(source: string, p: Paths, scope: GuardScope, startCwd: strin
   const inputNamesFile = (): boolean =>
     (namesFileByInput ??= (PROTECTED_NAMES.test(source) || storeSpellings(p).some((spelling) => source.includes(spelling))) && isCodeOnInputBeyondReading(codeOnInput(commands)))
   const tools: KeyTools = { expand: (word) => { const path = expanded(word, p); return path.includes('$') ? null : path }, canonical, subcommand: agencySubcommand }
+  const isGuardedSession = isRuntimeGuarded || scope.isStoreGuarded
+  if (isGuardedSession && redefinesTextTool(source, commands)) return 'it gives a name of the tools that only show text to a function or an alias, so that the name runs something else'
   for (const command of commands) {
-    const words = effective(command.words)
+    // Where the working folder was when the command started: its own redirections are opened there, whatever it does to the folder.
+    const before = isFolderUnknown ? UNTRACED : folderIn(command.scope ?? [])
+    const words = linkedProgramNamed(effective(command.words), before === UNTRACED ? null : before, canonical)
     // Whether the shell expands a word of `words` into other words (the words in front of them were cut off).
     const isExpanding = (index: number): boolean => command.expanding?.includes(index + command.words.length - words.length) === true
     const inside = command.scope ?? []
     // What a subshell or a substitution does to the working folder stays in it.
     const cwd = isFolderUnknown ? UNTRACED : movedTo(words, p, folderIn(inside), reassigned)
     folders.set(inside.join('/'), cwd)
-    const knownCwd = cwd === UNTRACED ? null : cwd
+    const knownCwd = before === UNTRACED ? null : before
     const name = basename(words[0] ?? '')
     const keyReason = scope.keys === null ? null : keysReason(command, words, scope.keys, knownCwd, tools)
     if (keyReason !== null) return keyReason
     if (scope.project !== undefined && writesProject(command, words, scope.project, p, knownCwd)) return PROJECT_REASON
     if ((isRuntimeGuarded || scope.isStoreGuarded) && retargetsCommands(command.words)) return 'it changes what a name runs or how a command line is read, which ordinary work does not'
+    if (isGuardedSession && renamesGuardedProgram(words, source)) return 'it links, copies or moves a program the guard refuses, which would give it a name the guard does not know'
     if ((isRuntimeGuarded || scope.isStoreGuarded) && takesSubcommandFromInput(command.words)) return "its subcommand comes from its input, so it may be the runtime's or a signing call, which are refused"
     if (isRuntimeGuarded && runsRuntime(words, isExpanding)) return "it calls the harness's runtime command, which the node alone uses"
     if (isRuntimeGuarded && !isTextTool(words) && words.some((word) => SOCKET_TOOLS.has(basename(word))) && words.some((word) => word.includes('.runtime.so'))) return "it talks to the harness's runtime socket, which the node alone uses"
@@ -540,8 +550,8 @@ function bashReason(source: string, p: Paths, scope: GuardScope, startCwd: strin
     const signing = signingReason(words, isExpanding)
     if (signing !== null) return signing
     if (readsCodeFromInput(words) && inputNamesFile()) return CODE_REASON
-    if (writesStore(command, words, p, cwd, false, reassigned)) return namesFileInCode(words) ? CODE_REASON : "it writes the harness's configuration or its message store"
-    if (scope.refusesUnknownTargets === true && writesStore(command, words, p, cwd, true, reassigned)) return 'it writes to a path that a variable or a substitution decides, which can be any file: write the path out'
+    if (writesStore(command, words, p, before, false, reassigned)) return namesFileInCode(words) ? CODE_REASON : "it writes the harness's configuration or its message store"
+    if (scope.refusesUnknownTargets === true && writesStore(command, words, p, before, true, reassigned)) return 'it writes to a path that a variable or a substitution decides, which can be any file: write the path out'
   }
   return null
 }
