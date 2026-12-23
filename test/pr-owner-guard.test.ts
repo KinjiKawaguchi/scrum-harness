@@ -44,6 +44,18 @@ describe('the owner line of a member\'s pull request', () => {
     assert.equal(run('gh pr create --title t --body-file ok.md', { cwd: dir }), null, 'a relative path is read against the hook\'s directory')
   })
 
+  it('reads the program under any spelling of its name where the disk counts the spellings as one name', () => {
+    const real = process.platform
+    try {
+      Object.defineProperty(process, 'platform', { value: 'darwin' })
+      for (const command of ['GH pr create --title t', '/usr/bin/Gh pr create --title t --body "Why"']) assert.notEqual(run(command), null, command)
+      Object.defineProperty(process, 'platform', { value: 'linux' })
+      assert.equal(run('GH pr create --title t'), null)
+    } finally {
+      Object.defineProperty(process, 'platform', { value: real })
+    }
+  })
+
   it('refuses a body whose first line is not that line: another name, the line second, a blank line first, no line', () => {
     const bodies = ['Owner of this change: SWE2', `Why\n${LINE}`, `\n${LINE}`, 'Why', '', 'Owner of this change: swe1', `${LINE} extra`]
     for (const body of bodies) assert.match(run(`gh pr create --title t --body "${body}"`) ?? '', /must start with the line "Owner of this change: SWE1"/, JSON.stringify(body))

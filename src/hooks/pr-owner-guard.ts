@@ -3,6 +3,7 @@ import { homedir } from 'node:os'
 import { isAbsolute, resolve } from 'node:path'
 import type { Config } from '../config.ts'
 import { ownerOf } from '../notices/gave-up.ts'
+import { nameOf, onDisk } from './disk-names.ts'
 import { isSubstituted, simpleCommands, type SimpleCommand } from './shell-words.ts'
 
 /**
@@ -67,7 +68,7 @@ function prCalls(commands: readonly SimpleCommand[]): readonly { readonly verb: 
   return commands.flatMap(({ words }) => {
     if (words[0] === 'cd' || words[0] === 'pushd') isMoved = true
     const [program, noun, verb, ...args] = words
-    return program === 'gh' && noun === 'pr' && (verb === 'create' || verb === 'edit') ? [{ verb, args, isMoved }] : []
+    return nameOf(program ?? '') === 'gh' && noun === 'pr' && (verb === 'create' || verb === 'edit') ? [{ verb, args, isMoved }] : []
   })
 }
 
@@ -83,7 +84,7 @@ const fix = (name: string): string =>
 export function prOwnerReason(input: Record<string, unknown>, config: Config, name: string | null): string | null {
   if (config.mergeNotice === undefined || name === null || !config.members.includes(name) || input.tool_name !== 'Bash') return null
   const command = (input.tool_input as { command?: unknown } | undefined)?.command
-  if (typeof command !== 'string' || !command.includes('gh')) return null
+  if (typeof command !== 'string' || !onDisk(command).includes('gh')) return null
   const cwd = typeof input.cwd === 'string' ? input.cwd : null
   for (const call of prCalls(simpleCommands(command))) {
     const body = bodyOf(call.args, command, cwd, call.isMoved)

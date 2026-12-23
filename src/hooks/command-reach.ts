@@ -1,4 +1,5 @@
 import { basename } from 'node:path'
+import { nameOf } from './disk-names.ts'
 import { gitCommandLines } from './git-commands.ts'
 import { optionCommandLines } from './option-programs.ts'
 import { simpleCommands, TOO_DEEP, type SimpleCommand } from './shell-words.ts'
@@ -90,19 +91,19 @@ export function unwrap(words: readonly string[]): { readonly rest: readonly stri
     // `function name {` and `coproc name {` put a name, and a brace, in front of the commands of the body; `coproc` alone is followed by the command.
     else if (first === 'function') at += words[at + 2] === '{' ? 3 : 2
     else if (first === 'coproc') at += words[at + 2] === '{' ? 3 : 1
-    else if (WRAPPERS.has(basename(first))) {
-      wrappers.add(basename(first))
-      const valued = WRAPPERS.get(basename(first)) as ReadonlySet<string>
+    else if (WRAPPERS.has(nameOf(first))) {
+      wrappers.add(nameOf(first))
+      const valued = WRAPPERS.get(nameOf(first)) as ReadonlySet<string>
       const from = at + 1
       let start = 0
       while (from + start < words.length) {
         const word = words[from + start] as string
-        if (word.startsWith('-')) start += PAIR_OPTIONS.get(basename(first))?.has(word) === true ? 3 : valued.has(word) ? 2 : 1
-        else if (isAssignment(word) || (basename(first) === 'timeout' && /^\d+[smhd]?$/.test(word))) start += 1
+        if (word.startsWith('-')) start += PAIR_OPTIONS.get(nameOf(first))?.has(word) === true ? 3 : valued.has(word) ? 2 : 1
+        else if (isAssignment(word) || (nameOf(first) === 'timeout' && /^\d+[smhd]?$/.test(word))) start += 1
         else break
       }
-      const replaced = OWN_WORD_REPLACED_BY.get(basename(first))
-      const own = replaced !== undefined && words.slice(from, from + start).some((word) => replaced.has(word)) ? 0 : (OWN_WORDS.get(basename(first)) ?? 0)
+      const replaced = OWN_WORD_REPLACED_BY.get(nameOf(first))
+      const own = replaced !== undefined && words.slice(from, from + start).some((word) => replaced.has(word)) ? 0 : (OWN_WORDS.get(nameOf(first)) ?? 0)
       at = Math.min(from + start + own, words.length)
     } else break
   }
@@ -137,7 +138,7 @@ function optionValue(words: readonly string[], names: readonly string[]): string
 }
 
 /** A program that runs the code it is given: by its name or by a version of it (`python3.12`, `nodejs`), and in zsh by `=name`, which is the path of the program. */
-export const isInterpreter = (name: string): boolean => /^=?(?:python[\d.]*|node(?:js)?|ruby[\d.]*|perl[\d.]*|php[\d.]*|deno|bun|osascript|lua[\d.]*|Rscript)$/.test(name)
+export const isInterpreter = (name: string): boolean => /^=?(?:python[\d.]*|node(?:js)?|ruby[\d.]*|perl[\d.]*|php[\d.]*|deno|bun|osascript|lua[\d.]*|[Rr]script)$/.test(name)
 
 /** What a command that is not read by name may run among its words, for a program that puts another in front of a command and is not in the list of those: a shell, a guarded program, or a program that writes. */
 const HIDDEN_BEHIND = new Set([...SHELLS, 'eval', 'trap', 'xargs', ...GUARDED_PROGRAMS, ...WRITES_ANY, ...WRITES_LAST, 'dd'])
@@ -148,11 +149,12 @@ const HIDDEN_BEHIND = new Set([...SHELLS, 'eval', 'trap', 'xargs', ...GUARDED_PR
  * behind a command that is one is only looked for among the programs that run another.
  */
 function behindUnknown(command: SimpleCommand, words: readonly string[]): readonly SimpleCommand[] {
+  // The lists that let a line through are compared with the name as it is written: a spelling of the name that is not the tool's is another program.
   const name = basename(words[0] ?? '')
   // The words of a program that shows text, or that writes the files it is given, are names of files: it runs nothing among them.
   if (TEXT_TOOLS.has(name) || WRITES_ANY.has(name) || WRITES_LAST.has(name)) return []
-  const atHidden = words.findIndex((word, index) => index > 0 && HIDDEN_BEHIND.has(basename(programWord(word))))
-  const atInterpreter = isInterpreter(name) ? -1 : words.findIndex((word, index) => index > 0 && isInterpreter(basename(word)))
+  const atHidden = words.findIndex((word, index) => index > 0 && HIDDEN_BEHIND.has(nameOf(programWord(word))))
+  const atInterpreter = isInterpreter(name) ? -1 : words.findIndex((word, index) => index > 0 && isInterpreter(nameOf(word)))
   return [atHidden, atInterpreter]
     .filter((at) => at !== -1)
     .map((at) => ({ words: words.slice(at), redirects: command.redirects, ...(command.inputs === undefined ? {} : { inputs: command.inputs }) }))
@@ -176,7 +178,7 @@ function callbackOf(arguments_: readonly string[]): string | null {
 
 /** The string `env -S` splits into a command, wherever `env` stands in the words. */
 function envString(words: readonly string[]): string | null {
-  const at = words.findIndex((word) => basename(word) === 'env')
+  const at = words.findIndex((word) => nameOf(word) === 'env')
   if (at === -1) return null
   const rest = words.slice(at + 1)
   const found = rest.findIndex((word) => word === '-S' || word === '--split-string' || (word.startsWith('-S') && word.length > 2) || word.startsWith('--split-string='))
@@ -223,14 +225,14 @@ function parallelCommands(arguments_: readonly string[]): { readonly items: read
 /** What one command hands on, read from its words (`depth` counts the shells and evals it stands in). */
 function handedOn(command: SimpleCommand, depth: number): readonly SimpleCommand[] {
   const { rest: words, wrappers } = unwrap(command.words)
-  const name = basename(words[0] ?? '')
+  const name = nameOf(words[0] ?? '')
   const arguments_ = words.slice(1)
   const isTooDeep = depth >= MOST_SHELL_DEPTH
   const inner = (text: string): readonly SimpleCommand[] => (isTooDeep ? [UNREAD] : allCommands(text, depth + 1))
   const again = (found: readonly SimpleCommand[]): readonly SimpleCommand[] => found.flatMap((one) => (isTooDeep ? [UNREAD] : [one, ...handedOn(one, depth + 1)]))
   const string = envString(command.words)
   // `flock lockfile -c command` runs its string in a shell.
-  const flockAt = command.words.findIndex((word) => basename(word) === 'flock')
+  const flockAt = command.words.findIndex((word) => nameOf(word) === 'flock')
   const flockString = wrappers.has('flock') && flockAt !== -1 ? optionValue(command.words.slice(flockAt + 1), ['-c', '--command']) : null
   // A string whose commands include one that an expansion names (`sh -c "$X"`, `eval "$(...)"`) holds a command that the text does not show: it is unreadable, like a shell that reads its input.
   const unlessDynamic = (found: readonly SimpleCommand[]): readonly SimpleCommand[] => (found.some(isNamedByExpansion) ? [...found, UNREAD] : found)
@@ -262,7 +264,7 @@ function handedOn(command: SimpleCommand, depth: number): readonly SimpleCommand
   const programOptions = PROGRAM_OPTIONS.get(name)
   if (programOptions !== undefined) {
     const program = optionValue(arguments_, programOptions)
-    const first = basename((program ?? '').trim().split(/\s+/)[0] ?? '')
+    const first = nameOf((program ?? '').trim().split(/\s+/)[0] ?? '')
     return [...viaEnv, ...(GUARDED_PROGRAMS.has(first) || SHELLS.has(first) ? [UNREAD] : [])]
   }
   if (name === 'watch') {
@@ -292,7 +294,7 @@ function parallelRuns(
 ): readonly SimpleCommand[] {
   const { items, template, hasItems } = parallelCommands(arguments_)
   if (template.length === 0) return hasItems ? items.flatMap(inner) : [UNREAD]
-  const program = basename(template[0] as string)
+  const program = nameOf(template[0] as string)
   if (!hasItems) return GUARDED_PROGRAMS.has(program) || SHELLS.has(program) ? (template.length === 1 ? [UNREAD] : again([{ words: template, redirects: [] }])) : []
   return again([{ words: [...template, ...items], redirects: [] }])
 }

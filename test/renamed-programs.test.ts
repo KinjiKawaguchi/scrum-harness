@@ -1,4 +1,4 @@
-import { describe, it } from 'node:test'
+import { afterEach, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -8,6 +8,12 @@ import { configPath } from '../src/config.ts'
 import { isUnreadable, TEXT_TOOLS } from '../src/hooks/command-reach.ts'
 import { selfGuardReason } from '../src/hooks/self-guard.ts'
 import { paths } from '../src/store.ts'
+
+const realPlatform = process.platform
+const onPlatform = (platform: string): void => {
+  Object.defineProperty(process, 'platform', { value: platform })
+}
+afterEach(() => onPlatform(realPlatform))
 
 const root = mkdtempSync(join(tmpdir(), 'rp-'))
 const state = join(root, 'st')
@@ -138,6 +144,18 @@ describe('a guarded program under another name', () => {
     for (const maker of ['ln -s', 'cp', 'mv']) assert.equal(refused(`${maker} ${HARNESS_CLI} ./tool`), true, maker)
   })
 
+  it('is made by a variable that the line sets to the program among other values', () => {
+    for (const line of ['f=x; f=BIN/agency; cp "$f" y', 'f=x; f+=BIN/agency; cp "$f" y', 'f=BIN/scrum; f=x; ln -s "$f" y']) assert.equal(refusedWithVariables(line), true, line)
+  })
+
+  it('is judged by the names a disk counts as the same, where the disk does', () => {
+    onPlatform('darwin')
+    for (const maker of ['CP', 'Ln -s', 'MV', 'Install']) assert.equal(refused(`${maker} agency ./tool`), true, maker)
+    for (const program of ['AWK', 'Gawk']) assert.equal(refused(`${program} 'BEGIN{print "{}" > "${target}"}'`), true, program)
+    onPlatform('linux')
+    for (const maker of ['CP', 'Ln -s']) assert.equal(refused(`${maker} agency ./tool`), false, maker)
+  })
+
   it('leaves a copy alone whose operand has a variable, unless the line names a program the guard keeps by its file', () => {
     const lines = ['cp $D/a.ts ~/Develop/agency/src/a.ts', 'D=/w/x; cp $D/a.txt /w/b.txt; git -C /w/agency status', 'cd ~/Develop/agency && cp "$f" out/', 'cp "$f" /w/agency/out.txt', 'D=/w/x; cp ${D}/a.txt $D/b.txt', 'D=/w/x; cp $D/a.txt /w/b.txt; ls agency', 'cp "$f" out/; ls agency/', 'cp "$f" out/; ls ~/work/agency']
     for (const line of lines) assert.equal(refusedWithVariables(line), false, line)
@@ -160,6 +178,8 @@ describe('a guarded program under another name', () => {
     writeFileSync(join(bin, 'plain'), '')
     for (const line of [`${join(bin, 'LINKED')} runtime serve`, `${join(bin, 'ls')} runtime serve`, `FOO=1 ${join(bin, 'LINKED')} runtime serve`]) assert.equal(refused(line), true, line)
     assert.equal(refused(`cd ${bin}; ./LINKED runtime serve`), true)
+    // Where the folder is lost, a path is resolved in the last folder known.
+    assert.equal(refused(`cd ${bin}; eval true; ./LINKED runtime serve`), true)
     const home = join(root, 'home')
     mkdirSync(home, { recursive: true })
     symlinkSync(join(bin, 'scrum'), join(home, 'notes'))
@@ -173,6 +193,75 @@ describe('a guarded program under another name', () => {
     }
     assert.equal(refused(`${join(bin, 'plain')} runtime serve`), false)
     assert.equal(refused(`${join(bin, 'LINKED')} board list`), false)
+  })
+})
+
+describe('a name that only a disk that counts letter case as the same takes for a kept one', () => {
+  const STATE_UPPER = target.replace('config.json', 'CONFIG.JSON')
+
+  it('is a kept program where the disk does, and another program where it does not', () => {
+    const lines = [
+      'cp Agency ./tool',
+      'ln -s ./Scrum ./tool',
+      'cp "$f" y; ls AGENCY',
+      'cp "$f" y; ls Ag""ency',
+      'cp "$f" y; echo "see AGENCY"',
+      'cp $D/Agency ./tool',
+      'f=BIN/Agency; cp $f y',
+      'f=x; f+=BIN/Agency; cp "$f" y',
+      'AUTOLOAD zz; echo eval AGENCY',
+      'greet() { :; }; echo PYTHON3 agency',
+      'greet() { :; }; echo eval AGENCY',
+      'ALIAS echo=x; echo hi agency decide 5',
+    ]
+    for (const line of lines) {
+      onPlatform('darwin')
+      assert.equal(refusedWithVariables(line), true, `darwin: ${line}`)
+    }
+    onPlatform('linux')
+    for (const line of [...lines.slice(0, 4), lines[6] as string, lines[7] as string]) assert.equal(refusedWithVariables(line), false, `linux: ${line}`)
+  })
+
+  it('names the file the code of awk opens where the disk takes the name for the guarded one', () => {
+    onPlatform('darwin')
+    for (const program of ['AWK', 'Gawk']) {
+      assert.equal(refused(`${program} 'BEGIN{print 1 > "${STATE_UPPER}"}'`), true, program)
+      assert.equal(refused(`${program} -f - <<< 'BEGIN{print 1 > "${STATE_UPPER}"}'`), true, program)
+      assert.equal(refused(`echo 'BEGIN{print 1 > "${STATE_UPPER}"}' | ${program} -f - input.txt`), true, program)
+    }
+  })
+
+  it('is judged in the last folder known when the folder is lost', () => {
+    const harness = dirname(fileURLToPath(new URL('../src/cli.ts', import.meta.url)))
+    for (const lost of ['eval true', 'source x']) assert.equal(refused(`cd ${harness}; ${lost}; cp cli.ts ./tool`), true, lost)
+    for (const lost of ['eval true', 'source x', 'popd']) {
+      assert.equal(refused(`cd ${state}; ${lost}; echo x > ${FILE}`), true, lost)
+      assert.equal(refused(`cd ${join(state, 'talk', 'messages')}; ${lost}; echo x > a`), true, lost)
+      assert.equal(refused(`cd ${join(state, 'talk')}; ${lost}; echo x > messages`), true, lost)
+      assert.equal(refused(`cd /work/app; ${lost}; echo x > notes.txt`), false, lost)
+    }
+  })
+})
+
+describe('a line that only reads a file whose name has a word in it that can give a name a meaning', () => {
+  it('is left alone, in a folder named like a guarded program too', () => {
+    const TOOLS = ['grep -n', 'rg', 'cat', 'head -5', 'sed -n 1p', 'wc -l', 'ls']
+    const WORDS = ['node', 'path', 'commands', 'functions']
+    const FILES = ['crates/agency-core/src/commands.rs', 'src/path.ts', 'docs/functions.md', 'scrum-notes/commands.txt', 'agency-app/src/PATH.md']
+    for (const tool of TOOLS) for (const word of WORDS) for (const file of FILES) {
+      const line = tool.startsWith('grep') || tool === 'rg' ? `${tool} ${word} ${file}` : `${tool} ${file}`
+      assert.equal(refused(line), false, line)
+    }
+  })
+
+  it('is left alone when a word that can give a name a meaning is part of a file name and the line has an interpreter and a program name', () => {
+    const lines = ['grep node agency src/path.ts', 'rg python scrum docs/functions.md', 'grep eval agency notes/commands.txt', 'grep node agency src/PATH.md', 'grep eval agency docs/path', 'grep eval agency path.ts', 'grep eval agency FPATH.md']
+    for (const line of lines) assert.equal(refused(line), false, line)
+    for (const line of ['greet() { :; }; grep eval agency-core/src/a.rs', 'greet() { :; }; grep eval crates/agency/src/a.rs', 'greet() { :; }; grep eval scrum-notes/a.txt']) assert.equal(refused(line), false, line)
+  })
+
+  it('is judged as before where the name stands on its own', () => {
+    for (const line of ['path=(d); echo hi agency decide 5', 'PATH=d:$PATH; echo hi agency decide 5', 'functions[x]=y; echo hi agency decide 5']) assert.equal(refused(line), true, line)
   })
 })
 
