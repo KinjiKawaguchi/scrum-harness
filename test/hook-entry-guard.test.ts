@@ -138,7 +138,7 @@ describe('what bin/scrum asks of node for a PreToolUse call', () => {
       assert.equal(guarded.ran(command), true, command)
       assert.equal(free.ran(command), false, `${command}, with no folder of keys`)
     }
-    for (const tool of ['Write', 'Edit', 'MultiEdit', 'NotebookEdit']) {
+    for (const tool of ['Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'Read', 'Grep', 'Glob']) {
       const raw = JSON.stringify({ session_id: 's', tool_name: tool, tool_input: { file_path: '/k/merge/app/one.pem', content: 'x' } })
       assert.equal(guarded.ask(raw), true, tool)
       assert.equal(free.ask(raw), false, `${tool}, with no folder of keys`)
@@ -149,20 +149,22 @@ describe('what bin/scrum asks of node for a PreToolUse call', () => {
     for (const line of ['', '1\n', '01\n', ' 0\n', '\n', 'no\n']) assert.equal(entry(`\nset-status\n0\n0\nLead\nSWE1\n0\n${line}`).ran('ls'), true, JSON.stringify(line))
   })
 
-  it('refuses a plain read of a guarded key, and lets ordinary work through, with the guard itself behind it', () => {
+  it('refuses a plain read of a guarded key, by a command or by a tool, and lets ordinary work through, with the guard itself behind it', () => {
     const home = mkdtempSync(join(tmpdir(), 'scrum-entry-real-'))
     const state = join(home, '.claude', 'scrum')
     const keys = join(home, 'merge', 'app')
     for (const folder of [state, keys]) mkdirSync(folder, { recursive: true })
     writeFileSync(join(state, 'config.json'), JSON.stringify({ ...baseConfig, mergeNotice: { logins: ['merge-bot'], label: 'merge-ready', keyDirs: [keys] } }))
     writeShellPatterns(paths(state), parseConfig(JSON.parse(readFileSync(join(state, 'config.json'), 'utf8'))) as Config, bashActionReader(baseConfig))
-    const answer = (command: string): string => {
+    const answer = (tool_input: object, tool = 'Bash'): string => {
       const env = { PATH: `${dirname(process.execPath)}:/usr/bin:/bin`, HOME: home, SCRUM_STATE_DIR: state, SCRUM_NAME: baseConfig.members[0] as string }
-      const done = spawnSync('/bin/sh', [BIN, 'hook', 'PreToolUse'], { input: JSON.stringify({ session_id: 'sid-1', cwd: home, tool_name: 'Bash', tool_input: { command }, tool_use_id: 't' }), env, encoding: 'utf8', timeout: 30_000 })
+      const done = spawnSync('/bin/sh', [BIN, 'hook', 'PreToolUse'], { input: JSON.stringify({ session_id: 'sid-1', cwd: home, tool_name: tool, tool_input, tool_use_id: 't' }), env, encoding: 'utf8', timeout: 30_000 })
       return `${done.status} ${done.stdout}`
     }
-    assert.match(answer(`cat ${join(keys, 'one.pem')}`), /"permissionDecision":"deny"/)
-    assert.equal(answer('ls -la'), '0 ')
+    assert.match(answer({ command: `cat ${join(keys, 'one.pem')}` }), /"permissionDecision":"deny"/)
+    assert.equal(answer({ command: 'ls -la' }), '0 ')
+    assert.match(answer({ file_path: join(keys, 'one.pem') }, 'Read'), /"permissionDecision":"deny"/)
+    assert.equal(answer({ file_path: join(home, 'notes.md') }, 'Read'), '0 ')
   })
 
   it('asks node when the call of the file tools names the file of patterns, the state directory or a folder above it', () => {

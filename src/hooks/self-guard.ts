@@ -19,6 +19,7 @@ import { linkScan, makesAndRunsUnclear, REASON_MAKES_AND_RUNS, unclearLinkReason
 import { setsCodeLoading } from './loading-variables.ts'
 import { isSubstituted, type SimpleCommand } from './shell-words.ts'
 import { changesOrRuns, isMerelyRead } from './code-reads.ts'
+import { filesOf, foldersPrintedFrom } from './tool-paths.ts'
 
 /**
  * What the `PreToolUse` guard refuses an agent of the team while the owner's messages are on: the commands and file writes that would make the owner's
@@ -37,7 +38,6 @@ const PROJECT_REASON = "it writes a file of the worktree that runs code the next
 const FILE_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit'])
 /** The tools that only read: judged for a key folder, not for the harness's own store (which the team may read). */
 const READ_TOOLS = new Set(['Read', 'Grep', 'Glob'])
-const PATH_KEYS = ['file_path', 'notebook_path', 'path'] as const
 
 const RUNTIME_COMMANDS = new Set(['runtime', 'runtime-serve', 'runtime-stop'])
 /** Subcommands of the `agency` CLI that sign with a key kept in a file. */
@@ -763,17 +763,12 @@ function bashReason(source: string, p: Paths, scope: GuardScope, startCwd: strin
   return null
 }
 
-function filesOf(input: Record<string, unknown>): readonly string[] {
-  const toolInput = typeof input.tool_input === 'object' && input.tool_input !== null ? (input.tool_input as Record<string, unknown>) : {}
-  return PATH_KEYS.flatMap((key) => (typeof toolInput[key] === 'string' ? [toolInput[key] as string] : []))
-}
-
-/** Why a file tool is refused on account of a key folder, or null: a path in one, as written and as the file it really is. */
-function keysFileReason(files: readonly string[], scope: GuardScope): string | null {
-  const dirs = scope.keys?.dirs ?? []
-  const isInKeys = (path: string): boolean =>
-    targetsOf(path).some((target) => dirs.some((dir) => [dir, canonical(dir)].some((one) => isInsideOnDisk(target, one))))
-  return files.some(isInKeys) ? KEY_REASON : null
+/** Why a file tool is refused on account of a key folder, or null: a path in one, as written and as the file it really is, or a search that prints what is in the files below a folder that holds one. */
+function keysFileReason(input: Record<string, unknown>, scope: GuardScope): string | null {
+  const dirs = (scope.keys?.dirs ?? []).flatMap((dir) => [dir, canonical(dir)])
+  const isInKeys = (path: string): boolean => targetsOf(path).some((target) => dirs.some((dir) => isInsideOnDisk(target, dir)))
+  const holdsKeys = (path: string): boolean => targetsOf(path).some((target) => dirs.some((dir) => target === '/' || isInsideOnDisk(dir, target)))
+  return filesOf(input).some(isInKeys) || foldersPrintedFrom(input).some((path) => isInKeys(path) || holdsKeys(path)) ? KEY_REASON : null
 }
 
 /** The reason a tool call is refused, or null when it is not. */
@@ -796,9 +791,9 @@ function judged(input: Record<string, unknown>, p: Paths, scope: GuardScope): st
     const files = filesOf(input)
     if (scope.project !== undefined && files.some(projectTarget(scope.project, p, null).isWord)) return PROJECT_REASON
     if (scope.isStoreGuarded && files.some((path) => isProtected(path, p))) return "it writes the harness's configuration or its message store"
-    return keysFileReason(files, scope)
+    return keysFileReason(input, scope)
   }
-  if (READ_TOOLS.has(tool)) return keysFileReason(filesOf(input), scope)
+  if (READ_TOOLS.has(tool)) return keysFileReason(input, scope)
   if (tool !== 'Bash') return null
   const command = (input.tool_input as { command?: unknown } | undefined)?.command
   const hookCwd = typeof input.cwd === 'string' && input.cwd.startsWith('/') ? resolve(input.cwd) : null

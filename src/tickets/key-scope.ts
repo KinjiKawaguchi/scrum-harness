@@ -35,8 +35,8 @@ export function noticeKeyScopeOf(config: Config): KeyScope | null {
 }
 
 /**
- * Whether any session of the team is kept from a folder of keys: a ticket session always is, and a member is when `mergeNotice` names one. The guard is then asked about every call: a line can reach a folder
- * without a word that says so (`grep -r x`, `cp -r .. out`).
+ * Whether any session of the team is kept from a folder of keys: a ticket session always is, and a member is when `mergeNotice` names one. The guard is then asked about every call,
+ * whatever words it has.
  */
 export const guardsKeyFolders = (config: Config): boolean => config.launch?.ticket !== undefined || noticeKeyDirsOf(config).length > 0
 
