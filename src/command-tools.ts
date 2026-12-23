@@ -25,8 +25,8 @@ export function commandOf(toolInput: unknown): string | null {
   return typeof command === 'string' ? command : null
 }
 
-/** The tools whose `command` is no command line: the file edits of Codex carry the text of the patch in it. */
-const NOT_A_COMMAND_LINE: readonly unknown[] = ['apply_patch']
+/** The tool Codex changes files with. Its `command` is no command line but the text of a patch, which the guard judges by the files it names (hooks/patch-files.ts). */
+export const PATCH_TOOL = 'apply_patch'
 
 /** The command line of a tool call as the hook is given it, or null when the call has none. */
-export const commandOfCall = (input: Readonly<Record<string, unknown>>): string | null => (NOT_A_COMMAND_LINE.includes(input.tool_name) ? null : commandOf(input.tool_input))
+export const commandOfCall = (input: Readonly<Record<string, unknown>>): string | null => (input.tool_name === PATCH_TOOL ? null : commandOf(input.tool_input))
