@@ -22,6 +22,10 @@ export type AlertsConfig = {
   readonly epicPushMinutes: number
   /** Lower bound (minutes) on the interval for notifying the owner about the same member with no issue to hand over (Q-EMPTY-OWNER) */
   readonly emptyPushMinutes: number
+  /** Minutes findings of medium or above may stand with no acknowledgement and no change before the lead has M-LEAD-SILENT and the owner is told (60 when absent) */
+  readonly leadSilentMinutes?: number
+  /** Lower bound (minutes) on the interval for telling the owner that the lead leaves findings unanswered (120 when absent) */
+  readonly leadPushMinutes?: number
   /** The main branches watched for a red check (M-MAIN-RED). None: not watched */
   readonly mainWatch?: MainWatchConfig
 }
@@ -40,13 +44,22 @@ export function alertsOf(config: Config): AlertsConfig {
   return config.alerts ?? DEFAULT_ALERTS
 }
 
+export const DEFAULT_LEAD_SILENT_MINUTES = 60
+export const DEFAULT_LEAD_PUSH_MINUTES = 120
+
+/** The minutes after which findings the lead leaves unanswered are told to the owner, and the least interval between two such notices. */
+export const leadSilentOf = (config: Config): { readonly minutes: number; readonly pushMinutes: number } => ({
+  minutes: alertsOf(config).leadSilentMinutes ?? DEFAULT_LEAD_SILENT_MINUTES,
+  pushMinutes: alertsOf(config).leadPushMinutes ?? DEFAULT_LEAD_PUSH_MINUTES,
+})
+
 const isStringList = (value: unknown): value is readonly string[] => Array.isArray(value) && value.every((one) => typeof one === 'string')
 const isPositiveNumber = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value > 0
 
 /** Reads the alerts config. If the shape differs, only this feature is stopped (undefined). Missing items are filled with defaults. */
 export function parseAlerts(raw: unknown): AlertsConfig | undefined {
   if (typeof raw !== 'object' || raw === null) return undefined
-  const { enabled, liaison, epicStallMinutes, emptyEscalateMinutes, isDesktopEnabled, parkedLabels, epicPushMinutes, emptyPushMinutes, mainWatch } = raw as Record<string, unknown>
+  const { enabled, liaison, epicStallMinutes, emptyEscalateMinutes, isDesktopEnabled, parkedLabels, epicPushMinutes, emptyPushMinutes, leadSilentMinutes, leadPushMinutes, mainWatch } = raw as Record<string, unknown>
   const isValid =
     typeof enabled === 'boolean' &&
     (liaison === undefined || (typeof liaison === 'string' && liaison !== '')) &&
@@ -56,6 +69,8 @@ export function parseAlerts(raw: unknown): AlertsConfig | undefined {
     (parkedLabels === undefined || isStringList(parkedLabels)) &&
     (epicPushMinutes === undefined || isPositiveNumber(epicPushMinutes)) &&
     (emptyPushMinutes === undefined || isPositiveNumber(emptyPushMinutes)) &&
+    (leadSilentMinutes === undefined || isPositiveNumber(leadSilentMinutes)) &&
+    (leadPushMinutes === undefined || isPositiveNumber(leadPushMinutes)) &&
     (mainWatch === undefined || parseMainWatch(mainWatch) !== null)
   if (!isValid) return undefined
   return {
@@ -67,6 +82,8 @@ export function parseAlerts(raw: unknown): AlertsConfig | undefined {
     parkedLabels: (parkedLabels as readonly string[] | undefined) ?? DEFAULT_ALERTS.parkedLabels,
     epicPushMinutes: (epicPushMinutes as number | undefined) ?? DEFAULT_ALERTS.epicPushMinutes,
     emptyPushMinutes: (emptyPushMinutes as number | undefined) ?? DEFAULT_ALERTS.emptyPushMinutes,
+    ...(leadSilentMinutes === undefined ? {} : { leadSilentMinutes: leadSilentMinutes as number }),
+    ...(leadPushMinutes === undefined ? {} : { leadPushMinutes: leadPushMinutes as number }),
     ...(mainWatch === undefined ? {} : { mainWatch: parseMainWatch(mainWatch) as MainWatchConfig }),
   }
 }

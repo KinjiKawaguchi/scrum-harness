@@ -1,6 +1,6 @@
 import type { Config } from '../config.ts'
 import { dispatchOf } from '../config.ts'
-import { alertsOf } from './config.ts'
+import { alertsOf, leadSilentOf } from './config.ts'
 import { clock, spanText } from './text.ts'
 import type { AlertState, Notice } from './types.ts'
 
@@ -50,7 +50,7 @@ export function recordPushed(
   now: Date,
 ): Readonly<Record<string, string>> {
   const alerts = alertsOf(config)
-  const window = Math.max(alerts.epicPushMinutes, alerts.emptyPushMinutes) * 60_000
+  const window = Math.max(alerts.epicPushMinutes, alerts.emptyPushMinutes, leadSilentOf(config).pushMinutes) * 60_000
   const next = { ...state.ownerPushedAt, ...Object.fromEntries(pushed.flatMap((notice) => (notice.throttle === undefined ? [] : [[notice.throttle.key, now.toISOString()]]))) }
   return Object.fromEntries(Object.entries(next).filter(([, at]) => now.getTime() - Date.parse(at) < window))
 }
