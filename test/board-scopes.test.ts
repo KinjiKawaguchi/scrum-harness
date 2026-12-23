@@ -36,7 +36,7 @@ describe('the record of a team\'s scope', () => {
     noteScope(paths(state), withTeam({ field: 'Team', value: 'web', adoptsUnassigned: true }), source('k'), NOW, shared)
     const read = readScopes(shared)
     assert.equal(read.status, 'ok')
-    assert.deepEqual(read.status === 'ok' ? read.records.get(state) : null, { key: 'k', name: 'web', at: NOW.toISOString(), field: 'Team', value: 'web', adoptsUnassigned: true, teams: { web: 2, api: 1 } })
+    assert.deepEqual(read.status === 'ok' ? read.records.get(state) : null, { key: 'k', name: 'web', at: NOW.toISOString(), field: 'Team', value: 'web', adoptsUnassigned: true, lead: 'TechLead', teams: { web: 2, api: 1 } })
     assert.equal(statSync(scopesPath(shared)).mode & 0o077, 0)
   })
 
