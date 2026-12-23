@@ -314,8 +314,10 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
         continue
       }
       if (c === '\\') {
-        // The shell takes a backslash and the line break behind it out, also between double quotes.
-        if (source[reader.index + 1] !== '\n') word += source[reader.index + 1] ?? ''
+        // Between double quotes the shell takes out a backslash with the line break behind it, and a backslash in front of `$`, a backtick, `"` or `\\`: in front of anything else it stays. In the braces of a parameter the closing brace is one more that it is taken out in front of.
+        const isLeft = !`\n$\`"\\${close}`.includes(source[reader.index + 1] ?? '')
+        if (isLeft) hasLeftBackslash = true
+        if (source[reader.index + 1] !== '\n') word += `${isLeft && !isEachBackslashOut ? '\\' : ''}${source[reader.index + 1] ?? ''}`
         reader.index += 2
       } else if (c === '$' && source[reader.index + 1] === '(') {
         // Arithmetic has no comments and no here-documents in it.
@@ -698,6 +700,27 @@ const LIST_START = /(?:\s|\\\n|#[^\n]*\n)*(?:in(?![\w-])|\{)/y
 function startsList(source: string, index: number): boolean {
   LIST_START.lastIndex = index
   return LIST_START.test(source)
+}
+
+/** Whether the reading at hand takes every backslash between double quotes out (`inEitherReading`). */
+let isEachBackslashOut = false
+/** Whether a reading met a backslash between double quotes that the shell leaves there. */
+let hasLeftBackslash = false
+
+/**
+ * What a check finds in a line, read as the shell reads it, and then, where that finds nothing, with every backslash between double quotes taken out. The shell leaves a backslash there that escapes nothing to it,
+ * and the program that is given the word may take it out itself (a string in the code of node, ruby or perl, the input of xargs or `read`, a pattern of find): the file it opens is then the one without it.
+ */
+export function inEitherReading<T>(find: () => T, isFound: (found: T) => boolean): T {
+  hasLeftBackslash = false
+  const found = find()
+  if (isFound(found) || !hasLeftBackslash) return found
+  isEachBackslashOut = true
+  try {
+    return find()
+  } finally {
+    isEachBackslashOut = false
+  }
 }
 
 export function simpleCommands(source: string): readonly SimpleCommand[] {

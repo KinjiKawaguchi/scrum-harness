@@ -18,7 +18,7 @@ import { foldersOfOptions, hasGroupBeforeDots, hasPatternBeforeDots, isLaterPatt
 import { asUnknownProgram, mayRunAKeptProgram, linkedProgramNamed, redefinesTrustedTool, renamesGuardedProgram } from './renamed-programs.ts'
 import { linkScan, makesAndRunsUnclear, REASON_MAKES_AND_RUNS, unclearLinkReason } from './link-unclear.ts'
 import { setsCodeLoading } from './loading-variables.ts'
-import { isSubstituted, type SimpleCommand } from './shell-words.ts'
+import { inEitherReading, isSubstituted, type SimpleCommand } from './shell-words.ts'
 import { changesOrRuns, isMerelyRead } from './code-reads.ts'
 import { FILE_TOOLS, filesOf, foldersPrintedFrom, isUnreadPatch, READ_TOOLS } from './tool-paths.ts'
 
@@ -356,7 +356,6 @@ function ledTo(raw: readonly string[], words: readonly string[], p: Paths, folde
   if (path !== null && !path.includes('$') && (path.startsWith('/') || (folder !== null && folder !== UNTRACED))) found.push(resolved(folder ?? '/', path))
   return found.filter((one): one is string => one !== null)
 }
-
 
 /**
  * The words of a command that can be names of programs: without the paths that follow the `--` of a git line that only shows what is in the repository, since those are
@@ -796,5 +795,6 @@ function judged(input: Record<string, unknown>, p: Paths, scope: GuardScope): st
   if (READ_TOOLS.has(tool)) return keysFileReason(input, scope)
   const command = commandOfCall(input)
   const hookCwd = typeof input.cwd === 'string' && input.cwd.startsWith('/') ? resolve(input.cwd) : null
-  return command === null ? null : bashReason(command, p, scope, hookCwd)
+  if (command === null) return null
+  return inEitherReading(() => bashReason(command, p, scope, hookCwd), (reason) => reason !== null)
 }

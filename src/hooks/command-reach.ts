@@ -2,7 +2,7 @@ import { basename } from 'node:path'
 import { nameOf } from './disk-names.ts'
 import { gitCommandLines } from './git-commands.ts'
 import { optionCommandLines } from './option-programs.ts'
-import { simpleCommands, TOO_DEEP, type SimpleCommand } from './shell-words.ts'
+import { inEitherReading, simpleCommands, TOO_DEEP, type SimpleCommand } from './shell-words.ts'
 import { isUnclearName, otherSpellings } from './spelled-names.ts'
 
 /**
@@ -550,7 +550,9 @@ function canRenameAny(source: string, commands: readonly SimpleCommand[]): boole
  * Whether a command line holds something the guards cannot read: a line nested too deeply for the reader of words, or a shell or eval in one another too many times, or a hand-on that the text does not show.
  * An argument with the name of a shell of a command that runs none of its words (`cd scripts/sh`, `stat /bin/sh`) is not run, unless the line has something that can give that command another meaning.
  */
-export function isUnreadable(source: string): boolean {
+export const isUnreadable = (source: string): boolean => inEitherReading(() => holdsUnread(source), (isFound) => isFound)
+
+function holdsUnread(source: string): boolean {
   const commands = allCommands(source)
   const unread = commands.filter((command) => command.words.includes(TOO_DEEP))
   return unread.some((command) => command.isOnlyNamed !== true) || (unread.length > 0 && canRenameAny(source, commands))
