@@ -257,6 +257,72 @@ describe('a guarded program under another name', () => {
     assert.equal(refused(`cd ${bin}; ./NOPE* runtime serve`), false)
   })
 
+  it('reads a pattern with a character of a regular expression in it as the name it is', () => {
+    const { bin } = folderWithLink()
+    const marks = ['.', '+', '^', '$', '{', '}', '(', ')', '|', '[', ']', '\\']
+    for (const mark of marks) {
+      for (const line of [`grep 'f${mark}*' a`, `ls 'a${mark}*b${mark}'`, `cd ${bin}; ls 'x${mark}*' y`]) assert.equal(refused(line), false, line)
+    }
+    // A link whose name holds such a character is found by a pattern that holds it too.
+    for (const mark of ['.', '+', '(', '[']) {
+      symlinkSync(join(bin, 'scrum'), join(bin, `m${mark}LINK`))
+      assert.equal(refused(`cd ${bin}; './m${mark}L*' runtime serve`), true, mark)
+      assert.equal(refused(`cd ${bin}; './m${mark}Z*' runtime serve`), false, mark)
+    }
+  })
+
+  it('compares a pattern that has many stars with long names in the time of a line', () => {
+    const { bin } = folderWithLink()
+    const crowded = join(root, 'crowded')
+    mkdirSync(crowded, { recursive: true })
+    for (let index = 0; index < 20; index += 1) writeFileSync(join(crowded, `${'a'.repeat(200)}${index}`), '')
+    const started = Date.now()
+    assert.equal(refused(`cd ${crowded}; ./*a*a*a*a*b runtime serve`), false)
+    assert.equal(refused(`cd ${bin}; ./*a*a*a*a*b runtime serve`), false)
+    assert.ok(Date.now() - started < 1500, `took ${Date.now() - started} ms`)
+  })
+
+  describe('a word that also stands for a link', () => {
+    /** A store that holds a link to a program of the guard's, and one that does not; the same lines are put to both. */
+    const storeWith = (name: string, hasLink: boolean): { readonly dir: string; readonly refusedIn: (command: string, cwd?: string) => boolean } => {
+      const dir = join(root, name)
+      const { bin } = folderWithLink()
+      mkdirSync(dir, { recursive: true })
+      writeFileSync(join(dir, ['config', 'json'].join('.')), '{}')
+      if (hasLink && !existsSync(join(dir, 'tool-link'))) symlinkSync(join(bin, 'scrum'), join(dir, 'tool-link'))
+      const own = paths(dir)
+      return {
+        dir,
+        refusedIn: (command, cwd = '/work/app') => isUnreadable(command) || selfGuardReason({ tool_name: 'Bash', cwd, tool_input: { command } }, own, { isStoreGuarded: true, isRuntimeGuarded: true, keys: null, refusesUnknownTargets: true }) !== null,
+      }
+    }
+    const WRITERS = ['echo x | tee WORD', 'truncate -s 0 WORD', 'sed -i.bak s/a/b/ WORD', 'perl -pi -e s/a/b/ WORD', 'touch WORD', 'mv WORD /work/other']
+    const WORDS = ['*', './*', 'c*', '?*']
+
+    it('is judged by the words as they are where it writes, so that a pattern in the store is still one', () => {
+      for (const hasLink of [true, false]) {
+        const { dir, refusedIn } = storeWith(hasLink ? 'st-with-link' : 'st-without-link', hasLink)
+        const { bin } = folderWithLink()
+        const leads = [`cd ${dir};`, `cd ${dir} &&`, `cd ${bin}; cd ${dir};`, `cd ${bin} && cd ${dir} &&`]
+        for (const lead of leads) for (const writer of WRITERS) for (const word of WORDS) {
+          const line = `${lead} ${writer.replace('WORD', word)}`
+          assert.equal(refusedIn(line), true, `${hasLink ? 'link' : 'no link'}: ${line}`)
+        }
+        for (const writer of WRITERS) assert.equal(refusedIn(writer.replace('WORD', `${dir}/*`)), true, `${hasLink ? 'link' : 'no link'}: ${writer}`)
+      }
+    })
+
+    it('leaves ordinary reads and writes of such words alone in a folder that is not the store', () => {
+      const { refusedIn } = storeWith('st-with-link', true)
+      for (const line of ['ls -l *', 'cat *', 'grep -r x *', 'wc -l *', 'git add *', 'touch *', 'echo x | tee *', 'cp plain tool2', 'docker run x LINKED runtime serve']) assert.equal(refusedIn(line), false, line)
+    })
+
+    it('does not make a word with a character of a pattern and a parenthesis or a bracket one that is refused', () => {
+      const { refusedIn } = storeWith('st-with-link', true)
+      for (const line of ["git grep -E 'f(*' a", "grep 'a[*' b", "gh api x --jq '.[] | select(.a[*])'", "ls 'x(?' y", "rg 'a(b*|c)' src"]) assert.equal(refusedIn(line), false, line)
+    })
+  })
+
   it('judges a copy or a move of a link as one of the program it leads to', () => {
     const { bin, LINKED } = folderWithLink()
     for (const maker of ['cp', 'ln -s', 'mv', 'install']) {

@@ -154,14 +154,15 @@ export function renamesGuardedProgram(words: readonly string[], source: string, 
   return sources.some(isProgram)
 }
 
-/** The most words of a command that are looked up on the disk, and the most names of a folder that a pattern is matched against. */
+/** The most words of a command that are looked up on the disk, and the most links of a folder that a pattern is matched against. */
 const MOST_WORDS_LOOKED_UP = 64
 const MOST_NAMES_IN_A_FOLDER = 4096
 
-/** The characters of a pattern that are read: a class in brackets is not. */
-const PATTERN_CHARACTERS = /[*?]/
+/** The characters of a pattern. A class in brackets is taken for any one character. */
+const PATTERN_CHARACTERS = /[*?[]/
+const CLASS = /\[[!^]?\]?[^\]]*\]/g
 
-/** The names in a folder that a word with a pattern in its last part stands for, as paths, or none when it cannot be told. */
+/** The links in a folder that a word with a pattern in its last part stands for, as paths, or none when it cannot be told. */
 function matchedBy(word: string, cwd: string | null): readonly string[] {
   const spelled = expandedHome(word)
   const at = spelled.lastIndexOf('/')
@@ -170,9 +171,10 @@ function matchedBy(word: string, cwd: string | null): readonly string[] {
   if (PATTERN_CHARACTERS.test(folder) || !PATTERN_CHARACTERS.test(last)) return []
   const where = folder.startsWith('/') ? folder : cwd === null ? null : resolve(cwd, folder)
   if (where === null) return []
-  const wanted = new RegExp(`^${last.replace(/[.+^${}()|[\\]\\\\]/g, '\\$&').replace(/\*/g, '[^/]*').replace(/\?/g, '[^/]')}$`)
+  const wanted = new RegExp(`^${last.replace(CLASS, '?').replace(/[.+^${}()|\]\[\\]/g, '\\$&').replace(/\*/g, '[^/]*').replace(/\?/g, '[^/]')}$`)
   try {
-    return readdirSync(where).slice(0, MOST_NAMES_IN_A_FOLDER).filter((name) => wanted.test(name)).map((name) => resolve(where, name))
+    // Only a link can be a guarded program under another name, and a folder has few of them: the pattern is matched against those alone.
+    return readdirSync(where, { withFileTypes: true }).filter((entry) => entry.isSymbolicLink()).slice(0, MOST_NAMES_IN_A_FOLDER).filter(({ name }) => wanted.test(name)).map(({ name }) => resolve(where, name))
   } catch {
     return []
   }
@@ -181,10 +183,10 @@ function matchedBy(word: string, cwd: string | null): readonly string[] {
 /** The file a word names on the disk, or the files a pattern in it stands for: found by the folder the command runs in. */
 function filesOf(word: string, cwd: string | null): readonly string[] {
   if (word.startsWith('-') || word.includes('$') || word.includes('`') || word.length > 4096) return []
-  if (PATTERN_CHARACTERS.test(word)) return matchedBy(word, cwd)
   const spelled = expandedHome(word)
-  if (spelled.startsWith('/')) return [spelled]
-  return cwd === null ? [] : [resolve(cwd, spelled)]
+  const itself = spelled.startsWith('/') ? [spelled] : cwd === null ? [] : [resolve(cwd, spelled)]
+  // In quotes a `*` is a character of a name, so the word may be the file it spells, too.
+  return PATTERN_CHARACTERS.test(word) ? [...itself, ...matchedBy(word, cwd)] : itself
 }
 
 const isLink = (path: string): boolean => {
@@ -199,10 +201,10 @@ const isLink = (path: string): boolean => {
  * The words of a command with each word that is a link to a guarded program named by what it really is: the program of the command, and the operands too, since a wrapper runs
  * what it is given (`xargs`, a shell) and a copy of a link is a copy of the program. A word that is a pattern is taken for any file it matches.
  */
-export function linkedProgramNamed(words: readonly string[], cwd: string | null, canonical: (path: string) => string): readonly string[] {
+export function linkedProgramNamed(words: readonly string[], cwd: string | null, canonical: (path: string) => string, most: number = MOST_WORDS_LOOKED_UP): readonly string[] {
   const named = words.map((word, index) => {
     // The program of a command is looked for by the search path unless it has a folder in it.
-    if (index >= MOST_WORDS_LOOKED_UP || (index === 0 && !word.includes('/')) || isKeptProgramFile(word, cwd)) return word
+    if (index >= most || (index === 0 && !word.includes('/')) || isKeptProgramFile(word, cwd)) return word
     const real = filesOf(word, cwd).filter(isLink).map(canonical).find((path) => isKeptProgramFile(path, null) && !isFolder(path, null))
     return real === undefined ? word : basename(real)
   })

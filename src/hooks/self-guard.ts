@@ -649,7 +649,9 @@ function bashReason(source: string, p: Paths, scope: GuardScope, startCwd: strin
     const earlier = possibleIn(inside)
     // A program given by a path is resolved in every folder the command may start in; where a folder is lost, nowhere.
     const startedIn = (earlier.length === 0 ? [null] : earlier).map((folder) => (folder === UNTRACED ? null : folder))
-    const words = startedIn.reduce((named, folder) => linkedProgramNamed(named, folder, canonical), effective(command.words))
+    const words = startedIn.reduce((named, folder) => linkedProgramNamed(named, folder, canonical, 1), effective(command.words))
+    // With the operands named too: only for what the command runs or copies. What it writes to is judged by the words as they are, since a name put in place of a path or a pattern hides where it leads.
+    const named = startedIn.reduce((all, folder) => linkedProgramNamed(all, folder, canonical), words)
     // Whether the shell expands a word of `words` into other words (the words in front of them were cut off).
     const isExpanding = (index: number): boolean => command.expanding?.includes(index + command.words.length - words.length) === true
     // What a subshell or a substitution does to the working folder stays in it.
@@ -670,11 +672,11 @@ function bashReason(source: string, p: Paths, scope: GuardScope, startCwd: strin
     if (keyReason !== null) return keyReason
     if (project !== undefined && places.some((folder) => writesProject(command, words, project, p, folder))) return PROJECT_REASON
     if ((isRuntimeGuarded || scope.isStoreGuarded) && retargetsCommands(command.words)) return 'it changes what a name runs or how a command line is read, which ordinary work does not'
-    if (isGuardedSession && places.some((folder) => renamesGuardedProgram(words, source, folder, commands))) return 'it links, copies or moves a program the guard refuses, which would give it a name the guard does not know'
+    if (isGuardedSession && places.some((folder) => renamesGuardedProgram(named, source, folder, commands))) return 'it links, copies or moves a program the guard refuses, which would give it a name the guard does not know'
     if ((isRuntimeGuarded || scope.isStoreGuarded) && takesSubcommandFromInput(command.words)) return "its subcommand comes from its input, so it may be the runtime's or a signing call, which are refused"
-    const unknownTool = isRenaming ? asUnknownProgram(words) : words
+    const unknownTool = isRenaming ? asUnknownProgram(named) : named
     const runWords = programWords(unknownTool, isGitItself)
-    if (unknownTool !== words && mayRunAKeptProgram(unknownTool)) return 'the name of a tool that shows text may stand for another program in this line, which runs what it is given'
+    if (unknownTool !== named && mayRunAKeptProgram(unknownTool)) return 'the name of a tool that shows text may stand for another program in this line, which runs what it is given'
     if (isRuntimeGuarded && runsRuntime(runWords, isExpanding)) return "it calls the harness's runtime command, which the node alone uses"
     if (isRuntimeGuarded && !isTextTool(words) && words.some((word) => SOCKET_TOOLS.has(nameOf(word))) && words.some((word) => includesOnDisk(word, '.runtime.so'))) return "it talks to the harness's runtime socket, which the node alone uses"
     if (!scope.isStoreGuarded) continue
