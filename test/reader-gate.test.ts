@@ -16,10 +16,10 @@ import { fakePorts } from './fake-ports.ts'
 import { NOW } from './helpers.ts'
 
 const iso = (minutesAgo: number): string => new Date(NOW.getTime() - minutesAgo * 60_000).toISOString()
-const gate = { repos: ['acme/app'], readers: ['bob', 'carol'], check: 'pr-result', minutes: 30, everyMinutes: 10 }
+const gate = { repos: ['acme/app'], readers: ['bob', 'carol'], check: 'pr-result', minutes: 30, everyMinutes: 10, stuckMinutes: 90 }
 const gated: Config = { ...baseConfig, readerGate: gate } as unknown as Config
 const HEAD = 'a'.repeat(40)
-const pull = (extra: Partial<OpenPull> = {}): OpenPull => ({ number: 7, title: 'feat: a thing', url: 'https://example.test/pull/7', headSha: HEAD, isDraft: false, closes: [3], ...extra })
+const pull = (extra: Partial<OpenPull> = {}): OpenPull => ({ number: 7, title: 'feat: a thing', url: 'https://example.test/pull/7', headSha: HEAD, isDraft: false, labels: [], closes: [3], ...extra })
 
 describe('parseReaderGate', () => {
   it('takes the repositories and the readers, and fills the rest', () => {

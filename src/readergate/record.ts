@@ -3,6 +3,7 @@ import type { Ports } from '../ports/index.ts'
 import type { OpenPull } from '../ports/reader-gate.ts'
 import { readJson, writeJson } from '../store.ts'
 import type { ReaderGateConfig } from './config.ts'
+import { readHandoff, type HandoffRead, type MisorderedPull, type ReadyPull } from './ready.ts'
 
 /** A pull request that is green, closes an issue that needs a reader's PASS, and has none for its head: the head, and since when it has waited. */
 export type WaitingPull = { readonly head: string; readonly since: string; readonly title: string; readonly url: string }
@@ -15,6 +16,10 @@ export type ReaderRecord = {
   readonly at: string
   readonly repos: Readonly<Record<string, Readonly<Record<string, WaitingPull>>>>
   readonly issues?: Readonly<Record<string, Readonly<Record<string, IssueNeed>>>>
+  /** Per repository the pull requests that carry the handoff label and pass the check for a lead train, by number (M-MERGE-READY-STUCK). Absent in a record of an earlier read. */
+  readonly ready?: Readonly<Record<string, Readonly<Record<string, ReadyPull>>>>
+  /** Per repository the pull requests that carry the handoff label and whose go does not stand for the order of the go, the label and the head, by number (M-MERGE-READY-ORDER). Absent in a record of an earlier read. */
+  readonly misordered?: Readonly<Record<string, Readonly<Record<string, MisorderedPull>>>>
 }
 
 /** How long what an issue's body said is used before it is read again, in milliseconds. */
@@ -27,10 +32,10 @@ const minutesBetween = (from: string, now: Date): number => (now.getTime() - Dat
 /** Whether the last read is recent enough to be used as it is. */
 export const isFresh = (record: ReaderRecord | null, gate: ReaderGateConfig, now: Date): boolean => record !== null && minutesBetween(record.at, now) >= 0 && minutesBetween(record.at, now) < gate.everyMinutes
 
-type RepoRead = { readonly waiting: Readonly<Record<string, WaitingPull>>; readonly issues: Readonly<Record<string, IssueNeed>> }
+type RepoRead = { readonly waiting: Readonly<Record<string, WaitingPull>>; readonly issues: Readonly<Record<string, IssueNeed>>; /** Null when a read of the pull requests with the handoff label could not be answered */ readonly handoff: HandoffRead | null }
 
 /** The reads of one repository, or null when one of them could not be answered. A pull request counts from when its check finished, and a new head starts again. */
-function readRepo(repo: string, gate: ReaderGateConfig, ports: Ports, before: ReaderRecord | null, now: Date): RepoRead | null {
+function readRepo(repo: string, gate: ReaderGateConfig, config: Config, ports: Ports, before: ReaderRecord | null, now: Date): RepoRead | null {
   const pulls = ports.readerGate.openPulls(repo)
   if (pulls === null) return null
   const issues: Record<string, IssueNeed> = {}
@@ -54,7 +59,7 @@ function readRepo(repo: string, gate: ReaderGateConfig, ports: Ports, before: Re
     const since = known?.head === pull.headSha ? known.since : (result.finishedAt ?? now.toISOString())
     waiting[String(pull.number)] = { head: pull.headSha, since, title: pull.title, url: pull.url }
   }
-  return { waiting, issues }
+  return { waiting, issues, handoff: readHandoff(pulls, repo, config, ports) }
 }
 
 /** Whether the pull request is waited for (with when its check finished), not (false), or could not be told (null). */
@@ -81,13 +86,15 @@ export function refreshReaderGate(config: Config, ports: Ports, path: string, no
   if (isFresh(before, gate, now)) return null
   const unread: string[] = []
   const reads = gate.repos.map((repo) => {
-    const found = readRepo(repo, gate, ports, before, now)
-    if (found === null) unread.push(repo)
+    const found = readRepo(repo, gate, config, ports, before, now)
+    if (found === null || found.handoff === null) unread.push(repo)
     return [repo, found] as const
   })
   const repos = Object.fromEntries(reads.map(([repo, found]) => [repo, found === null ? (before?.repos[repo] ?? {}) : found.waiting]))
   const issues = Object.fromEntries(reads.map(([repo, found]) => [repo, found === null ? (before?.issues?.[repo] ?? {}) : found.issues]))
+  const ready = Object.fromEntries(reads.map(([repo, found]) => [repo, found?.handoff?.ready ?? before?.ready?.[repo] ?? {}]))
+  const misordered = Object.fromEntries(reads.map(([repo, found]) => [repo, found?.handoff?.misordered ?? before?.misordered?.[repo] ?? {}]))
   // The time of the read moves only when every repository was read, so that one that could not be read is tried again at the next refresh.
-  writeJson(path, { at: unread.length === 0 ? now.toISOString() : (before?.at ?? new Date(0).toISOString()), repos, issues } satisfies ReaderRecord)
+  writeJson(path, { at: unread.length === 0 ? now.toISOString() : (before?.at ?? new Date(0).toISOString()), repos, issues, ready, misordered } satisfies ReaderRecord)
   return unread.length === 0 ? null : `the pull requests of ${unread.join(', ')} could not be read for the reader gate`
 }
