@@ -46,6 +46,9 @@ function segmentPieces(segment: string): readonly Piece[] | null {
   return out
 }
 
+/** Whether a segment has a bracket that is not closed in it (`[^` and `]*` are the segments of `[^/]*`). bash takes such a bracket for the letter it is. */
+export const hasOpenBracket = (path: string): boolean => path.split('/').some((segment) => segmentPieces(segment) === null)
+
 /** Whether the path with patterns in it is the whole of a target. One with a segment that cannot be read may be anything. */
 function pathMatcher(path: string): (target: string) => boolean {
   const pieces: Piece[] = []

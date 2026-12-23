@@ -1,7 +1,7 @@
 import { basename, dirname, join, sep } from 'node:path'
 import type { KeyScope } from '../tickets/key-scope.ts'
-import { fileOfAddress, isQuotedText, readingsOf } from './folder-paths.ts'
-import { patternReaches } from './pattern-reach.ts'
+import { fileOfAddress, isQuoted, isQuotedText, readingsOf } from './folder-paths.ts'
+import { hasOpenBracket, patternReaches } from './pattern-reach.ts'
 import { bracesExpanded, MOST_WORDS } from './spelled-names.ts'
 import { isInsideOnDisk, isSameOnDisk, nameOf, onDisk } from './disk-names.ts'
 import { isSubstituted, type SimpleCommand } from './shell-words.ts'
@@ -36,7 +36,10 @@ function patternedPaths(path: string, tools: KeyTools): readonly string[] {
   })
 }
 
-function reaches(word: string, scope: KeyScope, tools: KeyTools, isRecursive: boolean, isText: boolean): boolean {
+/** What a word is to the shell: `pattern` is expanded as the line is read, `quoted` may be expanded later, and `text` is a message or code. */
+type Reading = 'pattern' | 'quoted' | 'text'
+
+function reaches(word: string, scope: KeyScope, tools: KeyTools, isRecursive: boolean, reading: Reading): boolean {
   const path = tools.expand(word)
   if (path === null || !path.startsWith('/')) return false
   const glob = path.search(GLOBS)
@@ -49,13 +52,16 @@ function reaches(word: string, scope: KeyScope, tools: KeyTools, isRecursive: bo
     // A pattern that stands for something in the key folder, from whatever folder above it the pattern starts, or a command that reads a whole folder from a folder that holds the key folder
     // A `**` stands for any number of folders, so what comes after it is not counted: the folders in front of it are looked at for the key folder or one above it.
     // A text in quotes is no pattern: the brackets of a filter of jq would stand for any folder.
-    if (glob !== -1 && isText) return dirs.some((one) => startsOnDisk(path, `${dirname(one)}${sep}`) && startsOnDisk(one, literal))
+    if (glob !== -1 && reading === 'text') return dirs.some((one) => startsOnDisk(path, `${dirname(one)}${sep}`) && startsOnDisk(one, literal))
     if (glob !== -1) {
       return patternedPaths(path, tools).some((one) => {
         const parts = one.split('/')
         const deep = parts.findIndex((part) => /^\*{2,}$/.test(part))
         const front = one.slice(0, Math.max(one.search(GLOBS), 0))
-        return (deep > 0 && patternReaches(parts.slice(0, deep).join('/') || '/', dirs, [])) || patternReaches(one, one.includes('()') ? dirs : [], dirs) || dirs.some((kept) => startsOnDisk(one, `${dirname(kept)}${sep}`) && startsOnDisk(kept, front))
+        if (dirs.some((kept) => startsOnDisk(one, `${dirname(kept)}${sep}`) && startsOnDisk(kept, front))) return true
+        // The code of sed has brackets with a `/` in them (`s/[^/]*//`): no name on the way to a key has a bracket in it.
+        if (reading === 'quoted' && hasOpenBracket(one)) return false
+        return (deep > 0 && patternReaches(parts.slice(0, deep).join('/') || '/', dirs, [])) || patternReaches(one, one.includes('()') ? dirs : [], dirs)
       })
     }
     return isRecursive && targets.some((reading) => dirs.some((one) => isInside(one, reading)))
@@ -95,10 +101,10 @@ export function keysReason(command: SimpleCommand, words: readonly string[], sco
   const written = [...rest, ...command.redirects, ...(command.inputs ?? [])]
   // The braces come first, as in the shell: each word they make is a path of its own, and braces that make more words than are read leave the line unjudged.
   if (written.some((word) => bracesExpanded(word).length >= MOST_WORDS)) return KEY_REASON
-  const isReached = (some: readonly string[], isRead: boolean, isText: boolean): boolean => {
+  const isReached = (some: readonly string[], isRead: boolean, reading: Reading): boolean => {
     const spelled = some.flatMap(bracesExpanded)
     const relative = cwd === null ? [] : [...spelled, ...spelled.map(valueOf)].filter((word) => !word.startsWith('/') && !word.startsWith('-') && !word.startsWith('~') && !word.includes('$')).flatMap((word) => readingsOf(cwd, word))
-    return [...spelled, ...spelled.map(valueOf), ...relative].some((word) => reaches(word, scope, tools, isRecursive && isRead, isText))
+    return [...spelled, ...spelled.map(valueOf), ...relative].some((word) => reaches(word, scope, tools, isRecursive && isRead, reading))
   }
   // Where the folder is not known, a relative path that has the name of the key folder in it may be the key folder.
   if (cwd === null && written.flatMap(bracesExpanded).some((word) => !word.startsWith('/') && !word.startsWith('~') && word.split('/').length > 1 && word.split('/').some((part) => scope.dirs.some((dir) => isSameOnDisk(part, basename(dir)))))) return KEY_REASON
@@ -106,8 +112,7 @@ export function keysReason(command: SimpleCommand, words: readonly string[], sco
   const place = placeWritten(name, rest)
   const at = place === null ? -1 : rest.lastIndexOf(place)
   // By place, not by spelling: an input may be spelled like a text of the command.
-  const isTextAt = rest.map((word, index) => index !== at && isQuotedText(command, word))
-  const read = written.filter((_word, index) => index !== at && isTextAt[index] !== true)
-  const texts = rest.filter((_word, index) => isTextAt[index] === true)
-  return isReached(read, true, false) || isReached(texts, true, true) || (place !== null && isReached([place], false, false)) ? KEY_REASON : null
+  const readingAt = written.map((word, index): Reading => (index >= rest.length || !isQuoted(command, word) ? 'pattern' : isQuotedText(command, word) ? 'text' : 'quoted'))
+  const isReadAs = (reading: Reading): boolean => isReached(written.filter((_word, index) => index !== at && readingAt[index] === reading), true, reading)
+  return isReadAs('pattern') || isReadAs('quoted') || isReadAs('text') || (place !== null && isReached([place], false, 'pattern')) ? KEY_REASON : null
 }

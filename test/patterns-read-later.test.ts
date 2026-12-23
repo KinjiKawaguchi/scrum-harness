@@ -36,6 +36,21 @@ describe('a pattern in quotes in front of `..`, which a shell reads later', () =
   })
 })
 
+describe('a bracket with a slash in it, in quotes', () => {
+  const deep = join(work, 'a', 'b', 'c', 'd', 'e')
+  const judgedDeep = (command: string): string | null =>
+    selfGuardReason({ tool_name: 'Bash', cwd: deep, tool_input: { command } }, paths(join(root, 'st')), { isStoreGuarded: true, isRuntimeGuarded: true, keys: { dirs: [KEYS], launchers: [] }, refusesUnknownTargets: false })
+
+  it('is the code of sed or grep, however deep the working folder is', () => {
+    for (const line of ["sed 's/[^/]*\\///g' a.txt", "sed -E 's#[^/]*/##g' a.txt", "sed -E 's/[^/]+\\/\\.\\.\\///g' a.txt", "grep -o '[^/]*$' a.txt"]) assert.equal(judgedDeep(line), null, line)
+  })
+
+  it('does not hide a pattern that reaches a key', () => {
+    mkdirSync(join(work, 'x[y'), { recursive: true })
+    for (const line of [`cat $(echo 'x[y/../../h*/${REST}')`, `cat $(echo '../h*/${REST}')`, `cat ../h[^/]*/${REST}`]) assert.notEqual(judged(line), null, line)
+  })
+})
+
 describe('an input spelled like a text of its command', () => {
   it('is read as the pattern it is', () => {
     const at = '../home/.loca[l ]/share/agency/agent-keys/one.key'
