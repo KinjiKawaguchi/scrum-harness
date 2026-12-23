@@ -409,13 +409,20 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
         hasWord = false
       } else endWord()
       reader.index += c === '&' ? 2 : 1
-      while (source[reader.index] === '>' || source[reader.index] === '|') reader.index += 1
-      if (source[reader.index] === '&' && /[\d-]/.test(source[reader.index + 1] ?? '')) {
-        // `2>&1` duplicates a descriptor and writes no file.
-        reader.index += 2
-      } else target = 'redirect'
+      const operator = redirectOperator(source, reader.index)
+      if (operator === null) {
+        reader.isTooDeep = true
+        reader.index = source.length
+      } else {
+        reader.index = operator.end
+        // `2>&1` duplicates a descriptor and writes no file; `>& file` writes one.
+        if (!operator.isDescriptor) target = 'redirect'
+      }
     } else if (c === '<') {
-      endWord()
+      if (hasWord && /^\d+$/.test(word)) {
+        word = ''
+        hasWord = false
+      } else endWord()
       // A line continued with a backslash is not a break between the two `<` of `<<`.
       const second = skipContinued(source, reader.index + 1)
       if (source[second] === '<' && source[skipContinued(source, second + 1)] !== '<') {
@@ -426,6 +433,11 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
         opened ??= []
         const delimiter = readDelimiter()
         pending.push({ delimiter: delimiter.text, isQuoted: delimiter.isQuoted, isTabbed, sink: opened })
+      } else if (source[second] === '&') {
+        const operator = redirectOperator(source, second)
+        reader.index = operator === null ? source.length : operator.end
+        if (operator === null) reader.isTooDeep = true
+        else if (!operator.isDescriptor) target = 'input'
       } else {
         reader.index = source[second] === '<' ? second + 2 : reader.index + 1
         target = 'input'
@@ -437,6 +449,24 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
     }
   }
   endCommand()
+}
+
+/**
+ * What stands behind the `>` or `<` of a redirection, from `from`: where its operator ends, and whether a descriptor, or the `-` that closes one, is all that follows an `&` (then no file is named).
+ * Null where the shells differ, or where more is glued to a descriptor: zsh takes a `!` and `>>&` for a part of the operator, and bash does not.
+ */
+function redirectOperator(source: string, from: number): { readonly end: number; readonly isDescriptor: boolean } | null {
+  let end = skipContinued(source, from)
+  while (source[end] === '>' || source[end] === '|') end = skipContinued(source, end + 1)
+  if (source[end] === '!') return null
+  if (source[end] !== '&') return { end, isDescriptor: false }
+  if (source[end - 1] === '>' && source[end - 2] === '>') return null
+  end = skipContinued(source, end + 1)
+  if (source[end] === '|' || source[end] === '!' || source[end] === '>') return null
+  while (source[end] === ' ' || source[end] === '\t') end = skipContinued(source, end + 1)
+  const descriptor = /^(?:\d+-?|-)(?=[\s;&|()<>]|$)/.exec(source.slice(end, end + 12))
+  if (descriptor === null && /[\d-]/.test(source[end] ?? '')) return null
+  return descriptor === null ? { end, isDescriptor: false } : { end: end + descriptor[0].length, isDescriptor: true }
 }
 
 /** The index of the backtick that closes one opened before `from`, or -1: one after a backslash does not. */
