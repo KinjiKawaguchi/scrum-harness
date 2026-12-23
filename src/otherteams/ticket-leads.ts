@@ -32,6 +32,9 @@ function recordOfRunningLead(read: ReturnType<typeof readScopes>, dir: string, t
   return null
 }
 
+/** Whether the lead the record names is the lead above this team, which is told of all the findings of this team already (`tellLeadOfFindings`). */
+const isLeadAbove = (config: Config, record: ScopeRecord): boolean => config.upperLead !== undefined && config.upperLead.team === record.unit && config.upperLead.name.toLowerCase() === record.lead?.toLowerCase()
+
 function textFor(team: string, from: string, machine: string, findings: readonly Finding[]): string {
   const more = findings.length > NAMED ? [`- and ${findings.length - NAMED} more`] : []
   const lines = [`Team ${oneLine(from, 60)} (on ${oneLine(machine, 40)}) has ${findings.length} new finding${findings.length === 1 ? '' : 's'} of high or medium severity about tickets that are for team ${oneLine(team, 60)}:`, ...findings.slice(0, NAMED).map((finding) => findingLine(from, finding)), ...more]
@@ -52,7 +55,8 @@ export function tellTicketLeads(p: Paths, config: Config, ports: Ports, now: Dat
 
 function tellUnderLock(p: Paths, config: Config, ports: Ports, now: Date, machine: string, directory: string): string | null {
   const told = readJson<TicketToldRecord>(p.ticketTold, {})
-  const current = lintAll(loadContext(p, config, now, ports.sessions)).active.filter(atLeast('medium')).filter((finding) => finding.team !== undefined)
+  // What this team reads of other teams is left out: the team that started the session tells of its tickets itself.
+  const current = lintAll({ ...loadContext(p, config, now, ports.sessions), otherTeams: [] }).active.filter(atLeast('medium')).filter((finding) => finding.team !== undefined)
   const scopes = readScopes(directory)
   const stillThere = new Set(current.map((finding) => finding.key))
   const kept: Record<string, string> = Object.fromEntries(Object.entries(told).filter(([key]) => stillThere.has(key)))
@@ -62,7 +66,7 @@ function tellUnderLock(p: Paths, config: Config, ports: Ports, now: Date, machin
   for (const team of [...new Set(current.map((finding) => finding.team as string))].toSorted()) {
     const fresh = current.filter((finding) => finding.team === team && told[finding.key] !== fingerprint(finding))
     const target = fresh.length === 0 ? null : recordOfRunningLead(scopes, p.dir, team, now)
-    if (target === null) continue
+    if (target === null || isLeadAbove(config, target.record)) continue
     if ('problem' in key) {
       lines.push(`The lead of ${team} could not be told of ${fresh.length} finding${fresh.length === 1 ? '' : 's'} of tickets that are for it: ${key.problem}`)
       continue

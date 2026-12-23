@@ -51,7 +51,7 @@ import { isLeadSeen, routeToTeams } from '../board/finding-teams.ts'
 import { addressTickets } from '../tickets/addressee.ts'
 import { lintScopes } from '../board/scope-lint.ts'
 import { readScopes, type ScopesRead } from '../board/scopes.ts'
-import { sharedDir } from '../board/shared.ts'
+import { readWholeCopyOf, sharedDir } from '../board/shared.ts'
 import { readCostRecord, type CostRecord } from '../board/shared.ts'
 import { readContinued, type Continued } from '../members/continued.ts'
 import { readOver, type OverRecord } from '../members/over-threshold.ts'
@@ -159,6 +159,8 @@ export type LintContext = {
   readonly noticeAccount?: NoticeAccount | null
   /** What the teams of the machine say of their scopes on the board; null when the teams do not share a folder */
   readonly scopes?: ScopesRead | null
+  /** The whole board as the teams of the machine last read it, for a team whose `snapshot` is narrowed to its own part; null when there is no shared copy */
+  readonly wholeBoard?: Pick<Snapshot, 'items'> | null
   /** Whether a session of a team's lead was seen lately in that team's state directory (the lead is running); absent, no lead is taken as running */
   readonly isLeadSeen?: (stateDir: string, lead: string) => boolean
   /** The state changes of every session of the team (the state log), for the time since a member was last busy */
@@ -296,7 +298,7 @@ export function lintAll(ctx: LintContext): LintResult {
     ...lintLeadTold(ctx.leadTold ?? null, ctx.config),
   ]
   // A finding about a ticket that is for another team says so, and carries that team: its lead is told (the finding stays with the team that started the session and holds its records).
-  const findings = addressTickets(unaddressed, ctx.ticketSessions ?? [], ctx.snapshot ?? null, ctx.config.team?.value ?? null)
+  const findings = addressTickets(unaddressed, ctx.ticketSessions ?? [], ctx.wholeBoard ?? ctx.snapshot ?? null, ctx.config.team?.value ?? null)
   // While the weekly budget is used the harness holds back new work on purpose, so an idle member is no finding.
   // The lead's freeze of new work holds work back in the same way: members that are idle under it are idle on purpose.
   const isHeld = ctx.budget?.team.state === 'over' || activeFreeze(ctx.freeze, ctx.now) !== null
@@ -359,6 +361,8 @@ export function loadContext(p: Paths, config: Config, now: Date, sessions: Sessi
   const knownLogins = new Set([...funding, ...funding.map(expandHome)])
   const stateMarks = readStateMarks(p.memberStates)
   const board = snapshot === undefined ? loadSnapshot(p) : snapshot
+  const scopes = sharedDir() === null ? null : readScopes(sharedDir() as string)
+  const boardKey = scopes?.status === 'ok' ? scopes.records.get(p.dir)?.key : null
   return {
     snapshot: board,
     members: aggregateMembers(signals, names),
@@ -379,7 +383,8 @@ export function loadContext(p: Paths, config: Config, now: Date, sessions: Sessi
     graphqlCounted: graphqlCountedBy(now),
     standby: readStandby(p.memberStandby),
     noticeAccount: readNoticeAccount(p.noticeState),
-    scopes: sharedDir() === null ? null : readScopes(sharedDir() as string),
+    scopes,
+    wholeBoard: config.team === undefined || typeof boardKey !== 'string' ? null : (readWholeCopyOf(boardKey, sharedDir() as string)?.board ?? null),
     isLeadSeen: (stateDir, lead) => isLeadSeen(stateDir, lead, now),
     freeze: readFreeze(p.freeze),
     overThreshold: readOver(p.memberOver),

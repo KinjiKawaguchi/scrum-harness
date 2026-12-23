@@ -40,6 +40,14 @@ describe('the record of a team\'s scope', () => {
     assert.equal(statSync(scopesPath(shared)).mode & 0o077, 0)
   })
 
+  it('names the unit of the org definition the team is, and a file with a unit that is no text is not read', () => {
+    noteScope(paths(state), parseConfig({ ...base, orgUnit: 'web-unit' }) as Config, source('k'), NOW, shared)
+    const found = readScopes(shared)
+    assert.equal(found.status === 'ok' ? found.records.get(state)?.unit : null, 'web-unit')
+    writeFileSync(scopesPath(shared), JSON.stringify({ version: 1, records: { [state]: { ...record(), unit: 5 } } }))
+    assert.equal(readScopes(shared).status, 'unreadable')
+  })
+
   it('has null for a team with no team section, and null for a board that is not shared', () => {
     noteScope(paths(state), withTeam(), source(null), NOW, shared)
     const record = readScopes(shared)

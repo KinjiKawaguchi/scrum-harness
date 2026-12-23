@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path'
 import { saveSnapshot } from '../src/board/snapshot.ts'
 import { parseConfig, type Config } from '../src/config.ts'
 import { tellTicketLeads } from '../src/otherteams/ticket-leads.ts'
+import { lintAll, loadContext } from '../src/findings/lint.ts'
 import type { AgentMessageOutcome, AgentMessageSend } from '../src/ports/index.ts'
 import { paths, writeJson, type Paths } from '../src/store.ts'
 import type { TicketSession } from '../src/tickets/sessions.ts'
@@ -76,6 +77,30 @@ describe('the lead of the team a ticket is for is told of the findings of the ti
     assert.doesNotMatch(sent[0]?.text ?? '', /app-2/)
   })
 
+  it('also where the team that started the session reads its own part of the board: the Epic is found in the whole board the teams share', () => {
+    const scoped = parseConfig({ ...config, team: { field: 'Team', value: 'api' } }) as Config
+    saveSnapshot(own, { ...snapshot([issue(1, { team: 'api', epic: 'app#100', status: 'In Progress' })]), fetchedAt: NOW.toISOString() })
+    writeFileSync(join(shared, 'scopes.json'), JSON.stringify({ version: 1, records: { [own.dir]: record({ value: 'api', lead: 'Lead', unit: 'app' }), [web.dir]: record({}) } }))
+    writeFileSync(join(shared, 'board-k.json'), JSON.stringify({ version: 1, key: 'k', fetchedAt: NOW.toISOString(), board: { items: [issue(100, { team: 'web' }), issue(1, { team: 'api', epic: 'app#100', status: 'In Progress' })], openIssues: [] } }))
+    const sent: AgentMessageSend[] = []
+    tell(sent, undefined, scoped)
+    assert.deepEqual(sent.map((one) => `${one.toTeam} ${one.to}`), ['web-unit WebLead'])
+    assert.match(sent[0]?.text ?? '', /M-TICKET-DEAD app-1/)
+    const inWeb = parseConfig({ ...config, team: { field: 'Team', value: 'web' } }) as Config
+    assert.deepEqual(lintAll(loadContext(own, inWeb, NOW, fakePorts({}).sessions)).active.filter((one) => one.team !== undefined), [])
+  })
+
+  it('each lead of the tickets that are for its own team, where the tickets are for two teams', () => {
+    const api = paths(join(root, 'api'))
+    mkdirSync(dirname(api.memberStates), { recursive: true })
+    writeFileSync(api.memberStates, `${JSON.stringify({ at: ago(10), sessionId: 's-ApiLead', name: 'ApiLead', state: 'busy' })}\n`)
+    writeFileSync(join(shared, 'scopes.json'), JSON.stringify({ version: 1, records: { [own.dir]: record({ field: null, value: null, lead: 'Lead', unit: 'app' }), [api.dir]: record({ value: 'api', lead: 'ApiLead', unit: 'api-unit' }), [web.dir]: record({}) } }))
+    saveSnapshot(own, { ...snapshot([...items.slice(0, 2), issue(2, { team: 'api', status: 'In Progress' })]), fetchedAt: NOW.toISOString() })
+    const sent: AgentMessageSend[] = []
+    tell(sent)
+    assert.deepEqual(sent.map((one) => [one.to, /app-1/.test(one.text), /app-2/.test(one.text)]), [['ApiLead', false, true], ['WebLead', true, false]])
+  })
+
   it('and not the lead of another team that runs on this machine', () => {
     const api = paths(join(root, 'api'))
     mkdirSync(dirname(api.memberStates), { recursive: true })
@@ -96,7 +121,7 @@ describe('the lead of the team a ticket is for is told of the findings of the ti
     assert.equal(sent.length, 2)
     writeJson(own.ticketSessions, [session(2)])
     tell(sent)
-    writeJson(own.ticketSessions, [session(1), session(2)])
+    writeJson(own.ticketSessions, [session(1, { deadReason: 'refused again' }), session(2)])
     tell(sent)
     assert.equal(sent.length, 3)
   })
@@ -122,10 +147,20 @@ describe('the lead of the team a ticket is for is told of the findings of the ti
       assert.equal(sent.length, 0, why)
     }
     seen('WebLead', 30)
-    writeFileSync(join(shared, 'scopes.json'), '{')
     const sent: AgentMessageSend[] = []
+    writeFileSync(join(shared, 'scopes.json'), JSON.stringify({ version: 1, records: { [own.dir]: record({ key: null, field: null, value: null }), [web.dir]: record({ key: null }) } }))
+    tell(sent)
+    assert.equal(sent.length, 0, 'boards that are not shared')
+    writeFileSync(join(shared, 'scopes.json'), '{')
     tell(sent)
     assert.equal(sent.length, 0, 'unreadable')
+  })
+
+  it('not where this machine has no key of the Worker, and the line says so', () => {
+    const sent: AgentMessageSend[] = []
+    const ports = fakePorts({ agentMessages: { send: (message) => (sent.push(message), { kind: 'taken', id: 'm', state: 'delivered' }) } })
+    assert.match(tellTicketLeads(own, config, ports, NOW, 'another-machine', shared) ?? '', /The lead of web could not be told/)
+    assert.equal(sent.length, 0)
   })
 
   it('not unless the team is set to tell', () => {

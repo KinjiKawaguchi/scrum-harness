@@ -59,6 +59,20 @@ describe('the findings of the tickets of a team', () => {
     assert.equal(found[1]?.team, undefined)
   })
 
+  it('name no team where two items of different teams have the name of the ticket or of its Epic, and the owner the ticket was named with tells them apart', () => {
+    const twin = (owner: string, number: number, over: Partial<BoardItem>): BoardItem => ({ ...issue(number, over), itemId: `${owner}-${number}`, repo: `${owner}/app` })
+    const epics = [twin('acme', 100, { team: 'api' }), twin('other', 100, { team: 'web' }), twin('other', 1, { team: null, epic: 'app#100' })]
+    assert.deepEqual(subjectsFor(addressTickets([dead(1)], sessions, snapshot(epics) as Snapshot, null)), { 'app-1': undefined })
+    const tickets = snapshot([twin('acme', 1, { team: 'api' }), twin('other', 1, { team: 'web' }), twin('other', 2, { team: 'web' })]) as Snapshot
+    const orphan = makeFinding({ rule: 'M-TICKET-ORPHAN', subject: 'app#1', severity: 'medium', message: 'no session' })
+    assert.deepEqual(subjectsFor(addressTickets([dead(1), dead(2), orphan], sessions, tickets, null)), { 'app-1': undefined, 'app-2': 'web', 'app#1': undefined })
+    assert.equal(addressTickets([orphan], [], tickets, null)[0]?.team, undefined)
+    const elsewhere = snapshot([twin('acme', 1, { team: 'api' }), { ...twin('acme', 1, { team: 'web' }), itemId: 'site-1', repo: 'acme/site' }]) as Snapshot
+    assert.equal(addressTickets([dead(1)], sessions, elsewhere, null)[0]?.team, 'api')
+    const owned = [{ ...session(1), ticket: { owner: 'other', repo: 'app', number: 1 } }]
+    assert.equal(addressTickets([dead(1)], owned, tickets, null)[0]?.team, 'web')
+  })
+
   it('stay as they are where the board is not known', () => {
     const found = [dead(1)]
     assert.deepEqual(addressTickets(found, sessions, null, null), found)
