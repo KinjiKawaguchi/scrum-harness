@@ -10,6 +10,7 @@ import { bracesExpanded, MOST_WORDS } from './spelled-names.ts'
 import { allCommands, effective, executedByFind, isInterpreter, SHELLS, TEXT_TOOLS, unwrap, WRITES_ANY, WRITES_LAST } from './command-reach.ts'
 import { includesOnDisk, isInsideOnDisk, isSameOnDisk, nameOf, onDisk } from './disk-names.ts'
 import { gitPathsFrom, gitSubcommand } from './git-commands.ts'
+import { mayLeadTo } from './name-chain.ts'
 import { checkTime, OutOfTime, startJudging, stopJudging } from './judging-time.ts'
 import { foldersOfOptions, hasGroupBeforeDots, hasPatternBeforeDots, isLaterPattern, ledByOptions, readingsOf, resolved } from './folder-paths.ts'
 import { asUnknownProgram, canRenameTools, mayRunAKeptProgram, linkedProgramNamed, redefinesTrustedTool, renamesGuardedProgram } from './renamed-programs.ts'
@@ -201,7 +202,7 @@ function isProtectedWord(word: string, p: Paths, cwd: string | null = null, refu
   const group = path.indexOf('()')
   if (group >= 0 && isProtectedWord(path.slice(0, group), p, cwd, refusesUnknownTargets, reassigned)) return true
   if (path.startsWith('/')) return isProtected(path, p) || namesStoreFile(path)
-  if (cwd === UNTRACED) return !path.startsWith('-') && (namesStoreFile(path) || path.split('/').some((segment) => isOneOnDisk(segment, CONFIGURATION_FILES)))
+  if (cwd === UNTRACED) return !path.startsWith('-') && (namesStoreFile(path) || path.split('/').some((segment) => isOneOnDisk(segment, CONFIGURATION_FILES)) || mayLeadTo(path, [...storeFolders(p), ...STORE_NAMES.map((name) => join(p.dir, name)), configPath(p.dir)], 'reach'))
   if (cwd !== null && !path.startsWith('-') && readingsOf(cwd, path).some((reading) => isProtected(reading, p))) return true
   return namesStoreFile(path)
 }

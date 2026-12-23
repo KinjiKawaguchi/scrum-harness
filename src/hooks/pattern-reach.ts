@@ -32,6 +32,8 @@ function segmentPieces(segment: string): readonly Piece[] | null {
     else if (c === '?') out.push(ANY_IN_NAME)
     else if (c === '[' && segment.indexOf(']', index + 2) !== -1) {
       const close = segment.indexOf(']', index + 2)
+      // The reader takes a backslash out of a word, so a `]` that stood behind one is no longer told from the one that closes the class: what is behind a class that has another `]` after it may be any name.
+      if (segment.indexOf(']', close + 1) !== -1) return [...out, MANY_IN_NAME]
       const body = segment.slice(index + 1, close)
       const isNegated = body.startsWith('!') || body.startsWith('^')
       const made = `[${isNegated ? '^' : ''}${(isNegated ? body.slice(1) : body).replace(/[\\[\]^]/g, '\\$&')}]`
@@ -47,13 +49,13 @@ function segmentPieces(segment: string): readonly Piece[] | null {
   return out
 }
 
-/** Where the class that starts at a bracket ends, as zsh reads it: a `]` in front is a member, and so are a character behind a backslash and a named class (`[:alpha:]`); -1 for one that is not closed. */
+/** Where the class that starts at a bracket ends, as zsh reads it: a `]` in front is a member, and so are a character behind a backslash and a named class (`[:alpha:]`, whose name may hold any character but `]`); -1 for one that is not closed. */
 function endOfClass(text: string, from: number): number {
   checkTime()
   let at = from + (/[!^]/.test(text[from + 1] ?? '') ? 2 : 1)
   if (text[at] === ']') at += 1
   while (at < text.length && text[at] !== ']') {
-    const named = text[at] === '[' && /[:.=]/.test(text[at + 1] ?? '') ? /^\[([:.=])[^\][]{0,64}\1\]/.exec(text.slice(at, at + 72)) : null
+    const named = text[at] === '[' && /[:.=]/.test(text[at + 1] ?? '') ? /^\[([:.=])[^\]]{0,64}?\1\]/.exec(text.slice(at, at + 72)) : null
     at += named !== null ? named[0].length : text[at] === '\\' ? 2 : 1
   }
   return at < text.length ? at : -1

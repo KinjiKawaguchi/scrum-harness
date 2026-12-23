@@ -565,7 +565,7 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
         isWordExpanding = true
       }
       // `a=()` is an empty list, not a function.
-      if (c === '(' && !word.endsWith('=') && closesAtOnce(source, reader.index + 1)) isDefinition = true
+      if (c === '(' && (isWordQuoted || !/^[A-Za-z_]\w*\+?=$/.test(word)) && closesAtOnce(source, reader.index + 1)) isDefinition = true
       endCommand()
       if (c === '(') {
         open += 1
