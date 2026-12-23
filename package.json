@@ -9,7 +9,7 @@
     "node": ">=24"
   },
   "scripts": {
-    "test": "node --no-warnings --test \"test/**/*.test.ts\"",
+    "test": "node --no-warnings --import ./test/own-temp-folder.ts --test \"test/**/*.test.ts\"",
     "typecheck": "tsc -p .",
     "check:agency": "scripts/agency-contract.sh check",
     "check:english": "scripts/check-english.sh"
