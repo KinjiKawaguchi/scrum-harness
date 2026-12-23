@@ -235,10 +235,10 @@ describe('the names of the guard, with the signs that a disk counts as letters',
     assert.equal(onDisk('\u1e9e'), 'ss')
   })
 
-  it('are the programs that are not told apart from their words: the string of env, and the tools that only show text', () => {
+  it('are the programs that are not told apart from their words: the string of env, and the tools that only show text as they are written', () => {
     onPlatform('darwin')
     for (const command of ["ENV -S 'agency decide 5'", "/usr/bin/Env --split-string='agency decide 5'", "Env -S'agency decide 5'"]) assert.equal(isRefused(command), true, command)
-    for (const command of ['ECHO scrum runtime', 'Cat /work/app/notes.txt', 'PRINTF %s scrum']) assert.equal(isRefused(command), false, command)
+    for (const command of ['echo scrum runtime', 'cat /work/app/notes.txt', 'printf %s scrum']) assert.equal(isRefused(command), false, command)
   })
 
   it('are told from the folders above the state folder when the home folder is spelled another way', () => {

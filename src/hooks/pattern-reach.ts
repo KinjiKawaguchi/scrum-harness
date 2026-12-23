@@ -36,7 +36,8 @@ function segmentRegex(segment: string): string {
       const body = segment.slice(index + 1, close)
       const isNegated = body.startsWith('!') || body.startsWith('^')
       const made = `[${isNegated ? '^' : ''}${(isNegated ? body.slice(1) : body).replace(/[\\[\]^]/g, '\\$&')}]`
-      out += isRegex(made) ? made : '[^/]'
+      // A class that is negated or has a range stands for any one character: it is matched by the case of the letters, and what it covers changes when the names are folded.
+      out += isRegex(made) && !isNegated && !body.includes('-') ? made : '[^/]'
       index = close
     } else out += c.replace(/[.+^${}()|\\\]/-]/g, '\\$&')
   }
@@ -76,9 +77,13 @@ function withoutDeepStars(path: string): readonly string[] {
  * reaching it, since the words that were cut off are not looked at.
  */
 export function patternReaches(path: string, targets: readonly string[], stores: readonly string[]): boolean {
-  // The names are compared as the disk compares them: the pattern and what it is matched against are folded the same way.
-  return reaches(onDisk(path), targets.map(onDisk), stores.map(onDisk))
+  // The shell matches the pattern with the names as they are written, and the disk takes names for the same that are written another way. A pattern reaches when it matches in
+  // any of the readings: as written, with the accents in one piece or in two, or folded as the disk folds names. (Folded alone changes how many characters a name has.)
+  return READINGS.some((read) => reaches(read(path), targets.map(read), stores.map(read)))
 }
+
+/** The ways to read a name that the pattern and the guarded paths are both put through before they are matched. */
+const READINGS: readonly ((text: string) => string)[] = [(text) => text, (text) => text.normalize('NFC'), (text) => text.normalize('NFD'), onDisk]
 
 function reaches(path: string, targets: readonly string[], stores: readonly string[]): boolean {
   const alternatives = bracesExpanded(path)

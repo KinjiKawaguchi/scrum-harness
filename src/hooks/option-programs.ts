@@ -1,4 +1,4 @@
-import { nameOf } from './disk-names.ts'
+import { nameOf, onDisk } from './disk-names.ts'
 
 /**
  * The command lines that a program is told to run in its options or its words, for programs other than git (which has its own file): `tar --to-command`, `rsync -e`,
@@ -64,7 +64,9 @@ const escaped = (word: string): string => word.replace(/[.*+?^${}()|[\]\\]/g, '\
  * The text that starts at each place where a code string names a guarded program as a word (`system("PROGRAM runtime")`, `!PROGRAM runtime`, `send-keys 'PROGRAM runtime'`),
  * from the start of its path to the first character that closes a string or a statement.
  */
-export function guardedWordsIn(text: string, guarded: ReadonlySet<string>): readonly string[] {
+export function guardedWordsIn(spelled: string, guarded: ReadonlySet<string>): readonly string[] {
+  // A name is looked for as the disk compares names: the words found are the program that runs when the text is run, whatever the spelling.
+  const text = onDisk(spelled)
   const names = [...guarded].sort((first, second) => second.length - first.length).map(escaped)
   if (names.length === 0) return []
   const pattern = new RegExp(`(?<![\\w.-])(?:${names.join('|')})(?![\\w-]|\\.\\w)`, 'g')

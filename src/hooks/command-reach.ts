@@ -1,3 +1,4 @@
+import { basename } from 'node:path'
 import { nameOf } from './disk-names.ts'
 import { gitCommandLines } from './git-commands.ts'
 import { optionCommandLines } from './option-programs.ts'
@@ -144,7 +145,8 @@ const HIDDEN_BEHIND = new Set([...SHELLS, 'eval', 'trap', 'xargs', ...GUARDED_PR
  * behind a command that is one is only looked for among the programs that run another.
  */
 function behindUnknown(command: SimpleCommand, words: readonly string[]): readonly SimpleCommand[] {
-  const name = nameOf(words[0] ?? '')
+  // The lists that let a line through are compared with the name as it is written: a spelling of the name that is not the tool's is another program.
+  const name = basename(words[0] ?? '')
   // The words of a program that shows text, or that writes the files it is given, are names of files: it runs nothing among them.
   if (TEXT_TOOLS.has(name) || WRITES_ANY.has(name) || WRITES_LAST.has(name)) return []
   const atHidden = words.findIndex((word, index) => index > 0 && HIDDEN_BEHIND.has(nameOf(word)))

@@ -245,6 +245,9 @@ export function retargetsCommands(all: readonly string[]): boolean {
 }
 
 /** Whether a `cd`, `pushd` or `popd` goes where the line does not say: back (`cd -`, `popd`), to a place of the stack (`pushd +1`), or by a search path the line sets. */
+/** The names of the commands that change the working folder of the shell. */
+const MOVERS = new Set(['cd', 'pushd', 'popd'])
+
 function movesUntraceably(words: readonly string[], reassigned: ReadonlySet<string>): boolean {
   const name = nameOf(words[0] ?? '')
   const rest = words.slice(1)
@@ -254,9 +257,19 @@ function movesUntraceably(words: readonly string[], reassigned: ReadonlySet<stri
   return false
 }
 
-function movedTo(words: readonly string[], p: Paths, cwd: string | null, reassigned: ReadonlySet<string> = NONE): string | null {
-  const name = nameOf(words[0] ?? '')
-  if (name !== 'cd' && name !== 'pushd' && name !== 'popd') return cwd
+/** The words of the shell itself that stand in front of a command and leave it in this shell: the others (a program, a wrapper) run it in a process of their own. */
+const SHELL_OWN_WORDS = new Set(['command', 'builtin', 'time', '!', 'noglob', 'nocorrect', 'if', 'then', 'else', 'elif', 'do', 'while', 'until', '{'])
+
+/**
+ * Where the working folder is after a command: moved by `cd`, `pushd` and `popd` as the shell takes them (written by themselves, behind the shell's own words as written, with
+ * the words of the line that was cut off in front of them given as `raw`). Any other spelling of them, a path to them, or one behind a program leaves the folder unknown, since
+ * the shell stays where it is and the guard cannot tell which of the two it believes.
+ */
+function movedTo(raw: readonly string[], words: readonly string[], p: Paths, cwd: string | null, reassigned: ReadonlySet<string> = NONE): string | null {
+  const name = basename(words[0] ?? '')
+  if (!MOVERS.has(nameOf(words[0] ?? ''))) return cwd
+  const inFront = raw.slice(0, raw.length - words.length)
+  if (words[0] !== name || !MOVERS.has(name) || !inFront.every((word) => SHELL_OWN_WORDS.has(word) || /^[A-Za-z_]\w*\+?=/.test(word))) return UNTRACED
   if (movesUntraceably(words, reassigned)) return UNTRACED
   const target = nonOptions(words.slice(1))[0]
   if (target === undefined) return name === 'cd' ? homedir() : cwd
@@ -274,7 +287,8 @@ const nonOptions = (words: readonly string[]): readonly string[] => words.filter
 const isFilledIn = (word: string): boolean => isSubstituted(word) || word.includes('{}')
 const isRuntimeSubcommand = (word: string): boolean => RUNTIME_COMMANDS.has(word) || isFilledIn(word)
 
-const isTextTool = (words: readonly string[]): boolean => TEXT_TOOLS.has(nameOf(words[0] ?? ''))
+/** Whether the program only shows its words. The list lets a line through, so the name is compared as it is written. */
+const isTextTool = (words: readonly string[]): boolean => TEXT_TOOLS.has(basename(words[0] ?? ''))
 
 /**
  * Whether a simple command runs the runtime: the program is named anywhere among its words, not only first, since what stands in front of it (`{`, `!`, `time`, a
@@ -527,7 +541,7 @@ function bashReason(source: string, p: Paths, scope: GuardScope, startCwd: strin
     const isExpanding = (index: number): boolean => command.expanding?.includes(index + command.words.length - words.length) === true
     const inside = command.scope ?? []
     // What a subshell or a substitution does to the working folder stays in it.
-    const cwd = isFolderUnknown ? UNTRACED : movedTo(words, p, folderIn(inside), reassigned)
+    const cwd = isFolderUnknown ? UNTRACED : movedTo(command.words, words, p, folderIn(inside), reassigned)
     folders.set(inside.join('/'), cwd)
     const knownCwd = cwd === UNTRACED ? null : cwd
     const name = nameOf(words[0] ?? '')
