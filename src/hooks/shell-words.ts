@@ -231,7 +231,8 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
       } else if (c === '`') {
         readBacktick()
       } else {
-        // All the words of the parameters or of an array, in quotes, are still words of their own.
+        // All the words of the parameters or of an array, in quotes, are still words of their own, and so can be what `${` gives when a plain name does not follow it (`${@}`, `${!X}`, the flags of zsh).
+        if (c === '$' && source[reader.index + 1] === '{' && !/[\w#}]/.test(source[reader.index + 2] ?? '')) isWordExpanding = true
         if ((c === '$' && (source[reader.index + 1] === '@' || source[reader.index + 1] === '*')) || ((c === '@' || c === '*') && word.endsWith('['))) isWordExpanding = true
         word += c
         reader.index += 1
@@ -335,7 +336,7 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
     const next = source[reader.index + 1]
     if ((c === '\\' && next !== '\n') || c === "'" || c === '"' || (c === '$' && (next === "'" || next === '"'))) isWordQuoted = true
     // What the shell expands into other words when it is not in quotes: a substitution, a variable, a glob or a brace.
-    if (c === '$' || c === '`' || c === '{' || c === '*' || c === '?' || c === '[') isWordExpanding = true
+    if (c === '$' || c === '`' || c === '{' || c === '*' || c === '?' || c === '[' || c === '^' || (hasWord && (c === '~' || c === '#'))) isWordExpanding = true
     if (c === '$' && next === '$') {
       word += '$$'
       hasWord = true
@@ -383,6 +384,13 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
         reader.scope = reader.scope.slice(0, -1)
       } else if (nested) return
     } else if (c === '(' || c === ';' || c === '|' || (c === '&' && next !== '>')) {
+      // A parenthesis after a word of a command is a pattern of zsh or a process substitution: the words of the command go on behind it, where they are not read.
+      if (c === '(' && next !== ')' && !/^[A-Za-z_]\w*\+?=$/.test(word) && (hasWord || words.some((one) => !BEFORE_A_COMMAND.has(one)))) {
+        if (!hasWord) target = 'word'
+        word += '()'
+        hasWord = true
+        isWordExpanding = true
+      }
       endCommand()
       if (c === '(') {
         open += 1
