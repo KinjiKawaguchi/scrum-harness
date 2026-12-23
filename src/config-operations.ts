@@ -114,19 +114,13 @@ function leadFrom(raw: unknown, config: Config): string | null {
   return same(config.techlead) ? config.techlead : label
 }
 
-/** The labels of the agents of the team that are left out of the members because another agent has the label too: a session under one of them is still the team's for the guard. */
-function labelsOfDuplicates(agents: readonly AppliedAgent[], skipped: readonly SkippedAgent[]): readonly string[] {
-  const ids = new Set(skipped.filter((one) => one.why === 'duplicate').map((one) => one.id))
-  return agents.flatMap((agent) => (ids.has(agent.id) && agent.label !== null ? [agent.label] : []))
-}
-
 /**
  * The members the definition names (`membersFromAgents`), and whether they replace the file's: they do when it names at least one, and the file's stay when it names none
  * (a definition that lists no agent must not stop every member). The roles the file names are not members.
  */
-function readMembers(config: Config, agents: readonly AppliedAgent[], contested: string | null): { readonly names: readonly string[]; readonly skipped: readonly SkippedAgent[]; readonly differs: boolean } | null {
+function readMembers(config: Config, lead: string | null, agents: readonly AppliedAgent[], contested: string | null): { readonly names: readonly string[]; readonly skipped: readonly SkippedAgent[]; readonly differs: boolean } | null {
   if (agents.length === 0) return null
-  const { names, skipped } = membersFromAgents(agents, [config.techlead, config.alerts?.liaison, config.launch?.ticket?.agent], contested === null ? [] : [contested])
+  const { names, skipped } = membersFromAgents(agents, [lead === null ? config.techlead : undefined, config.alerts?.liaison, config.launch?.ticket?.agent], contested === null ? [] : [contested])
   return { names, skipped, differs: names.length > 0 && config.members.length > 0 && !sameNames(config.members, names) }
 }
 
@@ -143,18 +137,20 @@ export function withOperations(config: Config, state: AppliedState, readers: Sec
   const rawLead = held !== null && held.isUnverified !== true ? (held.lead ?? null) : (applied.settings.lead ?? null)
   const lead = leadFrom(rawLead, config)
   const leading: Config = lead === null ? config : { ...config, techlead: lead }
-  const members = readMembers(leading, applied.settings.agents ?? [], (rawLead as { isShared?: unknown } | null)?.isShared === true ? namedBy(rawLead) : null)
+  const agents = applied.settings.agents ?? []
+  // The definition's lead is one agent, known by its id: another agent whose id or participant name is spelled like the lead's label is a member all the same.
+  const members = readMembers(leading, lead, lead === null ? agents : agents.filter((agent) => agent.id !== (rawLead as { id?: unknown }).id), (rawLead as { isShared?: unknown } | null)?.isShared === true ? namedBy(rawLead) : null)
   if (Object.keys(workingSettings).length === 0 && members === null && lead === null) return config
   const isMembersTaken = members !== null && members.names.length > 0
   const ticketAgent = leading.launch?.ticket?.agent
-  const delegated = namesOfHolders(held, applied.settings.agents ?? [], [config.techlead, leading.techlead, ...config.members, ...Object.keys(config.launch?.members ?? {}), ...(members?.names ?? []), ...(ticketAgent === undefined ? [] : [ticketAgent])])
+  const delegated = namesOfHolders(held, agents, [config.techlead, leading.techlead, ...config.members, ...Object.keys(config.launch?.members ?? {}), ...(members?.names ?? []), ...(ticketAgent === undefined ? [] : [ticketAgent])])
   const team: TeamContext = { repos: config.repos, members: isMembersTaken ? members.names : config.members, upper: readUpper(applied.settings.upper), delegated, ...(held?.isUnverified === true ? { delegationsUnknown: true as const } : {}) }
   const { sections, taken, unread, differs } = readSections(config, workingSettings, readers, team)
   return {
     ...leading,
     ...sections,
     ...(isMembersTaken ? { members: members.names } : lead === null ? {} : { members: config.members.filter((name) => name.toLowerCase() !== lead.toLowerCase()) }),
-    guardedNames: [config.techlead, ...config.members, ...(config.alerts?.liaison === undefined ? [] : [config.alerts.liaison]), ...labelsOfDuplicates(applied.settings.agents ?? [], members?.skipped ?? [])],
+    guardedNames: [config.techlead, ...config.members, ...(config.alerts?.liaison === undefined ? [] : [config.alerts.liaison]), ...agents.flatMap((agent) => (agent.label === null ? [] : [agent.label]))],
     orgOperations: {
       version: applied.version,
       taken: [...taken, ...(isMembersTaken ? ['members'] : []), ...(lead === null ? [] : ['techlead'])],
