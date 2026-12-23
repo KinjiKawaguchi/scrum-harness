@@ -47,6 +47,7 @@ import type { BudgetStatus } from '../ports/index.ts'
 import { readMemberSources, type MemberSource } from '../members/funding.ts'
 import { lintGraphqlAllowance, lintGraphqlUse } from '../board/allowance.ts'
 import { readUse, summarizeUse, type UseSummary } from '../board/graphql-use.ts'
+import { routeToTeams } from '../board/finding-teams.ts'
 import { lintScopes } from '../board/scope-lint.ts'
 import { readScopes, type ScopesRead } from '../board/scopes.ts'
 import { sharedDir } from '../board/shared.ts'
@@ -227,7 +228,7 @@ export function lintAll(ctx: LintContext): LintResult {
   const sessionHeld = new Set([...itemsHeldBySession([...(ctx.ticketSessions ?? []), ...(ctx.otherTeamsTicketSessions ?? [])], snapshot), ...(ctx.remoteHeld ?? []), ...waitedItems])
   const claimed = claimedLeftOut(snapshot, ctx.config, ctx.ticketsElsewhere ?? null, sessionHeld)
   const withCutNote = (finding: Finding): Finding => (ctx.ticketsElsewhere?.isPartial === true && finding.rule === 'B-DOING-NO-ASSIGNEE' ? { ...finding, message: `${finding.message}${CUT_NOTE}` } : finding)
-  const findings = [
+  const board = [
     ...lintFreshness(ctx.snapshot, ctx.refreshFailure ?? null, ctx.config, ctx.now),
     ...lintTeamValue(ctx.refreshFailure ?? null),
     ...lintTeamValues(ctx.snapshot ?? null, ctx.teamsInUse ?? [], ctx.config, ctx.now),
@@ -286,6 +287,8 @@ export function lintAll(ctx: LintContext): LintResult {
     ...(ctx.otherTeams ?? []),
     ...lintLeadTold(ctx.leadTold ?? null, ctx.config),
   ]
+  // The findings about an item are for the lead of the team the item is for: a team that reads the whole board leaves those of teams that have a lead on this machine to that lead.
+  const findings = routeToTeams(board, ctx.snapshot ?? null, ctx.scopes ?? null, ctx.stateDir ?? '', ctx.now)
   // While the weekly budget is used the harness holds back new work on purpose, so an idle member is no finding.
   // The lead's freeze of new work holds work back in the same way: members that are idle under it are idle on purpose.
   const isHeld = ctx.budget?.team.state === 'over' || activeFreeze(ctx.freeze, ctx.now) !== null

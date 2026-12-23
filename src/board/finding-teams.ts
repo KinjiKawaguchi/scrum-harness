@@ -1,0 +1,52 @@
+import { SCRUM_CLI } from '../cli-path.ts'
+import { makeFinding, type Finding } from '../findings/types.ts'
+import { label } from './rules.ts'
+import type { ScopesRead } from './scopes.ts'
+import type { Snapshot } from './types.ts'
+
+export const FINDING_ADDRESSEE_RULE = 'M-FINDING-ADDRESSEE'
+
+/** Another team's record older than this is left out: that team's refresh has stopped, so its lead is not told to get findings. */
+const OTHER_STALE_MS = 24 * 3_600_000
+
+/** The team each item of the board is for (the value of its team field), by the label that findings name the item with. */
+function teamsByLabel(snapshot: Snapshot | null): ReadonlyMap<string, string> {
+  const items = snapshot?.items ?? []
+  return new Map(items.flatMap((item) => (item.team === undefined || item.team === null || item.team === '' ? [] : [[label(item), item.team] as const])))
+}
+
+/**
+ * Findings about an item are for the lead of the team the item is for (the value of its team field). A team with a `team` section lists only its own items, so its findings are its own already.
+ * A team with no section lists every item, and so is told the findings of the items of the teams that have a lead of their own on this machine: those it leaves to that lead. The findings of
+ * an item for a team that no team of this machine has as its scope stay with the team that reads the whole board, and M-FINDING-ADDRESSEE says so, so that they are not left to nobody. Where the
+ * records of the teams' scopes cannot be read, or the team's own is missing, nothing is left out.
+ */
+export function routeToTeams(findings: readonly Finding[], snapshot: Snapshot | null, read: ScopesRead | null, dir: string, now: Date): readonly Finding[] {
+  if (read === null || read.status !== 'ok') return findings
+  const own = read.records.get(dir)
+  if (own === undefined || own.key === null || own.field !== null) return findings
+  const led = new Set([...read.records].flatMap(([other, one]) => (other !== dir && one.key === own.key && one.value !== null && now.getTime() - Date.parse(one.at) <= OTHER_STALE_MS ? [one.value] : [])))
+  const teams = teamsByLabel(snapshot)
+  const unled = new Map<string, number>()
+  const kept = findings.filter((finding) => {
+    const team = teams.get(finding.subject)
+    if (team === undefined) return true
+    if (led.has(team)) return false
+    unled.set(team, (unled.get(team) ?? 0) + 1)
+    return true
+  })
+  return unled.size === 0 ? kept : [...kept, unledFinding(unled)]
+}
+
+function unledFinding(unled: ReadonlyMap<string, number>): Finding {
+  const teams = [...unled].toSorted(([a], [b]) => a.localeCompare(b))
+  const words = teams.map(([team, count]) => `"${team}" (${count} ${count === 1 ? 'finding' : 'findings'})`).join(', ')
+  return makeFinding({
+    rule: FINDING_ADDRESSEE_RULE,
+    subject: 'team-values',
+    keySuffix: teams.map(([team]) => team).join('|'),
+    severity: 'medium',
+    message: `Findings about items of ${words} come to this team: no team of this machine has that team value as its scope, so none of their leads is told, and this team reads the whole board`,
+    fix: `Give the value to a team (its team.value), or move the items to a team that has one; ${SCRUM_CLI} lint lists the findings`,
+  })
+}
