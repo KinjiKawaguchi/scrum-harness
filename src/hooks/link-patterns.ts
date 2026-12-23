@@ -1,7 +1,7 @@
 import { readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { checkTime } from './judging-time.ts'
-import { MOST_ENTRIES_READ, MOST_FOLDERS_MATCHED, MOST_LINKS_READ } from './pattern-folders.ts'
+import { MOST_ENTRIES_READ, MOST_LINKS_READ } from './pattern-folders.ts'
 import { hasPattern, patternMatches } from './pattern-reach.ts'
 
 /** How many patterns in one path are followed through the disk, one after the other. */
@@ -10,7 +10,7 @@ const MOST_PATTERNS_FOLLOWED = 6
 /**
  * The paths that a path with patterns makes where a pattern in it stands for a link: the link is put in place of the pattern, and its target in place of the link, so that what follows it is read
  * from where the disk takes it. The folders matched are looked at only where `isRelevant` says that what follows the pattern may lead somewhere that is guarded, and only so far as the limits of
- * a look at the disk (entries, links, folders). `null` where more than that would have to be looked at, or where a pattern is not one that is read here.
+ * a look at the disk (entries, and the links and folders that more patterns follow). `null` where more than that would have to be looked at, or where a pattern is not one that is read here.
  */
 export function throughLinks(path: string, canonical: (path: string) => string, isRelevant: (rest: readonly string[]) => boolean): readonly string[] | null {
   const found: string[] = []
@@ -47,7 +47,7 @@ export function throughLinks(path: string, canonical: (path: string) => string, 
       if (isLink) found.push(next)
       else folders += 1
       queue.push({ path: next, depth: depth + 1 })
-      if (found.length > MOST_LINKS_READ || folders > MOST_FOLDERS_MATCHED) return null
+      if (found.length > MOST_LINKS_READ || folders > MOST_LINKS_READ) return null
     }
   }
   return found
