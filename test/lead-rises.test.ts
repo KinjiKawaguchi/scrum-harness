@@ -5,13 +5,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { alertStep } from '../src/alerts/run.ts'
 import { readAlertState } from '../src/alerts/state.ts'
-import { evaluateOwnerUnanswered } from '../src/alerts/owner-unanswered.ts'
 import { evaluateAlerts } from '../src/alerts/rules.ts'
+import { evaluateLeadSilent } from '../src/alerts/silent.ts'
 import { EMPTY_ALERT_STATE } from '../src/alerts/types.ts'
 import { saveSnapshot } from '../src/board/snapshot.ts'
 import { parseConfig, type Config } from '../src/config.ts'
 import { lintAll, loadContext } from '../src/findings/lint.ts'
-import { isRisingToUpperLead } from '../src/otherteams/rise.ts'
+import { isCarriedOnAbove, isRisingToUpperLead } from '../src/otherteams/rise.ts'
 import { tellLeadOfFindings } from '../src/otherteams/tell.ts'
 import type { AgentMessageSend, BoardSource } from '../src/ports/index.ts'
 import { paths, writeJson, type Paths } from '../src/store.ts'
@@ -24,67 +24,116 @@ import { config as base, issue, NOW, snapshot } from './helpers.ts'
 const ABOVE = { team: 'core', name: 'CoreLead' }
 const settings = { ...alerts, leadSilentMinutes: 60, leadPushMinutes: 120 }
 const teamConfig = (extra: object = {}): Config => parseConfig({ ...base, techlead: 'Lead', members: [], alerts: settings, ...extra }) as Config
+const tells = (): Config => teamConfig({ otherTeams: { tell: true }, upperLead: ABOVE })
 const idle = (name: string): SessionSignal => ({ sessionId: `sess-${name}`, name, state: 'idle', since: minutesAgo(600), updatedAt: NOW.toISOString(), isAlive: true, nameSince: null })
 
-describe('what the lead of a team leaves unanswered', () => {
-  it('rises to the lead above first where the team tells it of its findings and its last try did not fail', () => {
-    const tells = { otherTeams: { tell: true }, upperLead: ABOVE }
-    assert.equal(isRisingToUpperLead(teamConfig(tells), null), true)
-    assert.equal(isRisingToUpperLead(teamConfig(tells), { keys: [] }), true)
-    assert.equal(isRisingToUpperLead(teamConfig(tells), { keys: [], problem: 'the node does not take it' }), false)
-    assert.equal(isRisingToUpperLead(teamConfig({ otherTeams: { tell: true } }), null), false)
-    assert.equal(isRisingToUpperLead(teamConfig({ upperLead: ABOVE }), null), false)
-    assert.equal(isRisingToUpperLead(teamConfig(), null), false)
+/** The state folders of a machine side by side: the team's own (`app`), and, when given, one named `above` whose configuration is the lead above's. The team's folder. */
+function machineWith(above: object | null): string {
+  const root = mkdtempSync(join(tmpdir(), 'scrum-rise-machine-'))
+  mkdirSync(join(root, 'app'), { recursive: true })
+  writeFileSync(join(root, 'app', 'config.json'), JSON.stringify({ ...base, techlead: 'Lead', members: [] }))
+  if (above !== null) {
+    mkdirSync(join(root, 'above'), { recursive: true })
+    writeFileSync(join(root, 'above', 'config.json'), JSON.stringify({ ...base, members: [], ...above }))
+  }
+  return join(root, 'app')
+}
+const carrying = { techlead: ABOVE.name, otherTeams: { enabled: true }, alerts: settings }
+
+describe('whether something carries on what the team tells the lead above', () => {
+  it('is a lead above, beside the team on this machine, that reads other teams and runs alerts', () => {
+    assert.equal(isCarriedOnAbove(machineWith(carrying), tells()), true)
   })
 
-  it('keeps the lead\'s findings and leaves out the owner\'s notices where it rises, for the silence and for a message of the owner', () => {
-    const tells = teamConfig({ otherTeams: { tell: true }, upperLead: ABOVE })
-    const input = { snapshot: snapshot([]), members: [], acks: [], dispatches: [], alerts: { ...EMPTY_ALERT_STATE, silent: { k: { since: minutesAgo(90), label: 'T-IDLE alice' } } }, talkUnanswered: [{ id: 'a'.repeat(32), participant: 'Lead', at: minutesAgo(45) }], now: NOW }
-    const rising = evaluateAlerts({ ...input, config: tells })
-    assert.deepEqual(rising.findings.map((finding) => finding.rule).toSorted(), ['M-LEAD-SILENT', 'M-OWNER-UNANSWERED'])
-    assert.deepEqual(rising.owner, [])
-    const alone = evaluateAlerts({ ...input, config: teamConfig() })
-    assert.equal(alone.owner.length, 2)
-    const failed = evaluateAlerts({ ...input, config: tells, leadTold: { keys: [], problem: 'x' } })
-    assert.equal(failed.owner.length, 2)
-    assert.equal(evaluateOwnerUnanswered([], tells, NOW).owner.length, 0)
+  it('is not, where the lead above runs no alerts, reads no other team, is another agent, or is not on this machine', () => {
+    assert.equal(isCarriedOnAbove(machineWith({ ...carrying, alerts: undefined }), tells()), false)
+    assert.equal(isCarriedOnAbove(machineWith({ ...carrying, alerts: { ...settings, enabled: false } }), tells()), false)
+    assert.equal(isCarriedOnAbove(machineWith({ ...carrying, otherTeams: undefined }), tells()), false)
+    assert.equal(isCarriedOnAbove(machineWith({ ...carrying, techlead: 'Someone' }), tells()), false)
+    assert.equal(isCarriedOnAbove(machineWith(null), tells()), false)
+  })
+
+  it('is not, where the team does not tell the lead above, or names none', () => {
+    assert.equal(isCarriedOnAbove(machineWith(carrying), teamConfig({ upperLead: ABOVE })), false)
+    assert.equal(isCarriedOnAbove(machineWith(carrying), teamConfig({ otherTeams: { tell: true } })), false)
+  })
+})
+
+describe('what the lead of a team leaves unanswered', () => {
+  it('rises to the lead above first where the team tells it, its last try did not fail, and something carries it on', () => {
+    assert.equal(isRisingToUpperLead(tells(), null, true), true)
+    assert.equal(isRisingToUpperLead(tells(), { keys: [] }, true), true)
+    assert.equal(isRisingToUpperLead(tells(), { keys: [], problem: 'the node does not take it' }, true), false)
+    assert.equal(isRisingToUpperLead(tells(), null, false), false)
+    assert.equal(isRisingToUpperLead(tells(), null, undefined), false)
+    assert.equal(isRisingToUpperLead(teamConfig({ otherTeams: { tell: true } }), null, true), false)
+    assert.equal(isRisingToUpperLead(teamConfig({ upperLead: ABOVE }), null, true), false)
+    assert.equal(isRisingToUpperLead(teamConfig(), null, true), false)
+  })
+
+  it('keeps the owner from the notice of the silence for its interval where it rises, and tells the owner then if the finding still stands', () => {
+    const silence = (minutes: number, isRising: boolean) => evaluateLeadSilent({ k: { since: minutesAgo(minutes), label: 'T-IDLE alice' } }, tells(), NOW, isRising)
+    assert.equal(silence(60, true).findings.length, 1)
+    assert.deepEqual(silence(60, true).owner, [])
+    assert.deepEqual(silence(179, true).owner, [])
+    assert.equal(silence(180, true).owner.length, 1)
+    assert.equal(silence(60, false).owner.length, 1)
+  })
+
+  it('never keeps the owner from a message of theirs that has no answer: it is told at its own minutes', () => {
+    const input = { snapshot: snapshot([]), members: [], acks: [], dispatches: [], alerts: EMPTY_ALERT_STATE, talkUnanswered: [{ id: 'a'.repeat(32), participant: 'Lead', at: minutesAgo(45) }], now: NOW, isLeadAboveCarrying: true }
+    const evaluation = evaluateAlerts({ ...input, config: tells() })
+    assert.deepEqual(evaluation.findings.map((finding) => finding.rule), ['M-OWNER-UNANSWERED'])
+    assert.equal(evaluation.owner.length, 1)
+  })
+
+  it('has the notice of the silence held back only where the finding rises, in the evaluation of the alerts', () => {
+    const input = { snapshot: snapshot([]), members: [], acks: [], dispatches: [], alerts: { ...EMPTY_ALERT_STATE, silent: { k: { since: minutesAgo(90), label: 'T-IDLE alice' } } }, now: NOW }
+    assert.deepEqual(evaluateAlerts({ ...input, config: tells(), isLeadAboveCarrying: true }).owner, [])
+    assert.equal(evaluateAlerts({ ...input, config: tells(), isLeadAboveCarrying: false }).owner.length, 1)
+    assert.equal(evaluateAlerts({ ...input, config: tells(), isLeadAboveCarrying: true, leadTold: { keys: [], problem: 'x' } }).owner.length, 1)
+    assert.equal(evaluateAlerts({ ...input, config: teamConfig(), isLeadAboveCarrying: true }).owner.length, 1)
+    assert.equal(evaluateAlerts({ ...input, config: tells(), isLeadAboveCarrying: true }).findings.length, 1)
   })
 })
 
 describe('a watch round of a team that tells the lead above', () => {
-  let p: Paths
   let sent: (readonly [string, string])[]
   const notify = (title: string, body: string): void => {
     sent.push([title, body])
   }
-  const step = (now: Date, config: Config) => {
-    saveSnapshot(p, { ...snapshot([issue(7, { status: 'In Progress', assignee: null })]), fetchedAt: now.toISOString() })
-    return alertStep(p, config, now, { notify, sessions: fakePorts().sessions, isLiaison: false })
+  const roundsOf = (stateDir: string, config: Config, minutes: readonly number[]): Paths => {
+    const p = paths(stateDir)
+    for (const at of minutes) {
+      saveSnapshot(p, { ...snapshot([issue(7, { status: 'In Progress', assignee: null })]), fetchedAt: minutesLater(at).toISOString() })
+      alertStep(p, config, minutesLater(at), { notify, sessions: fakePorts().sessions, isLiaison: false })
+    }
+    return p
   }
-  const leadFindings = (now: Date, config: Config): string[] => lintAll(loadContext(p, config, now, fakePorts().sessions)).active.filter((one) => one.rule === 'M-LEAD-SILENT').map((one) => one.rule)
-  const tells = teamConfig({ otherTeams: { tell: true }, upperLead: ABOVE })
+  const leadFindings = (p: Paths, config: Config, now: Date): string[] => lintAll(loadContext(p, config, now, fakePorts().sessions)).active.filter((one) => one.rule === 'M-LEAD-SILENT').map((one) => one.rule)
 
   beforeEach(() => {
-    p = paths(mkdtempSync(join(tmpdir(), 'scrum-lead-rises-')))
     sent = []
   })
 
-  it('tells the owner nothing of what its lead leaves unanswered, while the lead has the finding', () => {
-    step(NOW, tells)
-    step(minutesLater(61), tells)
-    assert.deepEqual(leadFindings(minutesLater(61), tells), ['M-LEAD-SILENT'])
+  it('tells the owner nothing for the interval while a lead above carries it on, though the lead has the finding, and tells the owner then', () => {
+    const config = tells()
+    const p = roundsOf(machineWith(carrying), config, [0, 61, 120, 179])
+    assert.deepEqual(leadFindings(p, config, minutesLater(179)), ['M-LEAD-SILENT'])
     assert.equal(sent.length, 0)
+    roundsOf(p.dir, config, [181])
+    assert.equal(sent.length, 1)
   })
 
-  it('tells the owner at once when the lead above cannot be told, and where the team does not tell it', () => {
-    writeJson(p.otherTold, { keys: [], problem: 'the node does not take it' })
-    step(NOW, tells)
-    step(minutesLater(61), tells)
+  it('tells the owner at the minutes of the silence where nothing carries it on, or the lead above could not be told', () => {
+    roundsOf(machineWith(null), tells(), [0, 61])
     assert.equal(sent.length, 1)
-    p = paths(mkdtempSync(join(tmpdir(), 'scrum-lead-rises-')))
-    step(NOW, teamConfig())
-    step(minutesLater(61), teamConfig())
+    roundsOf(machineWith({ ...carrying, alerts: undefined }), tells(), [0, 61])
     assert.equal(sent.length, 2)
+    const failed = machineWith(carrying)
+    writeJson(paths(failed).otherTold, { keys: [], problem: 'the node does not take it' })
+    roundsOf(failed, tells(), [0, 61])
+    assert.equal(sent.length, 3)
   })
 })
 

@@ -39,12 +39,11 @@ export type AlertInput = {
   readonly talkUnanswered?: readonly UnansweredMessage[]
   /** What the team kept of telling the lead above of its findings, for whether what its lead leaves unanswered rises there first */
   readonly leadTold?: LeadToldRecord | null
+  /** Whether a lead above on this machine reads this team's findings and runs alerts, so that what the lead leaves unanswered is carried on from there */
+  readonly isLeadAboveCarrying?: boolean
   readonly config: Config
   readonly now: Date
 }
-
-/** What the lead leaves unanswered reaches the owner at once, unless it rises to the lead above first: then the finding stays the lead's and the lead above carries it on. */
-const toTheOwnerUnless = (rises: boolean, evaluation: AlertEvaluation): AlertEvaluation => (rises ? { ...evaluation, owner: [] } : evaluation)
 
 const NOTHING: AlertEvaluation = { findings: [], owner: [] }
 
@@ -60,8 +59,7 @@ export function evaluateAlerts(input: AlertInput): AlertEvaluation {
   const red = evaluateMainRed(input.mainChecks ?? null, config, now, input.readerGate)
   const capacity = evaluateCapacity(input.ticketCapacity ?? null, config, now)
   const prompts = evaluateTicketPrompts(input.ticketSessions ?? [], config, now)
-  const rises = isRisingToUpperLead(config, input.leadTold)
-  const silent = toTheOwnerUnless(rises, evaluateLeadSilent(alerts.silent, config, now))
-  const unanswered = toTheOwnerUnless(rises, evaluateOwnerUnanswered(input.talkUnanswered ?? [], config, now))
+  const silent = evaluateLeadSilent(alerts.silent, config, now, isRisingToUpperLead(config, input.leadTold, input.isLeadAboveCarrying))
+  const unanswered = evaluateOwnerUnanswered(input.talkUnanswered ?? [], config, now)
   return { findings: [...stalls.findings, ...empties.findings, ...red.findings, ...capacity.findings, ...unanswered.findings, ...silent.findings], owner: [...stalls.owner, ...empties.owner, ...red.owner, ...capacity.owner, ...prompts.owner, ...unanswered.owner, ...silent.owner] }
 }
