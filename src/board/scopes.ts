@@ -3,6 +3,7 @@ import { basename, join } from 'node:path'
 import type { Config } from '../config.ts'
 import type { BoardSource } from '../ports/index.ts'
 import { logError, onceUnderLock, type Paths } from '../store.ts'
+import { orgUnitOf } from '../members/org-check.ts'
 import { readWholeCopy, sharedDir } from './shared.ts'
 
 /**
@@ -22,6 +23,8 @@ export type ScopeRecord = {
   readonly adoptsUnassigned: boolean
   /** The name the team's lead runs under, so that another team can tell whether that lead is running; absent from a record that was written before it was kept */
   readonly lead?: string
+  /** The unit of the org definition the team is (what agent messages to its lead are addressed to); absent from a record written before it was kept */
+  readonly unit?: string
   /** The values the board copy this team last saw has in its team field, with how many items carry each (an item with no value is not counted) */
   readonly teams: Readonly<Record<string, number>>
 }
@@ -49,7 +52,7 @@ const isRecord = (value: unknown): value is ScopeRecord => {
     (one.key === null || typeof one.key === 'string') && typeof one.name === 'string' &&
     typeof one.at === 'string' && !Number.isNaN(Date.parse(one.at)) &&
     (one.field === null || typeof one.field === 'string') && (one.value === null || typeof one.value === 'string') &&
-    typeof one.adoptsUnassigned === 'boolean' && (one.lead === undefined || typeof one.lead === 'string') && isCounts(one.teams)
+    typeof one.adoptsUnassigned === 'boolean' && (one.lead === undefined || typeof one.lead === 'string') && (one.unit === undefined || typeof one.unit === 'string') && isCounts(one.teams)
   )
 }
 
@@ -91,6 +94,7 @@ export function noteScope(p: Paths, config: Config, source: BoardSource, now: Da
       value: config.team?.value ?? null,
       adoptsUnassigned: config.team?.adoptsUnassigned === true,
       lead: config.techlead,
+      ...(orgUnitOf(config) === null ? {} : { unit: orgUnitOf(config) as string }),
       teams: copy === null ? {} : teamValuesOf(copy.board.items),
     }
     onceUnderLock(scopesPath(directory), () => {

@@ -48,6 +48,7 @@ import { readMemberSources, type MemberSource } from '../members/funding.ts'
 import { lintGraphqlAllowance, lintGraphqlUse } from '../board/allowance.ts'
 import { readUse, summarizeUse, type UseSummary } from '../board/graphql-use.ts'
 import { isLeadSeen, routeToTeams } from '../board/finding-teams.ts'
+import { addressTickets } from '../tickets/addressee.ts'
 import { lintScopes } from '../board/scope-lint.ts'
 import { readScopes, type ScopesRead } from '../board/scopes.ts'
 import { sharedDir } from '../board/shared.ts'
@@ -238,7 +239,7 @@ export function lintAll(ctx: LintContext): LintResult {
     ...lintDoingUntouched(ctx.snapshot, ctx.stateMarks ?? [], ctx.config, ctx.now, new Set([...itemsHeldBySession([...(ctx.ticketSessions ?? []), ...(ctx.otherTeamsTicketSessions ?? [])], snapshot), ...(ctx.remoteHeld ?? [])])),
     ...lintDecisionsWithoutRequest(snapshot, ctx.orgRequests ?? ctx.requests ?? [], ctx.config),
   ], ctx.snapshot ?? null, ctx.scopes ?? null, ctx.stateDir ?? '', ctx.now, ctx.isLeadSeen ?? (() => false))
-  const findings = [
+  const unaddressed = [
     ...ofItems,
     ...lintFreshness(ctx.snapshot, ctx.refreshFailure ?? null, ctx.config, ctx.now),
     ...lintTeamValue(ctx.refreshFailure ?? null),
@@ -294,6 +295,8 @@ export function lintAll(ctx: LintContext): LintResult {
     ...(ctx.otherTeams ?? []),
     ...lintLeadTold(ctx.leadTold ?? null, ctx.config),
   ]
+  // A finding about a ticket that is for another team says so, and carries that team: its lead is told (the finding stays with the team that started the session and holds its records).
+  const findings = addressTickets(unaddressed, ctx.ticketSessions ?? [], ctx.snapshot ?? null, ctx.config.team?.value ?? null)
   // While the weekly budget is used the harness holds back new work on purpose, so an idle member is no finding.
   // The lead's freeze of new work holds work back in the same way: members that are idle under it are idle on purpose.
   const isHeld = ctx.budget?.team.state === 'over' || activeFreeze(ctx.freeze, ctx.now) !== null

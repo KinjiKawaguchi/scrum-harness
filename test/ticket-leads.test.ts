@@ -1,0 +1,136 @@
+import { afterEach, beforeEach, describe, it } from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { saveSnapshot } from '../src/board/snapshot.ts'
+import { parseConfig, type Config } from '../src/config.ts'
+import { tellTicketLeads } from '../src/otherteams/ticket-leads.ts'
+import type { AgentMessageOutcome, AgentMessageSend } from '../src/ports/index.ts'
+import { paths, writeJson, type Paths } from '../src/store.ts'
+import type { TicketSession } from '../src/tickets/sessions.ts'
+import { fakePorts } from './fake-ports.ts'
+import { config as base, issue, NOW, snapshot } from './helpers.ts'
+import { world as talkWorld } from './talk-fixture.ts'
+
+const config: Config = parseConfig({
+  ...base,
+  techlead: 'Lead',
+  members: ['Alice'],
+  orgUnit: 'app',
+  otherTeams: { tell: true },
+  runtime: { talk: { enabled: true, rootKey: talkWorld().root.publicKey, owner: 'alice', org: 'acme', team: 'app' } },
+  launch: { tmuxSession: 'team', members: { Lead: { dir: '/x' }, Alice: { dir: '/x' } }, ticket: { worktrees: '/w', repos: { 'example-org/app': '/r' }, agent: 'AppWorker', maxSessions: 4, machines: { box: { hostname: 'box-1', keys: { agency: '/opt/agency/bin/agency', dir: '/keys' } } } } },
+}) as Config
+
+const ago = (minutes: number): string => new Date(NOW.getTime() - minutes * 60_000).toISOString()
+const items = [issue(100, { team: 'web', status: 'Next' }), issue(1, { team: null, epic: 'app#100', status: 'In Progress' }), issue(2, { team: null, status: 'In Progress' })]
+const session = (number: number, over: Partial<TicketSession> = {}): TicketSession => ({ name: `app-${number}`, ticket: { repo: 'app', number }, branch: 'b', base: 'main', worktree: '/w', startedAt: ago(300), deadSince: ago(20), deadReason: 'refused', ...over })
+
+let previous: string | undefined
+let shared: string
+let root: string
+let own: Paths
+let web: Paths
+beforeEach(() => {
+  previous = process.env.SCRUM_SHARED_DIR
+  root = mkdtempSync(join(tmpdir(), 'scrum-ticket-leads-'))
+  shared = join(root, 'shared')
+  mkdirSync(shared, { recursive: true })
+  process.env.SCRUM_SHARED_DIR = shared
+  own = paths(join(root, 'own'))
+  web = paths(join(root, 'web'))
+  for (const p of [own, web]) mkdirSync(join(p.dir, 'cache'), { recursive: true })
+  saveSnapshot(own, { ...snapshot(items), fetchedAt: NOW.toISOString() })
+  writeJson(own.ticketSessions, [session(1), session(2)])
+  writeScopes()
+  seen('WebLead', 30)
+})
+afterEach(() => {
+  if (previous === undefined) delete process.env.SCRUM_SHARED_DIR
+  else process.env.SCRUM_SHARED_DIR = previous
+})
+
+const record = (over: object) => ({ key: 'k', name: 'x', at: NOW.toISOString(), field: 'Team', value: 'web', adoptsUnassigned: false, lead: 'WebLead', unit: 'web-unit', teams: {}, ...over })
+function writeScopes(webOver: object = {}): void {
+  writeFileSync(join(shared, 'scopes.json'), JSON.stringify({ version: 1, records: { [own.dir]: record({ field: null, value: null, lead: 'Lead', unit: 'app' }), [web.dir]: record(webOver) } }))
+}
+function seen(name: string, minutesAgo: number): void {
+  mkdirSync(dirname(web.memberStates), { recursive: true })
+  writeFileSync(web.memberStates, `${JSON.stringify({ at: ago(minutesAgo), sessionId: `s-${name}`, name, state: 'busy' })}\n`)
+}
+function tell(sent: AgentMessageSend[], answer: () => AgentMessageOutcome = () => ({ kind: 'taken', id: 'm', state: 'delivered' }), cfg: Config = config, at: Date = NOW): string | null {
+  const ports = fakePorts({ agentMessages: { send: (message) => (sent.push(message), answer()) } })
+  return tellTicketLeads(own, cfg, ports, at, 'box-1', shared)
+}
+
+describe('the lead of the team a ticket is for is told of the findings of the ticket', () => {
+  it('once, by an agent message to the lead the team\'s record names, in the unit the record names, and only of the tickets that are for that team', () => {
+    const sent: AgentMessageSend[] = []
+    assert.equal(tell(sent), null)
+    assert.equal(sent.length, 1)
+    assert.equal(sent[0]?.toTeam, 'web-unit')
+    assert.equal(sent[0]?.to, 'WebLead')
+    assert.match(sent[0]?.text ?? '', /tickets that are for team web/)
+    assert.match(sent[0]?.text ?? '', /M-TICKET-DEAD app-1/)
+    assert.doesNotMatch(sent[0]?.text ?? '', /app-2/)
+  })
+
+  it('and not the lead of another team that runs on this machine', () => {
+    const api = paths(join(root, 'api'))
+    mkdirSync(dirname(api.memberStates), { recursive: true })
+    writeFileSync(api.memberStates, `${JSON.stringify({ at: ago(10), sessionId: 's-ApiLead', name: 'ApiLead', state: 'busy' })}\n`)
+    writeFileSync(join(shared, 'scopes.json'), JSON.stringify({ version: 1, records: { [own.dir]: record({ field: null, value: null, lead: 'Lead', unit: 'app' }), [api.dir]: record({ value: 'api', lead: 'ApiLead', unit: 'api-unit' }), [web.dir]: record({}) } }))
+    const sent: AgentMessageSend[] = []
+    tell(sent)
+    assert.deepEqual(sent.map((one) => `${one.toTeam} ${one.to}`), ['web-unit WebLead'])
+  })
+
+  it('not again at the next refresh, and again when what the finding says changes or it is gone and comes back', () => {
+    const sent: AgentMessageSend[] = []
+    tell(sent)
+    tell(sent, undefined, config, new Date(NOW.getTime() + 60_000))
+    assert.equal(sent.length, 1)
+    writeJson(own.ticketSessions, [session(1, { deadReason: 'refused again' }), session(2)])
+    tell(sent)
+    assert.equal(sent.length, 2)
+    writeJson(own.ticketSessions, [session(2)])
+    tell(sent)
+    writeJson(own.ticketSessions, [session(1), session(2)])
+    tell(sent)
+    assert.equal(sent.length, 3)
+  })
+
+  it('again at the next refresh where the node did not take the message, and the line says why', () => {
+    const sent: AgentMessageSend[] = []
+    const said = tell(sent, () => ({ kind: 'unreachable', reason: 'no node' }))
+    assert.match(said ?? '', /could not be told/)
+    tell(sent)
+    assert.equal(sent.length, 2)
+  })
+
+  it('not where no session of the lead was seen in the last day, or the record names no lead or unit, or the team is not on this board, or the records cannot be read', () => {
+    seen('WebLead', 25 * 60)
+    for (const [over, why] of [[{}, 'lead not seen'], [{ lead: undefined }, 'no lead'], [{ unit: undefined }, 'no unit'], [{ key: 'other' }, 'another board'], [{ at: ago(25 * 60) }, 'stale']] as const) {
+      if (why === 'lead not seen') writeScopes(over)
+      else {
+        seen('WebLead', 30)
+        writeScopes(over)
+      }
+      const sent: AgentMessageSend[] = []
+      tell(sent)
+      assert.equal(sent.length, 0, why)
+    }
+    seen('WebLead', 30)
+    writeFileSync(join(shared, 'scopes.json'), '{')
+    const sent: AgentMessageSend[] = []
+    tell(sent)
+    assert.equal(sent.length, 0, 'unreadable')
+  })
+
+  it('not unless the team is set to tell', () => {
+    const sent: AgentMessageSend[] = []
+    tell(sent, undefined, { ...config, otherTeams: { enabled: false, tell: false } })
+    assert.equal(sent.length, 0)
+  })
+})

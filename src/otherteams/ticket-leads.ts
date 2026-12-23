@@ -1,0 +1,76 @@
+import { createHash } from 'node:crypto'
+import { isLeadSeen } from '../board/finding-teams.ts'
+import { readScopes, type ScopeRecord } from '../board/scopes.ts'
+import { sharedDir } from '../board/shared.ts'
+import type { Config } from '../config.ts'
+import { lintAll, loadContext } from '../findings/lint.ts'
+import { atLeast, type Finding } from '../findings/types.ts'
+import { orgUnitOf } from '../members/org-check.ts'
+import type { Ports } from '../ports/index.ts'
+import { onceUnderLock, readJson, writeJson, type Paths } from '../store.ts'
+import { localKeyPlanOf } from '../tickets/lead-notice.ts'
+import { sendProblemOf } from '../talk/send-problem.ts'
+import { basename } from 'node:path'
+import { findingLine, oneLine } from './tell.ts'
+
+/** What was told of each finding of a team's tickets, by the key of the finding: the fingerprint of what it said, so that one that is changed is told again and one that is not is told once. */
+type TicketToldRecord = Readonly<Record<string, string>>
+
+const NAMED = 5
+const MOST_CHARS = 1500
+const fingerprint = (finding: Finding): string => createHash('sha256').update(`${finding.team ?? ''}\n${finding.message}`).digest('hex').slice(0, 16)
+
+/** The record of the team whose scope is `team` that has a lead running on this machine and a unit to write to, on the board this team reads, or null. */
+function recordOfRunningLead(read: ReturnType<typeof readScopes>, dir: string, team: string, now: Date): { readonly dir: string; readonly record: ScopeRecord } | null {
+  if (read.status !== 'ok') return null
+  const own = read.records.get(dir)
+  if (own === undefined || own.key === null) return null
+  for (const [other, one] of read.records) {
+    const isFresh = now.getTime() - Date.parse(one.at) <= 24 * 3_600_000
+    if (other !== dir && one.key === own.key && one.value === team && isFresh && one.lead !== undefined && one.unit !== undefined && isLeadSeen(other, one.lead, now)) return { dir: other, record: one }
+  }
+  return null
+}
+
+function textFor(team: string, from: string, machine: string, findings: readonly Finding[]): string {
+  const more = findings.length > NAMED ? [`- and ${findings.length - NAMED} more`] : []
+  const lines = [`Team ${oneLine(from, 60)} (on ${oneLine(machine, 40)}) has ${findings.length} new finding${findings.length === 1 ? '' : 's'} of high or medium severity about tickets that are for team ${oneLine(team, 60)}:`, ...findings.slice(0, NAMED).map((finding) => findingLine(from, finding)), ...more]
+  return lines.join('\n').slice(0, MOST_CHARS)
+}
+
+/**
+ * At a refresh: tells the lead of a team of the new findings of this team's tickets that are for that team (`finding.team`: the team value its Epic, or the ticket itself, has on the
+ * board), by one agent message written as this team's Worker with its key on this machine. The finding stays here, with the team that started the session. The lead is told when the
+ * finding appears and when what it says changes, and not at every refresh: what was told is kept by the fingerprint of the finding. A finding that is gone is forgotten, so one that arises
+ * again is told again. The lead must be running on this machine (a team of the machine has that team value as its scope, and a session of its lead was seen lately); otherwise nothing is sent,
+ * and the finding is the one this team's own lint shows. Nothing is done unless `otherTeams.tell` is on. The line to tell when a message could not be sent, else null.
+ */
+export function tellTicketLeads(p: Paths, config: Config, ports: Ports, now: Date, machine: string, directory: string | null = sharedDir()): string | null {
+  if (config.otherTeams?.tell !== true || directory === null) return null
+  return onceUnderLock(p.ticketTold, () => tellUnderLock(p, config, ports, now, machine, directory))
+}
+
+function tellUnderLock(p: Paths, config: Config, ports: Ports, now: Date, machine: string, directory: string): string | null {
+  const told = readJson<TicketToldRecord>(p.ticketTold, {})
+  const current = lintAll(loadContext(p, config, now, ports.sessions)).active.filter(atLeast('medium')).filter((finding) => finding.team !== undefined)
+  const scopes = readScopes(directory)
+  const stillThere = new Set(current.map((finding) => finding.key))
+  const kept: Record<string, string> = Object.fromEntries(Object.entries(told).filter(([key]) => stillThere.has(key)))
+  const key = localKeyPlanOf(config, machine)
+  const from = orgUnitOf(config) ?? basename(p.dir)
+  const lines: string[] = []
+  for (const team of [...new Set(current.map((finding) => finding.team as string))].toSorted()) {
+    const fresh = current.filter((finding) => finding.team === team && told[finding.key] !== fingerprint(finding))
+    const target = fresh.length === 0 ? null : recordOfRunningLead(scopes, p.dir, team, now)
+    if (target === null) continue
+    if ('problem' in key) {
+      lines.push(`The lead of ${team} could not be told of ${fresh.length} finding${fresh.length === 1 ? '' : 's'} of tickets that are for it: ${key.problem}`)
+      continue
+    }
+    const outcome = ports.agentMessages.send({ key, toTeam: target.record.unit as string, to: target.record.lead as string, text: textFor(team, from, machine, fresh) })
+    if (outcome.kind === 'taken') for (const finding of fresh) kept[finding.key] = fingerprint(finding)
+    else lines.push(`The lead of ${team} could not be told of ${fresh.length} finding${fresh.length === 1 ? '' : 's'} of tickets that are for it (tried again at the next refresh): ${sendProblemOf(outcome)}`)
+  }
+  writeJson(p.ticketTold, kept)
+  return lines.length === 0 ? null : lines.join('\n')
+}
