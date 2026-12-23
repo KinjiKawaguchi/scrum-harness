@@ -56,6 +56,15 @@ describe('the pull requests that carry the handoff label and pass the check', ()
     assert.deepEqual(none(world(), [pull({ labels: [] })]), {})
     assert.deepEqual(none(world({ pull: { ...facts, labels: [] } }), [pull()]), {})
   })
+  it('keeps nothing for a pull request a person holds by the hold label, whether its go stands or not', () => {
+    const held = { ...facts, labels: ['merge-ready', 'hold'] }
+    for (const comments of [[go(101)], [go(99)]]) {
+      const path = state()
+      refresh(world({ pull: held, comments }), [pull({ labels: held.labels })], path)
+      assert.deepEqual(ready(path), {})
+      assert.deepEqual(misordered(path), {})
+    }
+  })
   it('leaves out one whose go was written after the label, and tells it apart as misordered, with the two times', () => {
     const path = state()
     refresh(world({ events: [label(100)], comments: [go(99)] }), [pull()], path)
