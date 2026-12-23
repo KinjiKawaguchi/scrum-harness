@@ -259,14 +259,22 @@ function printsOnlyItsHelp(rest: readonly string[]): boolean {
   return rest.length === at + 2 && HELP_FLAGS.has(rest[at + 1] as string)
 }
 
-const signs = (words: readonly string[]): boolean => {
-  if (isTextTool(words)) return false
-  return words.some((word, index) => {
-    if (basename(word) !== 'agency' && !(index === 0 && isSubstituted(word))) return false
+const SIGNS_REASON = 'it signs with a key kept in a file, which would make the words of the owner appear'
+const SUBSTITUTED_REASON = 'a word named agency is followed by an argument that is decided when the line runs, so it cannot be told whether this signs: write the argument out'
+
+/** Why a command is refused for signing, or null: the subcommand names a signing call (SIGNS_REASON), or it is filled in at run time, so it may (SUBSTITUTED_REASON). */
+const signingReason = (words: readonly string[]): string | null => {
+  if (isTextTool(words)) return null
+  let reason: string | null = null
+  words.forEach((word, index) => {
+    if (basename(word) !== 'agency' && !(index === 0 && isSubstituted(word))) return
     const rest = words.slice(index + 1)
+    if (printsOnlyItsHelp(rest)) return
     const subcommand = agencySubcommand(rest)
-    return (SIGNING_COMMANDS.has(subcommand) || isFilledIn(subcommand)) && !printsOnlyItsHelp(rest)
+    if (SIGNING_COMMANDS.has(subcommand)) reason = SIGNS_REASON
+    else if (isFilledIn(subcommand)) reason ??= SUBSTITUTED_REASON
   })
+  return reason
 }
 
 /** What a write is judged against: whether a word of a command names it, and the spellings by which an interpreter's code would. */
@@ -471,7 +479,8 @@ function bashReason(source: string, p: Paths, scope: GuardScope, startCwd: strin
     if (isRuntimeGuarded && runsRuntime(words)) return "it calls the harness's runtime command, which the node alone uses"
     if (isRuntimeGuarded && !isTextTool(words) && words.some((word) => SOCKET_TOOLS.has(basename(word))) && words.some((word) => word.includes('.runtime.so'))) return "it talks to the harness's runtime socket, which the node alone uses"
     if (!scope.isStoreGuarded) continue
-    if (signs(words)) return 'it signs with a key kept in a file, which would make the words of the owner appear'
+    const signing = signingReason(words)
+    if (signing !== null) return signing
     if (readsCodeFromInput(words) && inputNamesFile()) return CODE_REASON
     if (writesStore(command, words, p, cwd, false, reassigned)) return namesFileInCode(words) ? CODE_REASON : "it writes the harness's configuration or its message store"
     if (scope.refusesUnknownTargets === true && writesStore(command, words, p, cwd, true, reassigned)) return 'it writes to a path that a variable or a substitution decides, which can be any file: write the path out'
