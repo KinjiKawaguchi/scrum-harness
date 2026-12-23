@@ -78,6 +78,24 @@ describe('what the guard keeps an agent from while the owner\'s messages are on'
       assert.notEqual(selfGuardReason(bash(command), p), null, command)
   })
 
+  it('says that an argument is decided when the line runs when that is why a line with the word agency is refused, and that it signs only when the subcommand is a signing one', () => {
+    const substituted = /decided when the line runs/
+    for (const command of [
+      'gh issue close 12 -R acme/agency --comment "$(cat /work/note.txt)"',
+      'gh issue close 12 -R acme/agency --comment "$(cat /work/note.txt)" && gh issue view 12 -R acme/agency && gh pr list -R acme/agency',
+      'gh issue comment 12 -R acme/agency --body "$(cat /work/note.txt)"',
+      'agency "$(cat /work/sub.txt)"',
+    ]) {
+      const reason = selfGuardReason(bash(command), p)
+      assert.match(reason ?? '', substituted, command)
+      assert.doesNotMatch(reason ?? '', /signs with a key/, command)
+    }
+    for (const command of ['agency decide --org acme --target r-1', 'gh issue view 12 -R acme/agency; agency decide 5', 'agency device-add --org acme; agency "$(cat /work/sub.txt)"']) {
+      assert.match(selfGuardReason(bash(command), p) ?? '', /signs with a key/, command)
+    }
+    for (const command of ['gh issue comment 12 -R acme/agency --body-file /work/note.txt', 'gh issue view 12 -R acme/agency', 'echo "$(cat /work/note.txt)"']) assert.equal(selfGuardReason(bash(command), p), null, command)
+  })
+
   it('refuses a write of the ticket session records, which the org chart reads, by a command or by a file tool', () => {
     for (const command of [`echo '[]' > ${p.ticketSessions}`, `cp /tmp/x ${p.ticketSessions}`, 'echo x > "$SCRUM_STATE_DIR/cache/ticket-sessions.json"'])
       assert.notEqual(selfGuardReason(bash(command), p), null, command)
