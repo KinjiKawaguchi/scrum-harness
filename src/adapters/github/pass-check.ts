@@ -42,7 +42,7 @@ export function githubPassCheck(run: GhRun): PassCheckSource {
       const found = linesOf(run, `repos/${repo}/issues/${number}/events?per_page=100`, '.[] | select(.event == "labeled" or .event == "head_ref_force_pushed") | {event: .event, label: (.label.name // ""), at: .created_at, actor: (.actor.login // "")} | @json')
       if (found === null) return null
       return found.flatMap((one): PullEvent[] => {
-        const kind = one.event === 'head_ref_force_pushed' ? 'force' : one.label === label ? 'label' : null
+        const kind = one.event === 'head_ref_force_pushed' ? 'force' : text(one.label).toLowerCase() === label.toLowerCase() ? 'label' : null
         return kind === null || !TIME.test(text(one.at)) ? [] : [{ kind, at: text(one.at), actor: text(one.actor) }]
       })
     },
