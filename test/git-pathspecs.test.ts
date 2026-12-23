@@ -82,3 +82,38 @@ describe('gitPathsFrom', () => {
     assert.equal(gitPathsFrom([]), null)
   })
 })
+
+describe('the name git stands for another program in the same line', () => {
+  /** Words that, put in front of a git line, give the name to something else, built from their parts. */
+  const BODY = 'shift 2; "$@"'
+  const STAND_INS: readonly string[] = [
+    `git() { ${BODY}; }`,
+    `git () { ${BODY}; }`,
+    `function git { ${BODY}; }`,
+    `function git() { ${BODY}; }`,
+    `git() ( ${BODY} )`,
+    'PATH=$PWD:$PATH',
+    'export PATH=$PWD:$PATH',
+    'hash git=$PWD/git',
+  ]
+  const JOINERS: readonly string[] = ['; ', ' && ', '\n']
+
+  it('keeps the words behind the -- read as names of programs', () => {
+    for (const standIn of STAND_INS) for (const joiner of JOINERS) for (const sub of ['log', 'diff']) {
+      const command = `${standIn}${joiner}git ${sub} -- ${PATHS[2]}`
+      assert.equal(isRefused(command), true, command)
+    }
+    for (const front of ['env PATH=$PWD:$PATH git', './git', 'PATH=$PWD:$PATH git']) assert.equal(isRefused(`${front} log -- ${PATHS[2]}`), true, front)
+  })
+
+  it('cuts the line only when each command is git with a subcommand, a cd, or a tool that only shows text', () => {
+    const SAFE_AFTER: readonly string[] = ['', ' | head', ' | head -n 5', ' | grep x', ' | wc -l', ' > out.txt']
+    const SAFE_BEFORE: readonly string[] = ['', 'cd /work/app && ', 'env git ', 'command git ']
+    for (const before of SAFE_BEFORE) for (const after of SAFE_AFTER) {
+      const git = before.endsWith('git ') ? before : `${before}git `
+      assert.equal(isRefused(`${git}diff -- ${PATHS[0]}${after}`), false, `${before}|${after}`)
+    }
+    for (const unsafe of [' | sed s/a/b/', ' | xargs echo', ' | sh']) assert.equal(isRefused(`git diff -- ${PATHS[2]}${unsafe}`), true, unsafe)
+    assert.equal(isRefused(`for f in a; do git diff -- ${PATHS[2]}; done`), true)
+  })
+})

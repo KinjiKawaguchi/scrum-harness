@@ -149,7 +149,7 @@ describe('a redirection that has a pattern after it and no command before it, or
 
   it('is a process substitution, and a word of the command, after an operator of one character', () => {
     for (const operator of ['<', '>', '=']) {
-      const [command] = simpleCommands(`agency --org ${operator}(x) decide 5`)
+      const command = simpleCommands(`agency --org ${operator}(x) decide 5`).find((one) => one.words[0] === 'agency')
       assert.deepEqual(command?.words.slice(0, 2), ['agency', '--org'], operator)
       assert.equal(command?.expanding?.includes(2), true, operator)
       assert.match(guarded(`agency --org ${operator}(x) decide 5`) ?? '', /decided when the line runs|signs with a key/, operator)

@@ -269,10 +269,23 @@ const nonOptions = (words: readonly string[]): readonly string[] => words.filter
  * The words of a command that can be names of programs: without the paths that follow the `--` of a git line that only shows what is in the repository, since those are
  * names of files, whatever they look like. The checks of files and of keys are made on all the words.
  */
-function programWords(words: readonly string[]): readonly string[] {
-  if (basename(words[0] ?? '') !== 'git') return words
+function programWords(words: readonly string[], isGitItself: boolean): readonly string[] {
+  if (!isGitItself || basename(words[0] ?? '') !== 'git') return words
   const from = gitPathsFrom(words.slice(1))
   return from === null ? words : words.slice(0, from + 1)
+}
+
+/**
+ * Whether `git` is git in the whole line: each of its commands is git with a subcommand, a `cd` or a tool that only shows text. Anything else (a function, an alias, a
+ * variable such as `PATH`, a program that runs what it reads) can make the name stand for another program, or run the paths that git prints.
+ */
+function runsGitItself(commands: readonly SimpleCommand[]): boolean {
+  return commands.every(({ words }) => {
+    const own = ['env', 'command'].includes(words[0] ?? '') ? words.slice(1) : words
+    if (own.length === 0) return true
+    if (own[0] === 'git' || own[0] === '/usr/bin/git') return own.length > 1
+    return own.length > 1 ? own[0] === 'cd' || TEXT_TOOLS.has(own[0] as string) : ['cat', 'head', 'tail', 'wc', 'sort', 'ls', 'true', 'pwd'].includes(own[0] as string)
+  })
 }
 
 /** Whether a subcommand is one of the runtime's, or is a word the line does not show (a variable or a substitution can stand for any of them). */
@@ -513,6 +526,7 @@ function bashReason(source: string, p: Paths, scope: GuardScope, startCwd: strin
   const isRuntimeGuarded = scope.isRuntimeGuarded ?? scope.isStoreGuarded
   const commands = allCommands(source)
   const reassigned = reassignedIn(commands)
+  const isGitItself = runsGitItself(commands)
   // A word that can move the working folder where the reading does not follow (a file run in this shell, a function, an `eval`) leaves it unknown for the whole line.
   const isFolderUnknown = commands.some(movesFolderUntraceably) || /[A-Za-z_][\w.-]*\s*\(\s*\)/.test(source)
   const folders = new Map<string, string | null>([['', isFolderUnknown ? UNTRACED : startCwd]])
@@ -544,10 +558,10 @@ function bashReason(source: string, p: Paths, scope: GuardScope, startCwd: strin
     if (scope.project !== undefined && writesProject(command, words, scope.project, p, knownCwd)) return PROJECT_REASON
     if ((isRuntimeGuarded || scope.isStoreGuarded) && retargetsCommands(command.words)) return 'it changes what a name runs or how a command line is read, which ordinary work does not'
     if ((isRuntimeGuarded || scope.isStoreGuarded) && takesSubcommandFromInput(command.words)) return "its subcommand comes from its input, so it may be the runtime's or a signing call, which are refused"
-    if (isRuntimeGuarded && runsRuntime(programWords(words), isExpanding)) return "it calls the harness's runtime command, which the node alone uses"
+    if (isRuntimeGuarded && runsRuntime(programWords(words, isGitItself), isExpanding)) return "it calls the harness's runtime command, which the node alone uses"
     if (isRuntimeGuarded && !isTextTool(words) && words.some((word) => SOCKET_TOOLS.has(basename(word))) && words.some((word) => word.includes('.runtime.so'))) return "it talks to the harness's runtime socket, which the node alone uses"
     if (!scope.isStoreGuarded) continue
-    const signing = signingReason(programWords(words), isExpanding)
+    const signing = signingReason(programWords(words, isGitItself), isExpanding)
     if (signing !== null) return signing
     if (readsCodeFromInput(words) && inputNamesFile()) return CODE_REASON
     if (writesStore(command, words, p, cwd, false, reassigned)) return namesFileInCode(words) ? CODE_REASON : "it writes the harness's configuration or its message store"
