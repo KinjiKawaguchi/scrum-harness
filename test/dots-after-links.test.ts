@@ -78,6 +78,15 @@ describe('a path with `..` behind a link to a folder', () => {
     }
   })
 
+  it('reaches a file that only the reading as text names, as the file tools and some programs read it', () => {
+    // By the text `fd/../../home` is the guarded folder; by the disk it is a folder under `far`.
+    const key = 'fd/../../home/keys/one.key'
+    const file = 'fd/../../home/state/config.json'
+    for (const tool of ['Read', 'Grep', 'Glob', 'Write', 'Edit']) assert.notEqual(selfGuardReason({ tool_name: tool, cwd: work, tool_input: { [tool === 'Grep' || tool === 'Glob' ? 'path' : 'file_path']: `${work}/${key}` } }, p, { isStoreGuarded: true, isRuntimeGuarded: true, keys: scope }), null, tool)
+    for (const tool of ['Write', 'Edit']) assert.notEqual(toolJudged(tool, `${work}/${file}`), null, tool)
+    for (const line of [`git grep --no-index -h made -- ${key}`, `grep -r made fd/../../home`, `cat ${work}/${key}`, `cp /dev/null ${file}`, `echo x > ${work}/${file}`]) assert.notEqual(judged(line), null, line)
+  })
+
   it('reaches the folder that an unpacking is put in', () => {
     assert.notEqual(judged(`tar -x -C ${up('state')} -f a.tar`), null)
     assert.equal(judged(`tar -x -C ${up('other')} -f a.tar`), null)

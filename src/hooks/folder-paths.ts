@@ -31,6 +31,14 @@ export function resolved(folder: string, path: string): string {
   return current === '' ? '/' : current
 }
 
+/**
+ * Every path a word may name from the folder: as the disk reads it, and with `..` taken out as text. The shell hands the word to the disk as it is, while the file tools, and programs that make
+ * a path absolute first, take `..` out as text before they open it. The guard does not know which of the two reads a word, so a file is guarded when either of them names it.
+ */
+export function readingsOf(folder: string, path: string): readonly string[] {
+  return [...new Set([resolved(folder, path), resolve(folder, path)])]
+}
+
 /** Whether a word has a pattern or braces in a part in front of a `..`: the folders it stands for may be links, and the disk goes up from where one of them leads, which is not known. */
 export function hasPatternBeforeDots(word: string): boolean {
   const parts = word.split('/')
