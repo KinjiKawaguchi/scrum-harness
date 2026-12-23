@@ -8,7 +8,7 @@ import { KEY_REASON, keysReason, type KeyTools } from './key-guard.ts'
 import { hasPattern, patternReaches } from './pattern-reach.ts'
 import { bracesExpanded, MOST_WORDS } from './spelled-names.ts'
 import { allCommands, effective, executedByFind, isInterpreter, SHELLS, TEXT_TOOLS, unwrap, WRITES_ANY, WRITES_LAST } from './command-reach.ts'
-import { gitSubcommand } from './git-commands.ts'
+import { gitPathsFrom, gitSubcommand } from './git-commands.ts'
 import { setsCodeLoading } from './loading-variables.ts'
 import { isSubstituted, type SimpleCommand } from './shell-words.ts'
 import { changesOrRuns, isMerelyRead } from './code-reads.ts'
@@ -264,6 +264,16 @@ function movedTo(words: readonly string[], p: Paths, cwd: string | null, reassig
 
 const nonOptions = (words: readonly string[]): readonly string[] => words.filter((word) => !word.startsWith('-'))
 
+
+/**
+ * The words of a command that can be names of programs: without the paths that follow the `--` of a git line that only shows what is in the repository, since those are
+ * names of files, whatever they look like. The checks of files and of keys are made on all the words.
+ */
+function programWords(words: readonly string[]): readonly string[] {
+  if (basename(words[0] ?? '') !== 'git') return words
+  const from = gitPathsFrom(words.slice(1))
+  return from === null ? words : words.slice(0, from + 1)
+}
 
 /** Whether a subcommand is one of the runtime's, or is a word the line does not show (a variable or a substitution can stand for any of them). */
 /** A word that a program fills in when it runs the command (`{}` of `find -exec` and `xargs -I{}`), so that what it is cannot be told from the text, like a substitution. */
@@ -534,10 +544,10 @@ function bashReason(source: string, p: Paths, scope: GuardScope, startCwd: strin
     if (scope.project !== undefined && writesProject(command, words, scope.project, p, knownCwd)) return PROJECT_REASON
     if ((isRuntimeGuarded || scope.isStoreGuarded) && retargetsCommands(command.words)) return 'it changes what a name runs or how a command line is read, which ordinary work does not'
     if ((isRuntimeGuarded || scope.isStoreGuarded) && takesSubcommandFromInput(command.words)) return "its subcommand comes from its input, so it may be the runtime's or a signing call, which are refused"
-    if (isRuntimeGuarded && runsRuntime(words, isExpanding)) return "it calls the harness's runtime command, which the node alone uses"
+    if (isRuntimeGuarded && runsRuntime(programWords(words), isExpanding)) return "it calls the harness's runtime command, which the node alone uses"
     if (isRuntimeGuarded && !isTextTool(words) && words.some((word) => SOCKET_TOOLS.has(basename(word))) && words.some((word) => word.includes('.runtime.so'))) return "it talks to the harness's runtime socket, which the node alone uses"
     if (!scope.isStoreGuarded) continue
-    const signing = signingReason(words, isExpanding)
+    const signing = signingReason(programWords(words), isExpanding)
     if (signing !== null) return signing
     if (readsCodeFromInput(words) && inputNamesFile()) return CODE_REASON
     if (writesStore(command, words, p, cwd, false, reassigned)) return namesFileInCode(words) ? CODE_REASON : "it writes the harness's configuration or its message store"

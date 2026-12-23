@@ -1,0 +1,84 @@
+import { describe, it } from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { configPath } from '../src/config.ts'
+import { isUnreadable } from '../src/hooks/command-reach.ts'
+import { gitPathsFrom } from '../src/hooks/git-commands.ts'
+import { selfGuardReason } from '../src/hooks/self-guard.ts'
+import { paths } from '../src/store.ts'
+
+const state = join(mkdtempSync(join(tmpdir(), 'sr-')), 'scrum')
+const p = paths(state)
+mkdirSync(dirname(p.shellPatterns), { recursive: true })
+writeFileSync(p.shellPatterns, 'x\n')
+const keys = join(mkdtempSync(join(tmpdir(), 'sr-keys-')), 'App')
+mkdirSync(keys, { recursive: true })
+const guarded = (command: string): string | null =>
+  selfGuardReason({ tool_name: 'Bash', cwd: '/work/app', tool_input: { command } }, p, { isStoreGuarded: true, isRuntimeGuarded: true, keys: { dirs: [keys], launchers: [] }, refusesUnknownTargets: true })
+const isRefused = (command: string): boolean => isUnreadable(command) || guarded(command) !== null
+
+/** What git only shows of the repository. */
+const READERS: readonly string[] = ['log', 'diff', 'show', 'status', 'blame', 'ls-files', 'ls-tree', 'rev-list', 'shortlog', 'diff-tree', 'whatchanged']
+/** Words that are paths in these lines and that the guard also knows as the names of programs or as patterns. */
+const PATHS: readonly string[] = ['src/cli.ts test/*.ts', 'cli.ts *.ts', 'scrum runtime', 'scrum.sh runtime-serve', 'agency decide 5', 'a/cli.ts b/*.md c/scrum']
+/** Ways to start a git line: by its name, with options in front of the subcommand that take a value, behind a folder and behind a wrapper. */
+const FRONTS: readonly string[] = ['git', 'git -C /work/app', 'git --no-pager', '/usr/bin/git', 'env git', 'command git', 'git --git-dir /work/app/.git --work-tree /work/app']
+const OPTIONS: readonly string[] = ['', '--stat', '-n 3', 'HEAD', '--oneline HEAD~2..HEAD']
+
+describe('the paths after the -- of a git line that only shows what is in the repository', () => {
+  it('are read as paths, whatever their names look like', () => {
+    for (const front of FRONTS) for (const sub of READERS) for (const option of OPTIONS) for (const names of PATHS) {
+      const command = `${front} ${sub} ${option} -- ${names}`
+      assert.equal(isRefused(command), false, command)
+    }
+  })
+
+  it('are read as before when there is no -- in the line, or the subcommand is one that may be an alias, or does more than show', () => {
+    for (const front of FRONTS) for (const names of PATHS.slice(0, 3)) {
+      for (const sub of ['log', 'diff']) assert.equal(isRefused(`${front} ${sub} ${names}`), true, `${front} ${sub} ${names}`)
+      for (const sub of ['frobnicate', 'checkout', 'grep', 'rebase', 'x']) assert.equal(isRefused(`${front} ${sub} -- ${names}`), true, `${front} ${sub} -- ${names}`)
+    }
+  })
+
+  it('are read as before when the line has a setting of git in it, or an option that has git run a program for the files', () => {
+    const SETTINGS = ['-c diff.external=x', '-c core.pager=x', '-c user.name=x', '--config-env=diff.external=VARIABLE', '--exec-path=/work/app/bin']
+    for (const setting of SETTINGS) for (const sub of READERS.slice(0, 4)) {
+      const command = `git ${setting} ${sub} -- ${PATHS[0]}`
+      assert.equal(isRefused(command), true, command)
+    }
+    for (const option of ['--ext-diff', '--textconv', '--ext-diff=1', '--textconv=1']) for (const sub of ['diff', 'log', 'show']) {
+      const command = `git ${sub} ${option} -- ${PATHS[0]}`
+      assert.equal(isRefused(command), true, command)
+    }
+  })
+
+  it('still make the line refused when they name a file the guard keeps, or one that is in a folder of keys', () => {
+    for (const sub of ['diff', 'show', 'log']) {
+      assert.equal(isRefused(`git ${sub} --output=${configPath(state)} -- cli.ts`), true, sub)
+      assert.equal(isRefused(`git ${sub} --no-index -- ${join(keys, 'k.pem')} /work/app/a`), true, sub)
+    }
+  })
+
+  it('are cut at the first -- only: what stands before it is read as the words of the line', () => {
+    assert.equal(isRefused('git log scrum runtime -- a'), true)
+    assert.equal(isRefused('git log -- a -- scrum runtime'), false)
+    assert.equal(isRefused('git log -- scrum runtime -- a'), false)
+    assert.equal(isRefused('git log HEAD -- a; scrum runtime'), true)
+    assert.equal(isRefused('git log -- a && scrum runtime'), true)
+    assert.equal(isRefused('git log -- a | agency decide 5'), true)
+  })
+})
+
+describe('gitPathsFrom', () => {
+  it('says where the paths start, past the options that come before the subcommand, and says nothing for lines that have none', () => {
+    assert.equal(gitPathsFrom(['log', '--', 'a']), 2)
+    assert.equal(gitPathsFrom(['-C', '/x', 'diff', 'HEAD', '--', 'a']), 5)
+    assert.equal(gitPathsFrom(['log', 'a']), null)
+    assert.equal(gitPathsFrom(['frobnicate', '--', 'a']), null)
+    assert.equal(gitPathsFrom(['-c', 'a.b=c', 'log', '--', 'a']), null)
+    assert.equal(gitPathsFrom(['diff', '--ext-diff', '--', 'a']), null)
+    assert.equal(gitPathsFrom([]), null)
+  })
+})
