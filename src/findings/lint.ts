@@ -49,6 +49,7 @@ import { lintGraphqlAllowance, lintGraphqlUse } from '../board/allowance.ts'
 import { readUse, summarizeUse, type UseSummary } from '../board/graphql-use.ts'
 import { isLeadSeen, routeToTeams } from '../board/finding-teams.ts'
 import { addressTickets } from '../tickets/addressee.ts'
+import { lintEpicTeams } from '../board/epic-teams.ts'
 import { lintScopes } from '../board/scope-lint.ts'
 import { readScopes, type ScopesRead } from '../board/scopes.ts'
 import { readWholeCopyOf, sharedDir } from '../board/shared.ts'
@@ -261,6 +262,7 @@ export function lintAll(ctx: LintContext): LintResult {
     ...lintLeadAbove(ctx.members, ctx.config, ctx.now),
     ...lintNoticeAccount(ctx.noticeAccount ?? null, ctx.config),
     ...lintScopes(ctx.scopes ?? null, ctx.stateDir ?? '', ctx.now),
+    ...lintEpicTeams((ctx.wholeBoard ?? ctx.snapshot)?.items ?? null, ctx.config, ctx.org ?? null, ctx.scopes ?? null),
     ...lintReaderWaits(ctx.readerGate ?? null, ctx.config, ctx.now),
     ...lintMergeStuck(ctx.readerGate ?? null, ctx.config, ctx.now, ctx.mainChecks),
     ...lintMergeOrder(ctx.readerGate ?? null, ctx.config),
