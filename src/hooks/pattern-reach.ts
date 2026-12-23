@@ -1,5 +1,6 @@
 import { onDisk } from './disk-names.ts'
 import { ANY_IN_NAME, itself, MANY_ANYWHERE, MANY_IN_NAME, matchesWhole, type Piece } from './glob-match.ts'
+import { checkTime } from './judging-time.ts'
 import { bracesExpanded, MOST_WORDS } from './spelled-names.ts'
 
 /** The text that stands in a path for what the reader did not keep of a group in parentheses (the rest of the name is not known). */
@@ -46,17 +47,44 @@ function segmentPieces(segment: string): readonly Piece[] | null {
   return out
 }
 
-/** Whether a segment has a bracket that is not closed in it (`[^` and `]*` are the segments of `[^/]*`). */
-const hasOpenBracket = (path: string): boolean => path.split('/').some((segment) => segmentPieces(segment) === null)
+/** Where the class that starts at a bracket ends, as zsh reads it: a `]` in front is a member, and so are a character behind a backslash and a named class (`[:alpha:]`); -1 for one that is not closed. */
+function endOfClass(text: string, from: number): number {
+  checkTime()
+  let at = from + (/[!^]/.test(text[from + 1] ?? '') ? 2 : 1)
+  if (text[at] === ']') at += 1
+  while (at < text.length && text[at] !== ']') {
+    const named = text[at] === '[' && /[:.=]/.test(text[at + 1] ?? '') ? /^\[([:.=])[^\]]{0,16}\1\]/.exec(text.slice(at, at + 24)) : null
+    at += named !== null ? named[0].length : text[at] === '\\' ? 2 : 1
+  }
+  return at < text.length ? at : -1
+}
+
+/** The path with `?` for each class that has a `/` in it. */
+function withClassesOverSlashes(path: string): string {
+  const out: string[] = []
+  const last = path.lastIndexOf(']')
+  for (let at = 0; at < path.length; at += 1) {
+    const end = path[at] === '[' && at < last ? endOfClass(path, at) : -1
+    const text = end === -1 ? (path[at] as string) : path.slice(at, end + 1)
+    out.push(end !== -1 && text.includes('/') ? '?' : text)
+    if (end !== -1) at = end
+  }
+  return out.join('')
+}
+
+/** The path with each bracket that is not closed in its segment as the letter it is. */
+const withOpenBracketsAsLetters = (path: string): string =>
+  path.split('/').map((segment) => {
+    const last = segment.lastIndexOf(']')
+    return segment.replace(/\[/g, (bracket, at: number) => (at + 2 > last ? '[[]' : bracket))
+  }).join('/')
 
 /**
- * What a path with a bracket that is not closed in its segment is to the shells: bash takes the bracket for the letter it is, and zsh reads a class over the `/` in it (`h[^/]me` is `home`).
- * Any other path is itself.
+ * What a path with a bracket in it is to the shells: bash takes a bracket that is not closed in its segment for the letter it is (`[^` and `]*` are the segments of `[^/]*`), and zsh reads a class
+ * over the `/` in it (`h[^/]me` is `home`). Any other path is itself.
  */
-export function openBracketReadings(path: string): readonly string[] {
-  if (!hasOpenBracket(path)) return [path]
-  const asLetters = (text: string): string => text.split('/').map((segment) => segment.replace(/\[(?!.[^]*\])/g, '[[]')).join('/')
-  return [asLetters(path), asLetters(path.replace(/\[[^\]]*\/[^\]]*\]/g, '?'))]
+export function bracketReadings(path: string): readonly string[] {
+  return path.includes('[') ? [...new Set([withOpenBracketsAsLetters(path), withOpenBracketsAsLetters(withClassesOverSlashes(path))])] : [path]
 }
 
 /** Whether the path with patterns in it is the whole of a target. One with a segment that cannot be read may be anything. */

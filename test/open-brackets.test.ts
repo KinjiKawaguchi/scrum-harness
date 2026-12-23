@@ -24,6 +24,20 @@ describe('a bracket that is not closed in its part of a path, in quotes', () => 
     for (const word of [`../h[^/]me/${REST}`, `../h[^/]*/${REST}`, `../h[o/]me/${REST}`, `../[/h]ome/${REST}`]) assert.notEqual(judged(`setopt globsubst; cat $(echo '${word}')`), null, word)
   })
 
+  it('stands for a letter where the class has a `]`, a named class or a backslash in it', () => {
+    for (const word of ['h[]/o]me', 'h[^]/]me', 'h[!]/]me', 'h[[:alpha:]/]me', 'h[/[:alpha:]]me', 'h[^\\]/]me', 'h[^/\\]]me', 'h[^/]m[]/e]']) {
+      for (const line of [`setopt globsubst; cat $(echo '../${word}/${REST}')`, `cat ../${word}/${REST}`]) assert.notEqual(judged(line), null, line)
+    }
+  })
+
+  it('is judged well inside the time of a hook, however many of them a word has', () => {
+    for (const word of ['[/'.repeat(8000), '['.repeat(16000), `${'['.repeat(8000)}${'/'.repeat(8000)}`, `${'[\\]/'.repeat(4000)}`]) {
+      const started = Date.now()
+      assert.notEqual(judged(`sed 's/${word}/x/' a.txt; cat ../home/${REST}`), null)
+      assert.ok(Date.now() - started < 8000, `${word.slice(0, 4)}: ${Date.now() - started} ms`)
+    }
+  })
+
   it('is left alone in a regular expression, however deep the working folder is', () => {
     const lines = ["sed 's/[^/]*\\///g' a.txt", "sed -E 's#[^/]*/##g' a.txt", "sed -E 's/[^/]+\\/\\.\\.\\///g' a.txt", "grep -o '[^/]*$' a.txt", "grep -oE 'https?://[^/]+/[^/]+/[^/]+' a.txt", "grep -rnE '^/[^/]+/' src", "rg -o 'src/[^/]+/[^/]+\\.ts' src", "grep -E '[^/]*/[^/]*/[^/]*/[^/]*/[^/]*/[^/]*' a.txt"]
     for (const cwd of [work, deep, root, join(root, 'home')]) for (const line of lines) assert.equal(judged(line, cwd), null, `${cwd}: ${line}`)
