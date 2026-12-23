@@ -323,6 +323,32 @@ describe('a guarded program under another name', () => {
     })
   })
 
+  it('still reads the subcommand of a guarded program when a link in the folder has the name of that subcommand', () => {
+    const { bin } = folderWithLink()
+    const folder = join(root, 'ld')
+    mkdirSync(folder, { recursive: true })
+    const agency = join(bin, 'agency')
+    if (!existsSync(agency)) writeFileSync(agency, '')
+    const SIGNING = ['decide', 'device-add', 'device-remove', 'device-reset', 'root-rotate', 'root-recover', 'root-recovery', 'message']
+    for (const [name, program] of [...SIGNING.map((one) => [one, agency] as const), ['runtime', join(bin, 'scrum')] as const]) {
+      if (!existsSync(join(folder, name))) symlinkSync(program, join(folder, name))
+    }
+    for (const lead of [`cd ${folder};`, `cd ${folder} &&`, `cd ${bin}; cd ${folder};`]) {
+      for (const name of SIGNING) for (const call of [`agency ${name} 5`, `agency --org acme ${name} 5`, `env agency ${name} 5`, `sh -c 'agency ${name} 5'`]) assert.equal(refused(`${lead} ${call}`), true, `${lead} ${call}`)
+      for (const call of ['scrum runtime serve', 'env scrum runtime serve']) assert.equal(refused(`${lead} ${call}`), true, `${lead} ${call}`)
+    }
+    // A wrapper that runs a link to the program, with a link that has the name of the subcommand in the same folder: each link is read as what it leads to with the words around it as written.
+    const linked = join(folder, 'LINKED')
+    if (!existsSync(linked)) symlinkSync(join(bin, 'scrum'), linked)
+    const WRAPPERS = ['', 'nice', 'sh', 'bash', 'sh -x', '.', 'caffeinate', 'caffeinate sh', 'find . -name plain -exec sh', 'echo a | xargs sh', 'env']
+    for (const wrapper of WRAPPERS) for (const program of ['./LINKED', './L*', join(bin, 'scrum')]) for (const call of ['runtime serve', '"runtime" serve']) {
+      const line = `cd ${folder}; ${wrapper} ${program} ${call}`
+      assert.equal(refused(line), true, line)
+    }
+    // The same links do not make an ordinary call refused.
+    for (const line of [`cd ${folder}; agency status`, `cd ${folder}; scrum board list`, `cd ${folder}; ls`]) assert.equal(refused(line), false, line)
+  })
+
   it('judges a copy or a move of a link as one of the program it leads to', () => {
     const { bin, LINKED } = folderWithLink()
     for (const maker of ['cp', 'ln -s', 'mv', 'install']) {
