@@ -348,7 +348,7 @@ describe('the staffing section', () => {
 })
 
 describe('the readerGate section', () => {
-  const GATE = { repos: ['example-org/app'], readers: ['Reviewer'], check: 'ci-result', minutes: 20, everyMinutes: 5 }
+  const GATE = { repos: ['example-org/app'], readers: ['Reviewer'], check: 'ci-result', minutes: 20, everyMinutes: 5, stuckMinutes: 45 }
   const file = parseConfig({ ...baseConfig, readerGate: { repos: ['example-org/other'], readers: ['Someone'] } }) as Config
   const readers = SECTION_READERS
   const applied = (workingSettings: Obj): AppliedState => ({ kind: 'read', record: { version: 7, settings: { owner: 'owner', participants: [], talkCustody: [], workingSettings } } })
@@ -358,7 +358,7 @@ describe('the readerGate section', () => {
     assert.deepEqual(taken.readerGate, GATE)
     assert.deepEqual(taken.orgOperations?.differs, ['readerGate'])
     const short = withOperations(file, applied({ readerGate: { repos: ['example-org/app'], readers: ['Reviewer'] } }), readers)
-    assert.deepEqual(short.readerGate, { repos: ['example-org/app'], readers: ['Reviewer'], check: 'pr-result', minutes: 30, everyMinutes: 10 })
+    assert.deepEqual(short.readerGate, { repos: ['example-org/app'], readers: ['Reviewer'], check: 'pr-result', minutes: 30, everyMinutes: 10, stuckMinutes: 90 })
   })
 
   it('gives a team whose file has no readerGate the definition\'s, with no difference', () => {
