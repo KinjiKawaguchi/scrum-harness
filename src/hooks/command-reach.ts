@@ -269,7 +269,7 @@ function handedOn(command: SimpleCommand, depth: number): readonly SimpleCommand
   const behind_ = command.words.length - words.length
   const isFilled = (index: number): boolean => command.filled?.includes(index + behind_) === true
   // A shell can stand anywhere behind another program (`find -exec sh -c`, `arch sh -c`), with its string filled in all the same.
-  const isAnyShellFilled = command.filled !== undefined && command.words.some((word, index) => SHELLS.has(nameOf(word)) && shellStrings(command.words.slice(index + 1)).some((at) => command.filled?.includes(index + 1 + at)))
+  const isAnyShellFilled = command.filled !== undefined && command.words.some((word, index) => SHELLS.has(nameOf(programWord(word))) && shellStrings(command.words.slice(index + 1)).some((at) => command.filled?.includes(index + 1 + at)))
   const innerOf = (text: string): readonly SimpleCommand[] => [...inner(text), ...(command.filled?.some((index) => (command.words[index] ?? '').includes(text)) === true ? [UNREAD] : [])]
   const viaEnv = [...(isAnyShellFilled ? [UNREAD] : []), ...(string === null ? [] : innerOf(string)), ...(flockString === null ? [] : innerOf(flockString))]
   if (SHELLS.has(name)) {

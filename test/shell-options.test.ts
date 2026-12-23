@@ -59,6 +59,13 @@ describe('a string that the shell fills in, where a shell is run by another comm
     }
   })
 
+  it('is not read when the shell is written with a sign in front of its name, which zsh takes for the path of the program', () => {
+    for (const filled of FILLED) for (const shell of ['bash', 'sh', 'zsh', 'dash', 'ksh']) {
+      for (const line of [`=${shell} -c "${filled}"`, `find . -exec =${shell} -c "${filled}" \\;`, `arch =${shell} -c "${filled}"`, `env =${shell} -c "${filled}"`, `caffeinate =${shell} -cx "${filled}"`]) assert.equal(isUnreadable(line), true, line)
+    }
+    for (const line of ["=bash -c 'echo $HOME'", "find . -exec =sh -c 'echo $0' {} \\;", '=bash -c "echo hi"']) assert.equal(isUnreadable(line), false, line)
+  })
+
   it('is read when the string is in single quotes', () => {
     for (const line of ["trap 'rm -r $dir' EXIT", "find . -exec sh -c 'echo $0' {} \\;", "arch bash -c 'echo $HOME'", 'trap "rm -r build" EXIT']) assert.equal(isUnreadable(line), false, line)
   })
