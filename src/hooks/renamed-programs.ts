@@ -224,22 +224,6 @@ export function linkedProgramNamed(words: readonly string[], cwd: string | null,
   return named.every((word, index) => word === words[index]) ? words : named
 }
 
-/**
- * What can give a name another meaning, whatever the name is and however it is spelled: a definition (`()`, `function`), a table of zsh or bash, the search path, and the commands
- * that define, load or read definitions.
- */
-const GIVES_A_NAME = /\(\s*\)|(?<![\w./-])(?:functions?|(?:dis_)?(?:functions|[gs]?aliases|commands)|BASH_(?:CMDS|ALIASES)|PATH|path|FPATH|fpath)(?![\w./-])/
-const NAMING_COMMANDS = new Set(['alias', 'hash', 'autoload', 'source', '.', 'functions'])
-
-/**
- * Whether the line has anything that can give a name another meaning. The tools that only show text are then not trusted to do so: what stands behind them is read as what stands
- * behind any program. That does not depend on reading which name is given, which has more spellings than a pattern can hold.
- */
-export function canRenameTools(source: string, commands: readonly SimpleCommand[]): boolean {
-  if (GIVES_A_NAME.test(source.replace(/\\\n/g, ''))) return true
-  return commands.some((command) => NAMING_COMMANDS.has(nameOf(effective(command.words)[0] ?? '')) || command.words.some((word) => GIVES_A_NAME.test(word)))
-}
-
 /** The words of a text tool whose name may stand for another program, as those of a program nobody knows; other words as they are. */
 export const asUnknownProgram = (words: readonly string[]): readonly string[] => (TEXT_TOOLS.has(basename(words[0] ?? '')) ? ['unknown-program', ...words.slice(1)] : words)
 
