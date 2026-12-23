@@ -30,8 +30,16 @@ describe('a bracket that is not closed in its part of a path, in quotes', () => 
     }
   })
 
+  it('does not take a bracket that is a member of a closed class for one that is not closed', () => {
+    for (const word of ['h[^[]me', 'h[![]me', 'h[o[]me', 'h[^\\[]me', 'h[!.\\]]me']) assert.notEqual(judged(`cat $(echo '../${word}/${REST}')`), null, word)
+  })
+
+  it('stands for a letter where zsh takes `[^]` for any character', () => {
+    for (const word of ['h[^]me', 'h[!]me']) assert.notEqual(judged(`setopt globsubst; cat $(echo '../${word}/${REST}')`), null, word)
+  })
+
   it('is judged well inside the time of a hook, however many of them a word has', () => {
-    for (const word of ['[/'.repeat(8000), '['.repeat(16000), `${'['.repeat(8000)}${'/'.repeat(8000)}`, `${'[\\]/'.repeat(4000)}`]) {
+    for (const word of ['[/'.repeat(8000), '['.repeat(16000), `${'['.repeat(8000)}${'/'.repeat(8000)}`, `${'[\\]/'.repeat(4000)}`, `${'[/'.repeat(8000)}]`, `${'[^'.repeat(8000)}/]`, `${'[[:'.repeat(5000)}/]`]) {
       const started = Date.now()
       assert.notEqual(judged(`sed 's/${word}/x/' a.txt; cat ../home/${REST}`), null)
       assert.ok(Date.now() - started < 8000, `${word.slice(0, 4)}: ${Date.now() - started} ms`)
