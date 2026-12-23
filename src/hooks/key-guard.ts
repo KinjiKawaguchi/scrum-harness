@@ -1,5 +1,6 @@
-import { basename, dirname, resolve, sep } from 'node:path'
+import { basename, dirname, sep } from 'node:path'
 import type { KeyScope } from '../tickets/key-scope.ts'
+import { hasPatternBeforeDots, readingsOf } from './folder-paths.ts'
 import { isInsideOnDisk, isSameOnDisk, nameOf, onDisk } from './disk-names.ts'
 import { isSubstituted, type SimpleCommand } from './shell-words.ts'
 
@@ -31,12 +32,13 @@ function reaches(word: string, scope: KeyScope, tools: KeyTools, isRecursive: bo
   const literal = glob === -1 ? path : path.slice(0, glob)
   return scope.dirs.some((dir) => {
     const dirs = [dir, tools.canonical(dir)]
-    const targets = [resolve(literal), tools.canonical(literal)]
+    const readings = readingsOf('/', literal)
+    const targets = [...readings, ...readings.map(tools.canonical)]
     if (targets.some((target) => dirs.some((one) => isInside(target, one)))) return true
     // A pattern that begins at the folder above the key folder, or a command that reads a whole folder from there or higher
     const parent = dirname(dir)
     if (glob !== -1) return dirs.some((one) => startsOnDisk(path, `${dirname(one)}${sep}`) && startsOnDisk(one, literal))
-    return isRecursive && dirs.some((one) => isInside(one, resolve(literal)) && startsOnDisk(resolve(literal), parent))
+    return isRecursive && readings.some((reading) => dirs.some((one) => isInside(one, reading) && startsOnDisk(reading, parent)))
   })
 }
 
@@ -64,6 +66,7 @@ export function keysReason(command: SimpleCommand, words: readonly string[], sco
   if (cwd !== null && basename(words[0] ?? '') !== 'cd' && basename(words[0] ?? '') !== 'pushd' && scope.dirs.some((dir) => [dir, tools.canonical(dir)].some((one) => isInside(cwd, one)))) return KEY_REASON
   const isRecursive = RECURSIVE.has(name)
   const spelled = [...rest, ...command.redirects, ...(command.inputs ?? [])]
-  const relative = cwd === null ? [] : spelled.filter((word) => !word.startsWith('/') && !word.startsWith('-') && !word.startsWith('~') && !word.includes('$')).map((word) => resolve(cwd, word))
+  const relative = cwd === null ? [] : spelled.filter((word) => !word.startsWith('/') && !word.startsWith('-') && !word.startsWith('~') && !word.includes('$')).flatMap((word) => readingsOf(cwd, word))
+  if (spelled.some(hasPatternBeforeDots)) return KEY_REASON
   return [...spelled, ...spelled.map(valueOf), ...relative].some((word) => reaches(word, scope, tools, isRecursive)) ? KEY_REASON : null
 }

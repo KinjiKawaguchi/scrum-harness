@@ -11,6 +11,7 @@ import { allCommands, effective, executedByFind, isInterpreter, SHELLS, TEXT_TOO
 import { includesOnDisk, isInsideOnDisk, isSameOnDisk, nameOf, onDisk } from './disk-names.ts'
 import { gitPathsFrom, gitSubcommand } from './git-commands.ts'
 import { checkTime, OutOfTime, startJudging, stopJudging } from './judging-time.ts'
+import { hasPatternBeforeDots, readingsOf, resolved } from './folder-paths.ts'
 import { asUnknownProgram, canRenameTools, mayRunAKeptProgram, linkedProgramNamed, redefinesTrustedTool, renamesGuardedProgram } from './renamed-programs.ts'
 import { setsCodeLoading } from './loading-variables.ts'
 import { isSubstituted, type SimpleCommand } from './shell-words.ts'
@@ -66,7 +67,7 @@ function canonical(path: string): string {
   return real
 }
 function canonicalNow(path: string): string {
-  let existing = resolve(path)
+  let existing = resolved(process.cwd(), path)
   const rest: string[] = []
   while (!existsSync(existing) && dirname(existing) !== existing) {
     rest.unshift(basename(existing))
@@ -75,9 +76,12 @@ function canonicalNow(path: string): string {
   try {
     return join(realpathSync(existing), ...rest)
   } catch {
-    return resolve(path)
+    return resolved(process.cwd(), path)
   }
 }
+
+/** Every file a path may be: each reading of it, as it is and with its links followed. */
+const targetsOf = (path: string): readonly string[] => readingsOf(process.cwd(), path).flatMap((reading) => [reading, canonical(reading)])
 
 /**
  * Whether a path is the configuration file, inside the message store or the mailboxes of the notices, or the ticket session records (whose members the org chart
@@ -87,7 +91,7 @@ function isProtected(path: string, p: Paths): boolean {
   const stores = storeFolders(p)
   const inStore = isInsideOnDisk
   const isExact = (target: string): boolean => guardInputs(p).some((one) => isSameOnDisk(target, one) || isSameOnDisk(target, canonical(one)))
-  return [resolve(path), canonical(path)].some((target) => isSameOnDisk(target, resolve(configPath(p.dir))) || isSameOnDisk(target, canonical(configPath(p.dir))) || isExact(target) || stores.some((store) => inStore(target, store) || inStore(target, canonical(store))))
+  return targetsOf(path).some((target) => isSameOnDisk(target, resolve(configPath(p.dir))) || isSameOnDisk(target, canonical(configPath(p.dir))) || isExact(target) || stores.some((store) => inStore(target, store) || inStore(target, canonical(store))))
 }
 
 /** The folders of the message store and the files kept beside it, in which what is there is guarded. */
@@ -166,13 +170,14 @@ function reassignedIn(commands: readonly SimpleCommand[]): ReadonlySet<string> {
 function isProtectedWord(word: string, p: Paths, cwd: string | null = null, refusesUnknownTargets = false, reassigned: ReadonlySet<string> = NONE): boolean {
   const path = expanded(word.replace(/^of=/, ''), p, cwd, reassigned)
   if (path.includes('$')) return namesProtected(path) || refusesUnknownTargets
+  if (hasPatternBeforeDots(path)) return true
   if (hasPattern(path) && patternIsGuarded(path, p, cwd)) return true
   // What stands in front of a group is judged as a path of its own too, where the working folder is not known as well.
   const group = path.indexOf('()')
   if (group >= 0 && isProtectedWord(path.slice(0, group), p, cwd, refusesUnknownTargets, reassigned)) return true
   if (path.startsWith('/')) return isProtected(path, p) || namesStoreFile(path)
   if (cwd === UNTRACED) return !path.startsWith('-') && (namesStoreFile(path) || path.split('/').some((segment) => isOneOnDisk(segment, CONFIGURATION_FILES)))
-  if (cwd !== null && !path.startsWith('-') && isProtected(resolve(cwd, path), p)) return true
+  if (cwd !== null && !path.startsWith('-') && readingsOf(cwd, path).some((reading) => isProtected(reading, p))) return true
   return namesStoreFile(path)
 }
 
@@ -200,10 +205,12 @@ function patternIsGuarded(path: string, p: Paths, cwd: string | null): boolean {
   // The braces come first, as in the shell: each word they make is a path of its own, absolute or not. The folders written out in front of the first pattern are the ones they really are.
   const absolute = (word: string): readonly string[] => {
     if (!word.startsWith('/') && folder === null) return []
-    const parts = resolve(folder ?? '/', word).split('/')
-    const first = parts.findIndex((part) => hasPattern(part))
-    if (first === -1) return [parts.join('/'), canonical(parts.join('/'))]
-    return [parts.join('/'), join(canonical(parts.slice(0, first).join('/') || '/'), ...parts.slice(first))]
+    return readingsOf(folder ?? '/', word).flatMap((reading) => {
+      const parts = reading.split('/')
+      const first = parts.findIndex((part) => hasPattern(part))
+      if (first === -1) return [reading, canonical(reading)]
+      return [reading, join(canonical(parts.slice(0, first).join('/') || '/'), ...parts.slice(first))]
+    })
   }
   const words = bracesExpanded(path).flatMap(openBraceWords)
   return words.length >= MOST_WORDS || words.flatMap(absolute).some((one) => patternReaches(one, guardedTargets(p), storeFolders(p).flatMap((store) => [store, canonical(store)])))
@@ -309,6 +316,9 @@ function ledTo(raw: readonly string[], words: readonly string[], p: Paths, folde
     found.push(movedTo([...raw.slice(0, raw.length - words.length), ...alone], alone, p, folder, reassigned))
     if (folder !== null && folder !== UNTRACED) found.push(resolve(folder.replace(first, () => second)))
   }
+  // With `-P`, `set -P` or zsh's chase_links, and in bash where the path as text is not there, the shell goes where the disk takes `..` to lead.
+  const path = first === undefined ? null : expanded(first, p, folder)
+  if (path !== null && !path.includes('$') && (path.startsWith('/') || (folder !== null && folder !== UNTRACED))) found.push(resolved(folder ?? '/', path))
   return found.filter((one): one is string => one !== null)
 }
 
@@ -468,8 +478,7 @@ function projectTarget(project: ProjectFiles, p: Paths, cwd: string | null): Tar
   const isWord = (word: string): boolean => {
     const path = expanded(word.replace(/^of=/, ''), p)
     if (path.includes('$') || path.startsWith('-')) return false
-    const absolute = resolve(cwd ?? project.root, path)
-    return isInside(absolute) || isInside(canonical(absolute))
+    return readingsOf(cwd ?? project.root, path).some((reading) => isInside(reading) || isInside(canonical(reading)))
   }
   return { isWord, spellings: project.files }
 }
@@ -477,11 +486,11 @@ function projectTarget(project: ProjectFiles, p: Paths, cwd: string | null): Tar
 /** Whether a word is the option of `tar` that extracts: `-x…`, `--extract`, or the old form `xzf` with no dash. */
 const extracts = (rest: readonly string[]): boolean => rest.some((word, index) => word === '--extract' || /^-[a-zA-Z]*x/.test(word) || (index === 0 && /^[a-zA-Z]*x[a-zA-Z]*$/.test(word)))
 
-/** Where `tar -x` or `unzip` puts what it unpacks: the folder its `-C`, `--directory` or `-d` names, else where it runs. */
-function unpackedInto(rest: readonly string[], cwd: string | null, root: string): string {
+/** Where `tar -x` or `unzip` may put what it unpacks: the folder its `-C`, `--directory` or `-d` names, else where it runs. */
+function unpackedInto(rest: readonly string[], cwd: string | null, root: string): readonly string[] {
   const at = rest.findIndex((word) => word === '-C' || word === '-d' || word.startsWith('--directory='))
   const word = at === -1 ? undefined : rest[at]?.startsWith('--directory=') ? rest[at]?.slice('--directory='.length) : rest[at + 1]
-  return resolve(cwd ?? root, word ?? '.')
+  return readingsOf(cwd ?? root, word ?? '.')
 }
 
 /**
@@ -498,8 +507,7 @@ function writesProjectByTool(words: readonly string[], project: ProjectFiles, ta
     return sub.name === 'apply' || sub.name === 'am' || (sub.name === 'stash' && ['pop', 'apply'].includes(sub.after[0] ?? ''))
   }
   if (name !== 'unzip' && !(name === 'tar' && extracts(rest))) return false
-  const into = unpackedInto(rest, cwd, project.root)
-  return isInsideOnDisk(into, resolve(project.root))
+  return unpackedInto(rest, cwd, project.root).some((into) => isInsideOnDisk(into, resolve(project.root)))
 }
 
 /** Whether a command writes the worktree's project files, directly or by a tool that unpacks or restores files. */
@@ -696,7 +704,7 @@ function filesOf(input: Record<string, unknown>): readonly string[] {
 function keysFileReason(files: readonly string[], scope: GuardScope): string | null {
   const dirs = scope.keys?.dirs ?? []
   const isInKeys = (path: string): boolean =>
-    [resolve(path), canonical(path)].some((target) => dirs.some((dir) => [dir, canonical(dir)].some((one) => isInsideOnDisk(target, one))))
+    targetsOf(path).some((target) => dirs.some((dir) => [dir, canonical(dir)].some((one) => isInsideOnDisk(target, one))))
   return files.some(isInKeys) ? KEY_REASON : null
 }
 
