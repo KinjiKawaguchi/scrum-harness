@@ -8,6 +8,7 @@ import { emptyChoices } from './empty.ts'
 import { evaluateEmpty } from './empty-findings.ts'
 import { epicViews } from './epic.ts'
 import { evaluateEpicStalls } from './epic-findings.ts'
+import { evaluateLeadSilent } from './silent.ts'
 import { evaluateMainRed } from '../mainwatch/evaluate.ts'
 import { evaluateCapacity, type Capacity } from '../tickets/capacity.ts'
 import { evaluateTicketPrompts } from '../tickets/prompt-alert.ts'
@@ -49,5 +50,6 @@ export function evaluateAlerts(input: AlertInput): AlertEvaluation {
   const red = evaluateMainRed(input.mainChecks ?? null, config, now, input.readerGate)
   const capacity = evaluateCapacity(input.ticketCapacity ?? null, config, now)
   const prompts = evaluateTicketPrompts(input.ticketSessions ?? [], config, now)
-  return { findings: [...stalls.findings, ...empties.findings, ...red.findings, ...capacity.findings], owner: [...stalls.owner, ...empties.owner, ...red.owner, ...capacity.owner, ...prompts.owner] }
+  const silent = evaluateLeadSilent(alerts.silent, config, now)
+  return { findings: [...stalls.findings, ...empties.findings, ...red.findings, ...capacity.findings, ...silent.findings], owner: [...stalls.owner, ...empties.owner, ...red.owner, ...capacity.owner, ...prompts.owner, ...silent.owner] }
 }

@@ -6,6 +6,7 @@ import type { Notifier, SessionDirectory } from '../ports/index.ts'
 import { idleLines } from './idle-lines.ts'
 import { mergeOwner } from './merge.ts'
 import { evaluateAlerts, type AlertInput } from './rules.ts'
+import { advanceSilent } from './silent.ts'
 import { advanceAlertState, writeAlertState } from './state.ts'
 import { applyThrottle, newlyPushed, recordPushed } from './throttle.ts'
 import { EMPTY_ALERT_STATE, type AlertState, type Notice } from './types.ts'
@@ -52,6 +53,16 @@ function nextState(advanced: AlertState, notices: readonly Notice[], sent: Sent)
 }
 
 /**
+ * The state with what the lead has not acted on advanced: the findings of medium or above that stand now, less the ones that reach the owner by a path of their own, each with the time it was first seen.
+ * An acknowledged or fixed finding is not among them, so it is forgotten.
+ */
+function withSilent(ctx: ReturnType<typeof loadContext>, base: AlertInput, advanced: AlertState): AlertState {
+  const standing = lintAll({ ...ctx, alerts: advanced }).active
+  const own = new Set(evaluateAlerts({ ...base, alerts: advanced }).owner.map((notice) => notice.key))
+  return { ...advanced, silent: advanceSilent(advanced.silent, standing, own, base.now) }
+}
+
+/**
  * One round of stall detection. It may be called from any watch process (TechLead, member, liaison).
  * Advances the time first seen, and shows the notification to the owner as a desktop notification if it has not been shown.
  * Only in the liaison's watch process, returns the notifications not yet sent to the liaison. If the lock cannot be taken, does nothing.
@@ -62,7 +73,7 @@ export function alertStep(p: Paths, config: Config, now: Date, options: AlertOpt
     const ctx = loadContext(p, config, now, options.sessions)
     if (ctx.snapshot === null) return []
     const base: AlertInput = { ...ctx, alerts: ctx.alerts ?? EMPTY_ALERT_STATE, dispatches: ctx.dispatches ?? [] }
-    const advanced = advanceAlertState(base)
+    const advanced = withSilent(ctx, base, advanceAlertState(base))
     const input: AlertInput = { ...base, alerts: advanced }
     const activeKeys = new Set(lintAll({ ...ctx, alerts: advanced }).active.map((finding) => finding.key))
     const active = evaluateAlerts(input).owner.filter((notice) => activeKeys.has(notice.key))

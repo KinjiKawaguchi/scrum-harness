@@ -12,7 +12,12 @@ export type AlertState = {
   readonly liaisonSent: readonly string[]
   /** Per Epic, the time the owner was last notified of E-STALL. Used so that the same Epic is not notified repeatedly */
   readonly ownerPushedAt: Readonly<Record<string, string>>
+  /** The findings of medium or above that stand now, by their key, with when each was first seen (M-LEAD-SILENT). Absent in a state written before it was kept */
+  readonly silent?: Readonly<Record<string, SilentEntry>>
 }
+
+/** A finding the lead has not acted on: when it was first seen, and how it is named to the owner (`RULE subject`). */
+export type SilentEntry = { readonly since: string; readonly label: string }
 
 export const EMPTY_ALERT_STATE: AlertState = { epics: {}, empty: {}, desktopSent: [], liaisonSent: [], ownerPushedAt: {} }
 
