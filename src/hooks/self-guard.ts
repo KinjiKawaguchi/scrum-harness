@@ -277,14 +277,15 @@ function programWords(words: readonly string[], isGitItself: boolean): readonly 
 
 /**
  * Whether `git` is git in the whole line: each of its commands is git with a subcommand, a `cd` or a tool that only shows text. Anything else (a function, an alias, a
- * variable such as `PATH`, a program that runs what it reads) can make the name stand for another program, or run the paths that git prints.
+ * variable such as `PATH`, a program that runs what it reads) can make the name stand for another program, or run the paths that git prints. So can an expansion or a
+ * parenthesis in any word (zsh sets a function in `${...=...}` and runs code in the qualifier of a pattern) and `printf`, which sets a variable.
  */
-function runsGitItself(commands: readonly SimpleCommand[]): boolean {
-  return commands.every(({ words }) => {
+function runsGitItself(source: string, commands: readonly SimpleCommand[]): boolean {
+  return !/[$`(]/.test(source) && commands.every(({ words }) => {
     const own = ['env', 'command'].includes(words[0] ?? '') ? words.slice(1) : words
     if (own.length === 0) return true
     if (own[0] === 'git' || own[0] === '/usr/bin/git') return own.length > 1
-    return own.length > 1 ? own[0] === 'cd' || TEXT_TOOLS.has(own[0] as string) : ['cat', 'head', 'tail', 'wc', 'sort', 'ls', 'true', 'pwd'].includes(own[0] as string)
+    return own.length > 1 ? own[0] === 'cd' || (own[0] !== 'printf' && TEXT_TOOLS.has(own[0] as string)) : ['cat', 'head', 'tail', 'wc', 'sort', 'ls', 'true', 'pwd'].includes(own[0] as string)
   })
 }
 
@@ -526,7 +527,7 @@ function bashReason(source: string, p: Paths, scope: GuardScope, startCwd: strin
   const isRuntimeGuarded = scope.isRuntimeGuarded ?? scope.isStoreGuarded
   const commands = allCommands(source)
   const reassigned = reassignedIn(commands)
-  const isGitItself = runsGitItself(commands)
+  const isGitItself = runsGitItself(source, commands)
   // A word that can move the working folder where the reading does not follow (a file run in this shell, a function, an `eval`) leaves it unknown for the whole line.
   const isFolderUnknown = commands.some(movesFolderUntraceably) || /[A-Za-z_][\w.-]*\s*\(\s*\)/.test(source)
   const folders = new Map<string, string | null>([['', isFolderUnknown ? UNTRACED : startCwd]])

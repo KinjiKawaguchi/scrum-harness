@@ -117,3 +117,34 @@ describe('the name git stands for another program in the same line', () => {
     assert.equal(isRefused(`for f in a; do git diff -- ${PATHS[2]}; done`), true)
   })
 })
+
+describe('the name git set by other means than a definition', () => {
+  const BODY = 'shift 2; "$@"'
+  const SETTERS: readonly string[] = [
+    `echo \${functions[git]::='${BODY}'}`,
+    `echo \${functions[git]:='${BODY}'}`,
+    `echo "\${functions[git]::='${BODY}'}"`,
+    `ls \${functions[git]::='${BODY}'}`,
+    `cat \${functions[git]::='${BODY}'}`,
+    `grep \${functions[git]::='${BODY}'} x`,
+    `printf -v 'functions[git]' %s '${BODY}'`,
+    'printf -v PATH %s $PWD/other:$PATH',
+  ]
+
+  it('keeps the words behind the -- read as names of programs', () => {
+    for (const setter of SETTERS) for (const sub of ['log', 'diff']) {
+      const command = `${setter}; git ${sub} -- ${PATHS[2]}`
+      assert.equal(isRefused(command), true, command)
+    }
+  })
+
+  it('keeps them read when the line has an expansion, a substitution or a parenthesis anywhere', () => {
+    for (const extra of ['echo $HOME', 'echo `date`', 'echo $(date)', '(cd /work/app)', 'ls (a|b)*']) {
+      assert.equal(isRefused(`${extra}; git log -- ${PATHS[2]}`), true, extra)
+    }
+  })
+
+  it('leaves a line allowed that has none of them', () => {
+    assert.equal(isRefused(`git log -- ${PATHS[0]} | head`), false)
+  })
+})
