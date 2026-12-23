@@ -19,6 +19,8 @@ const unknown = (what: string): PassCheck => ({ code: 2, line: `not known: ${wha
 
 /** The label that hands a pull request to the merge train, when the command is not given another. */
 export const DEFAULT_HANDOFF_LABEL = 'merge-ready'
+/** The label of a pull request that fixes a red main branch, which a merge train takes before any other. */
+export const FIX_MAIN_LABEL = 'fix-main'
 
 /** The issues the body of a pull request closes (`Closes #12`, `Fixes #12`, `Resolves #12`), each once, in order. */
 export function closingIssues(body: string): readonly number[] {

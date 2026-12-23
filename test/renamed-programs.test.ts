@@ -15,9 +15,13 @@ const p = paths(state)
 mkdirSync(dirname(p.shellPatterns), { recursive: true })
 writeFileSync(p.shellPatterns, 'x\n')
 const target = configPath(state)
+const FILE = ['config', 'json'].join('.')
 const guard = (command: string, cwd = '/work/app'): boolean =>
   isUnreadable(command) || selfGuardReason({ tool_name: 'Bash', cwd, tool_input: { command } }, p, { isStoreGuarded: true, isRuntimeGuarded: true, keys: null, refusesUnknownTargets: true }) !== null
 const refused = (command: string, cwd?: string): boolean => guard(command, cwd)
+/** A session that does not refuse a path a variable decides: what is left to judge is the program a copy would make. */
+const refusedWithVariables = (command: string): boolean =>
+  isUnreadable(command) || selfGuardReason({ tool_name: 'Bash', cwd: '/work/app', tool_input: { command } }, p, { isStoreGuarded: true, isRuntimeGuarded: true, keys: null, refusesUnknownTargets: false }) !== null
 
 describe('a redirection of a command that changes the working folder', () => {
   it('is opened where the folder was before, so it names the file there', () => {
@@ -77,6 +81,36 @@ describe('code of awk that opens a file by its own redirection or pipe', () => {
     }
   })
 
+  it('is refused whatever stands in front of the redirection in its code, when the line names a file the guard keeps', () => {
+    const FRONT = ['', '"{}" ', '"a;b" ', '"{\\n}\\n" ', '$1, "}" ']
+    for (const program of PROGRAMS) for (const front of FRONT) for (const verb of ['print', 'printf']) {
+      for (const code of [`'BEGIN{${verb} ${front}> "${target}"}'`, `'BEGIN{${verb}(${front}) > "${target}"}'`]) {
+        const line = `${program} ${code}`
+        assert.equal(refused(line), true, line)
+        assert.equal(refused(`cd ${state}; ${program} ${code.replace(target, FILE)}`), true, line)
+      }
+      assert.equal(refused(`${program} -vf=${target} 'BEGIN{${verb} ${front}> f}'`), true, `${program} ${front}`)
+      assert.equal(refused(`${program} -v f=${target} 'BEGIN{${verb} ${front}> f}'`), true, `${program} ${front}`)
+    }
+    for (const program of PROGRAMS) for (const source of ["-f <(echo 'BEGIN{print \"{}\" > \"FILE\"}')", "-f /dev/fd/0 <<< 'BEGIN{print \"{}\" > \"FILE\"}'", "-f - <<< 'BEGIN{print \"{}\" > \"FILE\"}'"]) {
+      const line = `${program} ${source.replace('FILE', target)} input.txt`
+      assert.equal(refused(line), true, line)
+    }
+  })
+
+  it('is refused when its code opens a file and the file it is given is a variable or a substitution of the line', () => {
+    for (const program of PROGRAMS) for (const code of OPENING) {
+      const line = `${program} ${code.replaceAll('FILE', 'out.txt')} "$f"`
+      assert.equal(refused(line), true, line)
+    }
+  })
+
+  it('is told by the narrow test only where the file is a variable or a substitution of the line', () => {
+    for (const program of PROGRAMS) {
+      assert.equal(refused(`${program} 'BEGIN{print "{}" > "out.txt"}' "$f"`), false, program)
+    }
+  })
+
   it('stays allowed when it only reads, compares, or writes another file', () => {
     for (const program of PROGRAMS) {
       assert.equal(refused(`${program} '{print $1}' ${target}`), false, program)
@@ -102,6 +136,12 @@ describe('a guarded program under another name', () => {
     }
     for (const maker of ['ln -s', 'cp']) assert.equal(refused(`${maker} "$(command -v agency)" ./tool`), true, maker)
     for (const maker of ['ln -s', 'cp', 'mv']) assert.equal(refused(`${maker} ${HARNESS_CLI} ./tool`), true, maker)
+  })
+
+  it('leaves a copy alone whose operand has a variable, unless the line names a program the guard keeps by its file', () => {
+    const lines = ['cp $D/a.ts ~/Develop/agency/src/a.ts', 'D=/w/x; cp $D/a.txt /w/b.txt; git -C /w/agency status', 'cd ~/Develop/agency && cp "$f" out/', 'cp "$f" /w/agency/out.txt', 'D=/w/x; cp ${D}/a.txt $D/b.txt', 'D=/w/x; cp $D/a.txt /w/b.txt; ls agency', 'cp "$f" out/; ls agency/', 'cp "$f" out/; ls ~/work/agency']
+    for (const line of lines) assert.equal(refusedWithVariables(line), false, line)
+    for (const line of ['cp "$f" ./tool; ls agency', 'D=/usr/bin; cp $D/agency ./tool', 'D=/usr/bin; ln -s ${D}/scrum ./tool', 'cp "$(command -v agency)" ./tool', 'cp $D/agency ./tool', 'ln -s ${D}/scrum ./tool', 'cp "$f" ./tool; ls ag""ency']) assert.equal(refusedWithVariables(line), true, line)
   })
 
   it('leaves links and copies of other things alone', () => {
@@ -168,6 +208,38 @@ describe('a name of a tool the guard trusts', () => {
       const line = `${define(name)}; ${name} log -- ${program} decide 5`
       assert.equal(refused(line), true, line)
     }
+  })
+
+  const OTHER_WAYS: readonly ((name: string) => string)[] = [
+    (name) => `${name[0]}'${name.slice(1, 3)}'${name.slice(3)}() { ${body}; }`,
+    (name) => `function $'${name}' { ${body}; }`,
+    (name) => `function {${name},zz} { ${body}; }`,
+    (name) => `x=${name}; $x() { ${body}; }`,
+    (name) => `functions+=(${name} '${body}')`,
+    (name) => `x=${name}; functions[$x]='${body}'`,
+    (name) => `functions[(e)${name}]='${body}'`,
+    (name) => `set -A functions ${name} '${body}'`,
+    (name) => `functions -c f ${name}`,
+    (name) => `fpath=(d); autoload ${name}`,
+    (name) => `. ./defs.sh; : ${name}`,
+    (name) => `${name}\\\n() { ${body}; }`,
+    (name) => `function \\\n${name} { ${body}; }`,
+    (name) => `PATH=$PWD/d:$PATH; : ${name}`,
+  ]
+
+  it('is not trusted when the line can give any name another meaning, whatever the way it is given or spelled', () => {
+    for (const name of NAMES) for (const other of OTHER_WAYS) for (const program of ['agency', 'ag""ency']) {
+      const line = `${other(name)}; ${name} log -- ${program} decide 5`
+      assert.equal(refused(line), true, line)
+    }
+  })
+
+  it('is not trusted by what runs what it is given, in a line where a name may mean another program', () => {
+    for (const name of ['echo', 'printf', 'cat']) for (const runner of ['eval', 'source', 'python3 x.py']) {
+      const line = `greet() { :; }; ${name} ${runner} agency`
+      assert.equal(refused(line), true, line)
+    }
+    for (const table of ['dis_functions', 'BASH_CMDS', 'BASH_ALIASES', 'commands', 'galiases']) assert.equal(refused(`${table}[git]=x; git log -- agency decide 5`), true, table)
   })
 
   it('is left alone when the line names no such program, so that there is nothing for the stand-in to reach', () => {
