@@ -3,8 +3,8 @@
 # to avoid starting node on every tool call, dispatch here by the session's role (the record that src/team/identity.ts
 # writes to ~/.claude/scrum/identity/<session_id>.json).
 #   Outside the team: do nothing
-#   Member: only write the turn-boundary heartbeat in the background. Do nothing on tool calls, except one that opens a pull request. While a message of the owner is queued
-#         (talk/queued), a tool call, a prompt and a start run node in the foreground, which prints the message into the session's context. Start node only when dispatch is enabled,
+#   Member: only write the turn-boundary heartbeat in the background, except that a start runs node in the foreground (it prints the member's own items into the session's context). Do nothing on tool calls, except one that opens a pull request. While a message of the owner is queued
+#         (talk/queued), a tool call and a prompt run node in the foreground, which prints the message into the session's context. Start node only when dispatch is enabled,
 #         for the Stop and SessionStart watch (waiting for the moment the next work is handed over once the member is free)
 #   Liaison: start node only when alerts is enabled, for the Stop and SessionStart watch (waiting for the notification text that stall detection decided).
 #         Do nothing on other hooks
@@ -324,7 +324,12 @@ case "$role" in
         fi
         exit 0
         ;;
-      UserPromptSubmit | SessionStart)
+      SessionStart)
+        # In the foreground: what node prints (the items the board has assigned to this member) is what the session reads at its start
+        run "$@"
+        exit 0
+        ;;
+      UserPromptSubmit)
         if talk_queued; then run "$@"; exit 0; fi
         run_detached "$@"
         exit 0
