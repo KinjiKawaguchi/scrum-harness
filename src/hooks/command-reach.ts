@@ -185,8 +185,11 @@ function envString(words: readonly string[]): string | null {
 function readsItsInput(arguments_: readonly string[]): boolean {
   if (arguments_.some((word) => word === '--version' || word === '--help' || word === '-V')) return false
   if (arguments_.some((word) => /^-[a-zA-Z]*s[a-zA-Z]*$/.test(word))) return true
-  return nonOptions(arguments_).every((word) => word === '-') || nonOptions(arguments_).length === 0
+  return namedFiles(arguments_).every((word) => word === '-')
 }
+
+/** The words that name a file: the ones that are not options, and not the word `()` that the reader puts where a process substitution stood (its output is the shell's input, not a file). */
+const namedFiles = (words: readonly string[]): readonly string[] => nonOptions(words).filter((word) => word !== '()')
 
 /** The command `watch` runs: what is left after its options, one string that its own shell reads. */
 function watchString(arguments_: readonly string[]): string | null {
@@ -260,8 +263,8 @@ function handedOn(command: SimpleCommand, depth: number): readonly SimpleCommand
   }
   if (name === 'parallel') return [...viaEnv, ...parallelRuns(arguments_, again, inner)]
   if (wrappers.has('xargs') && GUARDED_PROGRAMS.has(name) && nonOptions(arguments_).length === 0) return [...viaEnv, UNREAD]
-  // A shell that takes its commands from a process substitution leaves `source` and `.` with nothing to read.
-  if ((name === 'source' || name === '.') && nonOptions(arguments_).length === 0) return [...viaEnv, UNREAD]
+  // A shell that takes its commands from a process substitution (the reader marks it as a word `()`) leaves `source` and `.` with nothing to read.
+  if ((name === 'source' || name === '.') && namedFiles(arguments_).length === 0) return [...viaEnv, UNREAD]
   const lines = optionCommandLines(name, arguments_, GUARDED_PROGRAMS).flatMap(inner)
   const behind = behindUnknown(command, words)
   return [...viaEnv, ...lines, ...(behind.length === 0 ? [] : again(behind))]
