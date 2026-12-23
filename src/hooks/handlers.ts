@@ -14,7 +14,7 @@ import { captureReply } from '../talk/reply.ts'
 import { talkWithFor } from '../talk/target.ts'
 import { baseName } from '../usage/attribution.ts'
 import { openedPullRequest, recordPrAuthor } from '../team/pr-authors.ts'
-import { roleOf, type Identity } from '../team/identity.ts'
+import { roleOf, type Identity, type Role } from '../team/identity.ts'
 import type { ActivityState } from '../team/types.ts'
 import { askingSentence, chatAskReason } from './ask-owner.ts'
 import { keyScopeOf, noticeKeyScopeOf, projectHookFilesOf } from '../tickets/key-scope.ts'
@@ -28,6 +28,9 @@ import { isUnreadable } from './command-reach.ts'
 import { MOST_COMMAND_CHARACTERS } from './shell-words.ts'
 import { selfGuardReason } from './self-guard.ts'
 import { takeNotices } from '../notices/mailbox.ts'
+import { readReaderRecord } from '../readergate/record.ts'
+import { isReader } from '../readergate/rules.ts'
+import { owedReviewsText, ownItemsText } from './own-work.ts'
 import { prOwnerReason } from './pr-owner-guard.ts'
 import { hasStopMeasure, noteStopMeasure } from './stop-measure.ts'
 import { techleadAfterTool, techleadDiff, techleadSessionStart, techleadStop } from './techlead.ts'
@@ -248,6 +251,24 @@ function withNotices(result: HookResult, event: string, identity: Identity, deps
   }
 }
 
+/**
+ * When a session starts, puts what is its own into the context it reads: the items the board has assigned to a member of the team, and the pull requests that wait for the PASS of a
+ * reader (`readerGate.readers`). The team's findings are the lead's and are not given here. Not for a session of a team's operating-system user, whose stores are closed to it. Never fails the hook.
+ */
+function withOwnWork(result: HookResult, event: string, identity: Identity, role: Role | null, deps: HookDeps): HookResult {
+  if (event !== 'SessionStart' || deps.p.isDropUser) return result
+  const name = baseName(identity.name)
+  try {
+    const parts = [role === 'member' ? ownItemsText(loadSnapshot(deps.p), deps.config, name) : '', isReader(deps.config, name) ? owedReviewsText(readReaderRecord(deps.p.readerGate)) : ''].filter((text) => text !== '')
+    if (parts.length === 0) return result
+    const before = contextOf(result)
+    return inject(event, [before, ...parts].filter((text) => text !== '').join('\n\n'))
+  } catch (error) {
+    logError(deps.p, 'own work', error)
+    return result
+  }
+}
+
 /** How far back the lead's last words are looked for in its transcript (its last turn is meant; this only bounds the read). */
 const CHAT_LOOKBACK_MS = 30 * 60_000
 
@@ -386,10 +407,12 @@ function noteSession(event: string, input: HookInput, identity: Identity, deps: 
 function handleEvent(event: string, input: HookInput, deps: HookDeps): HookResult {
   if (event === 'PreToolUse') return guard(input, deps)
   const identity = deps.identity
-  const role = identity === null ? null : roleOf(identity.name, deps.config)
-  if (identity === null || role === null) return NOTHING
+  if (identity === null) return NOTHING
+  const role = roleOf(identity.name, deps.config)
+  // A reader that is no member of the team reads its reviews at its start, and nothing else of the team's.
+  if (role === null) return withOwnWork(NOTHING, event, identity, null, deps)
   noteSession(event, input, identity, deps)
-  const result = withNotices(withMessages(role === 'techlead' ? techlead(event, input, deps) : NOTHING, event, identity, deps), event, identity, deps)
+  const result = withNotices(withMessages(withOwnWork(role === 'techlead' ? techlead(event, input, deps) : NOTHING, event, identity, role, deps), event, identity, deps), event, identity, deps)
   if (event === 'Stop') withReply(result, input, identity, deps)
   return result
 }

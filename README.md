@@ -15,7 +15,7 @@ intended exceptions (scrum ack) ────────────────
 
 | Hook | TechLead | Member | Outside the team |
 |---|---|---|---|
-| SessionStart (start, resume, after compaction) | Injects a summary of everything. Starts the watch | Heartbeat | Does nothing |
+| SessionStart (start, resume, after compaction) | Injects a summary of everything. Starts the watch | Heartbeat. Injects the open issues the board has assigned to it that are being done or are next (not the team's findings, which are the lead's) | Does nothing, except for a reader of `readerGate.readers`, which is told the pull requests that wait for its PASS (a reader that is a member has both) |
 | UserPromptSubmit | Injects new findings | Heartbeat | Does nothing |
 | PreToolUse (Bash) | For scripts that change Status (such as `scripts.setStatus`), refuses going over the In Progress limit and setting a Status on a PR | Same | Same |
 | PostToolUse | After a command that touches the board: fixes the board copy, and injects findings for the issue touched and a merge note. Otherwise injects new findings only when the watch process has left its marker | Does nothing | Does nothing |
