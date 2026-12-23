@@ -6,6 +6,7 @@ import type { Paths } from '../store.ts'
 import type { KeyScope } from '../tickets/key-scope.ts'
 import { KEY_REASON, keysReason, type KeyTools } from './key-guard.ts'
 import { allCommands, effective, executedByFind, isInterpreter, SHELLS, TEXT_TOOLS, unwrap, WRITES_ANY, WRITES_LAST } from './command-reach.ts'
+import { includesOnDisk, isSameOnDisk, onDisk } from './disk-names.ts'
 import { gitSubcommand } from './git-commands.ts'
 import { setsCodeLoading } from './loading-variables.ts'
 import { isSubstituted, type SimpleCommand } from './shell-words.ts'
@@ -72,9 +73,9 @@ function canonical(path: string): string {
  */
 function isProtected(path: string, p: Paths): boolean {
   const stores = [join(p.dir, 'talk'), p.notices, p.ticketSessions]
-  const inStore = (target: string, store: string): boolean => target === store || target.startsWith(`${store}${sep}`)
-  const isExact = (target: string): boolean => guardInputs(p).some((one) => target === one || target === canonical(one))
-  return [resolve(path), canonical(path)].some((target) => target === resolve(configPath(p.dir)) || target === canonical(configPath(p.dir)) || isExact(target) || stores.some((store) => inStore(target, store) || inStore(target, canonical(store))))
+  const inStore = (target: string, store: string): boolean => isSameOnDisk(target, store) || onDisk(target).startsWith(`${onDisk(store)}${sep}`)
+  const isExact = (target: string): boolean => guardInputs(p).some((one) => isSameOnDisk(target, one) || isSameOnDisk(target, canonical(one)))
+  return [resolve(path), canonical(path)].some((target) => isSameOnDisk(target, resolve(configPath(p.dir))) || isSameOnDisk(target, canonical(configPath(p.dir))) || isExact(target) || stores.some((store) => inStore(target, store) || inStore(target, canonical(store))))
 }
 
 /**
@@ -97,7 +98,7 @@ const CONFIGURATION_FILES = ['config.json', 'applied-settings.json', 'held-deleg
 /** Whether the parts of a path that are written out (what is not a variable or a substitution) name a protected file: `$dir/config.json`, `${base}/talk/inbox/x`. */
 function namesProtected(path: string): boolean {
   const literals = path.split(/\$\{[^}]*\}|\$\([^)]*\)?|\$[A-Za-z_][A-Za-z0-9_]*|\$/)
-  return literals.some((part) => STORE_NAMES.some((name) => part.includes(name)) || part.split('/').some((segment) => PROTECTED_FILES.includes(segment)))
+  return literals.some((part) => STORE_NAMES.some((name) => includesOnDisk(part, name)) || part.split('/').some((segment) => isOneOnDisk(segment, PROTECTED_FILES)))
 }
 
 /** A word of a command as a path: `~`, `$HOME` and `$SCRUM_STATE_DIR` are what they stand for. A word with another variable in it is not read. */
@@ -141,13 +142,16 @@ function isProtectedWord(word: string, p: Paths, cwd: string | null = null, refu
   const pattern = path.indexOf('()')
   if (pattern >= 0 && isProtectedWord(path.slice(0, pattern), p, cwd, refusesUnknownTargets, reassigned)) return true
   if (path.startsWith('/')) return isProtected(path, p) || namesStoreFile(path)
-  if (cwd === UNTRACED) return !path.startsWith('-') && (namesStoreFile(path) || path.split('/').some((segment) => CONFIGURATION_FILES.includes(segment)))
+  if (cwd === UNTRACED) return !path.startsWith('-') && (namesStoreFile(path) || path.split('/').some((segment) => isOneOnDisk(segment, CONFIGURATION_FILES)))
   if (cwd !== null && !path.startsWith('-') && isProtected(resolve(cwd, path), p)) return true
   return namesStoreFile(path)
 }
 
 /** Whether a path names the guard's own files by the names they have in any folder: the store's names and the file of patterns. */
-const namesStoreFile = (path: string): boolean => STORE_NAMES.some((name) => path.includes(name)) || path.split('/').includes('shell-patterns')
+const namesStoreFile = (path: string): boolean => STORE_NAMES.some((name) => includesOnDisk(path, name)) || path.split('/').some((segment) => isSameOnDisk(segment, 'shell-patterns'))
+
+/** Whether a name is one of the names, as the disk compares them. */
+const isOneOnDisk = (name: string, names: readonly string[]): boolean => names.some((one) => isSameOnDisk(name, one))
 
 /** Where a `cd` (or `pushd`) goes, when it is a place a path can be told from: an absolute path, or one under the directory an earlier `cd` went to. */
 /** The words that run a file, a function or a string in this shell, which can move the working folder where the line does not say: `source`, `.`, `eval`, `builtin`, `command`, `trap`, `exec` and `function`. */
@@ -337,8 +341,7 @@ const writesStore = (command: SimpleCommand, words: readonly string[], p: Paths,
 export type ProjectFiles = { readonly root: string; readonly files: readonly string[] }
 
 function projectTarget(project: ProjectFiles, p: Paths, cwd: string | null): Target {
-  // macOS compares names without regard to case, so `.CLAUDE` is `.claude` there.
-  const fold = (path: string): string => (process.platform === 'darwin' ? path.toLowerCase() : path)
+  const fold = onDisk
   const isInside = (target: string): boolean => project.files.some((file) => [file, canonical(file)].some((one) => fold(target) === fold(one) || fold(target).startsWith(`${fold(one)}${sep}`)))
   const isWord = (word: string): boolean => {
     const path = expanded(word.replace(/^of=/, ''), p)
@@ -408,7 +411,7 @@ function writesTo(command: SimpleCommand, words: readonly string[], target: Targ
   if (isInterpreter(name)) {
     const code = rest.filter(isCodeWord)
     if (code.some((word) => word.length > MOST_INTERPRETER_CODE)) return true
-    const isNamed = (word: string): boolean => protectedWord(word) || target.spellings.some((spelling) => word.includes(spelling)) || (target.codePatterns ?? []).some((pattern) => pattern.test(word))
+    const isNamed = (word: string): boolean => protectedWord(word) || target.spellings.some((spelling) => includesOnDisk(word, spelling)) || (target.codePatterns ?? []).some((pattern) => pattern.test(onDisk(word)))
     // A guarded file may be named by a word of the command (an argument, a variable set in front of it) and not by the code: the code is then judged as well.
     if (target.refusesUnlessRead === true) return command.words.some(isNamed) && hasCodeBeyondReading(words)
     return code.some((word) => isNamed(word) && WRITE_CALLS.test(word))
@@ -472,7 +475,7 @@ function bashReason(source: string, p: Paths, scope: GuardScope, startCwd: strin
   // feeds it (`echo "..." |`), or what it is redirected from; it is judged when the line names a file of the guard.
   let namesFileByInput: boolean | null = null
   const inputNamesFile = (): boolean =>
-    (namesFileByInput ??= (PROTECTED_NAMES.test(source) || storeSpellings(p).some((spelling) => source.includes(spelling))) && isCodeOnInputBeyondReading(codeOnInput(commands)))
+    (namesFileByInput ??= (PROTECTED_NAMES.test(onDisk(source)) || storeSpellings(p).some((spelling) => includesOnDisk(source, spelling))) && isCodeOnInputBeyondReading(codeOnInput(commands)))
   const tools: KeyTools = { expand: (word) => { const path = expanded(word, p); return path.includes('$') ? null : path }, canonical, subcommand: agencySubcommand }
   for (const command of commands) {
     const words = effective(command.words)

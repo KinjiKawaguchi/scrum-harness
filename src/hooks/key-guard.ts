@@ -1,5 +1,6 @@
 import { basename, dirname, resolve, sep } from 'node:path'
 import type { KeyScope } from '../tickets/key-scope.ts'
+import { onDisk } from './disk-names.ts'
 import { isSubstituted, type SimpleCommand } from './shell-words.ts'
 
 /** What the guard needs of the file system and of the `agency` command line, which self-guard.ts has. */
@@ -18,7 +19,10 @@ export const KEY_REASON = 'it reaches a key the harness keeps from the session (
 const RECURSIVE = new Set(['grep', 'rg', 'find', 'cp', 'tar', 'rsync', 'ditto', 'zip', 'ag', 'fd'])
 const GLOBS = /[*?[{]/
 
-const isInside = (target: string, dir: string): boolean => target === dir || target.startsWith(`${dir}${sep}`)
+const isInside = (target: string, dir: string): boolean => onDisk(target) === onDisk(dir) || onDisk(target).startsWith(`${onDisk(dir)}${sep}`)
+
+/** Whether a path starts with a text, the names compared as the disk compares them. */
+const startsOnDisk = (path: string, start: string): boolean => onDisk(path).startsWith(onDisk(start))
 
 function reaches(word: string, scope: KeyScope, tools: KeyTools, isRecursive: boolean): boolean {
   const path = tools.expand(word)
@@ -31,8 +35,8 @@ function reaches(word: string, scope: KeyScope, tools: KeyTools, isRecursive: bo
     if (targets.some((target) => dirs.some((one) => isInside(target, one)))) return true
     // A pattern that begins at the folder above the key folder, or a command that reads a whole folder from there or higher
     const parent = dirname(dir)
-    if (glob !== -1) return dirs.some((one) => path.startsWith(`${dirname(one)}${sep}`) && one.startsWith(literal))
-    return isRecursive && dirs.some((one) => isInside(one, resolve(literal)) && resolve(literal).startsWith(parent))
+    if (glob !== -1) return dirs.some((one) => startsOnDisk(path, `${dirname(one)}${sep}`) && startsOnDisk(one, literal))
+    return isRecursive && dirs.some((one) => isInside(one, resolve(literal)) && startsOnDisk(resolve(literal), parent))
   })
 }
 
