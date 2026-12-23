@@ -257,7 +257,9 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
     reader.index += 2
     while (reader.index < source.length && source[reader.index] !== "'") reader.index += source[reader.index] === '\\' ? 2 : 1
     reader.index = Math.min(reader.index + 1, source.length)
-    word += `$${source.slice(from + 2, reader.index - 1)}`
+    const text = source.slice(from + 2, reader.index - 1)
+    // With no backslash in it, it is the text between the quotes.
+    word += text.includes('\\') ? `$${text}` : text
     hasWord = true
   }
   /** A part of a word that ends at `close` and in which nothing but a substitution is a command. */

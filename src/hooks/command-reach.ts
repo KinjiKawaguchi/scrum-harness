@@ -2,7 +2,7 @@ import { basename } from 'node:path'
 import { gitCommandLines } from './git-commands.ts'
 import { optionCommandLines } from './option-programs.ts'
 import { simpleCommands, TOO_DEEP, type SimpleCommand } from './shell-words.ts'
-import { otherSpellings } from './spelled-names.ts'
+import { isUnclearName, otherSpellings } from './spelled-names.ts'
 
 /**
  * The commands a line of shell runs, as far as they can be told from the text: the ones it names, and the ones it hands on to (a shell's string, `eval`, `find -exec`,
@@ -298,7 +298,11 @@ export function allCommands(source: string, depth = 0): readonly SimpleCommand[]
 function namedOtherwise(command: SimpleCommand): readonly SimpleCommand[] {
   const { rest } = unwrap(command.words)
   const behind = command.words.length - rest.length
-  return otherSpellings(rest[0] ?? '').map((spelling) => ({ ...command, words: [...command.words.slice(0, behind), ...spelling, ...rest.slice(1)] }))
+  const name = rest[0] ?? ''
+  // The words behind the program's move when several words stand in its place, and with them the places of those that the shell expands.
+  const moved = (spelling: readonly string[]): readonly number[] => (command.expanding ?? []).filter((index) => index !== behind).map((index) => (index < behind ? index : index + spelling.length - 1))
+  const others = otherSpellings(name).map((spelling) => ({ ...command, expanding: moved(spelling), words: [...command.words.slice(0, behind), ...spelling, ...rest.slice(1)] }))
+  return isUnclearName(name) ? [...others, UNREAD] : others
 }
 
 /** Whether a command line holds something the guards cannot read: a line nested too deeply for the reader of words, or a shell or eval in one another too many times, or a hand-on that the text does not show. */

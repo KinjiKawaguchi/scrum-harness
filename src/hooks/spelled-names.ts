@@ -63,12 +63,20 @@ export function bracesExpanded(word: string): readonly string[] {
   const suffix = word.slice(close + 1)
   const words: string[] = []
   for (const alternative of alternativesOf(word.slice(open + 1, close))) {
+    if (words.length >= MOST_WORDS) return words
     for (const rest of bracesExpanded(`${alternative}${suffix}`)) {
       if (words.length >= MOST_WORDS) return words
       words.push(`${prefix}${rest}`)
     }
   }
   return words
+}
+
+/** Whether what the word stands for is not followed here: an expansion with more to it than a plain default (another expansion in it, `+`, a flag, a change of the value), or braces that make more words than are read. */
+export function isUnclearName(word: string): boolean {
+  if (!word.includes('$') && !word.includes('{')) return false
+  const plain = word.replace(/\$\{(?:[A-Za-z_]\w*(?::?[-=][^${}\s]*)?|[0-9@*#?!-])\}/g, '')
+  return plain.includes('${') || bracesExpanded(word).length >= MOST_WORDS
 }
 
 /** What the first word of a command may be run as besides what it says: each is the list of words that stands in its place. Nothing when it is plain. */

@@ -4,7 +4,7 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { configPath } from '../src/config.ts'
-import { allCommands } from '../src/hooks/command-reach.ts'
+import { allCommands, isUnreadable } from '../src/hooks/command-reach.ts'
 import { selfGuardReason } from '../src/hooks/self-guard.ts'
 import { bracesExpanded, otherSpellings } from '../src/hooks/spelled-names.ts'
 import { paths } from '../src/store.ts'
@@ -12,6 +12,8 @@ import { paths } from '../src/store.ts'
 const p = paths(mkdtempSync(join(tmpdir(), 'scrum-spellings-')))
 const guarded = (command: string): string | null => selfGuardReason({ tool_name: 'Bash', cwd: '/work/app', tool_input: { command } }, p)
 const target = configPath(p.dir)
+/** Whether the hook refuses the line: the guard says no, or the line cannot be read. */
+const isRefused = (command: string): boolean => isUnreadable(command) || guarded(command) !== null
 const RUN = '\u0073crum'
 
 /** The programs that a guard knows by name, each with the arguments that make its call one the guard refuses. */
@@ -68,6 +70,37 @@ describe('a program named in one of the other ways of writing a name', () => {
     assert.equal(guarded('{echo,a}'), null)
   })
 
+  it('is refused when what the name stands for is not followed: a default with more to it, a change of the value, braces that make more words than are read', () => {
+    const UNCLEAR: ReadonlyArray<(name: string) => string> = [
+      (name) => `\${empty:+${name}}`,
+      (name) => `\${empty:-\${other:-${name}}}`,
+      (name) => `\${empty:-$(echo ${name})}`,
+      (name) => `\${empty/#/${name}}`,
+      (name) => `\${empty:-${name} decide}`,
+      (name) => `\${empty:-\${other}${name}}`,
+    ]
+    for (const [program, rest] of CALLS) for (const spell of UNCLEAR) for (const wrapper of WRAPPERS) {
+      const command = `${wrapper}${spell(program)} ${rest}`
+      assert.equal(isRefused(command), true, command)
+    }
+    const many = Array.from({ length: 300 }, (_, index) => `A${index}=1`).join(',')
+    for (const [program, rest] of CALLS) assert.equal(isRefused(`{env,${many},${program},${rest.split(' ').join(',')}}`), true, program)
+    assert.equal(isRefused(`{env,${many},agency,decide,5}`), true)
+  })
+
+  it('is judged as the program is when the bytes of its name are written with a quote of the shell', () => {
+    for (const [program, rest] of CALLS) {
+      for (const wrapper of WRAPPERS) assert.equal(isRefused(`${wrapper}$'${program}' ${rest}`), true, `${wrapper}${program}`)
+    }
+  })
+
+  it('is judged as the call it makes when the words of the program move the words behind it, which one of them is expanded among', () => {
+    for (const command of ['{env,agency,--org} $X status', '{env,A=1,agency} --org $X decide 5', '{env,agency} $X decide 5']) {
+      assert.equal(isRefused(command), true, command)
+    }
+    assert.equal(isRefused('{env,echo} $X status'), false)
+  })
+
   it('does not refuse what the program does when it does nothing the guard keeps from it', () => {
     for (const [kind, spell] of SPELLINGS) {
       for (const [program] of CALLS) assert.equal(guarded(`${spell(program)} /tmp/a`), null, kind)
@@ -101,6 +134,12 @@ describe('the other words a command word stands for', () => {
     assert.deepEqual(bracesExpanded('${a,b}'), ['${a,b}'])
     assert.equal(bracesExpanded('{1..100000}').length <= 256, true)
     assert.equal(bracesExpanded('{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}').length <= 256, true)
+  })
+
+  it('are found in a short time for braces that make far more words than are read', { timeout: 20_000 }, () => {
+    const started = Date.now()
+    assert.equal(bracesExpanded('{a,b}'.repeat(40)).length <= 256, true)
+    assert.equal(Date.now() - started < 1000, true)
   })
 
   it('give a command of each, handed on with the rest of its words', () => {
