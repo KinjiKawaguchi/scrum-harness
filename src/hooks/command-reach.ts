@@ -80,7 +80,7 @@ const isAssignment = (word: string): boolean => /^[A-Za-z_][A-Za-z0-9_]*(?:\[[^\
 
 /** Whether a command is named by an expansion (`$X`, `${X}`, `$(...)`, a backtick), so that what it runs is not in the text. */
 const isNamedByExpansion = (command: SimpleCommand): boolean => (unwrap(command.words).rest[0] ?? '').startsWith('$')
-const nonOptions = (words: readonly string[]): readonly string[] => words.filter((word) => !word.startsWith('-'))
+export const nonOptions = (words: readonly string[]): readonly string[] => words.filter((word) => !word.startsWith('-'))
 
 /** In zsh a word that starts with `=` is the path of the program it names (`=tee` stands for the path of `tee`), so it names that program. */
 export const programWord = (word: string): string => (/^=[A-Za-z_]/.test(word) ? word.slice(1) : word)
@@ -514,10 +514,29 @@ function namedOtherwise(command: SimpleCommand): readonly SimpleCommand[] {
 
 /**
  * What can give a name another meaning, whatever the name is and however it is spelled: a definition (`()`, `function`), a table of zsh or bash, the search path, and the commands
- * that define, load or read definitions.
+ * that define, load or read definitions. Also the files a shell reads before its commands, and a variable named by another (`${(P)x::=...}`).
  */
-const GIVES_A_NAME = /\(\s*\)|(?<![\w./-])(?:functions?|(?:dis_)?(?:functions|[gs]?aliases|commands)|BASH_(?:CMDS|ALIASES)|PATH|path|FPATH|fpath)(?![\w./-])/
-const NAMING_COMMANDS = new Set(['alias', 'hash', 'autoload', 'source', '.', 'functions'])
+const GIVES_A_NAME = /\(\s*\)|(?<![\w./-])(?:functions?|(?:dis_)?(?:functions|[gs]?aliases|commands)|BASH_(?:CMDS|ALIASES)|PATH|path|FPATH|fpath|BASH_ENV|ENV|ZDOTDIR)(?![\w./-])|\bHOME=|--(?:rcfile|init-file)\b|\$\{\([^)]*P/
+const NAMING_COMMANDS = new Set(['alias', 'hash', 'autoload', 'source', '.', 'functions', 'enable', 'disable', 'zmodload'])
+/** Commands that declare: with `f` they load or name functions (`typeset -fu file`), with `n` they give a variable a second name. */
+const DECLARES = new Set(['typeset', 'declare', 'local', 'export', 'readonly', 'integer', 'float'])
+/** Commands that set the variables they are given the names of. */
+const SETS_A_VARIABLE = new Set([...DECLARES, 'read', 'mapfile', 'readarray', 'getopts', 'vared', 'set', 'sysread'])
+
+/** Words that start a compound command, which in zsh may have its commands in the same words. */
+const SHORT_FORMS = new Set(['[[', 'if', 'elif', 'while', 'until', 'for', 'foreach', 'repeat', 'case', 'select'])
+
+/** Whether the words of one command can give a name another meaning. */
+function givesAName(words: readonly string[]): boolean {
+  const name = nameOf(words[0] ?? '')
+  const rest = words.slice(1)
+  if (NAMING_COMMANDS.has(name)) return true
+  if (DECLARES.has(name) && rest.some((word) => /^[-+][A-Za-z]*[fn]/.test(word))) return true
+  if (SETS_A_VARIABLE.has(name) && rest.some((word) => /^[^=]*[$`]/.test(word))) return true
+  // zsh takes a command right behind the condition or the list (`if [[ a ]] { . file }`), where the reader does not start another.
+  if (SHORT_FORMS.has(name) && rest.some((word) => NAMING_COMMANDS.has(nameOf(word)) || SETS_A_VARIABLE.has(nameOf(word)))) return true
+  return (name === 'printf' || name === 'print') && rest.some((word, index) => word.startsWith('-v') && /[$`]/.test(word === '-v' ? (rest[index + 1] ?? '') : word))
+}
 
 /**
  * Whether the line has anything that can give a name another meaning. The tools that only show text are then not trusted to do so: what stands behind them is read as what stands
@@ -525,7 +544,7 @@ const NAMING_COMMANDS = new Set(['alias', 'hash', 'autoload', 'source', '.', 'fu
  */
 export function canRenameTools(source: string, commands: readonly SimpleCommand[]): boolean {
   if (GIVES_A_NAME.test(source.replace(/\\\n/g, ''))) return true
-  return commands.some((command) => NAMING_COMMANDS.has(nameOf(effective(command.words)[0] ?? '')) || command.words.some((word) => GIVES_A_NAME.test(word)))
+  return commands.some(({ words }) => givesAName(effective(words)) || givesAName(words.slice(words.findIndex((word) => !mayStandInFront(word)))) || (words.includes('env') && words.some((word) => word.startsWith('-P'))) || words.some((word) => GIVES_A_NAME.test(word)))
 }
 
 /** The commands that load a program into the shell under a name, or take one of its own away, besides those that give a name. */

@@ -2,7 +2,7 @@ import { lstatSync, readdirSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { GUARDED_PROGRAMS, TEXT_TOOLS, effective, isInterpreter } from './command-reach.ts'
+import { GUARDED_PROGRAMS, TEXT_TOOLS, effective } from './command-reach.ts'
 import { nameOf, onDisk } from './disk-names.ts'
 import { ANY_IN_NAME, itself, MANY_IN_NAME, matchesWhole } from './glob-match.ts'
 import { checkTime, OutOfTime } from './judging-time.ts'
@@ -226,10 +226,3 @@ export function linkedProgramNamed(words: readonly string[], cwd: string | null,
 
 /** The words of a text tool whose name may stand for another program, as those of a program nobody knows; other words as they are. */
 export const asUnknownProgram = (words: readonly string[]): readonly string[] => (TEXT_TOOLS.has(basename(words[0] ?? '')) ? ['unknown-program', ...words.slice(1)] : words)
-
-/** A word that is a kept program by itself, not a folder of that name (`agency-core/`) or a part of a file's name. */
-const KEPT_PROGRAM_WORD = /(?<![\w-])(?:agency|scrum(?:\.sh)?|cli\.ts)(?![\w/-])/
-
-/** Whether the words are those of a program that runs what it is given (an interpreter, `eval`, `source`) and name a kept program. */
-export const mayRunAKeptProgram = (words: readonly string[]): boolean =>
-  words.some((word) => isInterpreter(nameOf(word)) || ['eval', 'source', '.'].includes(word)) && words.some((word) => KEPT_PROGRAM_WORD.test(onDisk(word)))
