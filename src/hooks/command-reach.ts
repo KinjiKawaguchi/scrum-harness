@@ -55,7 +55,7 @@ const OWN_WORD_REPLACED_BY: ReadonlyMap<string, ReadonlySet<string>> = new Map([
   ['taskset', new Set(['-c', '--cpu-list'])],
   ['runcon', new Set(['-t', '--type', '-u', '--user', '-r', '--role', '-l', '--range', '-c', '--compute'])],
 ])
-export const SHELLS = new Set(['bash', 'sh', 'zsh', 'dash', 'ksh'])
+export const SHELLS = new Set(['bash', 'sh', 'zsh', 'dash', 'ksh', 'csh', 'tcsh', 'rbash', 'ash', 'mksh', 'fish', 'bash-5.3', 'zsh-5.9'])
 /** Commands that change every file they are given. */
 export const WRITES_ANY = new Set(['mv', 'ln', 'tar', 'touch', 'chmod', 'chown', 'truncate', 'tee', 'rm', 'rmdir', 'unlink', 'shred', 'patch', 'gzip', 'gunzip', 'bzip2', 'bunzip2', 'xz', 'unxz', 'zstd', 'mkfifo'])
 /** Commands that write their last argument (the destination); their sources are only read. */
@@ -181,11 +181,12 @@ function envString(words: readonly string[]): string | null {
   const at = words.findIndex((word) => nameOf(word) === 'env')
   if (at === -1) return null
   const rest = words.slice(at + 1)
-  const found = rest.findIndex((word) => word === '-S' || word === '--split-string' || (word.startsWith('-S') && word.length > 2) || word.startsWith('--split-string='))
+  const found = rest.findIndex((word) => word === '--split-string' || /^-[0a-zA-Z]*S/.test(word) || word.startsWith('--split-string='))
   if (found === -1) return null
   const word = rest[found] as string
-  if (word === '-S' || word === '--split-string') return rest[found + 1] ?? null
-  return word.startsWith('--split-string=') ? word.slice('--split-string='.length) : word.slice(2)
+  // The letter stands alone, behind others (`-vS`), or with the string stuck to it.
+  if (word === '--split-string' || word.endsWith('S') && /^-[0a-zA-Z]*S$/.test(word)) return rest[found + 1] ?? null
+  return word.startsWith('--split-string=') ? word.slice('--split-string='.length) : word.slice(word.indexOf('S') + 1)
 }
 
 /** Whether a shell takes its commands from its input: no string, no script file (or `-s`), so what it runs is in a pipe, a here-document or a here-string. */
@@ -222,6 +223,34 @@ function parallelCommands(arguments_: readonly string[]): { readonly items: read
   return { items: separator === -1 ? [] : arguments_.slice(separator + 1).filter((word) => !/^:::[:+]?$/.test(word)), template, hasItems: separator !== -1 }
 }
 
+/**
+ * The places, among the words behind a shell's name, of the words that may be the string it is told to run: with a `c` among its options (`-c`, `-cx`, `-xce`, `-c -e --`) it is the first word
+ * that is not an option. A name of an option (`-o errexit`, `-O extglob`) stands behind the letters or stuck to them, which the shells do not all take the same way, so each word it can be is given.
+ */
+export function shellStrings(arguments_: readonly string[]): readonly number[] {
+  const lastOf = (skipsNames: boolean): { readonly at: number; readonly hasString: boolean } => {
+    let hasString = false
+    let at = 0
+    for (; at < arguments_.length; at += 1) {
+      const word = arguments_[at] as string
+      if (word === '--' || word === '-') return { at: at + 1, hasString }
+      if (!/^[-+]./.test(word)) break
+      if (word.startsWith('--')) at += word === '--rcfile' || word === '--init-file' ? 1 : 0
+      else {
+        if (word.startsWith('-') && word.includes('c')) hasString = true
+        if (skipsNames) at += (word.match(/o/gi) ?? []).length
+      }
+    }
+    return { at, hasString }
+  }
+  const near = lastOf(false)
+  const far = lastOf(true)
+  const isAfterOptions = (index: number): boolean => (near.hasString || far.hasString) && index >= Math.min(near.at, far.at) && index <= Math.max(near.at, far.at)
+  // A word in front of the options can be one the shell drops (`sh{,x} -c`): what stands directly behind a `-c` is a string wherever it is.
+  const behindFlag = arguments_.findIndex((word) => /^-[a-z]*c$/.test(word)) + 1
+  return arguments_.flatMap((_, index) => (isAfterOptions(index) || (behindFlag > 0 && index === behindFlag) ? [index] : []))
+}
+
 /** What one command hands on, read from its words (`depth` counts the shells and evals it stands in). */
 function handedOn(command: SimpleCommand, depth: number): readonly SimpleCommand[] {
   const { rest: words, wrappers } = unwrap(command.words)
@@ -239,31 +268,34 @@ function handedOn(command: SimpleCommand, depth: number): readonly SimpleCommand
   // The same holds for a string that the shell fills in before it hands it on: what a value or an output adds to it (`bash -c "true $X"`) can be a command of its own.
   const behind_ = command.words.length - words.length
   const isFilled = (index: number): boolean => command.filled?.includes(index + behind_) === true
-  const viaEnv = [...(string === null ? [] : inner(string)), ...(flockString === null ? [] : inner(flockString))]
+  // A shell can stand anywhere behind another program (`find -exec sh -c`, `arch sh -c`), with its string filled in all the same.
+  const isAnyShellFilled = command.filled !== undefined && command.words.some((word, index) => SHELLS.has(nameOf(word)) && shellStrings(command.words.slice(index + 1)).some((at) => command.filled?.includes(index + 1 + at)))
+  const innerOf = (text: string): readonly SimpleCommand[] => [...inner(text), ...(command.filled?.some((index) => (command.words[index] ?? '').includes(text)) === true ? [UNREAD] : [])]
+  const viaEnv = [...(isAnyShellFilled ? [UNREAD] : []), ...(string === null ? [] : innerOf(string)), ...(flockString === null ? [] : innerOf(flockString))]
   if (SHELLS.has(name)) {
-    const flag = words.findIndex((word) => /^-[a-z]*c$/.test(word))
-    if (flag !== -1 && !words.slice(1, flag).some(isSubstitutedFile)) return [...viaEnv, ...(words[flag + 1] === undefined ? [] : unlessDynamic(inner(words[flag + 1] as string))), ...(isFilled(flag + 1) ? [UNREAD] : [])]
+    const strings = shellStrings(arguments_)
+    if (strings.length > 0 && !arguments_.slice(0, strings[0]).some(isSubstitutedFile)) return [...viaEnv, ...strings.flatMap((at) => (arguments_[at] === undefined ? [] : unlessDynamic(inner(arguments_[at] as string))))]
     return [...viaEnv, ...(readsItsInput(arguments_) || command.inputs !== undefined || arguments_.some(isSubstitutedFile) ? [UNREAD] : [])]
   }
   if (name === 'find') return [...viaEnv, ...again(executedByFind(words))]
   if (name === 'eval') return [...viaEnv, ...unlessDynamic(inner(arguments_.join(' '))), ...(arguments_.some((_, index) => isFilled(index + 1)) ? [UNREAD] : [])]
   if (name === 'trap') {
     const text = trapString(arguments_)
-    return [...viaEnv, ...(text === null ? [] : inner(text))]
+    return [...viaEnv, ...(text === null ? [] : innerOf(text))]
   }
   if (name === 'mapfile' || name === 'readarray' || name === 'complete') {
     const text = callbackOf(arguments_)
-    return [...viaEnv, ...(text === null ? [] : inner(text))]
+    return [...viaEnv, ...(text === null ? [] : innerOf(text))]
   }
   if (name === 'script' || name === 'su' || name === 'runuser') {
     const text = optionValue(arguments_, ['-c', '--command'])
-    return [...viaEnv, ...(text === null ? [] : inner(text))]
+    return [...viaEnv, ...(text === null ? [] : innerOf(text))]
   }
   if (name === 'man') {
     const text = optionValue(arguments_, ['-P', '--pager'])
-    return [...viaEnv, ...(text === null ? [] : inner(text))]
+    return [...viaEnv, ...(text === null ? [] : innerOf(text))]
   }
-  if (name === 'git') return [...viaEnv, ...gitCommandLines(arguments_).flatMap(inner)]
+  if (name === 'git') return [...viaEnv, ...gitCommandLines(arguments_).flatMap(innerOf)]
   const programOptions = PROGRAM_OPTIONS.get(name)
   if (programOptions !== undefined) {
     const program = optionValue(arguments_, programOptions)
@@ -272,7 +304,7 @@ function handedOn(command: SimpleCommand, depth: number): readonly SimpleCommand
   }
   if (name === 'watch') {
     const text = watchString(arguments_)
-    return [...viaEnv, ...(text === null ? [] : inner(text))]
+    return [...viaEnv, ...(text === null ? [] : innerOf(text))]
   }
   if (name === 'parallel') return [...viaEnv, ...parallelRuns(arguments_, again, inner)]
   if (wrappers.has('xargs') && GUARDED_PROGRAMS.has(name) && nonOptions(arguments_).length === 0) return [...viaEnv, UNREAD]
