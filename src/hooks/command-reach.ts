@@ -2,6 +2,7 @@ import { basename } from 'node:path'
 import { gitCommandLines } from './git-commands.ts'
 import { optionCommandLines } from './option-programs.ts'
 import { simpleCommands, TOO_DEEP, type SimpleCommand } from './shell-words.ts'
+import { otherSpellings } from './spelled-names.ts'
 
 /**
  * The commands a line of shell runs, as far as they can be told from the text: the ones it names, and the ones it hands on to (a shell's string, `eval`, `find -exec`,
@@ -288,8 +289,16 @@ function parallelRuns(
 
 /** The commands a line runs, with the ones it hands on to read too. */
 export function allCommands(source: string, depth = 0): readonly SimpleCommand[] {
-  const commands = simpleCommands(source)
+  const written = simpleCommands(source)
+  const commands = [...written, ...written.flatMap(namedOtherwise)]
   return [...commands, ...commands.flatMap((command) => handedOn(command, depth))]
+}
+
+/** The commands a command may be besides what its program's word says (an empty expansion in the word, a default, braces): the same command with each of the other words in the program's place. */
+function namedOtherwise(command: SimpleCommand): readonly SimpleCommand[] {
+  const { rest } = unwrap(command.words)
+  const behind = command.words.length - rest.length
+  return otherSpellings(rest[0] ?? '').map((spelling) => ({ ...command, words: [...command.words.slice(0, behind), ...spelling, ...rest.slice(1)] }))
 }
 
 /** Whether a command line holds something the guards cannot read: a line nested too deeply for the reader of words, or a shell or eval in one another too many times, or a hand-on that the text does not show. */
