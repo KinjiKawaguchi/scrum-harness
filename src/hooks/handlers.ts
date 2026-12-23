@@ -120,7 +120,7 @@ function unreadableLine(input: HookInput, deps: HookDeps): HookResult | null {
   const command = bashCommand(input)
   if (deps.identity === null || command === null) return null
   if (command.length > MOST_COMMAND_CHARACTERS) return deny(`it is a command line too long to be read in the time a hook has (over ${MOST_COMMAND_CHARACTERS} characters): put the commands in a script file, or write a file with the Write tool`)
-  return isUnreadable(command) ? deny('it is a command line that the guard cannot read: write the command itself in the string, or put it in a script file (a string in single quotes is read as it is written; a parameter is written as ${name}, with no space after the brace, since bash 5.3 runs what stands there)') : null
+  return isUnreadable(command) ? deny('it is a command line that the guard cannot read: write the command itself in the string, or put it in a script file (a string in single quotes is read as it is written; a parameter is written as ${name}, with no space after the brace, since bash 5.3 runs what stands there; where xargs puts its input in place of a mark, pass it as an argument: sh -c \'echo "$1"\' _ {})') : null
 }
 
 /** The ticket session this hook runs in, by its name, when the team makes ticket sessions and the record is there. */
