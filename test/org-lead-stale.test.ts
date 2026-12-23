@@ -18,6 +18,14 @@ describe('a name that moved to the lead in a newer definition', () => {
   })
 })
 
+describe('the agent that is the lead', () => {
+  it('is left out of the members by its id, whatever label the settings kept with it', () => {
+    const now = at([{ participant: 'old', id: 'lead-a', label: 'Old' }, { participant: 'dev', id: 'dev', label: 'Beta' }], { id: 'lead-a', label: 'LeadA' })
+    assert.equal(now.techlead, 'LeadA')
+    assert.deepEqual(now.members, ['Beta'])
+  })
+})
+
 describe('where no kept definition verifies', () => {
   it('the lead kept with the applied settings stands', () => {
     const state = { kind: 'read', record: { version: 7, settings: { owner: 'owner', participants: [], talkCustody: [], lead: { id: 'lead-a', label: 'LeadA' } } as never } } as const
