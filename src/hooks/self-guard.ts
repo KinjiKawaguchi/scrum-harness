@@ -8,14 +8,15 @@ import type { KeyScope } from '../tickets/key-scope.ts'
 import { KEY_REASON, keysReason, type KeyTools } from './key-guard.ts'
 import { hasPattern, patternReaches } from './pattern-reach.ts'
 import { bracesExpanded, MOST_WORDS } from './spelled-names.ts'
-import { allCommands, canRenameTools, effective, executedByFind, isInterpreter, SHELLS, TEXT_TOOLS, unwrap, WRITES_ANY, WRITES_LAST } from './command-reach.ts'
+import { allCommands, canRenameTools, effective, executedByFind, isInterpreter, nonOptions, SHELLS, TEXT_TOOLS, unwrap, WRITES_ANY, WRITES_LAST } from './command-reach.ts'
 import { includesOnDisk, isInsideOnDisk, isSameOnDisk, nameOf, onDisk } from './disk-names.ts'
 import { gitPathsFrom, gitSubcommand } from './git-commands.ts'
 import { mayLeadTo } from './name-chain.ts'
 import { foldersMatching } from './pattern-folders.ts'
 import { checkTime, OutOfTime, startJudging, stopJudging } from './judging-time.ts'
 import { foldersOfOptions, hasGroupBeforeDots, hasPatternBeforeDots, isLaterPattern, ledByOptions, readingsOf, resolved } from './folder-paths.ts'
-import { asUnknownProgram, mayRunAKeptProgram, linkedProgramNamed, redefinesTrustedTool, renamesGuardedProgram } from './renamed-programs.ts'
+import { agencySubcommand, isTextTool, mayCallBehindAName, runsRuntime, setIn, signingReason } from './guarded-calls.ts'
+import { asUnknownProgram, linkedProgramNamed, redefinesTrustedTool, renamesGuardedProgram } from './renamed-programs.ts'
 import { linkScan, makesAndRunsUnclear, REASON_MAKES_AND_RUNS, unclearLinkReason } from './link-unclear.ts'
 import { setsCodeLoading } from './loading-variables.ts'
 import { inEitherReading, isSubstituted, type SimpleCommand } from './shell-words.ts'
@@ -38,11 +39,6 @@ import { FILE_TOOLS, filesOf, foldersPrintedFrom, isUnreadPatch, READ_TOOLS } fr
 const PROJECT_REASON = "it writes a file of the worktree that runs code the next time a session starts there (the project's hooks, settings or MCP servers), which a ticket session leaves to a person"
 const UNREAD_PATCH_REASON = 'it is a patch whose files the guard cannot read: give each file a line of its own (`*** Add File: `, `*** Update File: ` or `*** Delete File: `, and `*** Move to: ` for a move)'
 
-const RUNTIME_COMMANDS = new Set(['runtime', 'runtime-serve', 'runtime-stop'])
-/** Subcommands of the `agency` CLI that sign with a key kept in a file. */
-const SIGNING_COMMANDS = new Set(['decide', 'device-add', 'device-remove', 'device-reset', 'root-rotate', 'root-recover', 'root-recovery', 'message'])
-/** Options of the `agency` CLI that take a value, which a subcommand is looked for after. */
-const AGENCY_VALUE_OPTIONS = new Set(['--dir', '--config', '--node', '--org', '--data-dir'])
 /** A tool that can talk to a socket, or run code that can. */
 const SOCKET_TOOLS = new Set(['nc', 'ncat', 'socat', 'curl', 'python', 'python3', 'node', 'ruby', 'perl', 'php'])
 /** Tools whose output flag names the file they write, with the flags: `sort -o f`, `--output=f`, `-of`. */
@@ -336,8 +332,6 @@ function patternFolders(path: string, cwd: string | null): readonly string[] | n
   return foldersMatching(path.startsWith('/') ? '/' : (cwd as string), path)
 }
 
-const nonOptions = (words: readonly string[]): readonly string[] => words.filter((word) => !word.startsWith('-'))
-
 /** Every folder a command may lead to from one: given two words, the bash of macOS goes to the first of them, and zsh puts the second in the place of the first in the folder's path. */
 function ledTo(raw: readonly string[], words: readonly string[], p: Paths, folder: string | null, reassigned: ReadonlySet<string>): readonly string[] {
   const targets = MOVERS.has(nameOf(words[0] ?? '')) ? nonOptions(words.slice(1)) : []
@@ -379,75 +373,6 @@ function runsGitItself(source: string, commands: readonly SimpleCommand[]): bool
     if (own[0] === 'git' || own[0] === '/usr/bin/git') return own.length > 1
     return own.length > 1 ? own[0] === 'cd' || (own[0] !== 'printf' && TEXT_TOOLS.has(own[0] as string)) : ['cat', 'head', 'tail', 'wc', 'sort', 'ls', 'true', 'pwd'].includes(own[0] as string)
   })
-}
-
-/** Whether a subcommand is one of the runtime's, or is a word the line does not show (a variable or a substitution can stand for any of them). */
-/** A word that a program fills in when it runs the command (`{}` of `find -exec` and `xargs -I{}`), so that what it is cannot be told from the text, like a substitution. */
-const isFilledIn = (word: string): boolean => isSubstituted(word) || word.includes('{}')
-const isRuntimeSubcommand = (word: string): boolean => RUNTIME_COMMANDS.has(word) || isFilledIn(word)
-
-/** Whether the program only shows its words. The list lets a line through, so the name is compared as it is written. */
-const isTextTool = (words: readonly string[]): boolean => TEXT_TOOLS.has(basename(words[0] ?? ''))
-
-/**
- * Whether a simple command runs the runtime: the program is named anywhere among its words, not only first, since what stands in front of it (`{`, `!`, `time`, a
- * function's body, a keyword) cannot be counted out, and a subcommand of the runtime, or one that is not written out, follows it.
- */
-function runsRuntime(words: readonly string[], isExpanding: (index: number) => boolean): boolean {
-  if (isTextTool(words)) return false
-  return words.some((word, index) => {
-    const isProgram = ['scrum', 'scrum.sh'].includes(nameOf(word)) || nameOf(word) === 'cli.ts' || (index === 0 && isSubstituted(word))
-    if (!isProgram) return false
-    const rest = words.slice(index + 1)
-    return isRuntimeSubcommand(nonOptions(rest)[0] ?? '') || isExpandedUpTo(rest, rest.findIndex((one) => !one.startsWith('-')), index + 1, isExpanding)
-  })
-}
-
-/** Where the first non-option argument of the `agency` CLI is, skipping the options that take a value; -1 when there is none. */
-function agencySubcommandIndex(rest: readonly string[]): number {
-  for (let index = 0; index < rest.length; index += 1) {
-    const word = rest[index] as string
-    if (AGENCY_VALUE_OPTIONS.has(word)) index += 1
-    else if (!word.startsWith('-')) return index
-  }
-  return -1
-}
-
-/** The first non-option argument of the `agency` CLI, skipping the options that take a value. */
-function agencySubcommand(rest: readonly string[]): string {
-  return rest[agencySubcommandIndex(rest)] ?? ''
-}
-
-const HELP_FLAGS = new Set(['--help', '-h'])
-
-/** Whether the subcommand is followed by one help flag and nothing else: the command prints its help and does nothing that signs. Any other argument keeps it refused. */
-function printsOnlyItsHelp(rest: readonly string[]): boolean {
-  const at = agencySubcommandIndex(rest)
-  return rest.length === at + 2 && HELP_FLAGS.has(rest[at + 1] as string)
-}
-
-/** Whether a word among the first ones of `rest` (up to the word at `last`, all of them when there is none) is one that the shell expands into other words; `from` is where `rest` starts in the words. */
-const isExpandedUpTo = (rest: readonly string[], last: number, from: number, isExpanding: (index: number) => boolean): boolean =>
-  rest.some((_, index) => (last < 0 || index <= last) && isExpanding(from + index))
-
-const SIGNS_REASON = 'it signs with a key kept in a file, which would make the words of the owner appear'
-const SUBSTITUTED_REASON = 'a word named agency is followed by an argument that is decided when the line runs, so it cannot be told whether this signs: write the argument out'
-
-/** Why a command is refused for signing, or null: the subcommand names a signing call (SIGNS_REASON), or it is filled in at run time, so it may (SUBSTITUTED_REASON). */
-const signingReason = (words: readonly string[], isExpanding: (index: number) => boolean): string | null => {
-  if (isTextTool(words)) return null
-  let reason: string | null = null
-  words.forEach((word, index) => {
-    if (nameOf(word) !== 'agency' && !(index === 0 && isSubstituted(word))) return
-    const rest = words.slice(index + 1)
-    const subcommand = agencySubcommand(rest)
-    // A word in front of the subcommand, or the subcommand itself, that the shell expands into other words can bring the subcommand with it.
-    const isUnknown = isFilledIn(subcommand) || isExpandedUpTo(rest, agencySubcommandIndex(rest), index + 1, isExpanding)
-    if (!isUnknown && printsOnlyItsHelp(rest)) return
-    if (SIGNING_COMMANDS.has(subcommand)) reason = SIGNS_REASON
-    else if (isUnknown) reason ??= SUBSTITUTED_REASON
-  })
-  return reason
 }
 
 /** What a write is judged against: whether a word of a command names it, and the spellings by which an interpreter's code would. */
@@ -683,6 +608,7 @@ function bashReason(source: string, p: Paths, scope: GuardScope, startCwd: strin
   }
   const isGuardedSession = isRuntimeGuarded || scope.isStoreGuarded
   const isRenaming = isGuardedSession && canRenameTools(source, commands)
+  const setInLine = isRenaming ? setIn(commands) : null
   if (isGuardedSession && redefinesTrustedTool(source, commands)) return 'it gives the name of a tool the guard trusts to a function, an alias or a path, so that the name runs something else, in a line that names a program the guard keeps from agents'
   if (isGuardedSession && makesAndRunsUnclear(commands, effective)) return REASON_MAKES_AND_RUNS
   const scan = linkScan(canonical, commands)
@@ -747,7 +673,7 @@ function bashReason(source: string, p: Paths, scope: GuardScope, startCwd: strin
     if ((isRuntimeGuarded || scope.isStoreGuarded) && takesSubcommandFromInput(command.words)) return "its subcommand comes from its input, so it may be the runtime's or a signing call, which are refused"
     const judged = readings.map((reading) => (isRenaming ? asUnknownProgram(reading) : reading))
     const runs = judged.map((reading) => programWords(reading, isGitItself))
-    if (judged.some((reading, at) => reading !== readings[at] && mayRunAKeptProgram(reading))) return 'the name of a tool that shows text may stand for another program in this line, which runs what it is given'
+    if (setInLine !== null && readings.some((reading) => mayCallBehindAName(reading, setInLine))) return 'the line may give a name another meaning, and what stands behind this one may then be run: a program the guard keeps from agents, named there or in a way that does not show it'
     if (isRuntimeGuarded && runs.some((reading) => runsRuntime(reading, isExpanding))) return "it calls the harness's runtime command, which the node alone uses"
     if (isRuntimeGuarded && !isTextTool(words) && words.some((word) => SOCKET_TOOLS.has(nameOf(word))) && words.some((word) => includesOnDisk(word, '.runtime.so'))) return "it talks to the harness's runtime socket, which the node alone uses"
     if (!scope.isStoreGuarded) continue
