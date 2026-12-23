@@ -23,6 +23,8 @@ mkdirSync(join(STATE, 'talk', 'inbox'), { recursive: true })
 symlinkSync(join(STATE, 'talk', 'inbox', 'new.json'), join(work, 'dangling'))
 symlinkSync('../home/state/talk/inbox/other.json', join(work, 'dangling-two'))
 symlinkSync(join(work, 'nothing-there'), join(work, 'dangling-elsewhere'))
+/** A link to the folder that holds the key folder: a pattern behind it stands for what is in that folder. */
+symlinkSync(join(root, 'home'), join(work, 'lk'))
 const p = paths(STATE)
 const scope = { dirs: [KEYS], launchers: [] }
 const judged = (command: string): string | null =>
@@ -154,6 +156,29 @@ describe('a path with `..` behind a link to a folder', () => {
     }
     for (const line of [`echo x > ${text}/other/a.txt`, `tar -x -C ${text}/other -f a.tar`]) assert.equal(inProject(line), null, line)
     assert.notEqual(judged(`tar -x -C ${text}/state -f a.tar`), null)
+  })
+
+  it('reaches a key by a pattern after braces in front of a `..`, or after a link, from a path written out from `/`', () => {
+    for (const line of [`cat ${work}/{fd,x}/../../../home/keys/*`, `cat ${work}/{fd}/../../../home/keys/*`, `cat ${work}/{fd}/../../../home/ke*/one.key`, `cat ${work}/{fd,x}/../../../home/keys/o*`, `cat ${work}/{fd,x}/../../../home/ke*/one.key`, `cat ${work}/lk/ke*/one.key`, `cat ${work}/lk/ke*/*`, 'cat lk/ke*/one.key', 'cat lk/k*', 'cat lk/*/one.key']) {
+      assert.notEqual(judged(line), null, line)
+    }
+    for (const line of [`cat ${work}/lk/other*/a.txt`, 'cat lk/o*/a.txt', 'cat own*/a.txt']) assert.equal(judged(line), null, line)
+  })
+
+  it('reaches a key by a relative path after a `cd` to a pattern, which leaves the folder unknown', () => {
+    for (const line of ['cd f*; cat home/keys/one.key', 'cd f?; cat keys/one.key', 'cd f*; grep -r made home/keys']) assert.notEqual(judged(line), null, line)
+    for (const line of ['cd f*; cat other/a.txt', 'cd f*; cat a.txt']) assert.equal(judged(line), null, line)
+  })
+
+  it('does not refuse a pattern, braces or a group that stands in a quote, where the shell does not read them', () => {
+    const lines = ['git commit -m "fix: read a*/../b"', 'git commit -m "keep {a,b}/../c"', 'grep -rn "foo()" ../src', `sed -e 's/[a-z]*/../' a.txt`, 'echo "x{a,b}/../y" > own.txt', 'cp a.txt ~/', `mv a.txt ${root}`, `cp a.txt ${root}/`, 'a=(x y); cat own.txt']
+    for (const line of lines) assert.equal(judged(line), null, line)
+    for (const line of ['cat (fd|x)/../../../home/keys/one.key', 'cat {fd,x}/../../../home/keys/one.key', 'cat f*/../../../home/keys/one.key']) assert.notEqual(judged(line), null, line)
+  })
+
+  it('does not take a command substitution in front of a `..` for a pattern, and still refuses a pattern next to one', () => {
+    for (const line of ['cat $(pwd)/../a.txt', 'ls $(dirname x)/../y', 'cd $(pwd)/..; ls', 'echo $(pwd)/../x > own.txt', 'cat `pwd`/../a']) assert.equal(judged(line), null, line)
+    assert.match(String(judged('cat $(pwd)/*/../a')), /write the folder out/)
   })
 
   it('reaches the folder that an unpacking is put in', () => {

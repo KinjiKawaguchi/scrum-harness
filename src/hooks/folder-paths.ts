@@ -42,7 +42,7 @@ export function readingsOf(folder: string, path: string): readonly string[] {
 }
 
 /** A part of a path that is a pattern or a group (`*`, `?`, `[`, `(`, and `^` and `#` of the extended patterns of zsh). Braces are expanded before the patterns are read. */
-const isPatternPart = (part: string): boolean => /[*?[(^#]/.test(part)
+const isPatternPart = (part: string): boolean => /[*?[(^#]/.test(part.replaceAll('$()', ''))
 
 /** Whether a part of a path is `..` or may stand for it: a pattern that matches `..` (`.*`, `.?`, `.[.]`), or a group that has it in it. */
 const mayBeDots = (part: string): boolean =>
@@ -53,6 +53,8 @@ const mayBeDots = (part: string): boolean =>
  * from where one of them leads, which is not known.
  */
 export function hasPatternBeforeDots(word: string): boolean {
+  const written = word.split('/')
+  if (written.slice(0, Math.max(written.lastIndexOf('..'), 0)).some((part) => part.includes('{'))) return true
   // The braces come first, as in the shell: each word they make is judged on its own.
   return bracesExpanded(word).some((one) => {
     const parts = one.split('/')
@@ -60,6 +62,24 @@ export function hasPatternBeforeDots(word: string): boolean {
     const last = parts.findLastIndex((part, at) => part === '..' || (at < parts.length - 1 && mayBeDots(part)))
     return last >= 0 && parts.slice(0, last + 1).some((part) => part !== '..' && isPatternPart(part))
   })
+}
+
+interface Pieces {
+  readonly words: readonly string[]
+  readonly redirects: readonly string[]
+  readonly inputs?: readonly string[]
+  readonly scope?: readonly string[]
+}
+
+/**
+ * Whether a group in parentheses stands in front of a `..`, or has it in it. The reader ends the command at the group (its last word ends in `()`), gives what the group holds as commands
+ * of a scope of their own, and what follows the group as the first word of the command after them.
+ */
+export function hasGroupBeforeDots(commands: readonly Pieces[]): boolean {
+  const isCut = ({ words, redirects, inputs }: Pieces): boolean => [words.at(-1) ?? '', ...redirects, ...(inputs ?? [])].some((word) => word.endsWith('()') && !word.endsWith('$()') && !/^\w+\+?=\(\)$/.test(word))
+  const inGroup = (command: Pieces | undefined): boolean => command?.scope?.at(-1)?.endsWith('g') === true
+  const first = commands.findIndex((command, at) => isCut(command) && inGroup(commands[at + 1]))
+  return first !== -1 && commands.slice(first + 1).some((command) => (inGroup(command) ? command.words.length === 1 && mayBeDots(command.words[0] ?? '') : (command.words[0] ?? '').split('/').some(mayBeDots)))
 }
 
 /** The options that give a command the folder to run in or to work on, with the form that has the value in the same word (`--chdir=dir`, `-Cdir`). */

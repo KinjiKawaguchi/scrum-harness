@@ -5,13 +5,13 @@ import { configPath } from '../config.ts'
 import type { Paths } from '../store.ts'
 import type { KeyScope } from '../tickets/key-scope.ts'
 import { KEY_REASON, keysReason, type KeyTools } from './key-guard.ts'
-import { GROUP, hasPattern, patternReaches } from './pattern-reach.ts'
+import { hasPattern, patternReaches } from './pattern-reach.ts'
 import { bracesExpanded, MOST_WORDS } from './spelled-names.ts'
 import { allCommands, effective, executedByFind, isInterpreter, SHELLS, TEXT_TOOLS, unwrap, WRITES_ANY, WRITES_LAST } from './command-reach.ts'
 import { includesOnDisk, isInsideOnDisk, isSameOnDisk, nameOf, onDisk } from './disk-names.ts'
 import { gitPathsFrom, gitSubcommand } from './git-commands.ts'
 import { checkTime, OutOfTime, startJudging, stopJudging } from './judging-time.ts'
-import { foldersOfOptions, hasPatternBeforeDots, readingsOf, resolved } from './folder-paths.ts'
+import { foldersOfOptions, hasGroupBeforeDots, hasPatternBeforeDots, readingsOf, resolved } from './folder-paths.ts'
 import { asUnknownProgram, canRenameTools, mayRunAKeptProgram, linkedProgramNamed, redefinesTrustedTool, renamesGuardedProgram } from './renamed-programs.ts'
 import { setsCodeLoading } from './loading-variables.ts'
 import { isSubstituted, type SimpleCommand } from './shell-words.ts'
@@ -669,13 +669,14 @@ function bashReason(source: string, p: Paths, scope: GuardScope, startCwd: strin
   if (isGuardedSession && redefinesTrustedTool(source, commands)) return 'it gives the name of a tool the guard trusts to a function, an alias or a path, so that the name runs something else, in a line that names a program the guard keeps from agents'
   let judgements = 0
   // The reader keeps a group in parentheses as a word of its own, `()`, and what follows it as a command of its own: a group and a `..` in one line cannot be told apart from a way up.
-  const isGroupedWay = (scope.isStoreGuarded || scope.keys != null) && commands.some((one) => one.words.some((word) => word.includes(GROUP))) && commands.some((one) => one.words.some((word) => word.split('/').includes('..')))
+  const isGroupedWay = (scope.isStoreGuarded || scope.keys != null) && hasGroupBeforeDots(commands)
   if (isGroupedWay) return REASON_PATTERN_BEFORE_DOTS
   for (const [at, command] of commands.entries()) {
     // Each command after the first looks at the time, so that a line of many commands that each take a little is stopped, not only a word that takes long.
     if (at > 0) checkTime()
+    // The shell reads a pattern only outside quotes, which the reader keeps for the words of a command (`expanding`).
     // Where the folders in front of a `..` are a pattern, braces or a group, the disk goes up from a place that cannot be told from the text.
-    if ((scope.isStoreGuarded || scope.keys != null) && [...command.words, ...command.redirects, ...(command.inputs ?? [])].some(hasPatternBeforeDots)) return REASON_PATTERN_BEFORE_DOTS
+    if ((scope.isStoreGuarded || scope.keys != null) && [...command.words.filter((_word, index) => command.expanding?.includes(index) === true), ...command.redirects, ...(command.inputs ?? [])].some(hasPatternBeforeDots)) return REASON_PATTERN_BEFORE_DOTS
     const inside = command.scope ?? []
     const earlier = possibleIn(inside)
     // A program given by a path is resolved in every folder the command may start in; where a folder is lost, nowhere.
