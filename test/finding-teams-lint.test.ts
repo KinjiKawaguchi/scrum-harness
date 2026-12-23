@@ -16,7 +16,7 @@ import { config as base, issue, NOW, pr, snapshot } from './helpers.ts'
 
 const ago = (minutes: number): string => new Date(NOW.getTime() - minutes * 60_000).toISOString()
 const team = { team: 'web' }
-const items = [issue(100, { ...team, status: 'Next' }), issue(1, { ...team, epic: 'app#100', status: 'Next' }), issue(2, { ...team, status: 'In Progress', assignee: null }), issue(3, { ...team, reason: 'Needs decision' }), pr(7, { ...team, state: 'OPEN' })]
+const items = [issue(100, { ...team, status: 'Next' }), issue(1, { ...team, epic: 'app#100', status: 'Next' }), issue(2, { ...team, status: 'In Progress', assignee: null }), issue(3, { ...team, reason: 'Needs decision' }), issue(4, { ...team, status: 'In Progress', assignee: 'SWE1', updatedAt: ago(30 * 60) }), pr(7, { ...team, state: 'OPEN' })]
 const board = { ...snapshot(items), fetchedAt: NOW.toISOString() }
 const settings = { alerts: { enabled: true, liaison: 'Liaison', epicStallMinutes: 60, emptyEscalateMinutes: 30, isDesktopEnabled: false, parkedLabels: [], epicPushMinutes: 1440, emptyPushMinutes: 60 }, readerGate: { readers: ['Reader'], minutes: 30 } }
 const alerts = { ...EMPTY_ALERT_STATE, epics: { 'app#100': ago(90) } }
@@ -68,7 +68,7 @@ describe('the findings of a team that reads the whole board, where the lead of t
     seenLead()
     const found = raised()
     assert.ok(!found.includes('B-DOING-NO-ASSIGNEE app#2'), found.join(', '))
-    for (const kept of ['A-DISPATCHED app#1', 'M-TICKET-ORPHAN app#2', 'E-STALL app#100']) assert.ok(found.includes(kept), `${kept} in ${found.join(', ')}`)
+    for (const kept of ['A-DISPATCHED app#1', 'M-TICKET-ORPHAN app#2', 'E-STALL app#100', 'T-DOING-UNTOUCHED app#4']) assert.ok(found.includes(kept), `${kept} in ${found.join(', ')}`)
     assert.ok(!found.some((one) => one.startsWith(FINDING_ADDRESSEE_RULE)), found.join(', '))
     assert.ok(told().some((key) => key.startsWith('E-STALL')))
   })

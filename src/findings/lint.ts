@@ -231,15 +231,15 @@ export function lintAll(ctx: LintContext): LintResult {
   const claimed = claimedLeftOut(snapshot, ctx.config, ctx.ticketsElsewhere ?? null, sessionHeld)
   const withCutNote = (finding: Finding): Finding => (ctx.ticketsElsewhere?.isPartial === true && finding.rule === 'B-DOING-NO-ASSIGNEE' ? { ...finding, message: `${finding.message}${CUT_NOTE}` } : finding)
   // Read from the board itself, so the team an item is for raises the same finding: a team that reads the whole board leaves those of teams that have a lead on this machine to that lead.
-  // What rests on this team's own records or settings (hand-overs, ticket sessions, the reader gate, alerts, the sprint) is raised by no other team, and stays here.
+  // What rests on this team's own records or settings (its members' untouched items, hand-overs, ticket sessions, the reader gate, alerts, the sprint) is raised by no other team, and stays here.
   const ofItems = routeToTeams([
     ...lintBoard(snapshot, ctx.config, ctx.now, sessionHeld).filter((finding) => !(finding.rule === 'B-DOING-NO-ASSIGNEE' && claimed.has(finding.subject))).map(withCutNote),
     ...lintHeldElsewhere(snapshot, ctx.config, ctx.ticketsElsewhere ?? null, sessionHeld),
-    ...lintDoingUntouched(ctx.snapshot, ctx.stateMarks ?? [], ctx.config, ctx.now, new Set([...itemsHeldBySession([...(ctx.ticketSessions ?? []), ...(ctx.otherTeamsTicketSessions ?? [])], snapshot), ...(ctx.remoteHeld ?? [])])),
     ...lintDecisionsWithoutRequest(snapshot, ctx.orgRequests ?? ctx.requests ?? [], ctx.config),
   ], ctx.snapshot ?? null, ctx.scopes ?? null, ctx.stateDir ?? '', ctx.now, ctx.isLeadSeen ?? (() => false))
   const findings = [
     ...ofItems,
+    ...lintDoingUntouched(ctx.snapshot, ctx.stateMarks ?? [], ctx.config, ctx.now, new Set([...itemsHeldBySession([...(ctx.ticketSessions ?? []), ...(ctx.otherTeamsTicketSessions ?? [])], snapshot), ...(ctx.remoteHeld ?? [])])),
     ...lintFreshness(ctx.snapshot, ctx.refreshFailure ?? null, ctx.config, ctx.now),
     ...lintTeamValue(ctx.refreshFailure ?? null),
     ...lintTeamValues(ctx.snapshot ?? null, ctx.teamsInUse ?? [], ctx.config, ctx.now),
