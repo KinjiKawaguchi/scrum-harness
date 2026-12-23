@@ -1,6 +1,6 @@
-import { basename, dirname, resolve, sep } from 'node:path'
+import { dirname, resolve, sep } from 'node:path'
 import type { KeyScope } from '../tickets/key-scope.ts'
-import { onDisk } from './disk-names.ts'
+import { isInsideOnDisk, isSameOnDisk, nameOf, onDisk } from './disk-names.ts'
 import { isSubstituted, type SimpleCommand } from './shell-words.ts'
 
 /** What the guard needs of the file system and of the `agency` command line, which self-guard.ts has. */
@@ -19,7 +19,7 @@ export const KEY_REASON = 'it reaches a key the harness keeps from the session (
 const RECURSIVE = new Set(['grep', 'rg', 'find', 'cp', 'tar', 'rsync', 'ditto', 'zip', 'ag', 'fd'])
 const GLOBS = /[*?[{]/
 
-const isInside = (target: string, dir: string): boolean => onDisk(target) === onDisk(dir) || onDisk(target).startsWith(`${onDisk(dir)}${sep}`)
+const isInside = isInsideOnDisk
 
 /** Whether a path starts with a text, the names compared as the disk compares them. */
 const startsOnDisk = (path: string, start: string): boolean => onDisk(path).startsWith(onDisk(start))
@@ -48,7 +48,7 @@ function isWorkerKeyCommand(name: string, words: readonly string[], rest: readon
   const isAgency = name === 'agency' || isSubstituted(words[0] ?? '')
   if (isAgency && (['agent-key', 'mcp'].includes(tools.subcommand(rest)) || rest.some((word) => word === '--key' || word.startsWith('--key=')))) return true
   const launcher = tools.expand(words[0] ?? '')
-  if (launcher !== null && scope.launchers.includes(launcher)) return true
+  if (launcher !== null && scope.launchers.some((one) => isSameOnDisk(one, launcher))) return true
   return (name === 'scrum' || name === 'scrum.sh') && rest.find((word) => !word.startsWith('-')) === 'epic-team'
 }
 
@@ -58,7 +58,7 @@ function isWorkerKeyCommand(name: string, words: readonly string[], rest: readon
  * folder (or a pattern that matches into one), as written and as the file it really is. After a `cd` into a key folder every command is refused.
  */
 export function keysReason(command: SimpleCommand, words: readonly string[], scope: KeyScope, cwd: string | null, tools: KeyTools): string | null {
-  const name = basename(words[0] ?? '')
+  const name = nameOf(words[0] ?? '')
   const rest = words.slice(1)
   if (scope.isPathsOnly !== true && isWorkerKeyCommand(name, words, rest, scope, tools)) return KEY_REASON
   if (cwd !== null && name !== 'cd' && name !== 'pushd' && scope.dirs.some((dir) => [dir, tools.canonical(dir)].some((one) => isInside(cwd, one)))) return KEY_REASON

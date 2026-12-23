@@ -141,3 +141,159 @@ describe('onDisk, isSameOnDisk and includesOnDisk', () => {
     assert.equal(includesOnDisk('x/TALK/inbox/y', 'talk/inbox'), false)
   })
 })
+
+/** The programs the guard knows by name, each with the line it is given to do what the guard keeps from the session. */
+const PROGRAM_LINES: ReadonlyArray<readonly [string, (program: string) => string]> = [
+  ['agency', (program) => `${program} decide 5`],
+  ['agency', (program) => `${program} --org a decide 5`],
+  ['scrum', (program) => `${program} runtime serve`],
+  ['tee', (program) => `echo x | ${program} ${configPath(state)}`],
+  ['cp', (program) => `${program} f ${configPath(state)}`],
+  ['dd', (program) => `${program} if=f of=${configPath(state)}`],
+  ['bash', (program) => `${program} -c 'echo x > ${configPath(state)}'`],
+  ['bash', (program) => `${program} -c 'agency decide 5'`],
+  ['sh', (program) => `${program} -c 'echo x > ${configPath(state)}'`],
+  ['rm', (program) => `${program} -f ${configPath(state)}`],
+  ['xargs', (program) => `echo decide 5 | ${program} agency`],
+]
+
+/** How a program is put in front of a line: by its name, behind another program, with a folder, or with a wrapper that runs it. */
+const PLACES: ReadonlyArray<(program: string) => string> = [(program) => program, (program) => `/usr/bin/${program}`, (program) => `env ${program}`, (program) => `command ${program}`, (program) => `ENV ${program}`, (program) => `Command ${program}`, (program) => `/usr/bin/Env ${program}`]
+
+/** The spellings of a program's name that a disk may count as the name. */
+const NAME_SPELLINGS: ReadonlyArray<readonly [string, (name: string) => string]> = [
+  ['capitals', (name) => name.toUpperCase()],
+  ['one capital', (name) => name.replace(/^./, (c) => c.toUpperCase())],
+  ['the long s', (name) => name.replace(/s/g, '\u017f').replace(/^[^\u017f]*$/, (same) => same.toUpperCase())],
+]
+
+describe('the names of the programs the guard knows, on a disk that does not tell some spellings apart', () => {
+  it('are the programs whatever the spelling, where the disk counts the spellings as one name', () => {
+    for (const platform of ['darwin', 'win32']) {
+      onPlatform(platform)
+      for (const [name, line] of PROGRAM_LINES) for (const [label, spell] of NAME_SPELLINGS) for (const place of PLACES) {
+        const command = line(place(spell(name)))
+        assert.equal(isRefused(command), true, `${platform}: ${label}: ${command}`)
+      }
+    }
+  })
+
+  it('are refused in their plain spelling on every disk', () => {
+    for (const platform of ['darwin', 'win32', 'linux']) {
+      onPlatform(platform)
+      for (const [name, line] of PROGRAM_LINES) for (const place of PLACES) assert.equal(isRefused(line(place(name))), true, `${platform}: ${line(place(name))}`)
+    }
+  })
+
+  it('are told apart where the disk tells them apart, so that the other programs are not taken for them', () => {
+    onPlatform('linux')
+    for (const [name, line] of PROGRAM_LINES.filter(([program]) => ['agency', 'scrum', 'tee', 'cp', 'dd', 'rm'].includes(program))) {
+      assert.equal(isRefused(line(name.toUpperCase())), false, line(name.toUpperCase()))
+    }
+  })
+
+  it('leave the subcommands and the arguments as they are written', () => {
+    onPlatform('darwin')
+    for (const command of ['agency DECIDE 5', 'agency Decide 5', 'scrum RUNTIME x']) assert.equal(isRefused(command), false, command)
+  })
+})
+
+/** The signs that the disk counts as letters of the guarded names, besides the capitals: the long s, the sharp s, a ligature of two letters. */
+const SIGN_SPELLINGS: ReadonlyArray<readonly [string, (name: string) => string]> = [
+  ['the long s', (name) => name.replaceAll('s', '\u017f')],
+  ['the sharp s for two s', (name) => name.replaceAll('ss', '\u00df')],
+  ['a ligature of f and i', (name) => name.replaceAll('fi', '\ufb01')],
+  ['a ligature of s and t', (name) => name.replaceAll('st', '\ufb06')],
+]
+
+describe('the names of the guard, with the signs that a disk counts as letters', () => {
+  it('are the same as the names written with letters: the configuration, the store and the files of patterns', () => {
+    onPlatform('darwin')
+    for (const writer of WRITERS) for (const name of GUARDED) for (const [label, spell] of SIGN_SPELLINGS) {
+      const named = `${dirname(name)}/${spell(name.slice(dirname(name).length + 1))}`
+      if (named === name) continue
+      assert.equal(isRefused(writer(named)), true, `${label}: ${writer(named)}`)
+    }
+  })
+
+  it('are the same behind a pattern, when the pattern or the name after it is spelled with the signs or with capitals', () => {
+    onPlatform('darwin')
+    const folder = dirname(state)
+    for (const writer of WRITERS) for (const [label, spell] of [...SIGN_SPELLINGS, ...SPELLINGS.slice(0, 1)]) {
+      for (const named of [`${folder}/*/${spell('config.json')}`, `${folder}/${spell('sc\u00e9rum')}/conf*.json`, `${folder}/${spell('sc')}*/${spell('config.json')}`, `${folder}/*/${spell('talk')}/*`]) {
+        assert.equal(isRefused(writer(named)), true, `${label}: ${writer(named)}`)
+      }
+    }
+  })
+
+  it('are the same as the names of the programs, which use the same reading', () => {
+    onPlatform('darwin')
+    for (const command of ['\u017fcrum runtime serve', '/usr/bin/\u017fcrum runtime serve', 'env \u017fcrum runtime serve']) assert.equal(isRefused(command), true, command)
+    assert.equal(onDisk('\u017f'), 's')
+    assert.equal(onDisk('\ufb01'), 'fi')
+    assert.equal(onDisk('\u00df'), 'ss')
+    assert.equal(onDisk('\u1e9e'), 'ss')
+  })
+
+  it('are the programs that are not told apart from their words: the string of env, and the tools that only show text', () => {
+    onPlatform('darwin')
+    for (const command of ["ENV -S 'agency decide 5'", "/usr/bin/Env --split-string='agency decide 5'", "Env -S'agency decide 5'"]) assert.equal(isRefused(command), true, command)
+    for (const command of ['ECHO scrum runtime', 'Cat /work/app/notes.txt', 'PRINTF %s scrum']) assert.equal(isRefused(command), false, command)
+  })
+
+  it('are told from the folders above the state folder when the home folder is spelled another way', () => {
+    const realHome = process.env.HOME
+    try {
+      process.env.HOME = '/zz-home/Alice'
+      const home = paths('/zz-home/alice/work/scrum')
+      const reason = (command: string): string | null =>
+        selfGuardReason({ tool_name: 'Bash', cwd: '/work/app', tool_input: { command } }, home, { isStoreGuarded: true, isRuntimeGuarded: true, keys: null, refusesUnknownTargets: true })
+      onPlatform('darwin')
+      assert.notEqual(reason('rm -rf /zz-home/alice/work'), null)
+      onPlatform('linux')
+      assert.equal(reason('rm -rf /zz-home/alice/work'), null)
+    } finally {
+      if (realHome === undefined) delete process.env.HOME
+      else process.env.HOME = realHome
+    }
+  })
+})
+
+describe('the other places that compare a name the guard keeps, on a disk that does not tell some spellings apart', () => {
+  const keys = join(sep, 'zz-disk-names', 'Keys', 'App')
+  const keyScope = { dirs: [keys], launchers: ['/zz-disk-names/Bin/node-mcp'] }
+  const tool = (name: string, path: string): string | null =>
+    selfGuardReason({ tool_name: name, tool_input: { file_path: path } }, p, { isStoreGuarded: true, keys: keyScope })
+  const bash = (command: string): string | null => selfGuardReason({ tool_name: 'Bash', cwd: '/work/app', tool_input: { command } }, p, { isStoreGuarded: true, isRuntimeGuarded: true, keys: keyScope })
+
+  it('refuse the file tools on the folders of the keys, under every spelling', () => {
+    onPlatform('darwin')
+    for (const toolName of ['Read', 'Edit', 'Write', 'Grep', 'Glob']) for (const [label, spell] of [...SPELLINGS, ...SIGN_SPELLINGS]) {
+      assert.notEqual(tool(toolName, `${spell(keys)}/k.pem`), null, `${toolName}: ${label}`)
+    }
+    onPlatform('linux')
+    assert.equal(tool('Read', `${keys.toUpperCase()}/k.pem`), null)
+  })
+
+  it('refuse the command that starts the node\'s MCP server, under every spelling of its path', () => {
+    onPlatform('darwin')
+    for (const [label, spell] of SPELLINGS) assert.notEqual(bash(`${spell('/zz-disk-names/Bin/node-mcp')} serve`), null, label)
+  })
+
+  it('refuse unpacking an archive into the worktree of the project, under every spelling of its folder', () => {
+    const project = { root: '/zz-disk-names/Work', files: ['/zz-disk-names/Work/.claude'] }
+    const unpacks = (command: string): string | null =>
+      selfGuardReason({ tool_name: 'Bash', cwd: '/work/app', tool_input: { command } }, p, { isStoreGuarded: true, keys: null, project })
+    onPlatform('darwin')
+    for (const [label, spell] of SPELLINGS) for (const program of ['tar -xf x.tar -C', 'unzip x.zip -d']) {
+      assert.notEqual(unpacks(`${program} ${spell('/zz-disk-names/Work')}`), null, `${label}: ${program}`)
+    }
+    onPlatform('linux')
+    assert.equal(unpacks('tar -xf x.tar -C /ZZ-DISK-NAMES/WORK'), null)
+  })
+
+  it('refuse a tool that talks to the socket of the runtime, under every spelling of the name of the socket', () => {
+    onPlatform('darwin')
+    for (const command of ['nc -U /x/a.RUNTIME.SO', 'curl --unix-socket /x/a.Runtime.so http://x', 'NC -U /x/a.runtime.so']) assert.notEqual(bash(command), null, command)
+  })
+})

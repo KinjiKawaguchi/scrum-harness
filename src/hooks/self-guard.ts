@@ -5,8 +5,10 @@ import { configPath } from '../config.ts'
 import type { Paths } from '../store.ts'
 import type { KeyScope } from '../tickets/key-scope.ts'
 import { KEY_REASON, keysReason, type KeyTools } from './key-guard.ts'
+import { hasPattern, patternReaches } from './pattern-reach.ts'
+import { bracesExpanded, MOST_WORDS } from './spelled-names.ts'
 import { allCommands, effective, executedByFind, isInterpreter, SHELLS, TEXT_TOOLS, unwrap, WRITES_ANY, WRITES_LAST } from './command-reach.ts'
-import { includesOnDisk, isSameOnDisk, onDisk } from './disk-names.ts'
+import { includesOnDisk, isInsideOnDisk, isSameOnDisk, nameOf, onDisk } from './disk-names.ts'
 import { gitSubcommand } from './git-commands.ts'
 import { setsCodeLoading } from './loading-variables.ts'
 import { isSubstituted, type SimpleCommand } from './shell-words.ts'
@@ -72,10 +74,19 @@ function canonical(path: string): string {
  * is told), as a lexical path and as the file it really is.
  */
 function isProtected(path: string, p: Paths): boolean {
-  const stores = [join(p.dir, 'talk'), p.notices, p.ticketSessions]
-  const inStore = (target: string, store: string): boolean => isSameOnDisk(target, store) || onDisk(target).startsWith(`${onDisk(store)}${sep}`)
+  const stores = storeFolders(p)
+  const inStore = isInsideOnDisk
   const isExact = (target: string): boolean => guardInputs(p).some((one) => isSameOnDisk(target, one) || isSameOnDisk(target, canonical(one)))
   return [resolve(path), canonical(path)].some((target) => isSameOnDisk(target, resolve(configPath(p.dir))) || isSameOnDisk(target, canonical(configPath(p.dir))) || isExact(target) || stores.some((store) => inStore(target, store) || inStore(target, canonical(store))))
+}
+
+/** The folders of the message store and the files kept beside it, in which what is there is guarded. */
+const storeFolders = (p: Paths): readonly string[] => [join(p.dir, 'talk'), p.notices, p.ticketSessions]
+
+/** The paths that a pattern in a written name must not be able to name: the configuration, the stores, and what the hook decides by, each as it is written and as the file it really is. */
+function guardedTargets(p: Paths): readonly string[] {
+  const targets = [configPath(p.dir), ...storeFolders(p), ...guardInputs(p)]
+  return [...new Set([...targets, ...targets.map(canonical)])]
 }
 
 /**
@@ -85,7 +96,7 @@ function isProtected(path: string, p: Paths): boolean {
 function guardInputs(p: Paths): readonly string[] {
   const home = homedir()
   const above: string[] = []
-  for (let folder = dirname(p.dir); folder.startsWith(`${home}${sep}`); folder = dirname(folder)) above.push(folder)
+  for (let folder = dirname(p.dir); onDisk(folder).startsWith(`${onDisk(home)}${sep}`); folder = dirname(folder)) above.push(folder)
   return [p.shellPatterns, dirname(p.shellPatterns), p.dir, ...above]
 }
 
@@ -127,7 +138,7 @@ function reassignedIn(commands: readonly SimpleCommand[]): ReadonlySet<string> {
   const found = new Set<string>()
   for (const command of commands) {
     command.words.forEach((word, index) => {
-      const name = KNOWN_VARIABLES.find((one) => word.startsWith(`${one}=`) || word.startsWith(`${one}+=`) || (basename(command.words[0] ?? '') === 'unset' && index > 0 && word === one))
+      const name = KNOWN_VARIABLES.find((one) => word.startsWith(`${one}=`) || word.startsWith(`${one}+=`) || (nameOf(command.words[0] ?? '') === 'unset' && index > 0 && word === one))
       if (name !== undefined) found.add(name)
     })
   }
@@ -138,13 +149,47 @@ function reassignedIn(commands: readonly SimpleCommand[]): ReadonlySet<string> {
 function isProtectedWord(word: string, p: Paths, cwd: string | null = null, refusesUnknownTargets = false, reassigned: ReadonlySet<string> = NONE): boolean {
   const path = expanded(word.replace(/^of=/, ''), p, cwd, reassigned)
   if (path.includes('$')) return namesProtected(path) || refusesUnknownTargets
-  // A pattern in parentheses (the reader writes it as `()`) matches names the line does not show: what stands in front of it says whose folder they are in.
-  const pattern = path.indexOf('()')
-  if (pattern >= 0 && isProtectedWord(path.slice(0, pattern), p, cwd, refusesUnknownTargets, reassigned)) return true
+  if (hasPattern(path) && patternIsGuarded(path, p, cwd)) return true
+  // What stands in front of a group is judged as a path of its own too, where the working folder is not known as well.
+  const group = path.indexOf('()')
+  if (group >= 0 && isProtectedWord(path.slice(0, group), p, cwd, refusesUnknownTargets, reassigned)) return true
   if (path.startsWith('/')) return isProtected(path, p) || namesStoreFile(path)
   if (cwd === UNTRACED) return !path.startsWith('-') && (namesStoreFile(path) || path.split('/').some((segment) => isOneOnDisk(segment, CONFIGURATION_FILES)))
   if (cwd !== null && !path.startsWith('-') && isProtected(resolve(cwd, path), p)) return true
   return namesStoreFile(path)
+}
+
+/**
+ * The words that a word stands for when it has a brace that is not closed in it (the reader cuts a word at a group in parentheses, so that what the braces held after it is not in the word):
+ * what stands in front of the brace, with each of the parts that the brace holds, split at its commas, in place of it.
+ */
+function openBraceWords(word: string): readonly string[] {
+  let depth = 0
+  let opening = -1
+  for (let index = 0; index < word.length; index += 1) {
+    if (word[index] === '{') {
+      if (depth === 0) opening = index
+      depth += 1
+    } else if (word[index] === '}' && depth > 0) depth -= 1
+  }
+  if (depth === 0) return [word]
+  return word.slice(opening + 1).split(',').map((part) => `${word.slice(0, opening)}${part}`)
+}
+
+/** Whether a name with a pattern in it (a wildcard, a class, braces, a group in parentheses that the reader writes as `()`) may be a guarded file: it is judged where the working folder is known, as the path it makes. */
+function patternIsGuarded(path: string, p: Paths, cwd: string | null): boolean {
+  if (path.startsWith('-')) return false
+  const folder = cwd === UNTRACED ? null : cwd
+  // The braces come first, as in the shell: each word they make is a path of its own, absolute or not. The folders written out in front of the first pattern are the ones they really are.
+  const absolute = (word: string): readonly string[] => {
+    if (!word.startsWith('/') && folder === null) return []
+    const parts = resolve(folder ?? '/', word).split('/')
+    const first = parts.findIndex((part) => hasPattern(part))
+    if (first === -1) return [parts.join('/'), canonical(parts.join('/'))]
+    return [parts.join('/'), join(canonical(parts.slice(0, first).join('/') || '/'), ...parts.slice(first))]
+  }
+  const words = bracesExpanded(path).flatMap(openBraceWords)
+  return words.length >= MOST_WORDS || words.flatMap(absolute).some((one) => patternReaches(one, guardedTargets(p), storeFolders(p).flatMap((store) => [store, canonical(store)])))
 }
 
 /** Whether a path names the guard's own files by the names they have in any folder: the store's names and the file of patterns. */
@@ -156,7 +201,7 @@ const isOneOnDisk = (name: string, names: readonly string[]): boolean => names.s
 /** Where a `cd` (or `pushd`) goes, when it is a place a path can be told from: an absolute path, or one under the directory an earlier `cd` went to. */
 /** The words that run a file, a function or a string in this shell, which can move the working folder where the line does not say: `source`, `.`, `eval`, `builtin`, `command`, `trap`, `exec` and `function`. */
 const FOLDER_MOVERS = new Set(['source', '.', 'eval', 'builtin', 'command', 'trap', 'exec', 'function', 'coproc'])
-const movesFolderUntraceably = (command: SimpleCommand): boolean => FOLDER_MOVERS.has(basename(effective(command.words)[0] ?? ''))
+const movesFolderUntraceably = (command: SimpleCommand): boolean => FOLDER_MOVERS.has(nameOf(effective(command.words)[0] ?? ''))
 
 /**
  * The variables that make a shell run a file or a command line of its own accord, or that name the command another program runs (its pager, its editor, its
@@ -185,13 +230,13 @@ const SUBCOMMAND_PROGRAMS = new Set(['scrum', 'scrum.sh', 'cli.ts', 'agency'])
 /** Whether `xargs` runs a program with the subcommands that are refused and writes none, so that the words come from its input. */
 function takesSubcommandFromInput(all: readonly string[]): boolean {
   const { rest, wrappers } = unwrap(all)
-  return wrappers.has('xargs') && SUBCOMMAND_PROGRAMS.has(basename(rest[0] ?? '')) && nonOptions(rest.slice(1)).length === 0
+  return wrappers.has('xargs') && SUBCOMMAND_PROGRAMS.has(nameOf(rest[0] ?? '')) && nonOptions(rest.slice(1)).length === 0
 }
 
 /** Whether a command changes what a name runs or how a command line is read, which ordinary work does not do: `hash -p`, `enable -f`, `shopt -s expand_aliases`, or a variable that makes a shell run something. */
 export function retargetsCommands(all: readonly string[]): boolean {
   const words = effective(all)
-  const name = basename(words[0] ?? '')
+  const name = nameOf(words[0] ?? '')
   const rest = words.slice(1)
   if (name === 'hash') return rest.some((word) => /^-[A-Za-z]*p/.test(word))
   if (name === 'enable') return rest.some((word) => /^-[A-Za-z]*f/.test(word))
@@ -201,7 +246,7 @@ export function retargetsCommands(all: readonly string[]): boolean {
 
 /** Whether a `cd`, `pushd` or `popd` goes where the line does not say: back (`cd -`, `popd`), to a place of the stack (`pushd +1`), or by a search path the line sets. */
 function movesUntraceably(words: readonly string[], reassigned: ReadonlySet<string>): boolean {
-  const name = basename(words[0] ?? '')
+  const name = nameOf(words[0] ?? '')
   const rest = words.slice(1)
   if (name === 'popd') return true
   if (name === 'cd') return rest.includes('-') || reassigned.has('CDPATH')
@@ -210,7 +255,7 @@ function movesUntraceably(words: readonly string[], reassigned: ReadonlySet<stri
 }
 
 function movedTo(words: readonly string[], p: Paths, cwd: string | null, reassigned: ReadonlySet<string> = NONE): string | null {
-  const name = basename(words[0] ?? '')
+  const name = nameOf(words[0] ?? '')
   if (name !== 'cd' && name !== 'pushd' && name !== 'popd') return cwd
   if (movesUntraceably(words, reassigned)) return UNTRACED
   const target = nonOptions(words.slice(1))[0]
@@ -229,7 +274,7 @@ const nonOptions = (words: readonly string[]): readonly string[] => words.filter
 const isFilledIn = (word: string): boolean => isSubstituted(word) || word.includes('{}')
 const isRuntimeSubcommand = (word: string): boolean => RUNTIME_COMMANDS.has(word) || isFilledIn(word)
 
-const isTextTool = (words: readonly string[]): boolean => TEXT_TOOLS.has(basename(words[0] ?? ''))
+const isTextTool = (words: readonly string[]): boolean => TEXT_TOOLS.has(nameOf(words[0] ?? ''))
 
 /**
  * Whether a simple command runs the runtime: the program is named anywhere among its words, not only first, since what stands in front of it (`{`, `!`, `time`, a
@@ -238,7 +283,7 @@ const isTextTool = (words: readonly string[]): boolean => TEXT_TOOLS.has(basenam
 function runsRuntime(words: readonly string[], isExpanding: (index: number) => boolean): boolean {
   if (isTextTool(words)) return false
   return words.some((word, index) => {
-    const isProgram = ['scrum', 'scrum.sh'].includes(basename(word)) || basename(word) === 'cli.ts' || (index === 0 && isSubstituted(word))
+    const isProgram = ['scrum', 'scrum.sh'].includes(nameOf(word)) || nameOf(word) === 'cli.ts' || (index === 0 && isSubstituted(word))
     if (!isProgram) return false
     const rest = words.slice(index + 1)
     return isRuntimeSubcommand(nonOptions(rest)[0] ?? '') || isExpandedUpTo(rest, rest.findIndex((one) => !one.startsWith('-')), index + 1, isExpanding)
@@ -280,7 +325,7 @@ const signingReason = (words: readonly string[], isExpanding: (index: number) =>
   if (isTextTool(words)) return null
   let reason: string | null = null
   words.forEach((word, index) => {
-    if (basename(word) !== 'agency' && !(index === 0 && isSubstituted(word))) return
+    if (nameOf(word) !== 'agency' && !(index === 0 && isSubstituted(word))) return
     const rest = words.slice(index + 1)
     const subcommand = agencySubcommand(rest)
     // A word in front of the subcommand, or the subcommand itself, that the shell expands into other words can bring the subcommand with it.
@@ -311,7 +356,7 @@ const SCRIPT_FILE = /\.(?:py|js|mjs|cjs|ts|rb|pl|php|sh)$/
 
 /** Whether an interpreter is given its code on its input (a here-document, a here-string, a pipe, a file redirected into it, `-` or `/dev/stdin`), which the words of the command do not hold. */
 const readsCodeFromInput = (words: readonly string[]): boolean => {
-  if (!isInterpreter(basename(words[0] ?? ''))) return false
+  if (!isInterpreter(nameOf(words[0] ?? ''))) return false
   const rest = words.slice(1)
   // The option that carries code is the last word: the code is what a program in front of it gives (`xargs python3 -c`).
   if (rest.includes('-') || rest.includes('/dev/stdin') || CODE_OPTION.test(rest.at(-1) ?? '')) return true
@@ -328,7 +373,7 @@ const isCodeWord = (word: string): boolean => word.length > MOST_INTERPRETER_COD
 const hasCodeBeyondReading = (words: readonly string[]): boolean => words.slice(1).filter(isCodeWord).some((word) => word.length > MOST_INTERPRETER_CODE || !isMerelyRead(word))
 
 /** Whether an interpreter is given code in its words that does more than read. */
-const namesFileInCode = (words: readonly string[]): boolean => isInterpreter(basename(words[0] ?? '')) && hasCodeBeyondReading(words)
+const namesFileInCode = (words: readonly string[]): boolean => isInterpreter(nameOf(words[0] ?? '')) && hasCodeBeyondReading(words)
 
 /** The spellings by which code names the harness's store: the names under the state directory, its configuration, its `talk` folder, and the variable that holds the folder. */
 const storeSpellings = (p: Paths): readonly string[] => [...STORE_NAMES, configPath(p.dir), join(p.dir, 'talk'), '$SCRUM_STATE_DIR']
@@ -341,8 +386,7 @@ const writesStore = (command: SimpleCommand, words: readonly string[], p: Paths,
 export type ProjectFiles = { readonly root: string; readonly files: readonly string[] }
 
 function projectTarget(project: ProjectFiles, p: Paths, cwd: string | null): Target {
-  const fold = onDisk
-  const isInside = (target: string): boolean => project.files.some((file) => [file, canonical(file)].some((one) => fold(target) === fold(one) || fold(target).startsWith(`${fold(one)}${sep}`)))
+  const isInside = (target: string): boolean => project.files.some((file) => [file, canonical(file)].some((one) => isInsideOnDisk(target, one)))
   const isWord = (word: string): boolean => {
     const path = expanded(word.replace(/^of=/, ''), p)
     if (path.includes('$') || path.startsWith('-')) return false
@@ -367,7 +411,7 @@ function unpackedInto(rest: readonly string[], cwd: string | null, root: string)
  * and `git stash pop` or `apply` (what they write is in a patch or a stash that the line does not show), and `tar -x` or `unzip` into the worktree.
  */
 function writesProjectByTool(words: readonly string[], project: ProjectFiles, target: Target, cwd: string | null): boolean {
-  const name = basename(words[0] ?? '')
+  const name = nameOf(words[0] ?? '')
   const rest = words.slice(1)
   if (name === 'git') {
     const sub = gitSubcommand(rest)
@@ -377,7 +421,7 @@ function writesProjectByTool(words: readonly string[], project: ProjectFiles, ta
   }
   if (name !== 'unzip' && !(name === 'tar' && extracts(rest))) return false
   const into = unpackedInto(rest, cwd, project.root)
-  return into === resolve(project.root) || into.startsWith(`${resolve(project.root)}${sep}`)
+  return isInsideOnDisk(into, resolve(project.root))
 }
 
 /** Whether a command writes the worktree's project files, directly or by a tool that unpacks or restores files. */
@@ -390,7 +434,7 @@ const writesProject = (command: SimpleCommand, words: readonly string[], project
 function writesTo(command: SimpleCommand, words: readonly string[], target: Target): boolean {
   const protectedWord = target.isWord
   if (command.redirects.some(protectedWord)) return true
-  const name = basename(words[0] ?? '')
+  const name = nameOf(words[0] ?? '')
   const rest = words.slice(1)
   const files = nonOptions(rest)
   if (WRITES_ANY.has(name)) return rest.some((word) => protectedWord(word))
@@ -399,7 +443,7 @@ function writesTo(command: SimpleCommand, words: readonly string[], target: Targ
     // `find <store> -delete`, and `find <store> -exec rm {} \\;`: what it is run on is the store, and `{}` is each file it finds.
     const stop = rest.findIndex((word) => word.startsWith('-') || word === '(')
     const roots = stop === -1 ? rest : rest.slice(0, stop)
-    const changes = rest.includes('-delete') || executedByFind(words).some((one) => WRITES_ANY.has(basename(one.words[0] ?? '')) || WRITES_LAST.has(basename(one.words[0] ?? '')))
+    const changes = rest.includes('-delete') || executedByFind(words).some((one) => WRITES_ANY.has(nameOf(one.words[0] ?? '')) || WRITES_LAST.has(nameOf(one.words[0] ?? '')))
     return changes && roots.some(protectedWord)
   }
   if (name === 'dd') return rest.some((word) => word.startsWith('of=') && protectedWord(word))
@@ -450,7 +494,7 @@ function isCodeOnInputBeyondReading(code: ReturnType<typeof codeOnInput>): boole
  * Code can also reach it from a variable, a group, another program, so every code word of every command is looked at for what changes or runs, too.
  */
 function codeOnInput(commands: readonly SimpleCommand[]): { readonly mustOnlyRead: readonly string[]; readonly mustNotChange: readonly string[] } {
-  const feeders = commands.filter((command) => ['echo', 'printf', 'cat'].includes(basename(command.words[0] ?? ''))).flatMap((command) => command.words.slice(1).filter(isCodeWord))
+  const feeders = commands.filter((command) => ['echo', 'printf', 'cat'].includes(nameOf(command.words[0] ?? ''))).flatMap((command) => command.words.slice(1).filter(isCodeWord))
   return {
     mustOnlyRead: [...commands.flatMap((command) => command.heredocs ?? []), ...feeders, ...commands.flatMap((command) => command.inputs ?? [])],
     mustNotChange: commands.flatMap((command) => command.words.filter(isCodeWord)),
@@ -486,14 +530,14 @@ function bashReason(source: string, p: Paths, scope: GuardScope, startCwd: strin
     const cwd = isFolderUnknown ? UNTRACED : movedTo(words, p, folderIn(inside), reassigned)
     folders.set(inside.join('/'), cwd)
     const knownCwd = cwd === UNTRACED ? null : cwd
-    const name = basename(words[0] ?? '')
+    const name = nameOf(words[0] ?? '')
     const keyReason = scope.keys === null ? null : keysReason(command, words, scope.keys, knownCwd, tools)
     if (keyReason !== null) return keyReason
     if (scope.project !== undefined && writesProject(command, words, scope.project, p, knownCwd)) return PROJECT_REASON
     if ((isRuntimeGuarded || scope.isStoreGuarded) && retargetsCommands(command.words)) return 'it changes what a name runs or how a command line is read, which ordinary work does not'
     if ((isRuntimeGuarded || scope.isStoreGuarded) && takesSubcommandFromInput(command.words)) return "its subcommand comes from its input, so it may be the runtime's or a signing call, which are refused"
     if (isRuntimeGuarded && runsRuntime(words, isExpanding)) return "it calls the harness's runtime command, which the node alone uses"
-    if (isRuntimeGuarded && !isTextTool(words) && words.some((word) => SOCKET_TOOLS.has(basename(word))) && words.some((word) => word.includes('.runtime.so'))) return "it talks to the harness's runtime socket, which the node alone uses"
+    if (isRuntimeGuarded && !isTextTool(words) && words.some((word) => SOCKET_TOOLS.has(nameOf(word))) && words.some((word) => includesOnDisk(word, '.runtime.so'))) return "it talks to the harness's runtime socket, which the node alone uses"
     if (!scope.isStoreGuarded) continue
     const signing = signingReason(words, isExpanding)
     if (signing !== null) return signing
@@ -513,7 +557,7 @@ function filesOf(input: Record<string, unknown>): readonly string[] {
 function keysFileReason(files: readonly string[], scope: GuardScope): string | null {
   const dirs = scope.keys?.dirs ?? []
   const isInKeys = (path: string): boolean =>
-    [resolve(path), canonical(path)].some((target) => dirs.some((dir) => [dir, canonical(dir)].some((one) => target === one || target.startsWith(`${one}${sep}`))))
+    [resolve(path), canonical(path)].some((target) => dirs.some((dir) => [dir, canonical(dir)].some((one) => isInsideOnDisk(target, one))))
   return files.some(isInKeys) ? KEY_REASON : null
 }
 

@@ -1,10 +1,10 @@
-import { basename } from 'node:path'
 import { label } from '../board/rules.ts'
 import type { BoardItem, Snapshot } from '../board/types.ts'
 import { SCRUM_CLI } from '../cli-path.ts'
 import type { Config } from '../config.ts'
 import type { TicketSession } from '../tickets/sessions.ts'
 import { allCommands, effective } from './command-reach.ts'
+import { nameOf } from './disk-names.ts'
 import { gitSubcommand } from './git-commands.ts'
 import { heldGhAction } from './gh-held.ts'
 import { setPointsUsage } from '../sprint/set-points.ts'
@@ -15,11 +15,11 @@ const HELD_GIT = new Set(['commit', 'push'])
 /** What a command line does that the gate holds: a commit, a push, the opening of a pull request, or the hand-over label put on one. */
 function heldAction(words: readonly string[], handoffLabel: string | undefined): string | null {
   const [program = '', ...rest] = effective(words)
-  if (basename(program) === 'git') {
+  if (nameOf(program) === 'git') {
     const sub = gitSubcommand(rest)
     return sub !== null && HELD_GIT.has(sub.name) ? `git ${sub.name}` : null
   }
-  return basename(program) === 'gh' ? heldGhAction(rest, handoffLabel) : null
+  return nameOf(program) === 'gh' ? heldGhAction(rest, handoffLabel) : null
 }
 
 /** The board item of the session's ticket, in the board copy. The copy names the repository in full, the session's record may name it short. */

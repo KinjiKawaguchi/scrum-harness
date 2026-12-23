@@ -5,7 +5,7 @@
  */
 
 /** The most words that braces are expanded into: a line that makes more is cut there. */
-const MOST_WORDS = 256
+export const MOST_WORDS = 256
 
 /** An expansion that gives nothing, as the reader writes it (`$()` stands for every substitution and backtick), as `$x` and as `${x...}`. */
 const EMPTY_EXPANSION = /\$\(\)|\$\{[^}]*\}|\$[A-Za-z_]\w*|\$[0-9@*#?!-]/g
@@ -75,7 +75,7 @@ export function bracesExpanded(word: string): readonly string[] {
 /** Whether what the word stands for is not followed here: an expansion with more to it than a plain default (another expansion in it, `+`, a flag, a change of the value), or braces that make more words than are read. */
 export function isUnclearName(word: string): boolean {
   if (!word.includes('$') && !word.includes('{')) return false
-  const plain = word.replace(/\$\{(?:[A-Za-z_]\w*(?::?[-=][^${}\s]*)?|[0-9@*#?!-])\}/g, '')
+  const plain = word.replace(/\$\{(?:[A-Za-z_]\w*(?::?[-=][^${}\s]*)?|[0-9@*#?!-]|(?:[A-Za-z_]\w*|[0-9@*])(?:\[[\w@*]+\])?(?:%%?[^${}\s]*|##?[^${}\s]*|:\d+(?::\d+)?)?)\}/g, '')
   return plain.includes('${') || bracesExpanded(word).length >= MOST_WORDS
 }
 
