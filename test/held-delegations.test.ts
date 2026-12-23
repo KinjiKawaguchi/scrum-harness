@@ -11,7 +11,7 @@ import { talkConfig, world, type World } from './talk-fixture.ts'
 type Obj = Record<string, unknown>
 
 /** Definitions are kept and none verifies: it cannot be told who holds a delegation. */
-const UNVERIFIED = { holders: [], agents: [], isUnverified: true }
+const UNVERIFIED = { holders: [], agents: [], lead: null, isUnverified: true }
 
 const body = (w: World, version: number, holders: readonly string[], org = 'acme'): Obj => ({
   org, label: 'Acme', version, prev: 'a'.repeat(64),
@@ -31,7 +31,7 @@ describe('who holds a delegation is read from a definition the pinned root key s
     const w = world()
     const dir = folder()
     writeDefinition(dir, 5, w.signedDefinition(body(w, 5, ['scout'])))
-    assert.deepEqual(readHeldDelegations(dir, talkConfig(baseConfig, w)), { holders: ['scout'], agents: [{ id: 'scout', label: 'Scout' }] })
+    assert.deepEqual(readHeldDelegations(dir, talkConfig(baseConfig, w)), { holders: ['scout'], agents: [{ id: 'scout', label: 'Scout' }], lead: null })
   })
 
   it('reads nothing from a definition another root key signed, though its body names that key as its root', () => {

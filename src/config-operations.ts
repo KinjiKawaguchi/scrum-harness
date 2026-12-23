@@ -95,20 +95,32 @@ function readSections(config: Config, workingSettings: Readonly<Record<string, u
 
 const sameNames = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((name) => b.some((other) => other.toLowerCase() === name.toLowerCase()))
 
-/** The name the team's lead runs under: the label the definition gives the agent that leads the unit, when it can be a session's name; null otherwise (the file's `techlead` stands). */
-function leadFrom(raw: unknown): string | null {
+/** The label the definition gives the agent that heads the unit, when it can be a session's name. */
+function namedBy(raw: unknown): string | null {
   if (typeof raw !== 'object' || raw === null) return null
   const { label } = raw as { label?: unknown }
   return typeof label === 'string' && MEMBER_NAME.test(label) ? label : null
 }
 
 /**
+ * The name the team's lead runs under: the label the definition gives the agent that heads the unit, when it can be a session's name and is not the liaison's; null otherwise (the
+ * file's `techlead` stands). A label that differs from the file's lead only in case is the file's lead, under the file's spelling, since that is the name the session runs under.
+ */
+function leadFrom(raw: unknown, config: Config): string | null {
+  const label = namedBy(raw)
+  if (label === null || (raw as { isShared?: unknown }).isShared === true) return null
+  const same = (name: string | undefined): boolean => name?.toLowerCase() === label.toLowerCase()
+  if (same(config.alerts?.liaison)) return null
+  return same(config.techlead) ? config.techlead : label
+}
+
+/**
  * The members the definition names (`membersFromAgents`), and whether they replace the file's: they do when it names at least one, and the file's stay when it names none
  * (a definition that lists no agent must not stop every member). The roles the file names are not members.
  */
-function readMembers(config: Config, agents: readonly AppliedAgent[]): { readonly names: readonly string[]; readonly skipped: readonly SkippedAgent[]; readonly differs: boolean } | null {
+function readMembers(config: Config, agents: readonly AppliedAgent[], contested: string | null): { readonly names: readonly string[]; readonly skipped: readonly SkippedAgent[]; readonly differs: boolean } | null {
   if (agents.length === 0) return null
-  const { names, skipped } = membersFromAgents(agents, [config.techlead, config.alerts?.liaison, config.launch?.ticket?.agent])
+  const { names, skipped } = membersFromAgents(agents, [config.techlead, config.alerts?.liaison, config.launch?.ticket?.agent], contested === null ? [] : [contested])
   return { names, skipped, differs: names.length > 0 && config.members.length > 0 && !sameNames(config.members, names) }
 }
 
@@ -121,19 +133,22 @@ export function withOperations(config: Config, state: AppliedState, readers: Sec
   if (state.kind === 'absent') return config
   const applied = state.record
   const workingSettings = applied.settings.workingSettings ?? {}
-  const lead = leadFrom(applied.settings.lead)
+  // The lead is read from the newest verified definition kept (as who holds a delegation is), since a version that only changes who heads the unit is never handed as settings.
+  const rawLead = held !== null && held.isUnverified !== true ? (held.lead ?? null) : (applied.settings.lead ?? null)
+  const lead = leadFrom(rawLead, config)
   const leading: Config = lead === null ? config : { ...config, techlead: lead }
-  const members = readMembers(leading, applied.settings.agents ?? [])
+  const members = readMembers(leading, applied.settings.agents ?? [], (rawLead as { isShared?: unknown } | null)?.isShared === true ? namedBy(rawLead) : null)
   if (Object.keys(workingSettings).length === 0 && members === null && lead === null) return config
   const isMembersTaken = members !== null && members.names.length > 0
   const ticketAgent = leading.launch?.ticket?.agent
-  const delegated = namesOfHolders(held, applied.settings.agents ?? [], [leading.techlead, ...config.members, ...Object.keys(config.launch?.members ?? {}), ...(members?.names ?? []), ...(ticketAgent === undefined ? [] : [ticketAgent])])
+  const delegated = namesOfHolders(held, applied.settings.agents ?? [], [config.techlead, leading.techlead, ...config.members, ...Object.keys(config.launch?.members ?? {}), ...(members?.names ?? []), ...(ticketAgent === undefined ? [] : [ticketAgent])])
   const team: TeamContext = { repos: config.repos, members: isMembersTaken ? members.names : config.members, upper: readUpper(applied.settings.upper), delegated, ...(held?.isUnverified === true ? { delegationsUnknown: true as const } : {}) }
   const { sections, taken, unread, differs } = readSections(config, workingSettings, readers, team)
   return {
     ...leading,
     ...sections,
-    ...(isMembersTaken ? { members: members.names } : {}),
+    ...(isMembersTaken ? { members: members.names } : lead === null ? {} : { members: config.members.filter((name) => name.toLowerCase() !== lead.toLowerCase()) }),
+    fileNames: [config.techlead, ...config.members, ...(config.alerts?.liaison === undefined ? [] : [config.alerts.liaison])],
     orgOperations: {
       version: applied.version,
       taken: [...taken, ...(isMembersTaken ? ['members'] : []), ...(lead === null ? [] : ['techlead'])],

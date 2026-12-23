@@ -40,8 +40,6 @@ export type Definition = {
   readonly revoked: ReadonlySet<string>
   readonly units: readonly UnitEntry[]
   readonly agents: readonly AgentEntry[]
-  /** The org's head (`head`): the id of a person or of an agent; null when the definition names none (the root's person is then the head) */
-  readonly head: string | null
   /** The KPIs the org states (`kpis`), and the aims of each team of a definition written in departments and teams (`teams[].plan.aims`), by the team's id */
   /** The agents (by the id, or the name the org gives) that hold a delegation of the root (`root.agentDelegations[].agent`) */
   readonly delegatedAgents: readonly string[]
@@ -102,7 +100,6 @@ function definitionOf(body: Record<string, unknown>): Definition | null {
     units: entriesOf(body.units, (entry) =>
       isText(entry.id) ? { id: entry.id, parent: isText(entry.parent) ? entry.parent : null, head: isText(entry.head) ? entry.head : null, hasTeam: isRecord(entry.team), talkCustody: talkCustodyOf(entry), team: teamEntryOf(entry), targets: targetsOf(entry), aims: aimsOf(entry), skippedAims: skippedAimsOf(entry) } : null,
     ),
-    head: isText(body.head) ? body.head : null,
     delegatedAgents: delegatedAgentsOf(body),
     kpis: kpisOf(body),
     teamAims: teamAimsOf(body),
