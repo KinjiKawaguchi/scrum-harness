@@ -158,7 +158,8 @@ SELF_GUARD_PATTERN='shell-patterns|\.claude|scrum|runtime|\.so|decide|device-(ad
 # its words are. The quote and backslash are looked at in the JSON the hook is given, where a real backslash is `\\` and a real double quote is `\"`; `\n` and the like are not.
 HIDING_QUOTE='(^|[^\\])[A-Za-z0-9_./=:@%+,-](['\'']|\\")([A-Za-z0-9_./=:@%+,-]|['\'']|\\"|\\\\)|(['\'']['\'']|\\"\\")[A-Za-z0-9_./=:@%+,-]'
 # Whether a PreToolUse call is asked of node. Node is asked when the call can have something to do with a guard (the patterns), or when what the call says could be
-# hiding it, and whenever what this decides by cannot be trusted: a file of patterns that is missing, unreadable, a link, not this user's, not whole, or one of the
+# hiding it, about every call when the team keeps its agents from a folder of keys (line 8 of shell-patterns is anything but 0: a line can reach a folder without a word
+# that says so), and whenever what this decides by cannot be trusted: a file of patterns that is missing, unreadable, a link, not this user's, not whole, or one of the
 # folders it is read through (the state directory and the ones above it, down from the home) a link or not this user's. When it cannot be told, node is asked.
 pre_asks_node() {
   patterns="$STATE/cache/shell-patterns"
@@ -172,11 +173,12 @@ pre_asks_node() {
     done
   fi
   [ -z "$(find "$@" -maxdepth 0 \( -type l -o ! -user "$(id -u)" \) 2>/dev/null)" ] || return 0
-  { IFS= read -r _post; IFS= read -r pre; IFS= read -r _l3; IFS= read -r _l4; IFS= read -r _l5; IFS= read -r _l6; IFS= read -r selfline; } <"$patterns"
+  { IFS= read -r _post; IFS= read -r pre; IFS= read -r _l3; IFS= read -r _l4; IFS= read -r _l5; IFS= read -r _l6; IFS= read -r selfline; IFS= read -r keysline; } <"$patterns"
   selfline=${selfline#"${selfline%%[![:space:]]*}"}
   selfline=${selfline%"${selfline##*[![:space:]]}"}
   [ -n "$pre" ] || return 0
   case $selfline in 1 | 0) ;; *) return 0 ;; esac
+  [ "$keysline" = 0 ] || return 0
   printf '%s' "$input" | grep -Eq "$pre" && return 0
   [ "$selfline" = 1 ] && printf '%s' "$input" | grep -Eq "$SELF_GUARD_PATTERN" && return 0
   case $input in *'\u'[0-9a-fA-F]*) return 0 ;; esac

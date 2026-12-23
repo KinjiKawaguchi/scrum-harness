@@ -137,7 +137,7 @@ describe('what bin/scrum does while a message of the owner is queued (talk/queue
 
 describe('what bin/scrum does with a PreToolUse call that touches what the guard keeps an agent from', () => {
   // No script that changes Status is configured, so the Status pattern is empty: only the guard's own pattern can start node.
-  const NO_STATUS_SCRIPTS = '\nset-status\n0\n0\nLead\nSWE1|SWE 2\n1\n'
+  const NO_STATUS_SCRIPTS = '\nset-status\n0\n0\nLead\nSWE1|SWE 2\n1\n0\n'
 
   it('starts node for the runtime command, its socket, a signing command, the configuration and the message store, and for nothing else', async () => {
     const { run } = setup(NO_STATUS_SCRIPTS)
@@ -154,7 +154,7 @@ describe('what bin/scrum does with a PreToolUse call that touches what the guard
   })
 
   it('starts no node for any of it while messages are off', async () => {
-    const { run } = setup('\nset-status\n0\n0\nLead\nSWE1|SWE 2\n0\n')
+    const { run } = setup('\nset-status\n0\n0\nLead\nSWE1|SWE 2\n0\n0\n')
     assert.deepEqual(await run('PreToolUse', 'SWE1', tool('scrum runtime')), [])
     assert.deepEqual(await run('PreToolUse', 'SWE1', tool('scrum\truntime')), [])
   })

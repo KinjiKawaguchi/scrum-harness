@@ -35,6 +35,7 @@ import { checkIdleAck, type IdleAckCheck } from './dispatch/idle-ack.ts'
 import { idleAckRefusal } from './dispatch/idle-ack-work.ts'
 import { checkOverrunAck } from './sprint/overrun-ack.ts'
 import type { ActionReader, BoardSource, IssueThread, Ports, SessionDirectory } from './ports/index.ts'
+import { guardsKeyFolders } from './tickets/key-scope.ts'
 import { readTicketSessions } from './tickets/sessions.ts'
 import { ticketLines } from './tickets/team-lines.ts'
 
@@ -198,7 +199,8 @@ export function writeShellPatterns(p: Paths, config: Config, actions: ActionRead
   // A member's watch also starts when messages or notices are on: it looks at the member's inbox
   const memberWatch = dispatchOf(config).enabled || talkOf(config) !== null || config.mergeNotice !== undefined
   // Line 7: whether the owner's messages are on, which is when the PreToolUse guard also keeps an agent from the runtime command and the message store (see hooks/self-guard.ts)
-  const content = `${post}\n${pre}\n${memberWatch ? '1' : '0'}\n${liaisonFlag}\n${config.techlead}\n${config.members.join('|')}\n${talkOf(config) === null ? '0' : '1'}\n`
+  // Line 8: whether the team keeps its agents from a folder of keys, which is when bin/scrum asks node about every PreToolUse call, whatever its words are
+  const content = `${post}\n${pre}\n${memberWatch ? '1' : '0'}\n${liaisonFlag}\n${config.techlead}\n${config.members.join('|')}\n${talkOf(config) === null ? '0' : '1'}\n${guardsKeyFolders(config) ? '1' : '0'}\n`
   if (readText(p.shellPatterns) === content) return
   mkdirSync(dirname(p.shellPatterns), { recursive: true })
   writeFileSync(p.shellPatterns, content)

@@ -35,6 +35,12 @@ export function noticeKeyScopeOf(config: Config): KeyScope | null {
 }
 
 /**
+ * Whether any session of the team is kept from a folder of keys: a ticket session always is, and a member is when `mergeNotice` names one. The guard is then asked about every call: a line can reach a folder
+ * without a word that says so (`grep -r x`, `cp -r .. out`).
+ */
+export const guardsKeyFolders = (config: Config): boolean => config.launch?.ticket !== undefined || noticeKeyDirsOf(config).length > 0
+
+/**
  * The tools a ticket session is started without (`--disallowedTools`): reading or changing a key file, the `agency` commands that make, grant or use a key, and,
  * given the state directory, changing the harness's message store (`talk/`, which keeps the org definition) or its cache (`cache/`, which keeps the session
  * records the org chart is told). A rule with `//` in front is an absolute path. The hooks (hooks/key-guard.ts, hooks/self-guard.ts) judge what these rules cannot say.
