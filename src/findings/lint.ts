@@ -242,7 +242,7 @@ export function lintAll(ctx: LintContext): LintResult {
     ...lintNoticeAccount(ctx.noticeAccount ?? null, ctx.config),
     ...lintScopes(ctx.scopes ?? null, ctx.stateDir ?? '', ctx.now),
     ...lintReaderWaits(ctx.readerGate ?? null, ctx.config, ctx.now),
-    ...lintMergeStuck(ctx.readerGate ?? null, ctx.config, ctx.now),
+    ...lintMergeStuck(ctx.readerGate ?? null, ctx.config, ctx.now, ctx.mainChecks),
     ...lintMergeOrder(ctx.readerGate ?? null, ctx.config),
     ...lintSprint(snapshot, ctx.history ?? EMPTY_HISTORY, ctx.config, ctx.now, ctx.busyMinutes),
     ...lintDispatch(ctx.dispatches ?? [], ctx.config, ctx.now, subordinates, ctx.snapshot, ctx.seen ?? {}),

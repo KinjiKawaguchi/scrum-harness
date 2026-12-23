@@ -8,6 +8,8 @@ export type OpenPull = {
   readonly isDraft: boolean
   /** The names of its labels */
   readonly labels: readonly string[]
+  /** The login of the one who opened it; absent when the code host did not say */
+  readonly author?: string
   /** The issues it says it closes (`Closes #12`) */
   readonly closes: readonly number[]
 }

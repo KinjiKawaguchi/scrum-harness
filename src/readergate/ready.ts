@@ -1,10 +1,17 @@
 import type { Config } from '../config.ts'
 import type { Ports } from '../ports/index.ts'
 import type { OpenPull } from '../ports/reader-gate.ts'
-import { checkPass, DEFAULT_HANDOFF_LABEL, type GoOrder } from './check.ts'
+import { checkPass, DEFAULT_HANDOFF_LABEL, FIX_MAIN_LABEL, type GoOrder } from './check.ts'
 
 /** A pull request that carries the handoff label and passes the check for a lead train: the head, since when it has carried the label, and what to name it by. */
-export type ReadyPull = { readonly head: string; readonly since: string; readonly title: string; readonly url: string }
+export type ReadyPull = { readonly head: string; readonly since: string; readonly title: string; readonly url: string; /** Who opened it, when the code host said */ readonly author?: string }
+
+/** An open pull request that carries the fix-main label: what to name it by. */
+export type FixPull = { readonly title: string; readonly url: string }
+
+/** The open pull requests of a repository that carry the fix-main label, by number. */
+export const fixMainPulls = (pulls: readonly OpenPull[]): Readonly<Record<string, FixPull>> =>
+  Object.fromEntries(pulls.filter((one) => one.labels.includes(FIX_MAIN_LABEL)).map((one) => [String(one.number), { title: one.title, url: one.url }]))
 
 /** A pull request that carries the handoff label, whose go does not stand because of the order of the go, the label and the head: what the order is, and what to name it by. */
 export type MisorderedPull = GoOrder & { readonly head: string; readonly title: string; readonly url: string }
@@ -28,7 +35,7 @@ export function readHandoff(pulls: readonly OpenPull[], repo: string, config: Co
     const events = ports.passCheck.events(repo, pull.number, DEFAULT_HANDOFF_LABEL)
     const since = events?.filter((event) => event.kind === 'label').map((event) => event.at).toSorted().at(-1)
     if (since === undefined) return null
-    ready[String(pull.number)] = { head: pull.headSha, since, title: pull.title, url: pull.url }
+    ready[String(pull.number)] = { head: pull.headSha, since, title: pull.title, url: pull.url, ...(pull.author === undefined ? {} : { author: pull.author }) }
   }
   return { ready, misordered }
 }
