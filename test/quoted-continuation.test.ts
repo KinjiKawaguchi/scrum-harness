@@ -3,12 +3,13 @@ import assert from 'node:assert/strict'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { isUnreadable } from '../src/hooks/command-reach.ts'
 import { selfGuardReason } from '../src/hooks/self-guard.ts'
 import { paths } from '../src/store.ts'
 
 const state = join(mkdtempSync(join(tmpdir(), 'scrum-continued-')), 'scrum')
 const p = paths(state)
-const refuses = (command: string, cwd = '/work/app'): boolean => selfGuardReason({ tool_name: 'Bash', cwd, tool_input: { command } }, p) !== null
+const refuses = (command: string, cwd = '/work/app'): boolean => isUnreadable(command) || selfGuardReason({ tool_name: 'Bash', cwd, tool_input: { command } }, p) !== null
 
 /** A backslash and a line break the shell takes out of a word, wherever they stand in it. */
 const CONTINUATION = '\\\n'
@@ -44,9 +45,31 @@ describe('a backslash and a line break inside a word', () => {
     }
   })
 
-  it('do not make an ordinary line refused', () => {
-    for (const line of ['echo "a b" > notes.txt', 'echo "$(date)"', 'ls "src"']) {
-      for (let at = 1; at < line.length; at += 1) assert.equal(refuses(withContinuationAt(line, at)), false, JSON.stringify(withContinuationAt(line, at)))
+  it('between a dollar sign and a parenthesis inside quotes make the line one that is not read', () => {
+    for (const quote of ['"', '"x ', 'a"']) for (const body of ['date', 'agency decide 5']) {
+      const line = `echo ${quote}$${CONTINUATION}(${body})"`
+      assert.equal(isUnreadable(line), true, JSON.stringify(line))
+      assert.equal(refuses(line), true, JSON.stringify(line))
+    }
+    for (const line of [`echo $${CONTINUATION}(date)`, `echo "$${CONTINUATION}HOME"`, 'echo "$(date)"']) assert.equal(isUnreadable(line), false, JSON.stringify(line))
+  })
+
+  it('between a dollar sign and a parenthesis leave what stands behind the quote as refused, since zsh reads no substitution there', () => {
+    const opened = `$${CONTINUATION}(`
+    const lines = [`echo "${opened}"; agency decide 5; echo ")"`, `echo "a ${opened}('"; agency decide 5; echo "')"`, `x="${opened}"; agency decide 5`, `echo \${x:-"${opened}"}; agency decide 5; echo ")}"`, `echo "${opened}agency decide 5)"`]
+    for (const line of lines) assert.equal(refuses(line), true, JSON.stringify(line))
+  })
+
+  it('do not make an ordinary line refused, except where the shells read the line differently', () => {
+    for (const line of ['echo "a b" > notes.txt', 'echo "$(date)"', 'ls "src"', 'echo $(date)']) {
+      for (let at = 1; at < line.length; at += 1) {
+        const cut = withContinuationAt(line, at)
+        // Between a dollar sign and a parenthesis inside quotes bash and zsh read the line as two different lines: it is not read.
+        const isInQuotes = line.slice(0, at).split('"').length % 2 === 0
+        const isBetween = isInQuotes && line[at - 1] === '$' && line[at] === '('
+        if (isBetween) assert.equal(isUnreadable(cut), true, JSON.stringify(cut))
+        else assert.equal(refuses(cut), false, JSON.stringify(cut))
+      }
     }
   })
 })

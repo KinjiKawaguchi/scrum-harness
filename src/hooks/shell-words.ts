@@ -230,8 +230,16 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
     hasWord = true
     while (reader.index < source.length && source[reader.index] !== '"') {
       const c = source[reader.index] as string
-      // bash takes `$`, a continued line and `(` for a substitution.
-      if (c === '$') reader.index = skipContinued(source, reader.index + 1) - 1
+      if (c === '$') {
+        const behind = skipContinued(source, reader.index + 1)
+        // bash takes `$`, a continued line and `(` for a substitution and zsh does not, so where the quote ends is not the same: the line is not read.
+        if (behind > reader.index + 1 && source[behind] === '(') {
+          reader.isTooDeep = true
+          reader.index = source.length
+          return
+        }
+        reader.index = behind - 1
+      }
       if (c === '\\') {
         // The shell takes a backslash and the line break behind it out, also between double quotes.
         if (source[reader.index + 1] !== '\n') word += source[reader.index + 1] ?? ''
@@ -283,7 +291,16 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
     let level = 1
     while (reader.index < source.length) {
       const c = source[reader.index] as string
-      if (c === '$') reader.index = skipContinued(source, reader.index + 1) - 1
+      if (c === '$') {
+        const behind = skipContinued(source, reader.index + 1)
+        // bash takes `$`, a continued line and `(` for a substitution and zsh does not, so where the quote ends is not the same: the line is not read.
+        if (behind > reader.index + 1 && source[behind] === '(') {
+          reader.isTooDeep = true
+          reader.index = source.length
+          return
+        }
+        reader.index = behind - 1
+      }
       const next = source[reader.index + 1]
       if (c === '\\') {
         if (next !== '\n') word += next ?? ''
