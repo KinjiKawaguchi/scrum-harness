@@ -16,7 +16,6 @@ import { asUnknownProgram, canRenameTools, mayRunAKeptProgram, linkedProgramName
 import { setsCodeLoading } from './loading-variables.ts'
 import { isSubstituted, type SimpleCommand } from './shell-words.ts'
 import { changesOrRuns, isMerelyRead } from './code-reads.ts'
-import { codeOutsideQuotes } from './code-text.ts'
 
 /**
  * What the `PreToolUse` guard refuses an agent of the team while the owner's messages are on: the commands and file writes that would make the owner's
@@ -250,16 +249,6 @@ const isOneOnDisk = (name: string, names: readonly string[]): boolean => names.s
 /** Where a `cd` (or `pushd`) goes, when it is a place a path can be told from: an absolute path, or one under the directory an earlier `cd` went to. */
 /** The words that run a file, a function or a string in this shell, which can move the working folder where the line does not say: `source`, `.`, `eval`, `builtin`, `command`, `trap`, `exec` and `function`. */
 const FOLDER_MOVERS = new Set(['source', '.', 'eval', 'builtin', 'command', 'trap', 'exec', 'function', 'coproc'])
-/** The programs that take a string and run it as commands of their own, so that a quoted word of the line may be code. */
-const RUNS_STRINGS = new Set(['su', 'sudo', 'doas', 'xargs', 'find', 'parallel', 'watch', 'script', 'osascript'])
-const SHELL_NAMES = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'fish'])
-/** Whether a command is given a string to run: a shell with the option `-c` (a shell that is given a file runs the file), or one of the programs that run what they are given. */
-const runsItsStrings = (command: SimpleCommand): boolean => {
-  const words = effective(command.words)
-  const name = nameOf(words[0] ?? '')
-  return RUNS_STRINGS.has(name) || (SHELL_NAMES.has(name) && words.some((word) => /^-[A-Za-z]*c[A-Za-z]*$/.test(word)))
-}
-
 const movesFolderUntraceably = (command: SimpleCommand): boolean => FOLDER_MOVERS.has(nameOf(effective(command.words)[0] ?? ''))
 
 /**
@@ -636,10 +625,8 @@ function bashReason(source: string, p: Paths, scope: GuardScope, startCwd: strin
   // A word that can move the working folder where the reading does not follow (a file run in this shell, a function, an `eval`) leaves it unknown for the whole line.
   // The shell joins a line that ends in a backslash to the next one, in the middle of a word too.
   const joined = source.replace(/\\\n/g, '')
-  // The text a shell runs is what a function is looked for in: a call such as `print()` in a quoted argument or a quoted here-document is text. A program that is given a string to run
-  // (a shell, `xargs`, `find -exec`) makes the quoted text code, so the line is read whole there.
-  const code = commands.some(runsItsStrings) ? joined : codeOutsideQuotes(joined)
-  const isFolderUnknown = commands.some(movesFolderUntraceably) || /[\w.-]\s*\(\s*\)/.test(code)
+  // A function is one that the reader of the commands meets, also in a string that a shell is given to run: a call such as `print()` in a quoted argument, a here-document or a comment is text.
+  const isFolderUnknown = commands.some((command) => movesFolderUntraceably(command) || command.definesFunction === true)
   const folders = new Map<string, string | null>([['', isFolderUnknown ? UNTRACED : startCwd]])
   const folderIn = (scope: readonly string[]): string | null => {
     for (let depth = scope.length; depth >= 0; depth -= 1) {

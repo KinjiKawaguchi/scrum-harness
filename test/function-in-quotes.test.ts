@@ -4,7 +4,6 @@ import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { selfGuardReason } from '../src/hooks/self-guard.ts'
-import { codeOutsideQuotes } from '../src/hooks/code-text.ts'
 import { paths } from '../src/store.ts'
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'fq-')))
@@ -67,15 +66,27 @@ describe('a function that the line defines and calls leaves the folder unknown',
   })
 })
 
-describe('the code of a line', () => {
-  it('leaves out what the shell reads as text and keeps what it runs', () => {
-    const cases: readonly (readonly [string, string])[] = [
-      ["echo 'a()'", 'echo  '], ['echo "a()"', 'echo  '], ['echo "$(a())" x', 'a()'], ['echo a # b()', 'echo a '], ['cat <<\'E\'\nb()\nE\nc', 'cat <<\'E\''],
-      ['echo \\# b()', 'b()'], ['echo "a" "b(" ")"', 'echo'],
-    ]
-    for (const [line, kept] of cases) assert.ok(codeOutsideQuotes(line).includes(kept.trim()), `${line} -> ${JSON.stringify(codeOutsideQuotes(line))}`)
-    for (const line of ["echo 'a()'", 'echo "a()"', 'echo a # b()', "cat <<'E'\nb()\nE"]) assert.ok(!/\(\)/.test(codeOutsideQuotes(line)), line)
-    assert.ok(/\(\)/.test(codeOutsideQuotes('echo "$(a())"')))
-    assert.ok(/\(\)/.test(codeOutsideQuotes("echo 'unclosed a()")))
+describe('a function that stands behind what looks like a here-document or a comment', () => {
+  const FRONTS = ['', 'cat <<< x\n', 'echo $((1<<2))\n', '((x=1<<2))\n', 'cat <<E"O"F\nx\nEOF\n', 'cat <<E\\OF\nx\nEOF\n', "cat <<'E'\nx\\\nE\n", 'echo ${x/ #/}; ', 'echo a\\ #b; ', 'echo $(echo a)#b; ', `echo "\${x:-"'"}"; echo "'"; `]
+  const NAMES = ['f()', `f${' '.repeat(300)}()`, `f(${' '.repeat(300)})`, 'f(\n)', 'f \\\n( )', 'f ( )']
+  const define = (name: string): string => `${name} { :; }; f; cat app/src/B.kt`
+
+  it('is still one, so the folder is unknown', () => {
+    for (const front of FRONTS) for (const name of NAMES) assert.notEqual(judged(front + define(name)), null, `${front}${name}`)
+  })
+
+  it('is still one in a command substitution and in a string that a command is given', () => {
+    for (const name of NAMES) {
+      assert.notEqual(judged(`echo "$(echo a # )\n${define(name)})"`), null, name)
+      assert.notEqual(judged(`git -c alias.x='!${define(name)}' x`), null, name)
+    }
+  })
+
+  it('is still one where the definition has no name in front of the brackets', () => {
+    for (const body of [':', '$1 ..']) assert.notEqual(judged(`() { ${body}; } x; cat app/src/B.kt`), null, body)
+  })
+
+  it('is none where the line empties a list', () => {
+    for (const line of ['a=(); cat app/src/B.kt', 'a+=( ); cat app/src/B.kt']) assert.equal(judged(line), null, line)
   })
 })
