@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir, userInfo } from 'node:os'
 import { join } from 'node:path'
 import { runAsUser } from '../src/adapters/as-user.ts'
@@ -386,12 +386,22 @@ describe('the setup script of a team\'s user', () => {
   })
 
   it('refuses a state folder that already exists and was not made by the script for that user', { skip: process.platform !== 'linux' }, () => {
-    const folder = mkdtempSync(join(tmpdir(), 'scrum-state-'))
-    assert.equal(printed('--user', 'team-app', '--lead-user', 'lead', '--state-dir', folder).status, 2)
-    writeFileSync(join(folder, '.scrum-team-state'), 'team-web\n')
-    assert.equal(printed('--user', 'team-app', '--lead-user', 'lead', '--state-dir', folder).status, 2)
-    writeFileSync(join(folder, '.scrum-team-state'), 'team-app\n')
-    assert.equal(printed('--user', 'team-app', '--lead-user', 'lead', '--state-dir', folder).status, 0)
+    // The script refuses a state folder whose parent is not root's (or the harness user's), so the folder is made in /tmp itself and not in the folder of this test process.
+    const folder = mkdtempSync(join('/tmp', 'scrum-state-'))
+    const refused = (): void => {
+      const result = printed('--user', 'team-app', '--lead-user', 'lead', '--state-dir', folder)
+      assert.equal(result.status, 2)
+      assert.match(result.stderr, /was not made by this script/)
+    }
+    try {
+      refused()
+      writeFileSync(join(folder, '.scrum-team-state'), 'team-web\n')
+      refused()
+      writeFileSync(join(folder, '.scrum-team-state'), 'team-app\n')
+      assert.equal(printed('--user', 'team-app', '--lead-user', 'lead', '--state-dir', folder).status, 0)
+    } finally {
+      rmSync(folder, { recursive: true, force: true })
+    }
   })
 
   it('makes nothing without sudo when asked to apply', () => {
