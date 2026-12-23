@@ -121,6 +121,20 @@ function withKnownVariables(word: string, known: ReadonlyMap<string, string>): s
 }
 
 /**
+ * What is read from the whole line once, however many commands of it are judged: the variables it sets to a text, and whether it names a kept program. Reading them again for each
+ * command would take the time of the line for each of them.
+ */
+const lineFacts = new WeakMap<readonly SimpleCommand[], { readonly known: ReadonlyMap<string, string>; readonly namesKept: () => boolean }>()
+function factsOf(source: string, commands: readonly SimpleCommand[]): { readonly known: ReadonlyMap<string, string>; readonly namesKept: () => boolean } {
+  const seen = lineFacts.get(commands)
+  if (seen !== undefined) return seen
+  let names: boolean | null = null
+  const facts = { known: literalAssignments(commands), namesKept: (): boolean => (names ??= namesKeptProgramIn(source, commands)) }
+  lineFacts.set(commands, facts)
+  return facts
+}
+
+/**
  * Whether a command links, copies or moves a guarded program, which gives it a name the guard does not know it by. What it makes is a file, so the last operand (the place it
  * goes), a word that ends in `/`, and a folder are not the program. An operand with an expansion is read with the variables the line itself sets to a text; when what it holds
  * is not known, it counts when the line names a guarded program as a word of its own, or sets a variable to one (`source`, and the words the reader made). A copy made another way (a redirection, `dd`, a different
@@ -130,12 +144,12 @@ export function renamesGuardedProgram(words: readonly string[], source: string, 
   if (!MAKES_ANOTHER_NAME.has(nameOf(words[0] ?? ''))) return false
   const operands = words.slice(1).filter((word) => !word.startsWith('-'))
   const sources = operands.length > 1 ? operands.slice(0, -1) : operands
-  const known = literalAssignments(commands)
+  const { known, namesKept } = factsOf(source, commands)
   const isProgram = (word: string): boolean => {
     if (word.endsWith('/')) return false
     if (!isSubstituted(word) && !/[$`]/.test(word)) return isKeptProgramFile(word, cwd) && !isFolder(word, cwd)
     const put = withKnownVariables(word, known)
-    return put === null ? KEPT_PROGRAMS.has(nameOf(word)) || namesKeptProgramIn(source, commands) : !put.endsWith('/') && isKeptProgramFile(put, cwd) && !isFolder(put, cwd)
+    return put === null ? KEPT_PROGRAMS.has(nameOf(word)) || namesKept() : !put.endsWith('/') && isKeptProgramFile(put, cwd) && !isFolder(put, cwd)
   }
   return sources.some(isProgram)
 }

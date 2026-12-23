@@ -56,7 +56,15 @@ const WRITE_CALLS = /(?:writeFile|writeSync|appendFile|copyFile|rename|symlink|u
 const STORE_NAMES = ['cache/shell-patterns', 'talk/messages', 'talk/inbox', 'talk/agent-messages', 'talk/agent-inbox', 'talk/definitions', 'talk/awaiting', 'talk/feed', 'talk/queued', 'talk/definition-version', 'cache/ticket-sessions.json', 'cache/node-proof', 'cache/kpi-figures']
 
 /** The path with every symlink of the parts that exist resolved, so a link into the store or over the configuration is the file it points at. */
+const known = new Map<string, string>()
 function canonical(path: string): string {
+  const seen = known.get(path)
+  if (seen !== undefined) return seen
+  const real = canonicalNow(path)
+  known.set(path, real)
+  return real
+}
+function canonicalNow(path: string): string {
   let existing = resolve(path)
   const rest: string[] = []
   while (!existsSync(existing) && dirname(existing) !== existing) {
@@ -113,8 +121,15 @@ function namesProtected(path: string): boolean {
   return literals.some((part) => STORE_NAMES.some((name) => includesOnDisk(part, name)) || part.split('/').some((segment) => isOneOnDisk(segment, PROTECTED_FILES)))
 }
 
+/** The longest a tool call is judged, in milliseconds: well inside the time the hook has (10 s), since a hook that runs out of it may let the call through. */
+const MOST_TIME = 3000
+/** Until when the call at hand is judged. Every word is read through `expanded` for each folder, which looks at it. */
+let judgedUntil = Number.POSITIVE_INFINITY
+class OutOfTime extends Error {}
+
 /** A word of a command as a path: `~`, `$HOME` and `$SCRUM_STATE_DIR` are what they stand for. A word with another variable in it is not read. */
 function expanded(word: string, p: Paths, cwd: string | null = null, reassigned: ReadonlySet<string> = NONE): string {
+  if (performance.now() > judgedUntil) throw new OutOfTime()
   const known = (name: string, value: string | null): ((text: string) => string) => (text) => (value === null || reassigned.has(name) ? text : text.replace(new RegExp(`\\$\\{?${name}\\}?`, 'g'), () => value))
   const home = reassigned.has('HOME') ? null : homedir()
   const steps = [
@@ -131,6 +146,12 @@ function expanded(word: string, p: Paths, cwd: string | null = null, reassigned:
 const NONE: ReadonlySet<string> = new Set()
 /** What the working folder is after a `cd` whose target the line does not show: relative words and `$PWD` stand for nothing that can be told. */
 const UNTRACED = '\u0000untraced'
+/** The most folders a line may move among, and the most judgements (a part in a folder) made of one line: a line past either is refused, since it cannot be judged in the time a hook has. */
+const MOST_JUDGEMENTS = 10_000
+const MOST_FOLDERS = 64
+const TOO_LONG = 'it has more words and folders than can be judged in the time a hook has: split the line'
+/** The words of a line whose parts run again, or where they are called, not in the order the text has them: a loop, a function, a trap. */
+const RUNS_OUT_OF_ORDER = /\b(?:for|foreach|while|until|select|repeat|function|trap)\b|\(\s*\)/
 /** The variables the hook can tell the value of, that a line may set again before the command that uses them. */
 const KNOWN_VARIABLES = ['HOME', 'TMPDIR', 'PWD', 'SCRUM_STATE_DIR', 'CDPATH']
 
@@ -253,8 +274,9 @@ function movesUntraceably(words: readonly string[], reassigned: ReadonlySet<stri
   const name = nameOf(words[0] ?? '')
   const rest = words.slice(1)
   if (name === 'popd') return true
-  if (name === 'cd') return rest.includes('-') || reassigned.has('CDPATH')
-  if (name === 'pushd') return rest.length === 0 || rest.some((word) => /^[+-]\d+$/.test(word))
+  // In zsh `cd old new` puts `new` in the place of `old` in the folder's path.
+  if (name === 'cd') return rest.includes('-') || reassigned.has('CDPATH') || nonOptions(rest).length > 1
+  if (name === 'pushd') return rest.length === 0 || rest.some((word) => /^[+-]\d+$/.test(word)) || nonOptions(rest).length > 1
   return false
 }
 
@@ -281,6 +303,19 @@ function movedTo(raw: readonly string[], words: readonly string[], p: Paths, cwd
 }
 
 const nonOptions = (words: readonly string[]): readonly string[] => words.filter((word) => !word.startsWith('-'))
+
+/** Every folder a command may lead to from one: given two words, the bash of macOS goes to the first of them, and zsh puts the second in the place of the first in the folder's path. */
+function ledTo(raw: readonly string[], words: readonly string[], p: Paths, folder: string | null, reassigned: ReadonlySet<string>): readonly string[] {
+  const targets = MOVERS.has(nameOf(words[0] ?? '')) ? nonOptions(words.slice(1)) : []
+  const [first, second] = targets
+  const found = [movedTo(raw, words, p, folder, reassigned)]
+  if (first !== undefined && second !== undefined) {
+    const alone = [words[0] as string, first]
+    found.push(movedTo([...raw.slice(0, raw.length - words.length), ...alone], alone, p, folder, reassigned))
+    if (folder !== null && folder !== UNTRACED) found.push(resolve(folder.replace(first, () => second)))
+  }
+  return found.filter((one): one is string => one !== null)
+}
 
 
 /**
@@ -561,7 +596,9 @@ function bashReason(source: string, p: Paths, scope: GuardScope, startCwd: strin
   const reassigned = reassignedIn(commands)
   const isGitItself = runsGitItself(source, commands)
   // A word that can move the working folder where the reading does not follow (a file run in this shell, a function, an `eval`) leaves it unknown for the whole line.
-  const isFolderUnknown = commands.some(movesFolderUntraceably) || /[A-Za-z_][\w.-]*\s*\(\s*\)/.test(source)
+  // The shell joins a line that ends in a backslash to the next one, in the middle of a word too.
+  const joined = source.replace(/\\\n/g, '')
+  const isFolderUnknown = commands.some(movesFolderUntraceably) || /[A-Za-z_][\w.-]*\s*\(\s*\)/.test(joined)
   const folders = new Map<string, string | null>([['', isFolderUnknown ? UNTRACED : startCwd]])
   const folderIn = (scope: readonly string[]): string | null => {
     for (let depth = scope.length; depth >= 0; depth -= 1) {
@@ -570,15 +607,30 @@ function bashReason(source: string, p: Paths, scope: GuardScope, startCwd: strin
     }
     return startCwd
   }
-  // The last folder the reading knew, kept when a word makes the folder unknown: a command is judged there as well as where nothing is known, since a name that is guarded only by
-  // where it is would pass in the unknown folder.
-  const lastKnown = new Map<string, string | null>([['', startCwd]])
-  const lastKnownIn = (scope: readonly string[]): string | null => {
+  // Every folder the shell may be in: a `cd` may not take place (it is behind `&&` or `||`, in a branch that is not taken, in the background or in a pipeline, or the folder is not
+  // there), so a command is judged in the folders before it as well as in the one it moved to. A line that moves among more folders than the guard can follow, or that takes more
+  // time to judge than a hook has, is refused.
+  const possible = new Map<string, readonly string[]>([['', startCwd === null ? [] : [startCwd]]])
+  const possibleIn = (scope: readonly string[]): readonly string[] => {
     for (let depth = scope.length; depth >= 0; depth -= 1) {
-      const known = lastKnown.get(scope.slice(0, depth).join('/'))
+      const known = possible.get(scope.slice(0, depth).join('/'))
       if (known !== undefined) return known
     }
-    return startCwd
+    return startCwd === null ? [] : [startCwd]
+  }
+  // A loop, a function, a trap or an `eval` runs parts in another order or place than the text has: each part is then judged in every folder any part leads to.
+  if (isFolderUnknown || RUNS_OUT_OF_ORDER.test(joined)) {
+    let all: readonly string[] = startCwd === null ? [] : [startCwd]
+    let steps = 0
+    for (const command of commands) {
+      const words = effective(command.words)
+      if (!MOVERS.has(nameOf(words[0] ?? ''))) continue
+      steps += all.length
+      if (steps > MOST_JUDGEMENTS) return TOO_LONG
+      all = [...new Set([...all, ...all.flatMap((folder) => ledTo(command.words, words, p, folder, reassigned)), movedTo(command.words, words, p, null, reassigned) ?? UNTRACED])]
+      if (all.length > MOST_FOLDERS) return 'it moves among more folders than the guard can follow: split the line'
+    }
+    possible.set('', all)
   }
   // What the line says when an interpreter is given its code on its input: judged once, however many interpreters the line has. The code is a here-document's body, a word that
   // feeds it (`echo "..." |`), or what it is redirected from; it is judged when the line names a file of the guard.
@@ -589,22 +641,28 @@ function bashReason(source: string, p: Paths, scope: GuardScope, startCwd: strin
   const isGuardedSession = isRuntimeGuarded || scope.isStoreGuarded
   const isRenaming = isGuardedSession && canRenameTools(source, commands)
   if (isGuardedSession && redefinesTrustedTool(source, commands)) return 'it gives the name of a tool the guard trusts to a function, an alias or a path, so that the name runs something else, in a line that names a program the guard keeps from agents'
-  for (const command of commands) {
-    // Where the working folder was when the command started: its own redirections are opened there, whatever it does to the folder.
-    const before = isFolderUnknown ? UNTRACED : folderIn(command.scope ?? [])
+  let judgements = 0
+  for (const [at, command] of commands.entries()) {
+    // Each command after the first looks at the time, so that a line of many commands that each take a little is stopped, not only a word that takes long.
+    if (at > 0 && performance.now() > judgedUntil) throw new OutOfTime()
     const inside = command.scope ?? []
-    const rememberedBefore = lastKnownIn(inside)
-    // A program given by a path is resolved where the command starts; where that is lost, in the last folder known.
-    const words = linkedProgramNamed(effective(command.words), before === UNTRACED ? rememberedBefore : before, canonical)
+    const earlier = possibleIn(inside)
+    // A program given by a path is resolved in every folder the command may start in; where a folder is lost, nowhere.
+    const startedIn = (earlier.length === 0 ? [null] : earlier).map((folder) => (folder === UNTRACED ? null : folder))
+    const words = startedIn.reduce((named, folder) => linkedProgramNamed(named, folder, canonical), effective(command.words))
     // Whether the shell expands a word of `words` into other words (the words in front of them were cut off).
     const isExpanding = (index: number): boolean => command.expanding?.includes(index + command.words.length - words.length) === true
     // What a subshell or a substitution does to the working folder stays in it.
     const cwd = isFolderUnknown ? UNTRACED : movedTo(command.words, words, p, folderIn(inside), reassigned)
     folders.set(inside.join('/'), cwd)
-    const traced = movedTo(command.words, words, p, rememberedBefore, reassigned)
-    lastKnown.set(inside.join('/'), traced === UNTRACED ? rememberedBefore : traced)
-    // Where the folder is lost, a command is judged with none and in the last one known as well, for the store, the keys and the worktree's files.
-    const judgedIn = before === UNTRACED && rememberedBefore !== null ? [before, rememberedBefore] : [before]
+    const reached = earlier.flatMap((folder) => ledTo(command.words, words, p, folder, reassigned))
+    const every = [...new Set([...earlier, ...reached, ...(cwd === null ? [] : [cwd])])]
+    if (every.length > MOST_FOLDERS) return 'it moves among more folders than the guard can follow: split the line'
+    possible.set(inside.join('/'), every)
+    const judgedIn = [...new Set([cwd, ...every])]
+    // The key check, the worktree check and the copy check are made in every folder the store check is: where the folder is lost they are made with none, and in the last one known.
+    judgements += judgedIn.length * (command.words.length + command.redirects.length)
+    if (judgedIn.length > 1 && judgements > MOST_JUDGEMENTS) return TOO_LONG
     const places = judgedIn.map((folder) => (folder === UNTRACED ? null : folder))
     const name = nameOf(words[0] ?? '')
     const { keys, project } = scope
@@ -645,6 +703,19 @@ function keysFileReason(files: readonly string[], scope: GuardScope): string | n
 
 /** The reason a tool call is refused, or null when it is not. */
 export function selfGuardReason(input: Record<string, unknown>, p: Paths, scope: GuardScope = { isStoreGuarded: true, keys: null }): string | null {
+  known.clear()
+  judgedUntil = performance.now() + MOST_TIME
+  try {
+    return judged(input, p, scope)
+  } catch (error) {
+    if (error instanceof OutOfTime) return TOO_LONG
+    throw error
+  } finally {
+    judgedUntil = Number.POSITIVE_INFINITY
+  }
+}
+
+function judged(input: Record<string, unknown>, p: Paths, scope: GuardScope): string | null {
   const tool = typeof input.tool_name === 'string' ? input.tool_name : ''
   if (FILE_TOOLS.has(tool)) {
     const files = filesOf(input)

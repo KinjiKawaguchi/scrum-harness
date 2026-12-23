@@ -33,13 +33,18 @@ describe('a redirection of a command that changes the working folder', () => {
   it('is opened where the folder was before, so it names the file there', () => {
     for (const mover of ['cd', 'pushd']) for (const operator of ['>', '>>', '2>', '&>']) {
       assert.equal(refused(`cd ${state}; ${mover} /work/app ${operator} config.json`), true, `${mover} ${operator}`)
-      assert.equal(refused(`${mover} ${state} ${operator} config.json`), false, `${mover} ${operator} (the folder before is another)`)
+      // The change of folder may not take place, so the file is judged in the folder it leads to as well.
+      assert.equal(refused(`${mover} ${state} ${operator} config.json`), true, `${mover} ${operator} (the folder before is another)`)
     }
   })
 
-  it('does not change what the commands after it are judged in', () => {
-    assert.equal(refused(`cd ${state}; cd /work/app; echo x > config.json`), false)
+  it('judges the commands after it in every folder it may leave the shell in', () => {
+    assert.equal(refused(`cd ${state}; cd /work/app; echo x > config.json`), true)
     assert.equal(refused(`cd /work/app; cd ${state}; echo x > config.json`), true)
+    assert.equal(refused('cd /work/app; cd /work/other; echo x > config.json'), false)
+    // A file that is not one of the guard's stays allowed in every folder the shell may be in.
+    assert.equal(refused(`cd ${state}; cd /work/app; echo x > notes.txt`), false)
+    assert.equal(refused(`cd /work/app; cd ${state}; echo x > notes.txt`), false)
   })
 })
 
@@ -162,6 +167,16 @@ describe('a guarded program under another name', () => {
     for (const line of ['cp "$f" ./tool; ls agency', 'D=/usr/bin; cp $D/agency ./tool', 'D=/usr/bin; ln -s ${D}/scrum ./tool', 'cp "$(command -v agency)" ./tool', 'cp $D/agency ./tool', 'ln -s ${D}/scrum ./tool', 'cp "$f" ./tool; ls ag""ency']) assert.equal(refusedWithVariables(line), true, line)
   })
 
+  it('is judged in the time of the line, however many copies with a variable it has', () => {
+    for (const length of [1000, 4000]) {
+      const line = Array.from({ length }, () => 'cp "$f" y').join('; ')
+      const started = Date.now()
+      assert.equal(refusedWithVariables(line), false)
+      // The time of a line that is read once is a second; reading it again for each copy took more than twenty.
+      assert.ok(Date.now() - started < 8000, `${length} parts took ${Date.now() - started} ms`)
+    }
+  })
+
   it('leaves links and copies of other things alone', () => {
     const folder = join(root, 'agency')
     mkdirSync(folder, { recursive: true })
@@ -180,6 +195,15 @@ describe('a guarded program under another name', () => {
     assert.equal(refused(`cd ${bin}; ./LINKED runtime serve`), true)
     // Where the folder is lost, a path is resolved in the last folder known.
     assert.equal(refused(`cd ${bin}; eval true; ./LINKED runtime serve`), true)
+    // A change of folder that may not take place leaves two folders the path may be resolved in: the one the shell starts in and the one the change leads to.
+    const other = join(root, 'other')
+    mkdirSync(other, { recursive: true })
+    for (const [start, moved] of [[bin, other], [other, bin]] as const)
+      for (const lead of [`cd ${moved} &&`, `cd ${moved} ||`, `cd ${moved} &`, `{ cd ${moved}; } &`]) assert.equal(refused(`${lead} ./LINKED runtime serve`, start), true, `${lead} from ${start === bin ? 'bin' : 'other'}`)
+    assert.equal(refused('cd /work/other && ./LINKED runtime serve', other), false)
+    // What a subshell does to the folder stays in it.
+    assert.equal(refused(`(cd ${bin}) ; ./LINKED runtime serve`, other), false)
+    assert.equal(refused(`(cd ${other}) ; ./LINKED runtime serve`, bin), true)
     const home = join(root, 'home')
     mkdirSync(home, { recursive: true })
     symlinkSync(join(bin, 'scrum'), join(home, 'notes'))
