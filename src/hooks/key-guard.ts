@@ -4,6 +4,8 @@ import { fileOfAddress, isQuoted, isQuotedText, readingsOf } from './folder-path
 import { bracketReadings, patternReaches } from './pattern-reach.ts'
 import { bracesExpanded, MOST_WORDS } from './spelled-names.ts'
 import { isInsideOnDisk, isSameOnDisk, nameOf, onDisk } from './disk-names.ts'
+import { mayLeadTo } from './name-chain.ts'
+import { foldersSearched } from './search-operands.ts'
 import { isSubstituted, type SimpleCommand } from './shell-words.ts'
 
 /** What the guard needs of the file system and of the `agency` command line, which self-guard.ts has. */
@@ -20,6 +22,8 @@ export const KEY_REASON = 'it reaches a key the harness keeps from the session (
 
 /** The commands that read a whole folder: a word that names a folder above the key folder is read through them. */
 const RECURSIVE = new Set(['grep', 'rg', 'find', 'cp', 'tar', 'rsync', 'ditto', 'zip', 'ag', 'fd', 'mv', 'ln'])
+/** The commands that copy or move whole folders: a folder that holds a key folder is read by them. */
+const COPIES = new Set(['cp', 'tar', 'rsync', 'ditto', 'zip', 'mv', 'ln'])
 const GLOBS = /[*?[{]|(?<=[^$])\(\)/
 
 const isInside = isInsideOnDisk
@@ -68,6 +72,12 @@ function reaches(word: string, scope: KeyScope, tools: KeyTools, isRecursive: bo
   })
 }
 
+/** Whether a word is a relative path that is written out, with no variable or home folder in it. */
+const isRelativeName = (word: string): boolean => !word.startsWith('/') && !word.startsWith('~') && !word.startsWith('-') && !word.includes('$') && !word.includes('=')
+
+/** The words of a command that are paths: the folders of a search, or else its words that are not options. */
+const folderWords = (searched: readonly string[] | null, rest: readonly string[]): readonly string[] => (searched ?? rest.filter((word) => !word.startsWith('-')))
+
 /** Where `cp`, `rsync` and `ditto` write, which they do not read: the last of two or more operands, unless an option gives the place. */
 function placeWritten(name: string, rest: readonly string[]): string | null {
   const operands = rest.filter((word) => !word.startsWith('-'))
@@ -98,7 +108,10 @@ export function keysReason(command: SimpleCommand, words: readonly string[], sco
   if (scope.isPathsOnly !== true && isWorkerKeyCommand(name, words, rest, scope, tools)) return KEY_REASON
   if (cwd !== null && basename(words[0] ?? '') !== 'cd' && basename(words[0] ?? '') !== 'pushd' && scope.dirs.some((dir) => [dir, tools.canonical(dir)].some((one) => isInside(cwd, one)))) return KEY_REASON
   const isRecursive = RECURSIVE.has(name)
-  const written = [...rest, ...command.redirects, ...(command.inputs ?? [])]
+  // A search that names no folder looks in the working folder: it is judged as one that names it.
+  const searched = foldersSearched(name, rest)
+  const implied = searched !== null && searched.length === 0 && cwd !== null ? ['.'] : []
+  const written = [...rest, ...command.redirects, ...(command.inputs ?? []), ...implied]
   // The braces come first, as in the shell: each word they make is a path of its own, and braces that make more words than are read leave the line unjudged.
   if (written.some((word) => bracesExpanded(word).length >= MOST_WORDS)) return KEY_REASON
   const isReached = (some: readonly string[], isRead: boolean, reading: Reading): boolean => {
@@ -108,6 +121,8 @@ export function keysReason(command: SimpleCommand, words: readonly string[], sco
   }
   // Where the folder is not known, a relative path that has the name of the key folder in it may be the key folder.
   if (cwd === null && written.flatMap(bracesExpanded).some((word) => !word.startsWith('/') && !word.startsWith('~') && word.split('/').length > 1 && word.split('/').some((part) => scope.dirs.some((dir) => isSameOnDisk(part, basename(dir)))))) return KEY_REASON
+  // Where the folder is not known, a relative path whose names are the names on the way down to a key folder, from any folder above it, may lead there; so may the folder that a search looks in, with names on the way down to the key folder or above it.
+  if (cwd === null && [...folderWords(searched, rest), ...command.redirects, ...(command.inputs ?? [])].flatMap(bracesExpanded).some((word) => isRelativeName(word) && mayLeadTo(word, scope.dirs, searched !== null || COPIES.has(name) ? 'hold' : 'reach'))) return KEY_REASON
   // Only the operand in the last place is not read: the same folder may also be a source (`rsync a b a`).
   const place = placeWritten(name, rest)
   const at = place === null ? -1 : rest.lastIndexOf(place)

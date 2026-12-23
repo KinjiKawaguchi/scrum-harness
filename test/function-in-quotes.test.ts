@@ -86,6 +86,10 @@ describe('a function that stands behind what looks like a here-document or a com
     for (const body of [':', '$1 ..']) assert.notEqual(judged(`() { ${body}; } x; cat app/src/B.kt`), null, body)
   })
 
+  it('is still one where its name ends in an equals sign and is no name of a variable', () => {
+    for (const name of ['a-b=', '1=', '.=', 'a/b=', 'f:=', '==', 'a.b=']) assert.notEqual(judged(`${name}() { :; }; f; cat app/src/B.kt`), null, name)
+  })
+
   it('is none where the line empties a list', () => {
     for (const line of ['a=(); cat app/src/B.kt', 'a+=( ); cat app/src/B.kt']) assert.equal(judged(line), null, line)
   })
