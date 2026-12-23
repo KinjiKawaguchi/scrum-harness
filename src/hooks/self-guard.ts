@@ -626,7 +626,8 @@ function bashReason(source: string, p: Paths, scope: GuardScope, startCwd: strin
   // A word that can move the working folder where the reading does not follow (a file run in this shell, a function, an `eval`) leaves it unknown for the whole line.
   // The shell joins a line that ends in a backslash to the next one, in the middle of a word too.
   const joined = source.replace(/\\\n/g, '')
-  const isFolderUnknown = commands.some(movesFolderUntraceably) || /[\w.-]\s*\(\s*\)/.test(joined)
+  // A function is one that the reader of the commands meets, also in a string that a shell is given to run: a call such as `print()` in a quoted argument, a here-document or a comment is text.
+  const isFolderUnknown = commands.some((command) => movesFolderUntraceably(command) || command.definesFunction === true)
   const folders = new Map<string, string | null>([['', isFolderUnknown ? UNTRACED : startCwd]])
   const folderIn = (scope: readonly string[]): string | null => {
     for (let depth = scope.length; depth >= 0; depth -= 1) {

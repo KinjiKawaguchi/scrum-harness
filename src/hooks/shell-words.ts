@@ -4,7 +4,7 @@
  * `$(`, but not inside quotes, a here-document's body is not read as commands, and a command substitution is a command of its own and leaves `$()` in the word it
  * stood in. It is not a shell: it reads enough to tell what a command starts with, which is all the guard needs, and it never runs anything.
  */
-export type SimpleCommand = { readonly words: readonly string[]; readonly redirects: readonly string[]; /** The places of the words the shell puts the value of a variable or the output of a command into, in quotes or not */ readonly filled?: readonly number[]; /** The files its input is read from (`< file`) */ readonly inputs?: readonly string[]; /** The bodies of the here-documents it opens, in order, each up to the line that is its delimiter word as the shell reads it */ readonly heredocs?: readonly string[]; /** The places in `words` of the words the shell goes on to expand into other words when it runs the command: a substitution, a glob or a brace that is not in quotes, or all of an array in quotes (what such a word is, is not in the text) */ readonly expanding?: readonly number[]; /** Which subshells, command substitutions and backticks it runs in, outermost first (the ids are unique in the line); none when it runs at the top. What it changes in its shell, such as the working folder, does not reach the shell around it */ readonly scope?: readonly string[]; /** Whether it is only the folder a `cd` or a `pushd` names, read as a command in case the name has another meaning */ readonly isFolderOfMove?: true }
+export type SimpleCommand = { readonly words: readonly string[]; readonly redirects: readonly string[]; /** The places of the words the shell puts the value of a variable or the output of a command into, in quotes or not */ readonly filled?: readonly number[]; /** The files its input is read from (`< file`) */ readonly inputs?: readonly string[]; /** The bodies of the here-documents it opens, in order, each up to the line that is its delimiter word as the shell reads it */ readonly heredocs?: readonly string[]; /** The places in `words` of the words the shell goes on to expand into other words when it runs the command: a substitution, a glob or a brace that is not in quotes, or all of an array in quotes (what such a word is, is not in the text) */ readonly expanding?: readonly number[]; /** Which subshells, command substitutions and backticks it runs in, outermost first (the ids are unique in the line); none when it runs at the top. What it changes in its shell, such as the working folder, does not reach the shell around it */ readonly scope?: readonly string[]; /** Whether it is only the folder a `cd` or a `pushd` names, read as a command in case the name has another meaning */ readonly isFolderOfMove?: true; /** Whether it is the name in front of a `()`, which makes a function of what follows */ readonly definesFunction?: true }
 
 type Out = SimpleCommand[]
 const SUBSTITUTION = '$()'
@@ -47,6 +47,13 @@ function readCommands(reader: Reader, nested: boolean): void {
   }
 }
 
+/** Whether nothing but blanks and line breaks stands between a `(` and its `)`, from behind the `(`. */
+const closesAtOnce = (source: string, from: number): boolean => {
+  const blanks = /(?:\s|\\\n)*\)/y
+  blanks.lastIndex = from
+  return blanks.test(source)
+}
+
 function readCommandsAt(reader: Reader, nested: boolean): void {
   const { source } = reader
   let words: string[] = []
@@ -72,6 +79,8 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
   // Whether what is read stands between `[[` and `]]` (a `]]` in a parenthesis of the pattern does not end it), where zsh takes a `#` for a part of a pattern.
   let isInTest = false
   let testOpen = 0
+  // Whether the command being read is the name of a function (`f ()`): zsh takes no name in front of the `()` too.
+  let isDefinition = false
   /** What was waited for in front of the last `<` or `>`: a word of the command, or the file of a redirection before it. */
   let waited: 'word' | 'redirect' | 'input' = 'word'
   const endWord = (): void => {
@@ -109,10 +118,11 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
       reader.isTooDeep = true
       reader.index = source.length
     }
-    if (words.length > 0 || redirects.length > 0 || inputs.length > 0 || opened !== null) {
-      reader.out.push({ words, redirects, ...(inputs.length === 0 ? {} : { inputs }), ...(opened === null ? {} : { heredocs: opened }), ...(expanding.size === 0 ? {} : { expanding: [...expanding] }), ...(filled.size === 0 ? {} : { filled: [...filled] }), ...(reader.scope.length === 0 ? {} : { scope: reader.scope }) })
+    if (words.length > 0 || redirects.length > 0 || inputs.length > 0 || opened !== null || isDefinition) {
+      reader.out.push({ words, redirects, ...(isDefinition ? { definesFunction: true as const } : {}), ...(inputs.length === 0 ? {} : { inputs }), ...(opened === null ? {} : { heredocs: opened }), ...(expanding.size === 0 ? {} : { expanding: [...expanding] }), ...(filled.size === 0 ? {} : { filled: [...filled] }), ...(reader.scope.length === 0 ? {} : { scope: reader.scope }) })
     }
     opened = null
+    isDefinition = false
     words = []
     quoted.clear()
     expanding.clear()
@@ -554,6 +564,8 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
         hasWord = true
         isWordExpanding = true
       }
+      // `a=()` is an empty list, not a function.
+      if (c === '(' && !word.endsWith('=') && closesAtOnce(source, reader.index + 1)) isDefinition = true
       endCommand()
       if (c === '(') {
         open += 1
