@@ -66,7 +66,10 @@ export function hasPatternBeforeDots(word: string): boolean {
 }
 
 /** Whether a word is a text in quotes (a message, the code of sed or jq): it has a space in it, and the shell expands nothing in it. */
-export const isQuotedText = (command: SimpleCommand, word: string): boolean => /\s/.test(word) && !command.words.some((one, at) => one === word && command.expanding?.includes(at) === true)
+export const isQuotedText = (command: SimpleCommand, word: string): boolean => /\s/.test(word) && isQuoted(command, word)
+
+/** Whether the shell expands nothing in a word of a command as the line is read: it stands in quotes, or it has nothing to expand. */
+export const isQuoted = (command: SimpleCommand, word: string): boolean => !command.words.some((one, at) => one === word && command.expanding?.includes(at) === true)
 
 /**
  * Whether a word in quotes has a pattern in front of a `..`, and what follows leads on to one of the folders by its text: the line may hand it to a shell later (a variable is set to it and used).
@@ -82,7 +85,7 @@ export function isLaterPattern(word: string, folders: readonly string[]): boolea
   // With nothing after it the word is a folder above, unless it is a replacement of sed (`s/[0-9]/../`).
   if (rest.length === 0) return !(/(?:^|[^A-Za-z])s$/.test(parts[0] ?? '') && last === parts.length - 2)
   // Any part counts, not the first alone: a link may stand in front of the one that is the folder's (`../../link/.local`).
-  return folders.some((folder) => folder.split('/').some((part) => part !== '' && rest.some((one) => patternMatches(onDisk(one), onDisk(part)))))
+  return folders.some((folder) => folder.split('/').some((part) => part !== '' && rest.some((one) => patternMatches(onDisk(one.replaceAll('\\', '')), onDisk(part)))))
 }
 
 interface Pieces {
