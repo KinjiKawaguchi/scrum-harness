@@ -57,8 +57,8 @@ export type ProjectConfig = {
   readonly ownerUser: string
   readonly excludeAuthors: readonly string[]
   readonly techlead: string
-  /** The names of the lead and the members in the configuration file, when the definition's are in use: their sessions stay the team's for the guard */
-  readonly fileNames?: readonly string[]
+  /** The names whose sessions are the team's for the guard besides those with a role, when the definition's are in use: the file's lead, members and liaison, and a label that two agents have */
+  readonly guardedNames?: readonly string[]
   readonly members: readonly string[]
 }
 

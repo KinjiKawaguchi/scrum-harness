@@ -23,7 +23,7 @@ export type AppliedSettings = {
   readonly agents?: readonly AppliedAgent[]
   /** The unit above the team's unit, with its agents (what the definition says of it, never handed); left out for a unit at the top */
   readonly upper?: AppliedUpper
-  /** The agent that leads the team's unit (its head, or the head of the unit above, up to the org's head); left out when the definition names none that is an agent */
+  /** The agent that the team's unit itself names as its head (the head of a unit above is not it); left out when the unit names none that is an agent. `isShared` marks a head whose label another agent has as well */
   readonly lead?: AppliedLead
 }
 

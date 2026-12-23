@@ -114,6 +114,12 @@ function leadFrom(raw: unknown, config: Config): string | null {
   return same(config.techlead) ? config.techlead : label
 }
 
+/** The labels of the agents of the team that are left out of the members because another agent has the label too: a session under one of them is still the team's for the guard. */
+function labelsOfDuplicates(agents: readonly AppliedAgent[], skipped: readonly SkippedAgent[]): readonly string[] {
+  const ids = new Set(skipped.filter((one) => one.why === 'duplicate').map((one) => one.id))
+  return agents.flatMap((agent) => (ids.has(agent.id) && agent.label !== null ? [agent.label] : []))
+}
+
 /**
  * The members the definition names (`membersFromAgents`), and whether they replace the file's: they do when it names at least one, and the file's stay when it names none
  * (a definition that lists no agent must not stop every member). The roles the file names are not members.
@@ -148,7 +154,7 @@ export function withOperations(config: Config, state: AppliedState, readers: Sec
     ...leading,
     ...sections,
     ...(isMembersTaken ? { members: members.names } : lead === null ? {} : { members: config.members.filter((name) => name.toLowerCase() !== lead.toLowerCase()) }),
-    fileNames: [config.techlead, ...config.members, ...(config.alerts?.liaison === undefined ? [] : [config.alerts.liaison])],
+    guardedNames: [config.techlead, ...config.members, ...(config.alerts?.liaison === undefined ? [] : [config.alerts.liaison]), ...labelsOfDuplicates(applied.settings.agents ?? [], members?.skipped ?? [])],
     orgOperations: {
       version: applied.version,
       taken: [...taken, ...(isMembersTaken ? ['members'] : []), ...(lead === null ? [] : ['techlead'])],

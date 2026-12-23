@@ -218,6 +218,37 @@ describe('the session of the liaison the file names, while the definition names 
   })
 })
 
+describe('the sessions under a label that two agents have, which leaves them out of the members', () => {
+  const KEYS = mkdtempSync(join(tmpdir(), 'scrum-shared-keys-'))
+  writeFileSync(join(KEYS, 'one.key'), 'made-up')
+  const file = parseConfig({ ...baseConfig, techlead: 'FileLead', members: ['SWE1'], launch: undefined, mergeNotice: { logins: ['merge-bot'], label: 'merge-ready', keyDirs: [KEYS] } }) as Config
+  const p = paths(mkdtempSync(join(tmpdir(), 'scrum-shared-store-')))
+  const decision = (config: Config, name: string): string | undefined => {
+    const deps: HookDeps = {
+      p, config, now: new Date(), identity: { sessionId: `sid-${name}`, name, pid: null },
+      ports: { actions: fakePorts().actions, code: fakePorts().code, sessions: fakePorts().sessions }, spawnRefresh: () => undefined, spawnMoveRefused: () => undefined, spawnCheckpoint: () => undefined,
+    }
+    const result = handleHook('PreToolUse', { tool_name: 'Bash', tool_input: { command: `cat ${KEYS}/one.key` } }, deps)
+    return (result.stdout as { hookSpecificOutput?: { permissionDecision?: string } } | undefined)?.hookSpecificOutput?.permissionDecision
+  }
+  const taken = (participants: readonly { participant: string; id: string; label: string }[]): Config =>
+    withOperations(file, { kind: 'read', record: { version: 7, settings: { owner: 'owner', participants: [], talkCustody: [], lead: { id: 'lead-a', label: 'LeadA', isShared: true }, agents: participants } as never } }, SECTION_READERS)
+
+  it('are still kept from a guarded key: an agent of the team with the head\'s label, and the head itself where it is of the team', () => {
+    const member = taken([{ participant: 'swe', id: 'swe', label: 'LeadA' }])
+    assert.deepEqual(member.orgOperations?.skippedAgents, [{ id: 'swe', why: 'duplicate' }])
+    assert.equal(decision(member, 'LeadA'), 'deny')
+    const both = taken([{ participant: 'lead-a', id: 'lead-a', label: 'LeadA' }, { participant: 'swe', id: 'swe', label: 'SWE9' }])
+    assert.deepEqual(both.members, ['SWE9'])
+    assert.equal(decision(both, 'LeadA'), 'deny')
+    assert.equal(decision(both, 'SWE9'), 'deny')
+  })
+
+  it('leave a session outside the team alone', () => {
+    assert.equal(decision(taken([{ participant: 'swe', id: 'swe', label: 'LeadA' }]), 'Stranger'), undefined)
+  })
+})
+
 describe('the lead kept with the applied settings', () => {
   let p: Paths
   let w: World
