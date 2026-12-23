@@ -156,10 +156,15 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
       } else if (c === '$' && (next === "'" || next === '"')) {
         // bash takes `$"` for a quote and zsh for a variable followed by a quote, so the line that ends the body is not the same.
         if (next === '"') isAmbiguous = true
+        // A `$'...'` word with an escape in it stands for the text that the escape makes, which the shells do not all make the same way.
+        if (next === "'" && source.slice(reader.index + 2, source.indexOf("'", reader.index + 2) === -1 ? source.length : source.indexOf("'", reader.index + 2)).includes('\\')) isAmbiguous = true
         isQuoted = true
         reader.index += 1
-      }
-      else if (/[\s;&|()<>]/.test(c)) break
+      } else if (c === '`' || (c === '$' && next === '(')) {
+        // The word is what a command prints: no line can be told to be its end.
+        isAmbiguous = true
+        reader.index += 1
+      } else if (/[\s;&|()<>]/.test(c)) break
       else {
         text += c
         reader.index += 1
@@ -481,7 +486,8 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
         skipBlanks()
         opened ??= []
         const delimiter = readDelimiter()
-        if (delimiter.isAmbiguous) {
+        // Behind `<<-` the tabs at the start of a line are ignored, and which of them are part of the word is not told alike.
+        if (delimiter.isAmbiguous || (isTabbed && delimiter.text?.includes('\t') === true)) {
           reader.isTooDeep = true
           reader.index = source.length
         }
