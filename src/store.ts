@@ -98,6 +98,7 @@ export function paths(dir: string = stateDir(), drop: string | undefined = proce
     passPosts: join(dir, 'cache', 'pass-posts.jsonl'),
     otherTeams: join(dir, 'cache', 'other-teams.json'),
     otherTold: join(dir, 'cache', 'other-told.json'),
+    ticketTold: join(dir, 'cache', 'ticket-told.json'),
     /** The sessions whose login was refused and have not worked since, one file per session (see team/auth-refusal.ts) */
     authRefusals: dropped('auth-refusals'),
     /** The shell commands each session is still waiting for, one file per session (see team/shell-wait.ts) */
