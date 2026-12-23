@@ -5,7 +5,7 @@
  */
 
 /** The most words that braces are expanded into: a line that makes more is cut there. */
-const MOST_WORDS = 256
+export const MOST_WORDS = 256
 
 /** An expansion that gives nothing, as the reader writes it (`$()` stands for every substitution and backtick), as `$x` and as `${x...}`. */
 const EMPTY_EXPANSION = /\$\(\)|\$\{[^}]*\}|\$[A-Za-z_]\w*|\$[0-9@*#?!-]/g
