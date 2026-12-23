@@ -7,6 +7,7 @@ import { idleLines } from './idle-lines.ts'
 import { mergeOwner } from './merge.ts'
 import { evaluateAlerts, type AlertInput } from './rules.ts'
 import { advanceSilent } from './silent.ts'
+import { isCarriedOnAbove } from '../otherteams/rise.ts'
 import { advanceAlertState, writeAlertState } from './state.ts'
 import { applyThrottle, newlyPushed, recordPushed, releaseDue } from './throttle.ts'
 import { EMPTY_ALERT_STATE, type AlertState, type Notice } from './types.ts'
@@ -72,7 +73,7 @@ export function alertStep(p: Paths, config: Config, now: Date, options: AlertOpt
   try {
     const ctx = loadContext(p, config, now, options.sessions)
     if (ctx.snapshot === null) return []
-    const base: AlertInput = { ...ctx, alerts: ctx.alerts ?? EMPTY_ALERT_STATE, dispatches: ctx.dispatches ?? [] }
+    const base: AlertInput = { ...ctx, alerts: ctx.alerts ?? EMPTY_ALERT_STATE, dispatches: ctx.dispatches ?? [], isLeadAboveCarrying: isCarriedOnAbove(p.dir, config) }
     const advanced = withSilent(ctx, base, advanceAlertState(base))
     const input: AlertInput = { ...base, alerts: advanced }
     const activeKeys = new Set(lintAll({ ...ctx, alerts: advanced }).active.map((finding) => finding.key))

@@ -20,7 +20,7 @@ export function advanceSilent(previous: AlertState['silent'], active: readonly F
  * M-LEAD-SILENT (high): findings of medium or above have stood for `alerts.leadSilentMinutes` (60) minutes with no acknowledgement and no change, so the lead has not acted on them. The lead is told which
  * and for how long, and the owner is told once (at most once per `alerts.leadPushMinutes`) in one notice that names them. The time first seen is read from the state the watch keeps.
  */
-export function evaluateLeadSilent(silent: AlertState['silent'], config: Config, now: Date): AlertEvaluation {
+export function evaluateLeadSilent(silent: AlertState['silent'], config: Config, now: Date, isRising = false): AlertEvaluation {
   const { minutes: limit, pushMinutes } = leadSilentOf(config)
   const waiting = Object.values(silent ?? {})
     .map((entry) => ({ ...entry, minutes: minutesSince(entry.since, now) }))
@@ -33,9 +33,11 @@ export function evaluateLeadSilent(silent: AlertState['silent'], config: Config,
   const lead = config.techlead
   const message = `${waiting.length} finding${waiting.length === 1 ? '' : 's'} of medium or above ${waiting.length === 1 ? 'has' : 'have'} stood for ${limit} minutes or more with no acknowledgement and no change: ${shown.join(', ')}${more}. ${config.ownerLabel} is told`
   const finding = makeFinding({ rule: LEAD_SILENT_RULE, subject: 'lead', keySuffix: oldest.since, severity: 'high', minutes: oldest.minutes, message, fix: `Act on them, or acknowledge the ones that are meant to stand (scrum ack <rule> <subject> --for 1h --reason "<why>"); ${lead} is the one told` })
+  // Where the finding rises to the lead above, the owner is told when the lead above has had its interval and the finding still stands.
+  const isHeldBack = isRising && oldest.minutes < limit + pushMinutes
   return {
     findings: [finding],
-    owner: [
+    owner: isHeldBack ? [] : [
       ownerNotice({
         key: finding.key,
         head: 'Lead silent',

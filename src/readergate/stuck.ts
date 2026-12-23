@@ -2,6 +2,7 @@ import type { Config } from '../config.ts'
 import { makeFinding, type Finding } from '../findings/types.ts'
 import { failingText } from '../mainwatch/evaluate.ts'
 import type { MainRecord } from '../mainwatch/record.ts'
+import { titleLine } from '../title-line.ts'
 import type { ReaderRecord } from './record.ts'
 import type { MisorderedPull } from './ready.ts'
 
@@ -43,7 +44,7 @@ export function lintMergeStuck(record: ReaderRecord | null, config: Config, now:
           keySuffix: pull.head,
           severity: 'medium',
           minutes,
-          message: `${subject} (head ${pull.head.slice(0, 12)}) has carried the handoff label since ${timeText(pull.since)} (${minutes} minutes) and passes the check for a lead train, but no train has taken it: ${pull.title}. ${holdText(repo, main)}`,
+          message: `${subject} (head ${pull.head.slice(0, 12)}) has carried the handoff label since ${timeText(pull.since)} (${minutes} minutes) and passes the check for a lead train, but no train has taken it: ${titleLine(pull.title)}. ${holdText(repo, main)}`,
           fix: `Tell the lead, who looks at why the train left it (the label was put on before the go, or the train has not looked again); ${pull.url}`,
         }),
       ]
@@ -72,7 +73,7 @@ export function lintMergeOrder(record: ReaderRecord | null, config: Config): rea
         subject,
         keySuffix: pull.head,
         severity: 'medium',
-        message: `${subject} (head ${pull.head.slice(0, 12)}) has carried the handoff label since ${timeText(pull.labelAt)}, but its go does not stand: ${orderText(pull)}: ${pull.title}`,
+        message: `${subject} (head ${pull.head.slice(0, 12)}) has carried the handoff label since ${timeText(pull.labelAt)}, but its go does not stand: ${orderText(pull)}: ${titleLine(pull.title)}`,
         fix: `Take the label off and put it on again once the go that names the head is written (the go comes first, then the label); ${pull.url}`,
       })
     }),

@@ -185,6 +185,14 @@ describe('the refresh and the record', () => {
 describe('M-READER-WAITS', () => {
   const record = (minutesAgo: number, head = HEAD) => ({ at: iso(0), repos: { 'acme/app': { '7': { head, since: iso(minutesAgo), title: 'feat: a thing', url: 'u' } } } })
 
+  it('shows a title of any length as one line of at most 100 characters, with its spaces folded', () => {
+    const long = { at: iso(0), repos: { 'acme/app': { '7': { head: HEAD, since: iso(45), title: `${'x'.repeat(98)}  \n\n second`, url: 'u' } } } }
+    assert.match(lintReaderWaits(long, gated, NOW)[0]?.message ?? '', new RegExp(`: ${'x'.repeat(98)} s$`))
+  })
+  it('shows no control character of a title', () => {
+    const odd = { at: iso(0), repos: { 'acme/app': { '7': { head: HEAD, since: iso(45), title: 'a\u001b[2Kb\u0007c\u0085d', url: 'u' } } } }
+    assert.match(lintReaderWaits(odd, gated, NOW)[0]?.message ?? '', /: a \[2Kb c d$/)
+  })
   it('tells the lead of a pull request that has waited for the PASS for the minutes, naming the pull request, its head and the readers', () => {
     const [finding, ...rest] = lintReaderWaits(record(45), gated, NOW)
     assert.equal(rest.length, 0)
