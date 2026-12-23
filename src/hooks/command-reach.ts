@@ -194,6 +194,9 @@ function readsItsInput(arguments_: readonly string[]): boolean {
 /** The words that name a file: the ones that are not options, and not the word `()` that the reader puts where a process substitution stood (its output is the shell's input, not a file). */
 const namedFiles = (words: readonly string[]): readonly string[] => nonOptions(words).filter((word) => word !== '()')
 
+/** Whether a word names a file whose content the line does not show: what a process substitution writes (the reader marks it as `()`; `$()` is a substitution of a command). */
+const isSubstitutedFile = (word: string): boolean => word.replaceAll('$()', '').includes('()')
+
 /** The command `watch` runs: what is left after its options, one string that its own shell reads. */
 function watchString(arguments_: readonly string[]): string | null {
   let index = 0
@@ -232,8 +235,8 @@ function handedOn(command: SimpleCommand, depth: number): readonly SimpleCommand
   const viaEnv = [...(string === null ? [] : inner(string)), ...(flockString === null ? [] : inner(flockString))]
   if (SHELLS.has(name)) {
     const flag = words.findIndex((word) => /^-[a-z]*c$/.test(word))
-    if (flag !== -1) return [...viaEnv, ...(words[flag + 1] === undefined ? [] : unlessDynamic(inner(words[flag + 1] as string)))]
-    return [...viaEnv, ...(readsItsInput(arguments_) || command.inputs !== undefined ? [UNREAD] : [])]
+    if (flag !== -1 && !words.slice(1, flag).some(isSubstitutedFile)) return [...viaEnv, ...(words[flag + 1] === undefined ? [] : unlessDynamic(inner(words[flag + 1] as string)))]
+    return [...viaEnv, ...(readsItsInput(arguments_) || command.inputs !== undefined || arguments_.some(isSubstitutedFile) ? [UNREAD] : [])]
   }
   if (name === 'find') return [...viaEnv, ...again(executedByFind(words))]
   if (name === 'eval') return [...viaEnv, ...unlessDynamic(inner(arguments_.join(' ')))]
@@ -267,7 +270,7 @@ function handedOn(command: SimpleCommand, depth: number): readonly SimpleCommand
   if (name === 'parallel') return [...viaEnv, ...parallelRuns(arguments_, again, inner)]
   if (wrappers.has('xargs') && GUARDED_PROGRAMS.has(name) && nonOptions(arguments_).length === 0) return [...viaEnv, UNREAD]
   // A shell that takes its commands from a process substitution (the reader marks it as a word `()`) leaves `source` and `.` with nothing to read.
-  if ((name === 'source' || name === '.') && namedFiles(arguments_).length === 0) return [...viaEnv, UNREAD]
+  if ((name === 'source' || name === '.') && (namedFiles(arguments_).length === 0 || arguments_.some(isSubstitutedFile))) return [...viaEnv, UNREAD]
   const lines = optionCommandLines(name, arguments_, GUARDED_PROGRAMS).flatMap(inner)
   const behind = behindUnknown(command, words)
   return [...viaEnv, ...lines, ...(behind.length === 0 ? [] : again(behind))]

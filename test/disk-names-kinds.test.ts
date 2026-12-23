@@ -1,6 +1,6 @@
 import { afterEach, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { join, sep } from 'node:path'
+import { basename, dirname, join, sep } from 'node:path'
 import { configPath } from '../src/config.ts'
 import { isUnreadable } from '../src/hooks/command-reach.ts'
 import { selfGuardReason } from '../src/hooks/self-guard.ts'
@@ -39,6 +39,37 @@ describe('what changes the folder the guard judges a name in', () => {
         assert.equal(refuses(`cd /work/app; ${mover} ${state}; echo x > config.json`), true, `${platform}: ${mover}`)
       }
     }
+  })
+})
+
+describe('a folder the guard cannot tell', () => {
+  const messages = join(state, 'talk', 'messages')
+  const UNKNOWN_MOVES: readonly string[] = ['CD /elsewhere', 'ENV cd /elsewhere', 'EVAL true', 'Source x', 'Trap x EXIT', 'true']
+  const WRITES: readonly ((where: string) => string)[] = [(where) => `echo x > ${where}`, (where) => `rm -rf ${where}`, (where) => `tee ${where}`]
+
+  it('is judged as the last folder the reading knew is too, so a name guarded only by where it is stays guarded', () => {
+    for (const platform of ['darwin', 'linux']) {
+      onPlatform(platform)
+      for (const move of UNKNOWN_MOVES) {
+        for (const [folder, name] of [[messages, 'a'], [join(state, 'talk'), 'messages'], [dirname(state), basename(state)]] as const) {
+          for (const write of WRITES) {
+            const line = `cd ${folder}; ${move}; ${write(name)}`
+            assert.equal(refuses(line), true, `${platform}: ${line}`)
+          }
+        }
+      }
+    }
+  })
+
+  it('is judged the same when the word that makes it unknown comes after the write, and when no folder was given before', () => {
+    for (const move of ['EVAL true', 'Source x', 'CD /elsewhere']) {
+      assert.equal(refuses(`cd ${messages}; echo x > a; ${move}`), true, move)
+      assert.equal(refuses(`${move}; echo x > ${join(messages, 'a')}`), true, move)
+    }
+  })
+
+  it('leaves a line allowed whose last known folder is not guarded', () => {
+    for (const move of UNKNOWN_MOVES) for (const write of WRITES) assert.equal(refuses(`cd /work/app; ${move}; ${write('notes.txt')}`), false, `${move} ${write('notes.txt')}`)
   })
 })
 
@@ -87,6 +118,16 @@ describe('a pattern, matched with the names as they are written and as the disk 
   })
 })
 
+describe('a pattern in one folder and capitals in another', () => {
+  it('reaches a guarded path whose folders need both readings', () => {
+    onPlatform('darwin')
+    const NAMES: ReadonlyArray<readonly [string, string]> = [['caf?', 'caf\u00e9'], ['caf[\u00e9]', 'caf\u00e9'], ['stra?e', 'stra\u00dfe'], ['stra[\u00df]e', 'stra\u00dfe'], ['?\u30ed', '\u30d7\u30ed']]
+    for (const [pattern, folder] of NAMES) for (const [front, back] of [['UP', 'up'], ['up', 'UP']] as const) for (const file of ['config.json', 'CONFIG.json']) {
+      assert.equal(patternReaches(`/zz-kinds/${front}/${pattern}/${file}`, [`/zz-kinds/${back}/${folder}/config.json`], []), true, `${front} ${pattern} ${file}`)
+    }
+  })
+})
+
 describe('the names of programs in the places where a match refuses a line, under the spellings a disk counts as the same', () => {
   const LINES: readonly string[] = [
     `echo x | XARGS AGENCY`,
@@ -113,6 +154,16 @@ describe('the names of programs in the places where a match refuses a line, unde
     `TAR -xf x.tar -C /zz-kinds/Work`,
     `UNZIP x.zip -d /zz-kinds/Work`,
     `echo x | TEE ${target}`,
+    `BWRAP --bind a b sort -o ${target} f`,
+    `TIMEOUT 5 sort -o ${target} f`,
+    `TASKSET 1 sort -o ${target} f`,
+    `RUNCON t sort -o ${target} f`,
+    `CHROOT / sort -o ${target} f`,
+    `echo x | parallel AGENCY`,
+    `echo x | parallel BASH`,
+    `echo runtime | xargs CLI.TS`,
+    `node src/CLI.ts runtime x`,
+    `ECHO "import x; x.y('${target}')" | python3`,
     `BWRAP --bind /a /b tee ${target}`,
     `TIMEOUT 5 tee ${target}`,
     `FLOCK /tmp/l tee ${target}`,

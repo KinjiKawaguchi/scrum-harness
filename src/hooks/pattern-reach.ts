@@ -83,7 +83,15 @@ export function patternReaches(path: string, targets: readonly string[], stores:
 }
 
 /** The ways to read a name that the pattern and the guarded paths are both put through before they are matched. */
-const READINGS: readonly ((text: string) => string)[] = [(text) => text, (text) => text.normalize('NFC'), (text) => text.normalize('NFD'), onDisk]
+const READINGS: readonly ((text: string) => string)[] = [(text) => text, (text) => text.normalize('NFC'), (text) => text.normalize('NFD'), onDisk, foldedPerCharacter]
+
+/** The name with each character folded as the disk folds it, except one that folds into more than one, which stays as it is: the number of characters is the one the pattern counts. */
+function foldedPerCharacter(text: string): string {
+  return [...text.normalize('NFC')].map((one) => {
+    const folded = onDisk(one).normalize('NFC')
+    return [...folded].length === 1 ? folded : one
+  }).join('')
+}
 
 function reaches(path: string, targets: readonly string[], stores: readonly string[]): boolean {
   const alternatives = bracesExpanded(path)

@@ -529,6 +529,16 @@ function bashReason(source: string, p: Paths, scope: GuardScope, startCwd: strin
     }
     return startCwd
   }
+  // The last folder the reading knew, kept when a word makes the folder unknown: a command is judged there as well as where nothing is known, since a name that is guarded only by
+  // where it is would pass in the unknown folder.
+  const lastKnown = new Map<string, string | null>([['', startCwd]])
+  const lastKnownIn = (scope: readonly string[]): string | null => {
+    for (let depth = scope.length; depth >= 0; depth -= 1) {
+      const known = lastKnown.get(scope.slice(0, depth).join('/'))
+      if (known !== undefined) return known
+    }
+    return startCwd
+  }
   // What the line says when an interpreter is given its code on its input: judged once, however many interpreters the line has. The code is a here-document's body, a word that
   // feeds it (`echo "..." |`), or what it is redirected from; it is judged when the line names a file of the guard.
   let namesFileByInput: boolean | null = null
@@ -543,6 +553,10 @@ function bashReason(source: string, p: Paths, scope: GuardScope, startCwd: strin
     // What a subshell or a substitution does to the working folder stays in it.
     const cwd = isFolderUnknown ? UNTRACED : movedTo(command.words, words, p, folderIn(inside), reassigned)
     folders.set(inside.join('/'), cwd)
+    const traced = movedTo(command.words, words, p, lastKnownIn(inside), reassigned)
+    lastKnown.set(inside.join('/'), traced === UNTRACED ? lastKnownIn(inside) : traced)
+    const rememberedCwd = lastKnownIn(inside)
+    const judgedIn = cwd === UNTRACED && rememberedCwd !== null ? [cwd, rememberedCwd] : [cwd]
     const knownCwd = cwd === UNTRACED ? null : cwd
     const name = nameOf(words[0] ?? '')
     const keyReason = scope.keys === null ? null : keysReason(command, words, scope.keys, knownCwd, tools)
@@ -556,8 +570,8 @@ function bashReason(source: string, p: Paths, scope: GuardScope, startCwd: strin
     const signing = signingReason(words, isExpanding)
     if (signing !== null) return signing
     if (readsCodeFromInput(words) && inputNamesFile()) return CODE_REASON
-    if (writesStore(command, words, p, cwd, false, reassigned)) return namesFileInCode(words) ? CODE_REASON : "it writes the harness's configuration or its message store"
-    if (scope.refusesUnknownTargets === true && writesStore(command, words, p, cwd, true, reassigned)) return 'it writes to a path that a variable or a substitution decides, which can be any file: write the path out'
+    if (judgedIn.some((folder) => writesStore(command, words, p, folder, false, reassigned))) return namesFileInCode(words) ? CODE_REASON : "it writes the harness's configuration or its message store"
+    if (scope.refusesUnknownTargets === true && judgedIn.some((folder) => writesStore(command, words, p, folder, true, reassigned))) return 'it writes to a path that a variable or a substitution decides, which can be any file: write the path out'
   }
   return null
 }
