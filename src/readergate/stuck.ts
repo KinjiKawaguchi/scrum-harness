@@ -20,7 +20,7 @@ const timeText = (iso: string): string => `${iso.slice(0, 16).replace('T', ' ')}
 export function holdText(repo: string, main: MainRecord | null | undefined): string {
   const state = main?.repos[repo]
   if (state?.redSince != null) return `Main of ${repo} is red since ${timeText(state.redSince)} (${failingText(state.failing)}), and a train merges only a fix meanwhile.`
-  return main === null || main === undefined ? 'Whether main is red is not known here.' : 'Main is green, so look at a pause, a held train, and whether a train of one is allowed.'
+  return state === undefined ? 'Whether main is red is not known here.' : 'Main is green, so look at a pause, a held train, and whether a train of one is allowed.'
 }
 
 /**

@@ -95,7 +95,10 @@ export function refreshReaderGate(config: Config, ports: Ports, path: string, no
   const repos = Object.fromEntries(reads.map(([repo, found]) => [repo, found === null ? (before?.repos[repo] ?? {}) : found.waiting]))
   const issues = Object.fromEntries(reads.map(([repo, found]) => [repo, found === null ? (before?.issues?.[repo] ?? {}) : found.issues]))
   const ready = Object.fromEntries(reads.map(([repo, found]) => [repo, found?.handoff?.ready ?? before?.ready?.[repo] ?? {}]))
-  const fixMain = Object.fromEntries(reads.map(([repo, found]) => [repo, found?.fixMain ?? before?.fixMain?.[repo] ?? {}]))
+  const fixMain = Object.fromEntries(reads.flatMap(([repo, found]) => {
+    const known = found?.fixMain ?? before?.fixMain?.[repo]
+    return known === undefined ? [] : [[repo, known] as const]
+  }))
   const misordered = Object.fromEntries(reads.map(([repo, found]) => [repo, found?.handoff?.misordered ?? before?.misordered?.[repo] ?? {}]))
   // The time of the read moves only when every repository was read, so that one that could not be read is tried again at the next refresh.
   writeJson(path, { at: unread.length === 0 ? now.toISOString() : (before?.at ?? new Date(0).toISOString()), repos, issues, ready, misordered, fixMain } satisfies ReaderRecord)

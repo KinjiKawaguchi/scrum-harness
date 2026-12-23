@@ -19,9 +19,10 @@ const rerunText = (state: MainState): string => (state.failing.some((one) => one
 
 /** What waits behind a red main, as the finding says it: the fix on its way (a pull request with the fix-main label), and the merge-ready pull requests that wait with who opened each. */
 export function waitingText(repo: string, reader: ReaderRecord | null | undefined): string {
-  if (reader === null || reader === undefined) return ''
-  const fixes = Object.keys(reader.fixMain?.[repo] ?? {}).map((number) => `${repo}#${number}`)
-  const waiting = Object.entries(reader.ready?.[repo] ?? {}).map(([number, pull]) => `${repo}#${number}${pull.author === undefined ? '' : ` (${pull.author})`}`)
+  const fixMain = reader?.fixMain?.[repo]
+  if (fixMain === undefined) return ''
+  const fixes = Object.keys(fixMain).map((number) => `${repo}#${number}`)
+  const waiting = Object.entries(reader?.ready?.[repo] ?? {}).filter(([number]) => !(number in fixMain)).map(([number, pull]) => `${repo}#${number}${pull.author === undefined ? '' : ` (${pull.author})`}`)
   const fix = fixes.length === 0 ? 'No pull request with the fix-main label is open.' : `The fix on its way: ${fixes.join(', ')}.`
   const held = waiting.length === 0 ? '' : ` Merge-ready and waiting behind it: ${waiting.join(', ')}; tell their authors.`
   return ` ${fix}${held}`

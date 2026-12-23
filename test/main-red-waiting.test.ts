@@ -56,6 +56,19 @@ describe('M-MAIN-RED names what waits behind a red main', () => {
     assert.equal(message(red(45), null), 'The main branch of acme/app has had a failing check for 45 min: e2e (step "Install tools").')
   })
 
+  it('does not say that no fix is open when it was not read: the pull requests of the repository were never read, or the record is of an earlier read', () => {
+    const NO_FIX = /No pull request with the fix-main label/
+    assert.doesNotMatch(message(red(45), reader({ fixMain: { 'acme/other': {} } })), NO_FIX)
+    assert.doesNotMatch(message(red(45), reader({ fixMain: undefined })), NO_FIX)
+    assert.doesNotMatch(message(red(45), { at: NOW.toISOString(), repos: {}, ready: { 'acme/app': {} } }), NO_FIX)
+    assert.doesNotMatch(message(red(45), reader({ fixMain: { 'acme/other': {} } })), /waiting behind it/)
+  })
+
+  it('names a fix that is merge-ready itself as the fix only, not also as waiting behind it', () => {
+    const text = message(red(45), reader({ ready: { 'acme/app': { '12': { head: HEAD, since: iso(10), title: 'fix: the red check', url: 'u', author: 'bob' }, '7': { head: HEAD, since: iso(100), title: 't', url: 'u', author: 'alice' } } } }))
+    assert.match(text, /The fix on its way: acme\/app#12\. Merge-ready and waiting behind it: acme\/app#7 \(alice\); tell their authors\./)
+  })
+
   it('is no finding while main is green', () => {
     assert.deepEqual(evaluateMainRed(red(null), gated, NOW, reader()).findings, [])
   })
@@ -84,6 +97,17 @@ describe('the reader gate keeps who opened a pull request and the fix on its way
     assert.deepEqual(record?.fixMain?.['acme/app'], { '12': { title: 'fix: the red check', url: 'https://example.test/pull/12' } })
   })
 
+  it('keeps no fix-main record for a repository whose pull requests could not be read, and keeps the earlier one', () => {
+    const path = paths(mkdtempSync(join(tmpdir(), 'mr-'))).readerGate
+    const ports = (pulls: readonly OpenPull[] | null) => ({ ...fakePorts(), readerGate: { ...readerPort([]), openPulls: () => pulls }, passCheck: source })
+    refreshReaderGate(gated, ports(null), path, NOW)
+    assert.equal(readReaderRecord(path)?.fixMain?.['acme/app'], undefined)
+    refreshReaderGate(gated, ports([pull({ number: 12, labels: ['fix-main'] })]), path, new Date(NOW.getTime() + 11 * 60_000))
+    assert.deepEqual(Object.keys(readReaderRecord(path)?.fixMain?.['acme/app'] ?? {}), ['12'])
+    refreshReaderGate(gated, ports(null), path, new Date(NOW.getTime() + 22 * 60_000))
+    assert.deepEqual(Object.keys(readReaderRecord(path)?.fixMain?.['acme/app'] ?? {}), ['12'])
+  })
+
   it('leaves the author out when the code host did not say', () => {
     const { author: _, ...unknown } = pull()
     assert.equal('author' in (read([unknown])?.ready?.['acme/app']?.['7'] ?? {}), false)
@@ -107,8 +131,12 @@ describe('M-MERGE-READY-STUCK says what holds the pull request', () => {
     assert.match(lint(red(null))[0]?.message ?? '', /Main is green, so look at a pause, a held train, and whether a train of one is allowed\./)
   })
 
-  it('says it does not know when main is not watched', () => {
-    for (const main of [null, undefined]) assert.match(lint(main)[0]?.message ?? '', /Whether main is red is not known here\./)
+  it('says it does not know when main is not watched, or the repository is not among the ones read', () => {
+    const other: MainRecord = { at: NOW.toISOString(), repos: { 'acme/other': { sha: 'c'.repeat(40), redSince: null, failing: [] } } }
+    for (const main of [null, undefined, other, { at: NOW.toISOString(), repos: {} }]) {
+      assert.match(lint(main)[0]?.message ?? '', /Whether main is red is not known here\./)
+      assert.doesNotMatch(lint(main)[0]?.message ?? '', /Main is green/)
+    }
   })
 
   it('tells the lead after an hour by default', () => {
