@@ -4,7 +4,8 @@ import { basename, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { GUARDED_PROGRAMS, TEXT_TOOLS, effective, isInterpreter } from './command-reach.ts'
 import { nameOf, onDisk } from './disk-names.ts'
-import { checkTime } from './judging-time.ts'
+import { ANY_IN_NAME, itself, MANY_IN_NAME, matchesWhole } from './glob-match.ts'
+import { checkTime, OutOfTime } from './judging-time.ts'
 import { isSubstituted, type SimpleCommand } from './shell-words.ts'
 
 /**
@@ -164,7 +165,7 @@ const PATTERN_CHARACTERS = /[*?[]/
 const CLASS = /\[[!^]?\]?[^\]]*\]/g
 
 /** The links in a folder that a word with a pattern in its last part stands for, as paths, or none when it cannot be told. */
-function matchedBy(word: string, cwd: string | null): readonly string[] {
+export function matchedBy(word: string, cwd: string | null): readonly string[] {
   const spelled = expandedHome(word)
   const at = spelled.lastIndexOf('/')
   const folder = at === -1 ? '.' : spelled.slice(0, at + 1)
@@ -172,12 +173,13 @@ function matchedBy(word: string, cwd: string | null): readonly string[] {
   if (PATTERN_CHARACTERS.test(folder) || !PATTERN_CHARACTERS.test(last)) return []
   const where = folder.startsWith('/') ? folder : cwd === null ? null : resolve(cwd, folder)
   if (where === null) return []
-  const wanted = new RegExp(`^${last.replace(CLASS, '?').replace(/[.+^${}()|\]\[\\]/g, '\\$&').replace(/\*/g, '[^/]*').replace(/\?/g, '[^/]')}$`)
+  const wanted = last.replace(CLASS, '?').replace(/\*+/g, '*').split('').flatMap((one) => (one === '*' ? [MANY_IN_NAME] : one === '?' ? [ANY_IN_NAME] : itself(one)))
   checkTime()
   try {
     // Only a link can be a guarded program under another name, and a folder has few of them: the pattern is matched against those alone.
-    return readdirSync(where, { withFileTypes: true }).filter((entry) => entry.isSymbolicLink()).slice(0, MOST_NAMES_IN_A_FOLDER).filter(({ name }) => wanted.test(name)).map(({ name }) => resolve(where, name))
-  } catch {
+    return readdirSync(where, { withFileTypes: true }).filter((entry) => entry.isSymbolicLink()).slice(0, MOST_NAMES_IN_A_FOLDER).filter(({ name }) => (checkTime(), matchesWhole(wanted, name))).map(({ name }) => resolve(where, name))
+  } catch (error) {
+    if (error instanceof OutOfTime) throw error
     return []
   }
 }

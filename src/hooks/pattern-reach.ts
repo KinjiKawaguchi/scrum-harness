@@ -1,4 +1,5 @@
 import { onDisk } from './disk-names.ts'
+import { ANY_IN_NAME, itself, MANY_ANYWHERE, MANY_IN_NAME, matchesWhole, type Piece } from './glob-match.ts'
 import { bracesExpanded, MOST_WORDS } from './spelled-names.ts'
 
 /** The text that stands in a path for what the reader did not keep of a group in parentheses (the rest of the name is not known). */
@@ -14,49 +15,48 @@ function isRegex(source: string): boolean {
   }
 }
 
-/** The regular expression for one segment of a path, as a shell reads a pattern: `*`, `?` and a bracket class. A name that starts with a dot is not matched by a pattern that starts with a wildcard. */
-function segmentRegex(segment: string): string {
-  let out = segment.startsWith('*') || segment.startsWith('?') || segment.startsWith('[') ? '(?!\\.)' : ''
+/** The pieces of one segment of a path, as a shell reads a pattern: `*`, `?` and a bracket class; `null` for a bracket that is not closed in the segment, which the shells read in different ways. A name that starts with a dot is not matched by a pattern that starts with a wildcard. */
+function segmentPieces(segment: string): readonly Piece[] | null {
+  const out: Piece[] = segment.startsWith('*') || segment.startsWith('?') || segment.startsWith('[') ? [{ kind: 'no-dot' }] : []
   for (let index = 0; index < segment.length; index += 1) {
     const c = segment[index] as string
-    if (segment.startsWith(GROUP, index)) {
-      // What follows a group is not known: anything may.
-      return `${out}.*`
-    }
+    // What follows a group is not known: anything may.
+    if (segment.startsWith(GROUP, index)) return [...out, MANY_ANYWHERE]
     if (c === '*') {
-      // `**` goes through folders in zsh; a run of stars is one, so that the expression stays short to match.
+      // `**` goes through folders in zsh; a run of stars is one.
       const isDeep = segment[index + 1] === '*'
       while (segment[index + 1] === '*') index += 1
-      out += isDeep ? '.*' : '[^/]*'
-    } else if (/^\[[!^]?(?:\]|[^\]]*\[[:.=])/.test(segment.slice(index))) return `${out}.*`
-    else if (/^[@+!?*]\(\)/.test(segment.slice(index))) return `${out}.*`
-    else if (c === '?') out += '[^/]'
+      out.push(isDeep ? MANY_ANYWHERE : MANY_IN_NAME)
+    } else if (/^\[[!^]?(?:\]|[^\]]*\[[:.=])/.test(segment.slice(index)) || /^[@+!?*]\(\)/.test(segment.slice(index))) return [...out, MANY_ANYWHERE]
+    else if (c === '?') out.push(ANY_IN_NAME)
     else if (c === '[' && segment.indexOf(']', index + 2) !== -1) {
       const close = segment.indexOf(']', index + 2)
       const body = segment.slice(index + 1, close)
       const isNegated = body.startsWith('!') || body.startsWith('^')
       const made = `[${isNegated ? '^' : ''}${(isNegated ? body.slice(1) : body).replace(/[\\[\]^]/g, '\\$&')}]`
       // A class that is negated or has a range stands for any one character: it is matched by the case of the letters, and what it covers changes when the names are folded.
-      out += isRegex(made) && !isNegated && !body.includes('-') ? made : '[^/]'
+      if (isRegex(made) && !isNegated && !body.includes('-')) {
+        const oneOf = new RegExp(made)
+        out.push({ kind: 'one', takes: (character) => oneOf.test(character) })
+      } else out.push(ANY_IN_NAME)
       index = close
-    } else out += c.replace(/[.+^${}()|\\\]/-]/g, '\\$&')
+    } else if (c === '[') return null
+    else out.push(...itself(c))
   }
   return out
 }
 
-/** The regular expression that a path with patterns in it stands for, matching the whole path. */
-function pathRegex(path: string): RegExp {
-  const parts: string[] = []
-  for (const segment of path.split('/')) {
-    parts.push(segmentRegex(segment))
+/** Whether the path with patterns in it is the whole of a target. One with a segment that cannot be read may be anything. */
+function pathMatcher(path: string): (target: string) => boolean {
+  const pieces: Piece[] = []
+  for (const [at, segment] of path.split('/').entries()) {
+    if (at > 0) pieces.push(...itself('/'))
+    const read = segmentPieces(segment)
+    if (read === null) return () => true
+    for (const piece of read) pieces.push(piece)
     if (segment.includes(GROUP)) break
   }
-  try {
-    return new RegExp(`^${parts.join('/')}$`)
-  } catch {
-    // A class that the translation cannot make: the path may be anything.
-    return /^.*$/
-  }
+  return (target) => matchesWhole(pieces, target)
 }
 
 /** Whether a path has a pattern in it: a wildcard, a bracket class, a group, or braces. */
@@ -100,10 +100,10 @@ function reaches(path: string, targets: readonly string[], stores: readonly stri
   if (deepest > MOST_DEEP_STARS) return true
   return alternatives.flatMap(withoutDeepStars).some((alternative) => {
     const segments = alternative.split('/')
-    if (stores.some((store) => segments.length > store.split('/').length && pathRegex(segments.slice(0, store.split('/').length).join('/')).test(store))) return true
-    const regex = pathRegex(alternative)
+    if (stores.some((store) => segments.length > store.split('/').length && pathMatcher(segments.slice(0, store.split('/').length).join('/'))(store))) return true
+    const isNamed = pathMatcher(alternative)
     return targets.some((target) => {
-      for (let at = target; at !== '/' && at !== '.' && at !== ''; at = at.slice(0, Math.max(at.lastIndexOf('/'), 0))) if (regex.test(at)) return true
+      for (let at = target; at !== '/' && at !== '.' && at !== ''; at = at.slice(0, Math.max(at.lastIndexOf('/'), 0))) if (isNamed(at)) return true
       return false
     })
   })
