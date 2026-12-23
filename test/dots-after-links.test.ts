@@ -174,9 +174,13 @@ describe('a path with `..` behind a link to a folder', () => {
     for (const line of [`cat ${work}/lk/other*/a.txt`, 'cat lk/o*/a.txt', 'cat own*/a.txt']) assert.equal(judged(line), null, line)
   })
 
-  it('reaches a key by a relative path after a `cd` to a pattern, which leaves the folder unknown', () => {
-    for (const line of ['cd f*; cat home/keys/one.key', 'cd f?; cat keys/one.key', 'cd f*; grep -r made home/keys']) assert.notEqual(judged(line), null, line)
-    for (const line of ['cd f*; cat other/a.txt', 'cd f*; cat a.txt']) assert.equal(judged(line), null, line)
+  it('reaches a key by a relative path after a `cd` to a pattern that the disk does not tell, which leaves the folder unknown', () => {
+    for (const line of ['cd {fd,x}; cat home/keys/one.key', 'cd {fd,x}; cat keys/one.key', 'cd {fd,x}; grep -r made home/keys', 'cd f{d,e}*; cat home/keys/one.key']) assert.notEqual(judged(line), null, line)
+    for (const line of ['cd {fd,x}; cat other/a.txt', 'cd {fd,x}; cat a.txt']) assert.equal(judged(line), null, line)
+  })
+
+  it('goes where the disk takes a `cd` to a pattern that stands for one folder', () => {
+    for (const line of ['cd f*; cat home/keys/one.key', 'cd f?; cat keys/one.key', 'cd f*; grep -r made home/keys', 'cd f*; cat other/a.txt', 'cd f*; cat a.txt']) assert.equal(judged(line), null, line)
   })
 
   it('does not refuse a pattern, braces or a group that stands in a quote, where the shell does not read them', () => {

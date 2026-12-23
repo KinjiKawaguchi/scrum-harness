@@ -11,6 +11,7 @@ import { allCommands, effective, executedByFind, isInterpreter, SHELLS, TEXT_TOO
 import { includesOnDisk, isInsideOnDisk, isSameOnDisk, nameOf, onDisk } from './disk-names.ts'
 import { gitPathsFrom, gitSubcommand } from './git-commands.ts'
 import { mayLeadTo } from './name-chain.ts'
+import { foldersMatching } from './pattern-folders.ts'
 import { checkTime, OutOfTime, startJudging, stopJudging } from './judging-time.ts'
 import { foldersOfOptions, hasGroupBeforeDots, hasPatternBeforeDots, isLaterPattern, ledByOptions, readingsOf, resolved } from './folder-paths.ts'
 import { asUnknownProgram, canRenameTools, mayRunAKeptProgram, linkedProgramNamed, redefinesTrustedTool, renamesGuardedProgram } from './renamed-programs.ts'
@@ -325,9 +326,26 @@ function movedTo(raw: readonly string[], words: readonly string[], p: Paths, cwd
   const target = nonOptions(words.slice(1))[0]
   if (target === undefined) return name === 'cd' ? homedir() : cwd
   const path = expanded(target, p, cwd)
-  if (path.includes('$') || hasPattern(path)) return UNTRACED
+  if (path.includes('$')) return UNTRACED
+  if (hasPattern(path)) return foldersNamedByPattern(path, cwd, cwd) ?? UNTRACED
   if (path.startsWith('/')) return resolve(path)
   return cwd === null || cwd === UNTRACED ? cwd : resolve(cwd, path)
+}
+
+/**
+ * The folder a `cd` to a pattern goes to, from what the disk holds: the only folder the pattern matches; where it matches none the shell stays where it is (`stay`); `null` where it matches more than one,
+ * or where the folder it is read from, or what it stands for, cannot be told.
+ */
+function foldersNamedByPattern(path: string, cwd: string | null, stay: string | null): string | null {
+  const found = patternFolders(path, cwd)
+  if (found === null) return null
+  return found.length === 0 ? stay : found.length === 1 ? (found[0] as string) : null
+}
+
+/** The folders a pattern names that is read from a folder: `null` where it cannot be told. */
+function patternFolders(path: string, cwd: string | null): readonly string[] | null {
+  if (!path.startsWith('/') && (cwd === null || cwd === UNTRACED)) return null
+  return foldersMatching(path.startsWith('/') ? '/' : (cwd as string), path)
 }
 
 const nonOptions = (words: readonly string[]): readonly string[] => words.filter((word) => !word.startsWith('-'))
@@ -342,6 +360,9 @@ function ledTo(raw: readonly string[], words: readonly string[], p: Paths, folde
     found.push(movedTo([...raw.slice(0, raw.length - words.length), ...alone], alone, p, folder, reassigned))
     if (folder !== null && folder !== UNTRACED) found.push(resolve(folder.replace(first, () => second)))
   }
+  // A pattern may stand for more than one folder: each is one the command may lead to.
+  const pattern = first === undefined ? null : expanded(first, p, folder)
+  if (pattern !== null && !pattern.includes('$') && hasPattern(pattern)) found.push(...(patternFolders(pattern, folder) ?? []))
   // With `-P`, `set -P` or zsh's chase_links, and in bash where the path as text is not there, the shell goes where the disk takes `..` to lead.
   const path = first === undefined ? null : expanded(first, p, folder)
   if (path !== null && !path.includes('$') && (path.startsWith('/') || (folder !== null && folder !== UNTRACED))) found.push(resolved(folder ?? '/', path))

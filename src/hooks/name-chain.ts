@@ -18,17 +18,17 @@ const isMatch = (part: string, name: string): boolean => (part === '..' ? true :
 const LEAST_NAMES = 2
 
 /** Whether the names of a relative path, one after the other, are the names on the way down a guarded path from some folder, as far as the names go. */
-function followsFrom(parts: readonly string[], names: readonly string[], start: number, closeness: Closeness): boolean {
+function followsFrom(parts: readonly string[], names: readonly string[], start: number, closeness: Closeness, least: number): boolean {
   let named = 0
   for (const [at, part] of parts.entries()) {
     const name = names[start + at]
     // The names of the guarded path are used up, or a `**` stands for any number of them: the rest of the path may be inside it.
-    if (name === undefined || /^\*{2,}$/.test(part)) return named >= LEAST_NAMES
+    if (name === undefined || /^\*{2,}$/.test(part)) return named >= least
     if (!isMatch(part, name)) return false
     if (isLiteral(part)) named += 1
   }
   // A path that ends where the guarded folder does names it.
-  return named >= LEAST_NAMES && (closeness === 'hold' || (closeness === 'reach' && start + parts.length === names.length))
+  return named >= least && (closeness === 'hold' || (closeness === 'reach' && start + parts.length === names.length))
 }
 
 /** The names of a path as they are written, and as they are when each `..` takes the name in front of it away; what stands in front of the last `..` may lead anywhere (a link), so the names behind it are read alone too. */
@@ -43,10 +43,10 @@ function namesRead(path: string): readonly (readonly string[])[] {
  * Whether a relative path may lead to a guarded folder when the folder it is read from is not known: its names are the names of the folders on the way down to it, from any folder above. A path
  * is told by the names in it that are written out, in full or in part: a `*` and a `..` stand for any name and say nothing, and one name alone is left alone.
  */
-export function mayLeadTo(path: string, guarded: readonly string[], closeness: Closeness): boolean {
+export function mayLeadTo(path: string, guarded: readonly string[], closeness: Closeness, least: number = LEAST_NAMES): boolean {
   const read = namesRead(path).filter((parts) => parts.length > 0)
   return guarded.some((folder) => {
     const names = folder.split('/').filter((part) => part !== '')
-    return read.some((parts) => names.some((_name, start) => followsFrom(parts, names, start, closeness)))
+    return read.some((parts) => names.some((_name, start) => followsFrom(parts, names, start, closeness, least)))
   })
 }

@@ -4,6 +4,7 @@ import { fileOfAddress, isQuoted, isQuotedText, readingsOf } from './folder-path
 import { bracketReadings, patternReaches } from './pattern-reach.ts'
 import { bracesExpanded, MOST_WORDS } from './spelled-names.ts'
 import { isInsideOnDisk, isSameOnDisk, nameOf, onDisk } from './disk-names.ts'
+import { throughLinks } from './link-patterns.ts'
 import { mayLeadTo } from './name-chain.ts'
 import { foldersSearched, searchProgram } from './search-operands.ts'
 import { isSubstituted, type SimpleCommand } from './shell-words.ts'
@@ -40,6 +41,9 @@ function patternedPaths(path: string, tools: KeyTools): readonly string[] {
   })
 }
 
+/** Whether what follows a pattern in a path may lead into a key folder, or to one above it, from a folder that a link leads to: nothing follows it, or its names (a pattern stands for any) are on the way down to the key folder. */
+const mayFollowLink = (rest: readonly string[], scope: KeyScope): boolean => rest.every((part) => part === '' || part === '.') || mayLeadTo(rest.join('/'), scope.dirs, 'hold', 0)
+
 /** What a word is to the shell: `pattern` is expanded as the line is read, `quoted` may be expanded later, and `text` is a message or code. */
 type Reading = 'pattern' | 'quoted' | 'text'
 
@@ -58,6 +62,9 @@ function reaches(word: string, scope: KeyScope, tools: KeyTools, isRecursive: bo
     // A text in quotes is no pattern: the brackets of a filter of jq would stand for any folder.
     if (glob !== -1 && reading === 'text') return dirs.some((one) => startsOnDisk(path, `${dirname(one)}${sep}`) && startsOnDisk(one, literal))
     if (glob !== -1) {
+      // A pattern may stand for a link (`l*`), which leads where its name does not say: each link it matches is put in its place, and the path that makes is read as it is. Where more would have to be looked at than the limits allow, the path counts as reaching.
+      const viaLinks = throughLinks(path, tools.canonical, (rest) => mayFollowLink(rest, scope))
+      if (viaLinks === null || viaLinks.some((one) => reaches(one, scope, tools, isRecursive, reading))) return true
       return patternedPaths(path, tools).some((one) => {
         const parts = one.split('/')
         const deep = parts.findIndex((part) => /^\*{2,}$/.test(part))
