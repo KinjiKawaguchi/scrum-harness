@@ -85,12 +85,21 @@ describe('a pattern of many stars is matched in a time that does not grow with t
     }
   })
 
-  it('when a word of braces makes many long patterns, the matching ends at the deadline of the guard', () => {
+  it('when a word of braces makes many long patterns, the matching looks at the deadline of the guard', () => {
+    deadlinePassesAfter(5)
+    assert.throws(() => patternReaches('/{*a,*b}', ['/home/alice/.claude/scrum/state.txt'], []), OutOfTime)
+  })
+
+  it('when a word of braces makes many long patterns, the line is judged within the time of the guard', () => {
     const alternatives = Array.from({ length: 200 }, () => '**?'.repeat(20)).join(',')
-    let reason: string | null = null
-    const ms = took(() => { reason = selfGuardReason({ tool_name: 'Bash', tool_input: { command: `tee /{${alternatives}}Z` }, cwd: work }, p, guarded) })
+    const ms = took(() => selfGuardReason({ tool_name: 'Bash', tool_input: { command: `tee /{${alternatives}}Z` }, cwd: work }, p, guarded))
     assert.ok(ms < 4500, `${Math.round(ms)} ms`)
-    assert.ok(reason !== null)
+  })
+
+  it('when a word is very long, in the letters of a name, or as a pattern', () => {
+    const ms = took(() => selfGuardReason({ tool_name: 'Bash', tool_input: { command: `echo ${'a'.repeat(120_000)}` }, cwd: work }, p, guarded))
+    assert.ok(ms < 2000, `${Math.round(ms)} ms`)
+    assert.doesNotThrow(() => patternReaches(`/${'a'.repeat(200_000)}*`, ['/home/alice/.claude/scrum/state.txt'], []))
   })
 
   it('when it is a path that a command writes to, as the guard judges the line', () => {

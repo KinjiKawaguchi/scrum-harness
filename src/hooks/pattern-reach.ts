@@ -53,7 +53,7 @@ function pathMatcher(path: string): (target: string) => boolean {
     if (at > 0) pieces.push(...itself('/'))
     const read = segmentPieces(segment)
     if (read === null) return () => true
-    pieces.push(...read)
+    for (const piece of read) pieces.push(piece)
     if (segment.includes(GROUP)) break
   }
   return (target) => matchesWhole(pieces, target)
