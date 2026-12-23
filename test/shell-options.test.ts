@@ -154,6 +154,13 @@ describe('a shell that is given its input in more ways than a string', () => {
     }
   })
 
+  it('reads its input where a plus sign takes the string option away and a file is given as well', () => {
+    for (const shell of ['ksh', 'mksh']) for (const options of ['+c', '+Ec', '+cx', '+xc']) for (const behind of ['', ' _ a']) for (const input of INPUTS) {
+      const line = `${shell} ${options} /dev/stdin${behind} ${input}`
+      assert.equal(refuses(line), true, line)
+    }
+  })
+
   it('reads its input where the file it is given is the name of its input', () => {
     const NAMES = ['/dev/stdin', '//dev//stdin', './../dev/stdin', '/dev/fd/0', '/proc/self/fd/0', '/dev/std*', '/dev/fd/[0-2]', '/dev/fd/?']
     for (const shell of ['sh', 'bash', 'zsh', 'source', '.']) for (const name of NAMES) for (const input of INPUTS) {

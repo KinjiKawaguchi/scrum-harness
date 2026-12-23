@@ -381,6 +381,8 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
         word += c
       }
     }
+    // A part that nothing closes: the shells do not agree on where they give it up.
+    reader.isTooDeep = true
   }
   const readBraces = (): void => {
     if (reader.depth >= MOST_DEPTH) {
