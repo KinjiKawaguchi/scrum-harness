@@ -117,9 +117,10 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
     hasWord = true
   }
   /** The word after `<<` as the shell takes it for a delimiter: quotes and backslashes taken off, and a continued line joined. It is null when it has a newline in it, which no line is. */
-  const readDelimiter = (): { readonly text: string | null; readonly isQuoted: boolean } => {
+  const readDelimiter = (): { readonly text: string | null; readonly isQuoted: boolean; readonly isAmbiguous: boolean } => {
     let text = ''
     let isQuoted = false
+    let isAmbiguous = false
     while (reader.index < source.length) {
       const c = source[reader.index] as string
       const next = source[reader.index + 1]
@@ -151,6 +152,8 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
         }
         reader.index += 1
       } else if (c === '$' && (next === "'" || next === '"')) {
+        // bash takes `$"` for a quote and zsh for a variable followed by a quote, so the line that ends the body is not the same.
+        if (next === '"') isAmbiguous = true
         isQuoted = true
         reader.index += 1
       }
@@ -160,7 +163,7 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
         reader.index += 1
       }
     }
-    return { text: text.includes('\n') ? null : text, isQuoted }
+    return { text: text.includes('\n') ? null : text, isQuoted, isAmbiguous }
   }
   /** The commands that a body expands: those of its `$(...)` and backticks, which are commands of their own. */
   const readExpansions = (body: string): void => {
@@ -452,6 +455,10 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
         skipBlanks()
         opened ??= []
         const delimiter = readDelimiter()
+        if (delimiter.isAmbiguous) {
+          reader.isTooDeep = true
+          reader.index = source.length
+        }
         pending.push({ delimiter: delimiter.text, isQuoted: delimiter.isQuoted, isTabbed, sink: opened })
       } else if (source[second] === '&') {
         const operator = redirectOperator(source, second)
