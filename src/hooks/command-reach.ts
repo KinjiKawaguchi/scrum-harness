@@ -236,14 +236,17 @@ function handedOn(command: SimpleCommand, depth: number): readonly SimpleCommand
   const flockString = wrappers.has('flock') && flockAt !== -1 ? optionValue(command.words.slice(flockAt + 1), ['-c', '--command']) : null
   // A string whose commands include one that an expansion names (`sh -c "$X"`, `eval "$(...)"`) holds a command that the text does not show: it is unreadable, like a shell that reads its input.
   const unlessDynamic = (found: readonly SimpleCommand[]): readonly SimpleCommand[] => (found.some(isNamedByExpansion) ? [...found, UNREAD] : found)
+  // The same holds for a string that the shell fills in before it hands it on: what a value or an output adds to it (`bash -c "true $X"`) can be a command of its own.
+  const behind_ = command.words.length - words.length
+  const isFilled = (index: number): boolean => command.filled?.includes(index + behind_) === true
   const viaEnv = [...(string === null ? [] : inner(string)), ...(flockString === null ? [] : inner(flockString))]
   if (SHELLS.has(name)) {
     const flag = words.findIndex((word) => /^-[a-z]*c$/.test(word))
-    if (flag !== -1 && !words.slice(1, flag).some(isSubstitutedFile)) return [...viaEnv, ...(words[flag + 1] === undefined ? [] : unlessDynamic(inner(words[flag + 1] as string)))]
+    if (flag !== -1 && !words.slice(1, flag).some(isSubstitutedFile)) return [...viaEnv, ...(words[flag + 1] === undefined ? [] : unlessDynamic(inner(words[flag + 1] as string))), ...(isFilled(flag + 1) ? [UNREAD] : [])]
     return [...viaEnv, ...(readsItsInput(arguments_) || command.inputs !== undefined || arguments_.some(isSubstitutedFile) ? [UNREAD] : [])]
   }
   if (name === 'find') return [...viaEnv, ...again(executedByFind(words))]
-  if (name === 'eval') return [...viaEnv, ...unlessDynamic(inner(arguments_.join(' ')))]
+  if (name === 'eval') return [...viaEnv, ...unlessDynamic(inner(arguments_.join(' '))), ...(arguments_.some((_, index) => isFilled(index + 1)) ? [UNREAD] : [])]
   if (name === 'trap') {
     const text = trapString(arguments_)
     return [...viaEnv, ...(text === null ? [] : inner(text))]
