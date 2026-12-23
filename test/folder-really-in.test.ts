@@ -61,6 +61,59 @@ describe('a line that holds a change of folder that may not take place', () => {
     }
   })
 
+  it('is judged in both folders when zsh or bash is given two words: the first as the folder, and the first replaced by the second in the path', () => {
+    const messages = join(state, 'talk', 'messages')
+    for (const mover of ['cd', 'cd -P', 'cd -L', 'pushd']) for (const write of ['rm -f a', 'echo x > a', 'tee a']) {
+      assert.equal(refuses(`${mover} ${messages} x; ${write}`), true, `${mover} ${write}`)
+      assert.equal(refuses(`${mover} x ${messages}; ${write}`), false, `${mover} ${write}`)
+    }
+    for (const mover of ['cd', 'pushd']) {
+      assert.equal(refuses(`${mover} other talk; rm -f a`, join(state, 'other', 'messages')), true, mover)
+      assert.equal(refuses(`${mover} other talk; rm -f a`, '/work/other/messages'), false, mover)
+    }
+  })
+
+  it('keeps a folder it cannot tell among the folders when a later change of folder does not take place', () => {
+    for (const unknown of ['cd "$D"', 'cd $D', 'pushd $D', 'cd "${D}"']) {
+      assert.equal(refuses(`D=${state}; ${unknown}; cd /no/such/folder; echo x > ${FILE}`, '/work/app'), true, unknown)
+      assert.equal(refuses(`D=/work/x; ${unknown}; cd /no/such/folder; echo x > notes.txt`, '/work/app'), false, unknown)
+    }
+  })
+
+  it('judges every part in every folder any part leads to when the line has a loop, a function, a trap or an eval', () => {
+    const messages = join(state, 'talk', 'messages')
+    const lines = [
+      `for i in 1 2; do echo x > ${FILE}; cd ${state}; done`,
+      `while true; do echo x > ${FILE}; cd ${state}; done`,
+      `until false; do echo x > ${FILE}; cd ${state}; done`,
+      `function f { echo x > ${FILE}; }; cd ${state}; f`,
+      `f() { echo x > ${FILE}; }; cd ${state}; f`,
+      `f() { rm -f a; }; cd ${messages}; f`,
+      `trap 'echo x > ${FILE}' EXIT; cd ${state}`,
+      `eval "cd ${messages}"; rm -f a`,
+      `eval "cd ${state}"; echo x > ${FILE}`,
+    ]
+    for (const line of lines) assert.equal(refuses(line), true, line)
+    for (const unknown of ['cd "$D"', 'pushd $D']) {
+      assert.equal(refuses(`for i in 1 2; do echo x > ${FILE}; ${unknown}; done`, '/work/app'), true, unknown)
+      assert.equal(refuses(`for i in 1 2; do echo x > notes.txt; ${unknown}; done`, '/work/app'), false, unknown)
+    }
+    assert.equal(refuses(`trap 'cd ${state}' EXIT; echo x > ${FILE}`, '/work/app'), true)
+    for (const line of ['for i in 1 2; do echo x > notes.txt; cd /work/other; done', 'f() { rm -f a; }; cd /work/other; f']) assert.equal(refuses(line), false, line)
+  })
+
+  it('answers a line of thousands of parts that move among folders within the time a hook has, by refusing it', () => {
+    const moves = Array.from({ length: 23 }, (_, index) => `cd /w${index}`).join('; ')
+    const long = `${moves}; ${Array.from({ length: 4000 }, () => 'echo hi').join('; ')}`
+    const started = Date.now()
+    assert.equal(refuses(long), true)
+    assert.ok(Date.now() - started < 3000, `took ${Date.now() - started} ms`)
+    const ordinary = Array.from({ length: 300 }, () => 'echo hi').join('; ')
+    const begun = Date.now()
+    assert.equal(refuses(`cd /work/app; ${ordinary}`), false)
+    assert.ok(Date.now() - begun < 3000, `took ${Date.now() - begun} ms`)
+  })
+
   it('is judged the same when the parts stand on lines of their own, and in a group', () => {
     for (const move of NOT_TAKEN) {
       assert.equal(refuses(`cd ${state}\n${move}\necho x > ${FILE}`), true, move)
@@ -78,9 +131,15 @@ describe('a line that holds a change of folder that may not take place', () => {
     assert.equal(refuses(`(cd ${state}; echo x > ${FILE})`), true)
   })
 
-  it('judges in the folders it kept and where nothing is known when a line moves among more folders than it keeps', () => {
-    const many = Array.from({ length: 30 }, (_, index) => `cd /w${index}`).join('; ')
-    assert.equal(refuses(`${many}; echo x > ${FILE}`), true)
-    assert.equal(refuses(`${many}; echo x > notes.txt`), false)
+  it('judges in every folder it keeps, and refuses a line that moves among more folders than it keeps', () => {
+    const folders = (count: number): string => Array.from({ length: count }, (_, index) => `cd /w${index}`).join('; ')
+    assert.equal(refuses(`${folders(30)}; echo x > ${FILE}`), false)
+    assert.equal(refuses(`${folders(30)}; cd ${state}; cd /no/such/folder; echo x > ${FILE}`), true)
+    assert.equal(refuses(`${folders(30)}; echo x > notes.txt`), false)
+    for (const count of [70, 200]) assert.equal(refuses(`${folders(count)}; echo x > notes.txt`), true, String(count))
+    for (const loop of ['for i in 1; do :; done', 'f() { :; }']) assert.equal(refuses(`${loop}; ${folders(70)}; echo x > notes.txt`), true, loop)
+    // Relative folders double what is kept at each step.
+    const relative = ['cd /a', ...Array.from({ length: 12 }, (_, index) => `cd b${index} || cd c${index}`)].join('; ')
+    assert.equal(refuses(`${relative}; echo x > notes.txt`), true)
   })
 })
