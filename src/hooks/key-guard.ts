@@ -5,7 +5,7 @@ import { bracketReadings, patternReaches } from './pattern-reach.ts'
 import { bracesExpanded, MOST_WORDS } from './spelled-names.ts'
 import { isInsideOnDisk, isSameOnDisk, nameOf, onDisk } from './disk-names.ts'
 import { mayLeadTo } from './name-chain.ts'
-import { foldersSearched } from './search-operands.ts'
+import { foldersSearched, searchProgram } from './search-operands.ts'
 import { isSubstituted, type SimpleCommand } from './shell-words.ts'
 
 /** What the guard needs of the file system and of the `agency` command line, which self-guard.ts has. */
@@ -107,7 +107,7 @@ export function keysReason(command: SimpleCommand, words: readonly string[], sco
   const rest = words.slice(1)
   if (scope.isPathsOnly !== true && isWorkerKeyCommand(name, words, rest, scope, tools)) return KEY_REASON
   if (cwd !== null && basename(words[0] ?? '') !== 'cd' && basename(words[0] ?? '') !== 'pushd' && scope.dirs.some((dir) => [dir, tools.canonical(dir)].some((one) => isInside(cwd, one)))) return KEY_REASON
-  const isRecursive = RECURSIVE.has(name)
+  const isRecursive = RECURSIVE.has(searchProgram(name))
   // A search that names no folder looks in the working folder: it is judged as one that names it.
   const searched = foldersSearched(name, rest)
   const implied = searched !== null && searched.length === 0 && cwd !== null ? ['.'] : []
@@ -122,7 +122,7 @@ export function keysReason(command: SimpleCommand, words: readonly string[], sco
   // Where the folder is not known, a relative path that has the name of the key folder in it may be the key folder.
   if (cwd === null && written.flatMap(bracesExpanded).some((word) => !word.startsWith('/') && !word.startsWith('~') && word.split('/').length > 1 && word.split('/').some((part) => scope.dirs.some((dir) => isSameOnDisk(part, basename(dir)))))) return KEY_REASON
   // Where the folder is not known, a relative path whose names are the names on the way down to a key folder, from any folder above it, may lead there; so may the folder that a search looks in, with names on the way down to the key folder or above it.
-  if (cwd === null && [...folderWords(searched, rest), ...command.redirects, ...(command.inputs ?? [])].flatMap(bracesExpanded).some((word) => isRelativeName(word) && mayLeadTo(word, scope.dirs, searched !== null || COPIES.has(name) ? 'hold' : 'reach'))) return KEY_REASON
+  if (cwd === null && [...folderWords(searched, rest), ...command.redirects, ...(command.inputs ?? [])].flatMap(bracesExpanded).some((word) => isRelativeName(word) && mayLeadTo(word, scope.dirs, searched !== null || COPIES.has(name) ? 'hold' : 'inside'))) return KEY_REASON
   // Only the operand in the last place is not read: the same folder may also be a source (`rsync a b a`).
   const place = placeWritten(name, rest)
   const at = place === null ? -1 : rest.lastIndexOf(place)
