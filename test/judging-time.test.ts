@@ -55,6 +55,19 @@ describe('the deadline of the guard', () => {
     }
   })
 
+  it('is not outlasted by the matching of one name with one pattern, however many stars it has', () => {
+    const names = join(root, 'names')
+    mkdirSync(names, { recursive: true })
+    symlinkSync(join(chain, 'c0'), join(names, 'a'.repeat(200)))
+    // The second needs no link and no file: it is matched with the guard's own paths.
+    for (const line of [`foo ${'*a'.repeat(30)}*b`, `cat /${'**?'.repeat(30)}zq`]) {
+      const started = performance.now()
+      assert.equal(selfGuardReason({ tool_name: 'Bash', tool_input: { command: line }, cwd: names }, p, guarded), null, line)
+      const took = performance.now() - started
+      assert.ok(took < 1500, `${Math.round(took)} ms`)
+    }
+  })
+
   it('judges an ordinary line in a small folder as before', () => {
     const small = join(root, 'small')
     mkdirSync(small, { recursive: true })
