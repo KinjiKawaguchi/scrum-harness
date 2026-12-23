@@ -119,7 +119,14 @@ export function unwrap(words: readonly string[]): { readonly rest: readonly stri
       let start = 0
       while (from + start < words.length) {
         const word = words[from + start] as string
-        if (word.startsWith('-') && nameOf(first) === 'xargs') start += xargsOption(word, words[from + start + 1]).length
+        const isOfXargs = nameOf(first) === 'xargs'
+        // The options of `xargs` end at `--`, and a minus sign alone is its command.
+        if (isOfXargs && word === '--') {
+          start += 1
+          break
+        }
+        if (isOfXargs && word === '-') break
+        if (word.startsWith('-') && isOfXargs) start += xargsOption(word, words[from + start + 1]).length
         else if (word.startsWith('-')) start += PAIR_OPTIONS.get(nameOf(first))?.has(word) === true ? 3 : valued.has(word) ? 2 : 1
         else if (isAssignment(word) || (nameOf(first) === 'timeout' && /^\d+[smhd]?$/.test(word))) start += 1
         else break
@@ -226,6 +233,23 @@ function xargsMarks(words: readonly string[]): readonly string[] {
   return marks.filter((mark) => mark !== '')
 }
 
+/** Whether a word is written as the name of a program: letters in its last part, and no sign that only a mark would have. */
+const isWrittenName = (word: string): boolean => /^[\w.~+/-]+$/.test(word) && /[A-Za-z]/.test(basename(word))
+
+/** What `xargs` runs behind options that an expansion holds (`xargs $O env x`), with the wrappers in front of it. */
+function behindHeldOptions(words: readonly string[]): ReturnType<typeof unwrap> {
+  const from = words.findIndex((word) => !/^[$`]/.test(word))
+  return unwrap(['xargs', ...(from === -1 ? [] : words.slice(from))])
+}
+
+/** Whether a mark stands among the options of a shell that `find` runs, with a string behind it: what is put in its place may be the option that takes the string. */
+const isMarkOption = (words: readonly string[], marks: readonly string[]): boolean =>
+  executedByFind(words).some((one) => {
+    const [program, ...rest] = unwrap(one.words).rest
+    const at = rest.findIndex((word) => !/^[-+]/.test(word) || marks.includes(word))
+    return SHELLS.has(nameOf(program ?? '')) && at !== -1 && marks.some((mark) => (rest[at] as string).includes(mark)) && marks.some((mark) => (rest[at + 1] ?? '').includes(mark))
+  })
+
 /** Whether a word is the input of the command itself under the name of a file, or a pattern that can be it. */
 const isInputFile = (word: string): boolean => /^(?:(?:\.{0,2}\/+)*(?:dev|proc)\/.*|(?:\.{1,2}\/+)+)?(?:stdin|fd\/+\d+)$/i.test(word) || /^(?:\.{0,2}\/+)*(?:dev|proc)\/.*[*?[]/i.test(word)
 
@@ -320,14 +344,18 @@ function handedOn(command: SimpleCommand, depth: number): readonly SimpleCommand
   const isEvalFilled = command.filled !== undefined && !TEXT_TOOLS.has(basename(words[0] ?? '')) && command.words.some((word, index) => nameOf(word) === 'eval' && command.filled?.some((at) => at > index) === true)
   // `xargs` puts each line it reads in place of its mark, wherever the mark stands in a string that a shell is told to run: what it reads is then part of a command line.
   // `find` puts the name of each file in place of `{}` in the same way.
-  const marks = wrappers.has('xargs') ? xargsMarks(command.words.slice(0, behind_)) : ['find', 'gfind'].includes(name) ? ['{}'] : []
+  const ofXargs = wrappers.has('xargs') ? xargsMarks(command.words.slice(0, behind_)) : []
+  const marks = ['find', 'gfind'].includes(name) ? [...ofXargs, '{}'] : ofXargs
   // A mark that an expansion holds, options of `xargs` that one holds, and a program that is left to come from the input (`xargs env`).
-  const isMarkUnknown = wrappers.has('xargs') && (marks.some((mark) => /[$`]/.test(mark)) || /^[$`]/.test(words[0] ?? '')) && (envString(command.words) !== null || command.words.some((word) => SHELLS.has(nameOf(programWord(word))) || GUARDED_PROGRAMS.has(nameOf(programWord(word)))))
+  const isHeld = wrappers.has('xargs') && (marks.some((mark) => /[$`]/.test(mark)) || /^[$`]/.test(words[0] ?? ''))
+  // Any word may be the mark then: what stands where the program does is taken for one when it is not written as a name.
+  const held = isHeld ? behindHeldOptions(words) : null
+  const isMarkUnknown = isHeld && ((held !== null && !(held.rest.length === 0 ? held.wrappers.size === 1 : isWrittenName(held.rest[0] as string))) || envString(command.words) !== null || command.words.some((word) => SHELLS.has(nameOf(programWord(word))) || GUARDED_PROGRAMS.has(nameOf(programWord(word)))))
   const isProgramRead = wrappers.has('xargs') && words.length === 0 && nameOf(programWord(command.words[behind_ - 1] ?? '')) !== 'xargs' && command.words.slice(command.words.findIndex((word) => nameOf(programWord(word)) === 'xargs') + 1).some((word) => WRAPPERS.has(nameOf(programWord(word))))
   const isMarkInString = marks.length > 0 && !TEXT_TOOLS.has(basename(words[0] ?? '')) && command.words.some((word, index) => SHELLS.has(nameOf(programWord(word))) && shellStrings(command.words.slice(index + 1)).some((at) => marks.some((mark) => (command.words[index + 1 + at] ?? '').includes(mark))))
   const hasMark = (word: string): boolean => marks.some((mark) => word.includes(mark))
   // The mark as the program, as the subcommand of a guarded one, or in a string of `env -S`.
-  const isMarkRun = marks.length > 0 && (hasMark(words[0] ?? '') || (string !== null && hasMark(string)) || (GUARDED_PROGRAMS.has(name) && arguments_.filter((word, index) => !word.startsWith('-') && !(arguments_[index - 1] ?? '').startsWith('--')).slice(0, 1).some(hasMark)))
+  const isMarkRun = marks.length > 0 && (hasMark(words[0] ?? '') || isMarkOption(command.words, marks) || (string !== null && hasMark(string)) || (GUARDED_PROGRAMS.has(name) && arguments_.filter((word, index) => (!word.startsWith('-') || hasMark(word)) && !(arguments_[index - 1] ?? '').startsWith('--')).slice(0, 1).some(hasMark)))
   const innerOf = (text: string): readonly SimpleCommand[] => [...inner(text), ...(hasMark(text) ? [UNREAD] : []), ...(command.filled?.some((index) => (command.words[index] ?? '').includes(text) || text.includes(command.words[index] ?? '')) === true ? [UNREAD] : [])]
   const viaEnv = [...(isAnyShellFilled || isEvalFilled || isMarkInString || isMarkRun || isMarkUnknown || isProgramRead ? [UNREAD] : []), ...(string === null ? [] : innerOf(string)), ...(flockString === null ? [] : innerOf(flockString))]
   if (SHELLS.has(name)) {
