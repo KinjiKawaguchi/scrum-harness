@@ -110,15 +110,15 @@ describe('M-MERGE-READY-STUCK', () => {
   const record = (sinceMinutesAgo: number, head = HEAD): ReaderRecord => ({ at: NOW.toISOString(), repos: {}, ready: { 'acme/app': { '7': { head, since: iso(sinceMinutesAgo), title: 'feat: a thing', url: 'https://example.test/pull/7' } } } })
   const lint = (stored: ReaderRecord | null, config: Config = gated) => lintMergeStuck(stored, config, NOW)
 
-  it('tells the lead once the label has been on for 90 minutes, with the number, the time, the span and what to do', () => {
-    assert.deepEqual(lint(record(89)), [])
-    const [finding, ...rest] = lint(record(90))
+  it('tells the lead once the label has been on for 60 minutes, with the number, the time, the span and what to do', () => {
+    assert.deepEqual(lint(record(59)), [])
+    const [finding, ...rest] = lint(record(60))
     assert.equal(rest.length, 0)
     assert.equal(finding?.rule, 'M-MERGE-READY-STUCK')
     assert.equal(finding?.subject, 'acme/app#7')
     assert.equal(finding?.severity, 'medium')
     assert.equal(finding?.key, `M-MERGE-READY-STUCK:acme/app#7:${HEAD}`)
-    assert.match(finding?.message ?? '', /acme\/app#7 .*carried the handoff label since \d{4}-\d{2}-\d{2} \d{2}:\d{2}Z \(90 minutes\).*no train has taken it/)
+    assert.match(finding?.message ?? '', /acme\/app#7 .*carried the handoff label since \d{4}-\d{2}-\d{2} \d{2}:\d{2}Z \(60 minutes\).*no train has taken it/)
     assert.match(finding?.fix ?? '', /Tell the lead/)
   })
   it('makes a new head a new finding', () => {
@@ -163,8 +163,8 @@ describe('M-MERGE-READY-ORDER', () => {
 })
 
 describe('stuckMinutes and the labels of a pull request', () => {
-  it('is 90 by default, takes a number of minutes, and refuses another kind of value', () => {
-    assert.equal(parseReaderGate({ repos: ['acme/app'], readers: ['bob'] })?.stuckMinutes, 90)
+  it('is 60 by default, takes a number of minutes, and refuses another kind of value', () => {
+    assert.equal(parseReaderGate({ repos: ['acme/app'], readers: ['bob'] })?.stuckMinutes, 60)
     assert.equal(parseReaderGate({ repos: ['acme/app'], readers: ['bob'], stuckMinutes: 45 })?.stuckMinutes, 45)
     for (const bad of [0, -1, 1.5, '90', 1441, null]) assert.equal(parseReaderGate({ repos: ['acme/app'], readers: ['bob'], stuckMinutes: bad }), null, String(bad))
   })

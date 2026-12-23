@@ -1,7 +1,7 @@
 import type { CheckAt, OpenPull, ReaderGate } from '../../ports/reader-gate.ts'
 import type { GhRun } from './gh.ts'
 
-type RawPull = { readonly number?: unknown; readonly title?: unknown; readonly html_url?: unknown; readonly draft?: unknown; readonly body?: unknown; readonly labels?: unknown; readonly head?: { readonly sha?: unknown } }
+type RawPull = { readonly number?: unknown; readonly title?: unknown; readonly html_url?: unknown; readonly draft?: unknown; readonly body?: unknown; readonly labels?: unknown; readonly head?: { readonly sha?: unknown }; readonly user?: { readonly login?: unknown } | null }
 type RawRun = { readonly status?: unknown; readonly conclusion?: unknown; readonly completed_at?: unknown }
 
 const GOOD = new Set(['success', 'neutral', 'skipped'])
@@ -50,7 +50,7 @@ export function githubReaderGate(run: GhRun): ReaderGate {
       read(['api', `repos/${repo}/pulls?state=open&per_page=100`], (value): readonly OpenPull[] =>
         (value as readonly RawPull[]).flatMap((pull): readonly OpenPull[] =>
           typeof pull.number === 'number' && typeof pull.head?.sha === 'string'
-            ? [{ number: pull.number, title: typeof pull.title === 'string' ? pull.title : '', url: typeof pull.html_url === 'string' ? pull.html_url : '', headSha: pull.head.sha, isDraft: pull.draft === true, labels: labelNames(pull.labels), closes: closesOf(pull.body) }]
+            ? [{ number: pull.number, title: typeof pull.title === 'string' ? pull.title : '', url: typeof pull.html_url === 'string' ? pull.html_url : '', headSha: pull.head.sha, isDraft: pull.draft === true, labels: labelNames(pull.labels), closes: closesOf(pull.body), ...(typeof pull.user?.login === 'string' ? { author: pull.user.login } : {}) }]
             : [],
         ),
       ),

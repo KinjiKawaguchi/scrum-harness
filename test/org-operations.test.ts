@@ -358,7 +358,7 @@ describe('the readerGate section', () => {
     assert.deepEqual(taken.readerGate, GATE)
     assert.deepEqual(taken.orgOperations?.differs, ['readerGate'])
     const short = withOperations(file, applied({ readerGate: { repos: ['example-org/app'], readers: ['Reviewer'] } }), readers)
-    assert.deepEqual(short.readerGate, { repos: ['example-org/app'], readers: ['Reviewer'], check: 'pr-result', minutes: 30, everyMinutes: 10, stuckMinutes: 90 })
+    assert.deepEqual(short.readerGate, { repos: ['example-org/app'], readers: ['Reviewer'], check: 'pr-result', minutes: 30, everyMinutes: 10, stuckMinutes: 60 })
   })
 
   it('gives a team whose file has no readerGate the definition\'s, with no difference', () => {
