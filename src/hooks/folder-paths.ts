@@ -2,6 +2,7 @@ import { realpathSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { checkTime } from './judging-time.ts'
 import { patternMatches } from './pattern-reach.ts'
+import type { SimpleCommand } from './shell-words.ts'
 import { bracesExpanded } from './spelled-names.ts'
 
 /**
@@ -44,9 +45,8 @@ export function readingsOf(folder: string, path: string): readonly string[] {
 /** A part of a path that is a pattern or a group (`*`, `?`, `[`, `(`, and `^` and `#` of the extended patterns of zsh). Braces are expanded before the patterns are read. */
 const isPatternPart = (part: string): boolean => /[*?[(^#]/.test(part.replaceAll('$()', ''))
 
-/** Whether a part of a path is `..` or may stand for it: a pattern that matches `..` (`.*`, `.?`, `.[.]`), or a group that has it in it. */
-const mayBeDots = (part: string): boolean =>
-  part === '..' || (isPatternPart(part) && ((/[*?[]/.test(part) && patternMatches(part, '..')) || (/[(^#]/.test(part) && part.includes('..'))))
+/** Whether a part of a path is `..` or may stand for it: a pattern that matches `..` (`.*`, `.?`, `.[.]`). */
+const mayBeDots = (part: string): boolean => part === '..' || (/[*?[]/.test(part) && patternMatches(part, '..'))
 
 /**
  * Whether a word has a pattern, braces or a group in a part that is, or comes before, a part that is `..` or may stand for it: the folders it stands for may be links, and the disk goes up
@@ -64,6 +64,23 @@ export function hasPatternBeforeDots(word: string): boolean {
   })
 }
 
+/** Whether a word is a text in quotes (a message, the code of sed or jq): it has a space in it, and the shell expands nothing in it. */
+export const isQuotedText = (command: SimpleCommand, word: string): boolean => /\s/.test(word) && !command.words.some((one, at) => one === word && command.expanding?.includes(at) === true)
+
+/**
+ * Whether a word in quotes has a pattern in front of a `..`, and what follows leads on to one of the folders by its text: the line may hand it to a shell later (a variable is set to it and used).
+ * The code of sed or a message with such text in it leads to none.
+ */
+export function isLaterPattern(word: string, folders: readonly string[]): boolean {
+  if (/\s/.test(word)) return false
+  const parts = word.split('/')
+  const last = parts.lastIndexOf('..')
+  if (last <= 0 || !parts.slice(0, last).some((part) => /[*?[{]/.test(part))) return false
+  const next = parts.slice(last + 1).find((part) => part !== '')
+  if (next === undefined) return last === parts.length - 1 || parts[last - 1] === '..'
+  return folders.some((folder) => folder.split('/').some((part) => part !== '' && patternMatches(next, part)))
+}
+
 interface Pieces {
   readonly words: readonly string[]
   readonly redirects: readonly string[]
@@ -79,7 +96,9 @@ export function hasGroupBeforeDots(commands: readonly Pieces[]): boolean {
   const isCut = ({ words, redirects, inputs }: Pieces): boolean => [words.at(-1) ?? '', ...redirects, ...(inputs ?? [])].some((word) => word.endsWith('()') && !word.endsWith('$()') && !/^\w+\+?=\(\)$/.test(word))
   const inGroup = (command: Pieces | undefined): boolean => command?.scope?.at(-1)?.endsWith('g') === true
   const first = commands.findIndex((command, at) => isCut(command) && inGroup(commands[at + 1]))
-  return first !== -1 && commands.slice(first + 1).some((command) => (inGroup(command) ? command.words.length === 1 && mayBeDots(command.words[0] ?? '') : (command.words[0] ?? '').split('/').some(mayBeDots)))
+  // The command that is cut may stand in a group itself (`(cat (a)/../x)`): what is as deep as it, or less deep, comes after the group, and what is deeper is in it.
+  const depth = commands[first]?.scope?.length ?? 0
+  return first !== -1 && commands.slice(first + 1).some(({ words, scope }) => ((scope?.length ?? 0) > depth ? words.length === 1 && mayBeDots(words[0] ?? '') : (words[0] ?? '').split('/').slice(1).some(mayBeDots)))
 }
 
 /** The options that give a command the folder to run in or to work on, with the form that has the value in the same word (`--chdir=dir`, `-Cdir`). */
@@ -94,5 +113,21 @@ export function foldersOfOptions(words: readonly string[]): readonly string[] {
   })
 }
 
-/** The file a `file://` address names (`file:///path`, `file://localhost/path`), or the word as it is. */
-export const fileOfAddress = (word: string): string => /^file:\/\/(?:localhost)?(\/.*)$/si.exec(word)?.[1] ?? word
+/** The folders that options one after another lead to from a folder: each of them on its own, and each from the one before it (`git -C a -C b`, `env -C a env -C b`). From no folder, only whole paths count. */
+export function ledByOptions(folder: string | null, given: readonly string[]): readonly string[] {
+  const found: string[] = []
+  let last = folder
+  for (const one of given) {
+    checkTime()
+    if (folder !== null || one.startsWith('/')) found.push(resolved(folder ?? '/', one))
+    if (last !== null || one.startsWith('/')) last = resolved(last ?? '/', one)
+    if (last !== null) found.push(last)
+  }
+  return found
+}
+
+/** The file that an address names (`file:/path`, `file:///path`, `file://localhost/path`, with `%2e` for a letter), or the word as it is. */
+export function fileOfAddress(word: string): string {
+  const path = /^file:(?:\/\/[^/$]*)?([/$].*)$/si.exec(word)?.[1]
+  return path?.replace(/%([0-9a-f]{2})/gi, (_, code: string) => String.fromCharCode(Number.parseInt(code, 16))) ?? word
+}

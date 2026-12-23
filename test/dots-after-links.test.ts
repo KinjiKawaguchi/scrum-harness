@@ -109,6 +109,15 @@ describe('a path with `..` behind a link to a folder', () => {
     for (const line of ['ls .*', 'echo .*', 'cat a*/../x'.replace('a*/', 'a/'), 'ls packages/x/../README.md']) assert.equal(judged(line), null, line)
   })
 
+  it('leaves a text in quotes, a call in code and a range of git alone, which the shell does not expand to a path', () => {
+    for (const line of ["git commit -m 'docs: [a](x/../b.md)'", "git commit -m 'fix: call run() once' && cd ../b", "node -e 'main()' && ls ../x", `python3 -c 'print(open("../a.txt").read())'`, "sed -n '/pub fn/,/^    }/p' ../a.rs", 'git log main^..feat/x', 'git diff origin/main^..origin/feat/x', 'cat <(ls) ../x', 'D=$(pwd); ls ../x', `gh pr view 1 --json title -q '[.a // "", .b]'`,
+      `[ "$a" = "$(cat a)" ] && diff <(ls a) <(ls b)`, 'git push -f "$R" feat/x', 'git add -f "$F"', 'cp a.txt ..']) assert.equal(judged(line), null, line)
+  })
+
+  it('refuses a group in front of `..` that writes, and a word in quotes that a later shell may expand', () => {
+    for (const line of ['echo x > (fd)/../../../home/state/config.json', 'cat (fd)/sub/../../x', '(cat (fd)/../../../home/keys/one.key)', "X='f*/../../../home/keys/one.key'; cat $X"]) assert.notEqual(judged(line), null, line)
+  })
+
   it('refuses such a word that writes, also where the keys are not kept', () => {
     const noKeys = (command: string): string | null => selfGuardReason({ tool_name: 'Bash', cwd: work, tool_input: { command } }, p, { isStoreGuarded: true, isRuntimeGuarded: true, keys: null, refusesUnknownTargets: false })
     for (const front of ['f*', './?d', '{fd,x}', '*']) for (const line of [`echo x > ${front}/../../../home/state/config.json`, `tee ${front}/../../../home/state/config.json < /dev/null`, `cp /dev/null ${front}/../../../home/state/config.json`]) {
@@ -130,7 +139,7 @@ describe('a path with `..` behind a link to a folder', () => {
     for (const line of [`git config --file ${file} a.b c`, `git config -f ${file} a.b c`, `git config --file=${file} a.b c`, `git config --file ${up('state/config.json')} a.b c`, `git config --file ${STATE}/talk/inbox/new.json a.b c`]) {
       assert.notEqual(judged(line), null, line)
     }
-    for (const line of [`git config --file ${work}/own.cfg a.b c`, 'git config --get a.b', 'git status -f']) assert.equal(judged(line), null, line)
+    for (const line of [`git config --file ${work}/own.cfg a.b c`, 'git config --get a.b', 'git status -f', `git branch -f ${STATE}/talk/inbox/x HEAD`, 'git push -f origin feat/x']) assert.equal(judged(line), null, line)
     for (const line of ['echo x > dangling', `echo x > ${work}/dangling`, 'tee dangling < /dev/null', 'cp /dev/null dangling', `echo x > ${work}/dangling-two`]) {
       assert.notEqual(judged(line), null, line)
     }

@@ -33,6 +33,11 @@ describe('a read that reaches the key folder from above', () => {
     ]) assert.notEqual(judged(line), null, line)
   })
 
+  it('is refused for a copy whose place is one of its sources too, and not for the output of a command', () => {
+    for (const line of ['rsync -a ../.local ../.local', 'rsync -a ../.local out ../.local']) assert.notEqual(judged(line), null, line)
+    for (const line of ['diff <(ls a) <(ls b)', 'cat <(ls)']) assert.equal(judged(line, root), null, line)
+  })
+
   it('is refused for a file given in the `name=value` form by a relative path', () => {
     for (const line of ['dd if=../.local/share/agency/agent-keys/one.key', 'dd if=../.local/share/agency/agent-keys/one.key of=/dev/null', `dd if=${KEYS}/one.key`, 'dd of=/dev/null if=../.local/share/agency/agent-keys/one.key bs=1']) {
       assert.notEqual(judged(line), null, line)
@@ -55,6 +60,21 @@ describe('a key reached by the folder an option gives, or by an address of a fil
       `tar -C ${root}/.local -c share/agency/agent-keys/one.key`,
     ]) assert.notEqual(judged(line), null, line)
     for (const line of [`tar -C ${work} -c a.txt`, `env -C ${work} cat a.txt`, `git -C ${work} status`, `make -C ${work} a.txt`]) assert.equal(judged(line), null, line)
+  })
+
+  it('is refused for folders of options that follow one another, that start in the home folder or in `$PWD`, or after a `cd` that is not shown', () => {
+    const home = process.env.HOME
+    process.env.HOME = work
+    try {
+      for (const line of ['env -C ~/../.local/share/agency/agent-keys cat one.key', `env -C "$PWD/../.local/share/agency/agent-keys" cat one.key`, 'env -C ../.local env -C share/agency env -C agent-keys cat one.key', 'tar -C ../.local -C share/agency/agent-keys -c one.key', `cd $NONE; env -C ${KEYS} cat one.key`, 'cd w*; cat ../.local/share/agency/agent-keys/one.key'])
+        assert.notEqual(judged(line), null, line)
+    } finally {
+      process.env.HOME = home
+    }
+  })
+
+  it('is refused for an address with one slash, another name of this machine, or a letter written as a number', () => {
+    for (const line of [`curl file:${KEYS}/one.key`, `curl file://127.0.0.1${KEYS}/one.key`, `curl file://${KEYS}/%6fne.key`, `curl file://${KEYS.replace('.local', '%2elocal')}/one.key`, 'curl file://$PWD/../.local/share/agency/agent-keys/one.key']) assert.notEqual(judged(line), null, line)
   })
 
   it('is refused for an address of a file', () => {

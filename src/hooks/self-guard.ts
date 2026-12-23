@@ -11,7 +11,7 @@ import { allCommands, effective, executedByFind, isInterpreter, SHELLS, TEXT_TOO
 import { includesOnDisk, isInsideOnDisk, isSameOnDisk, nameOf, onDisk } from './disk-names.ts'
 import { gitPathsFrom, gitSubcommand } from './git-commands.ts'
 import { checkTime, OutOfTime, startJudging, stopJudging } from './judging-time.ts'
-import { foldersOfOptions, hasGroupBeforeDots, hasPatternBeforeDots, readingsOf, resolved } from './folder-paths.ts'
+import { foldersOfOptions, hasGroupBeforeDots, hasPatternBeforeDots, isLaterPattern, ledByOptions, readingsOf, resolved } from './folder-paths.ts'
 import { asUnknownProgram, canRenameTools, mayRunAKeptProgram, linkedProgramNamed, redefinesTrustedTool, renamesGuardedProgram } from './renamed-programs.ts'
 import { setsCodeLoading } from './loading-variables.ts'
 import { isSubstituted, type SimpleCommand } from './shell-words.ts'
@@ -46,7 +46,8 @@ const SOCKET_TOOLS = new Set(['nc', 'ncat', 'socat', 'curl', 'python', 'python3'
 /** Tools whose output flag names the file they write, with the flags: `sort -o f`, `--output=f`, `-of`. */
 const OUTPUT_FLAGS: ReadonlyMap<string, readonly string[]> = new Map([
   ['sort', ['-o', '--output']],
-  ['git', ['-o', '--output', '--file', '-f']],
+  ['git', ['-o', '--output']],
+  ['git config', ['-f', '--file']],
   ['gpg', ['-o', '--output']],
   ['openssl', ['-out']],
   ['zip', []],
@@ -581,7 +582,7 @@ function writesTo(command: SimpleCommand, words: readonly string[], target: Targ
 /** Whether a tool is given a protected file as what it writes: by its output flag (the next word, `--output=f`, or `-of`), or, for `zip`, as the archive. */
 function writesByOutputFlag(name: string, rest: readonly string[], isProtectedWord: (word: string) => boolean): boolean {
   if (name === 'zip') return isProtectedWord(nonOptions(rest)[0] ?? '')
-  const flags = OUTPUT_FLAGS.get(name) ?? []
+  const flags = [...(OUTPUT_FLAGS.get(name) ?? []), ...(name === 'git' && gitSubcommand(rest)?.name === 'config' ? (OUTPUT_FLAGS.get('git config') ?? []) : [])]
   return rest.some((word, index) =>
     flags.some((flag) => (word === flag && isProtectedWord(rest[index + 1] ?? '')) || (flag.startsWith('--') && word.startsWith(`${flag}=`) && isProtectedWord(word.slice(flag.length + 1))) || (!flag.startsWith('--') && flag.length === 2 && word.startsWith(flag) && word.length > 2 && isProtectedWord(word.slice(2)))),
   )
@@ -677,6 +678,9 @@ function bashReason(source: string, p: Paths, scope: GuardScope, startCwd: strin
     // The shell reads a pattern only outside quotes, which the reader keeps for the words of a command (`expanding`).
     // Where the folders in front of a `..` are a pattern, braces or a group, the disk goes up from a place that cannot be told from the text.
     if ((scope.isStoreGuarded || scope.keys != null) && [...command.words.filter((_word, index) => command.expanding?.includes(index) === true), ...command.redirects, ...(command.inputs ?? [])].some(hasPatternBeforeDots)) return REASON_PATTERN_BEFORE_DOTS
+    // A word in quotes may be handed to a shell later (`X='f*/../x'; cat $X`).
+    const keyFolders = scope.keys?.dirs ?? []
+    if (command.words.some((word) => isLaterPattern(word, keyFolders))) return REASON_PATTERN_BEFORE_DOTS
     const inside = command.scope ?? []
     const earlier = possibleIn(inside)
     // A program given by a path is resolved in every folder the command may start in; where a folder is lost, nowhere.
@@ -696,7 +700,9 @@ function bashReason(source: string, p: Paths, scope: GuardScope, startCwd: strin
     if (every.length > MOST_FOLDERS) return 'it moves among more folders than the guard can follow: split the line'
     possible.set(inside.join('/'), every)
     // A folder that an option gives (`env -C`, `git -C`, `tar -C`) is a folder the relative paths of the command may be read from, too.
-    const givenByOptions = cwd === null || cwd === UNTRACED ? [] : foldersOfOptions(command.words).filter((one) => !one.includes('$')).map((one) => resolved(cwd, one))
+    const optionFolders = foldersOfOptions(command.words)
+    const givenByOptions = optionFolders.length === 0 ? [] : [...new Set([cwd, ...every])].flatMap((folder) =>
+      ledByOptions(folder === UNTRACED ? null : folder, optionFolders.map((one) => expanded(one, p, folder, reassigned)).filter((one) => !one.includes('$'))))
     const judgedIn = [...new Set([cwd, ...every, ...givenByOptions])]
     // The key check, the worktree check and the copy check are made in every folder the store check is: where the folder is lost they are made with none, and in the last one known.
     judgements += judgedIn.length * (command.words.length + command.redirects.length)
@@ -704,7 +710,9 @@ function bashReason(source: string, p: Paths, scope: GuardScope, startCwd: strin
     const places = judgedIn.map((folder) => (folder === UNTRACED ? null : folder))
     const name = nameOf(words[0] ?? '')
     const { keys, project } = scope
-    const keyReason = keys === null ? null : places.map((folder) => keysReason(command, words, keys, folder, tools)).find((reason) => reason !== null) ?? null
+    // `<(…)` is written as `()` too, and it is no pattern: its commands stand in front of the command, where those of a group stand behind it.
+    const isGivenOutput = commands[at - 1]?.scope?.at(-1)?.endsWith('s') === true && commands[at + 1]?.scope?.at(-1)?.endsWith('g') !== true
+    const keyReason = keys === null ? null : judgedIn.map((folder) => keysReason(command, isGivenOutput ? words.filter((word) => word !== '()') : words, keys, folder === UNTRACED ? null : folder, { ...tools, expand: (word) => { const path = expanded(word, p, folder, reassigned); return path.includes('$') ? null : path } })).find((reason) => reason !== null) ?? null
     if (keyReason !== null) return keyReason
     if (project !== undefined && places.some((folder) => writesProject(command, words, project, p, folder))) return PROJECT_REASON
     if ((isRuntimeGuarded || scope.isStoreGuarded) && retargetsCommands(command.words)) return 'it changes what a name runs or how a command line is read, which ordinary work does not'
