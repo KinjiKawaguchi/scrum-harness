@@ -187,6 +187,10 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
     while (bodyReader.index < body.length) {
       const c = body[bodyReader.index] as string
       if (c === '\\') bodyReader.index += 2
+      else if (c === '$' && runsCommands(body, skipContinued(body, bodyReader.index + 1))) {
+        bodyReader.isTooDeep = true
+        bodyReader.index = body.length
+      }
       else if (c === '$' && body[bodyReader.index + 1] === '(') {
         bodyReader.index += 2
         const outer = bodyReader.scope
@@ -214,6 +218,8 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
   const readHeredocs = (): void => {
     for (const { delimiter, isQuoted, isTabbed, sink } of pending.splice(0)) {
       const body: string[] = []
+      let isEnded = false
+      let isUnclear = false
       while (reader.index < source.length) {
         const parts: string[] = []
         for (;;) {
@@ -225,10 +231,29 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
           if (!isContinued || reader.index >= source.length) break
         }
         const line = parts.join('')
-        if ((isTabbed ? line.replace(/^\t+/, '') : line) === delimiter) break
+        const withoutTabs = (text: string): string => (isTabbed ? text.replace(/^\t+/, '') : text)
+        if (withoutTabs(line) === delimiter) {
+          isEnded = true
+          break
+        }
+        // A line that starts with the delimiter and goes on (`E )`, `Ex)`), which bash takes for the last one when the parenthesis is on it, or a last line that is joined to the line before it.
+        if (delimiter !== null && ((delimiter !== '' && withoutTabs(line).startsWith(delimiter)) || (parts.length > 1 && withoutTabs(parts.at(-1) as string).startsWith(delimiter)))) isUnclear = true
         body.push(line)
       }
+      // In a substitution bash also ends a here-document that has no last line of its own at the parenthesis, and goes on behind it: the line is not read.
+      if (nested && (!isEnded || isUnclear)) {
+        reader.isTooDeep = true
+        reader.index = source.length
+      }
       sink.push(body.join('\n'))
+      // The bash of macOS (3.2) ends the substitution at a parenthesis in the body and goes on behind it, so what stands there is judged as commands too.
+      const behind = nested ? behindParenthesis(body.join('\n')) : null
+      if (behind !== null) {
+        const older = new Reader(behind)
+        older.depth = reader.depth
+        readCommands(older, false)
+        reader.out.push(...older.out)
+      }
       // The body of a here-document whose delimiter is not quoted is expanded: what it substitutes runs.
       if (!isQuoted) readExpansions(body.join('\n'))
     }
@@ -245,6 +270,11 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
         const opened = source[isPair ? skipContinued(source, behind + 1) : behind]
         // The shells do not agree on a `$`, a continued line and a `(` or `{`, nor on the same behind `$$`, so where the quote ends is not the same: the line is not read.
         if ((behind > reader.index + 1 || isPair) && (opened === '(' || opened === '{')) {
+          reader.isTooDeep = true
+          reader.index = source.length
+          return
+        }
+        if (!isPair && (runsCommands(source, behind) || ((opened === '(' || opened === '[') && isUnclearArithmetic(source, behind)))) {
           reader.isTooDeep = true
           reader.index = source.length
           return
@@ -277,12 +307,8 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
         if (source[reader.index + 1] !== '\n') word += source[reader.index + 1] ?? ''
         reader.index += 2
       } else if (c === '$' && source[reader.index + 1] === '(') {
-        reader.index += 2
-        const outer = reader.scope
-        reader.scope = [...outer, `${(reader.count += 1)}s`]
-        readCommands(reader, true)
-        reader.scope = outer
-        substitution()
+        // Arithmetic has no comments and no here-documents in it.
+        readDollarParenthesis()
       } else if (c === '`') {
         readBacktick()
       } else {
@@ -317,7 +343,8 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
     nestedReader.scope = [...reader.scope, `${(reader.count += 1)}b`]
     readCommands(nestedReader, false)
     reader.out.push(...nestedReader.out)
-    if (nestedReader.isTooDeep) reader.isTooDeep = true
+    // A backtick that nothing closes was read where the shell does not take it for one.
+    if (nestedReader.isTooDeep || close === -1) reader.isTooDeep = true
     reader.index = close === -1 ? source.length : close + 1
     substitution()
   }
@@ -346,11 +373,18 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
           reader.index = source.length
           return
         }
+        if (runsCommands(source, behind) || ((source[behind] === '(' || source[behind] === '[') && isUnclearArithmetic(source, behind))) {
+          reader.isTooDeep = true
+          reader.index = source.length
+          return
+        }
         reader.index = behind - 1
       }
       if ((c === '<' || c === '>' || c === '=') && close === '}') {
         const behind = skipContinued(source, reader.index + 1)
-        if (behind > reader.index + 1 && source[behind] === '(') {
+        // Some shells take it for the start of a process substitution there and others for text: where the parameter ends is the same only when the parenthesis closes in front of the brace. What stands in it is still read, so that a command in it is named in the refusal.
+        if (source[behind] === '(' && (c === '=' || !closesBeforeBrace(source, behind))) reader.isTooDeep = true
+        if (source[behind] === '(' && behind > reader.index + 1) {
           reader.isTooDeep = true
           reader.index = source.length
           return
@@ -437,6 +471,11 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
     const c = source[reader.index] as string
     if (c === '$') reader.index = skipContinued(source, reader.index + 1) - 1
     const next = source[reader.index + 1]
+    if ((c === '$' && runsCommands(source, reader.index + 1)) || ((c === '$' && (next === '(' || next === '[')) && isUnclearArithmetic(source, reader.index + 1)) || (c === '(' && !hasWord && isAtCommand() && isUnclearArithmetic(source, reader.index))) {
+      reader.isTooDeep = true
+      reader.index = source.length
+      continue
+    }
     // An `&` followed by a `>` (also across a line continued with a backslash) makes the operator `&>`.
     const afterAmpersand = c === '&' ? skipContinued(source, reader.index + 1) : reader.index + 1
     const isAmpersandRedirect = c === '&' && source[afterAmpersand] === '>'
@@ -686,6 +725,56 @@ function arithmeticAt(source: string, index: number): 'yes' | 'no' | 'long' {
     if (level === 0) return source[at + 1] === ')' ? 'yes' : 'no'
   }
   return index + MOST_ARITHMETIC < source.length ? 'long' : 'no'
+}
+
+/** Whether the `${` whose brace is at `index` runs commands (`${ command; }` and `${| command; }` of bash 5.3), which another shell takes for a parameter with an error in it. */
+const runsCommands = (source: string, index: number): boolean => source[index] === '{' && /[\s|]/.test(source[skipContinued(source, index + 1)] ?? '')
+
+/**
+ * Whether the shells may end the arithmetic that opens at `index` (`((` or `[`) at different places: a quote in it is a character of its own to zsh and quotes to bash. It is so when the end that is
+ * found with the quotes read as text is not the one that is found with them read as quotes.
+ */
+function isUnclearArithmetic(source: string, index: number): boolean {
+  const [open, close] = source[index] === '[' ? ['[', ']'] : ['(', ')']
+  const from = open === '[' ? index + 1 : index + 2
+  if (open === '(' && (source[index] !== '(' || source[index + 1] !== '(')) return false
+  const endOf = (isQuoting: boolean): number => {
+    let level = 1
+    for (let at = from; at < source.length && at < index + MOST_ARITHMETIC; at += 1) {
+      const c = source[at] as string
+      if (c === '\\') at += 1
+      else if (isQuoting && (c === "'" || c === '"')) {
+        const end = source.indexOf(c, at + 1)
+        if (end === -1) return -1
+        at = end
+      } else if (c === open) level += 1
+      else if (c === close) level -= 1
+      if (level === 0) return open === '[' || source[at + 1] === ')' ? at : -1
+    }
+    return -1
+  }
+  const end = endOf(false)
+  if (end !== endOf(true)) return true
+  // A comment sign, a shift by a substitution, or a parenthesis, a backslash or another parameter in a parameter: a shell that looks for the end by counting parentheses finds another one than a shell that reads the commands in it.
+  return end !== -1 && /(?:^|\s)#|<<\s*\$\(|\$\{[^}]*(?:[()\\]|\$\{|$)/.test(source.slice(from, end))
+}
+
+/** Whether the parenthesis at `index` closes in front of the next brace, with nothing in between that the shells could read in different ways. */
+function closesBeforeBrace(source: string, index: number): boolean {
+  const brace = source.indexOf('}', index)
+  const text = brace === -1 ? '' : source.slice(index, brace)
+  return /^\([^()#\\]*\)/.test(text)
+}
+
+/** The text behind the first parenthesis that closes more than was opened, or null when there is none. */
+function behindParenthesis(text: string): string | null {
+  let level = 0
+  for (let at = 0; at < text.length; at += 1) {
+    if (text[at] === '(') level += 1
+    else if (text[at] === ')') level -= 1
+    if (level < 0) return text.slice(at + 1)
+  }
+  return null
 }
 
 /** The index after any lines continued with a backslash that start at `index`. */
