@@ -98,7 +98,7 @@ export function isKeptProgramFile(word: string, cwd: string | null): boolean {
 }
 
 /** The variables the line sets to a text that has no expansion in it, as `NAME=value` in front of a command or after `export`. */
-function literalAssignments(commands: readonly SimpleCommand[]): ReadonlyMap<string, string> {
+export function literalAssignments(commands: readonly SimpleCommand[]): ReadonlyMap<string, string> {
   const values = new Map<string, string>()
   const unknown = new Set<string>()
   for (const { words } of commands) {
@@ -115,7 +115,7 @@ function literalAssignments(commands: readonly SimpleCommand[]): ReadonlyMap<str
 }
 
 /** An operand with the variables of the line put in, or `null` when one of them is not set to a known text in the line. */
-function withKnownVariables(word: string, known: ReadonlyMap<string, string>): string | null {
+export function withKnownVariables(word: string, known: ReadonlyMap<string, string>): string | null {
   let unknown = false
   const put = word.replace(/\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))/g, (_, braced: string | undefined, bare: string | undefined) => {
     const value = known.get((braced ?? bare) as string)

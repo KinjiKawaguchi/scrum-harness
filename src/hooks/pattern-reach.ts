@@ -3,7 +3,7 @@ import { ANY_IN_NAME, itself, MANY_ANYWHERE, MANY_IN_NAME, matchesWhole, type Pi
 import { bracesExpanded, MOST_WORDS } from './spelled-names.ts'
 
 /** The text that stands in a path for what the reader did not keep of a group in parentheses (the rest of the name is not known). */
-const GROUP = '()'
+export const GROUP = '()'
 
 /** Whether a class can be read as it is; one that cannot (`[z-a]`) stands for any one character. */
 function isRegex(source: string): boolean {
@@ -59,6 +59,9 @@ function pathMatcher(path: string): (target: string) => boolean {
   return (target) => matchesWhole(pieces, target)
 }
 
+/** Whether a pattern is the whole of a name (or of a path). */
+export const patternMatches = (pattern: string, name: string): boolean => pathMatcher(pattern)(name)
+
 /** Whether a path has a pattern in it: a wildcard, a bracket class, a group, or braces. */
 export const hasPattern = (path: string): boolean => /[*?[{]/.test(path) || path.includes(GROUP)
 
@@ -67,8 +70,9 @@ const MOST_DEEP_STARS = 4
 
 /** The path, and the paths that it makes when any of its `**` segments stands for no folder at all (zsh matches zero folders or more there). */
 function withoutDeepStars(path: string): readonly string[] {
-  const variants = path.split('/').reduce<readonly (readonly string[])[]>((made, segment) => [...made.map((variant) => [...variant, segment]), ...(/^\*{2,}$/.test(segment) ? made : [])], [[]])
-  return variants.map((variant) => variant.join('/'))
+  // Each is kept as the text so far (`null` for none), so that a path of many folders is not copied once for each of them.
+  const variants = path.split('/').reduce<readonly (string | null)[]>((made, segment) => [...made.map((text) => (text === null ? segment : `${text}/${segment}`)), ...(/^\*{2,}$/.test(segment) ? made : [])], [null])
+  return variants.map((text) => text ?? '')
 }
 
 /**
