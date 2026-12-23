@@ -21,16 +21,22 @@ const shellWord = (word: string): string => (/^[A-Za-z0-9_@%+=:,./-]+$/.test(wor
 const tomlString = (value: string): string => JSON.stringify(value)
 
 /**
- * `-c hooks.<Event>=[{hooks=[{type="command",command="<scrum> hook <Event>",timeoutSec=<n>}]}]`: a hook given at the start of the session, so nothing is
+ * `-c hooks.<Event>=[{hooks=[{type="command",command="<scrum> hook <Event>",timeout=<n>}]}]`: a hook given at the start of the session, so nothing is
  * written under `~/.codex`. With no matcher it sees every tool call. Codex gives its hooks the same event names and input as Claude Code, and the
  * environment of the member (`SCRUM_STATE_DIR`, `SCRUM_NAME`) reaches them.
  */
 function hookArguments(scrum: string): readonly string[] {
-  return HOOKS.flatMap(([event, timeoutSec]) => ['-c', `hooks.${event}=[{hooks=[{type="command",command=${tomlString(`${shellWord(scrum)} hook ${event}`)},timeoutSec=${timeoutSec}}]}]`])
+  return HOOKS.flatMap(([event, seconds]) => ['-c', `hooks.${event}=[{hooks=[{type="command",command=${tomlString(`${shellWord(scrum)} hook ${event}`)},timeout=${seconds}}]}]`])
 }
 
 /** `-c mcp_servers.agency={command=...,args=[...]}`: the node's MCP server for this member, given at the start, so nothing is written under `~/.codex`. */
 const mcpArguments = (mcp: McpServer | undefined): readonly string[] => (mcp === undefined ? [] : ['-c', codexSetting(mcp)])
+
+/**
+ * A member's commands run without a terminal. Codex opens the input of a command only with one, and a hook judges a command when it starts, so a member gives a command all its
+ * input in the call that starts it (a here-document, a pipe, a file). `--disable` and not `-c`: a Codex that does not know the feature then ends instead of starting the member.
+ */
+const NO_TERMINAL = ['--disable', 'unified_exec_tty'] as const
 
 /** The name of the permission profile a session with kept paths runs under. */
 const KEPT_PROFILE = 'scrum-ticket'
@@ -59,6 +65,7 @@ export const codexLauncher: ProductLauncher = ({ spec, brief, mcp, kept }, scrum
   ...(spec.permissions === 'skip' ? ['--dangerously-bypass-approvals-and-sandbox'] : spec.sandbox === undefined || keptArguments(kept).length > 0 ? [] : ['-s', spec.sandbox]),
   ...keptArguments(kept),
   '--dangerously-bypass-hook-trust',
+  ...NO_TERMINAL,
   ...(spec.model === undefined ? [] : ['-m', spec.model]),
   ...(spec.effort === undefined ? [] : ['-c', `model_reasoning_effort=${tomlString(spec.effort)}`]),
   ...hookArguments(scrum),

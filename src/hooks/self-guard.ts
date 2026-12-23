@@ -8,19 +8,19 @@ import type { KeyScope } from '../tickets/key-scope.ts'
 import { KEY_REASON, keysReason, type KeyTools } from './key-guard.ts'
 import { hasPattern, patternReaches } from './pattern-reach.ts'
 import { bracesExpanded, MOST_WORDS } from './spelled-names.ts'
-import { allCommands, effective, executedByFind, isInterpreter, SHELLS, TEXT_TOOLS, unwrap, WRITES_ANY, WRITES_LAST } from './command-reach.ts'
+import { allCommands, canRenameTools, effective, executedByFind, isInterpreter, SHELLS, TEXT_TOOLS, unwrap, WRITES_ANY, WRITES_LAST } from './command-reach.ts'
 import { includesOnDisk, isInsideOnDisk, isSameOnDisk, nameOf, onDisk } from './disk-names.ts'
 import { gitPathsFrom, gitSubcommand } from './git-commands.ts'
 import { mayLeadTo } from './name-chain.ts'
 import { foldersMatching } from './pattern-folders.ts'
 import { checkTime, OutOfTime, startJudging, stopJudging } from './judging-time.ts'
 import { foldersOfOptions, hasGroupBeforeDots, hasPatternBeforeDots, isLaterPattern, ledByOptions, readingsOf, resolved } from './folder-paths.ts'
-import { asUnknownProgram, canRenameTools, mayRunAKeptProgram, linkedProgramNamed, redefinesTrustedTool, renamesGuardedProgram } from './renamed-programs.ts'
+import { asUnknownProgram, mayRunAKeptProgram, linkedProgramNamed, redefinesTrustedTool, renamesGuardedProgram } from './renamed-programs.ts'
 import { linkScan, makesAndRunsUnclear, REASON_MAKES_AND_RUNS, unclearLinkReason } from './link-unclear.ts'
 import { setsCodeLoading } from './loading-variables.ts'
 import { isSubstituted, type SimpleCommand } from './shell-words.ts'
 import { changesOrRuns, isMerelyRead } from './code-reads.ts'
-import { filesOf, foldersPrintedFrom } from './tool-paths.ts'
+import { FILE_TOOLS, filesOf, foldersPrintedFrom, isUnreadPatch, READ_TOOLS } from './tool-paths.ts'
 
 /**
  * What the `PreToolUse` guard refuses an agent of the team while the owner's messages are on: the commands and file writes that would make the owner's
@@ -36,9 +36,7 @@ import { filesOf, foldersPrintedFrom } from './tool-paths.ts'
  */
 
 const PROJECT_REASON = "it writes a file of the worktree that runs code the next time a session starts there (the project's hooks, settings or MCP servers), which a ticket session leaves to a person"
-const FILE_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit'])
-/** The tools that only read: judged for a key folder, not for the harness's own store (which the team may read). */
-const READ_TOOLS = new Set(['Read', 'Grep', 'Glob'])
+const UNREAD_PATCH_REASON = 'it is a patch whose files the guard cannot read: give each file a line of its own (`*** Add File: `, `*** Update File: ` or `*** Delete File: `, and `*** Move to: ` for a move)'
 
 const RUNTIME_COMMANDS = new Set(['runtime', 'runtime-serve', 'runtime-stop'])
 /** Subcommands of the `agency` CLI that sign with a key kept in a file. */
@@ -789,6 +787,7 @@ export function selfGuardReason(input: Record<string, unknown>, p: Paths, scope:
 function judged(input: Record<string, unknown>, p: Paths, scope: GuardScope): string | null {
   const tool = typeof input.tool_name === 'string' ? input.tool_name : ''
   if (FILE_TOOLS.has(tool)) {
+    if (isUnreadPatch(input)) return UNREAD_PATCH_REASON
     const files = filesOf(input)
     if (scope.project !== undefined && files.some(projectTarget(scope.project, p, null).isWord)) return PROJECT_REASON
     if (scope.isStoreGuarded && files.some((path) => isProtected(path, p))) return "it writes the harness's configuration or its message store"

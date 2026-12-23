@@ -66,6 +66,8 @@ export const TEXT_TOOLS = new Set(['echo', 'printf', 'grep', 'egrep', 'fgrep', '
 export const GUARDED_PROGRAMS = new Set(['scrum', 'scrum.sh', 'agency', 'nc', 'ncat', 'socat'])
 /** How many shells or evals may stand in one another before the line is no longer read. */
 const MOST_SHELL_DEPTH = 3
+/** What the reader of words leaves where the substitution of a command stood. */
+const SUBSTITUTION_MARK = '$()'
 const UNREAD: SimpleCommand = { words: [TOO_DEEP], redirects: [] }
 
 /** The words of the shell's own syntax that stand in front of a command and are not part of it: it is what follows them that runs (`if`, `then`, `else`, `elif`, `do`, `while`, `until`, `!`, `{`). */
@@ -429,7 +431,10 @@ function handedOn(command: SimpleCommand, depth: number): readonly SimpleCommand
   if (!TEXT_TOOLS.has(basename(words[0] ?? '')) && words.some((word, index) => index > 0 && (word === 'source' || word === '.') && isInputFile(words[index + 1] ?? ''))) return [...viaEnv, UNREAD]
   const lines = optionCommandLines(name, arguments_, GUARDED_PROGRAMS).flatMap(inner)
   const behind = behindUnknown(command, words)
-  return [...viaEnv, ...lines, ...(behind.length === 0 ? [] : again(behind))]
+  // What is read behind the folder of a `cd` is there only for a `cd` with another meaning, so each command of it says so. In a string for another shell it does not: what that shell loads first is not in the text.
+  const isOfFolder = depth === 0 && behind.some(({ isFolderOfMove }) => isFolderOfMove === true)
+  const read = again(behind).map((one): SimpleCommand => (isOfFolder ? { ...one, isFolderOfMove: true } : one))
+  return [...viaEnv, ...lines, ...read]
 }
 
 /** The program a tool is told to run in an option's value (`rg --pre`, `sort --compress-program`), when it is a guarded program or a shell: its arguments cannot be told. */
@@ -488,7 +493,46 @@ function namedOtherwise(command: SimpleCommand): readonly SimpleCommand[] {
   return isUnclearName(name) ? [...others, UNREAD] : others
 }
 
-/** Whether a command line holds something the guards cannot read: a line nested too deeply for the reader of words, or a shell or eval in one another too many times, or a hand-on that the text does not show. */
+/**
+ * What can give a name another meaning, whatever the name is and however it is spelled: a definition (`()`, `function`), a table of zsh or bash, the search path, and the commands
+ * that define, load or read definitions.
+ */
+const GIVES_A_NAME = /\(\s*\)|(?<![\w./-])(?:functions?|(?:dis_)?(?:functions|[gs]?aliases|commands)|BASH_(?:CMDS|ALIASES)|PATH|path|FPATH|fpath)(?![\w./-])/
+const NAMING_COMMANDS = new Set(['alias', 'hash', 'autoload', 'source', '.', 'functions'])
+
+/**
+ * Whether the line has anything that can give a name another meaning. The tools that only show text are then not trusted to do so: what stands behind them is read as what stands
+ * behind any program. That does not depend on reading which name is given, which has more spellings than a pattern can hold.
+ */
+export function canRenameTools(source: string, commands: readonly SimpleCommand[]): boolean {
+  if (GIVES_A_NAME.test(source.replace(/\\\n/g, ''))) return true
+  return commands.some((command) => NAMING_COMMANDS.has(nameOf(effective(command.words)[0] ?? '')) || command.words.some((word) => GIVES_A_NAME.test(word)))
+}
+
+/** The commands that load a program into the shell under a name, or take one of its own away, besides those that give a name. */
+const LOADING_COMMANDS = new Set(['enable', 'disable', 'zmodload'])
+
+/** Whether a word may stand in front of a command that the shell itself runs: a modifier of zsh (`noglob`, `repeat 2`), what `unwrap` takes off, an option of those, and a word that may turn out empty. */
+const mayStandInFront = (word: string): boolean =>
+  /^(?:noglob|nocorrect|repeat|\d+|[-$].*|)$/s.test(word) || isAssignment(word) || COMMAND_KEYWORDS.has(word) || WRAPPERS.has(nameOf(word))
+
+/** Whether the line has anything that can give `cd` or `pushd` another meaning, so that the folder it names may be run. */
+function canRenameMoves(source: string, commands: readonly SimpleCommand[]): boolean {
+  const read = commands.flatMap(({ words, redirects }): SimpleCommand[] => {
+    // The mark of a substitution reads like the parentheses of a definition.
+    const written = words.map((word) => word.replaceAll(SUBSTITUTION_MARK, ''))
+    const at = written.findIndex((word) => !mayStandInFront(word))
+    return [{ words: written, redirects }, { words: at === -1 ? [] : written.slice(at), redirects }]
+  })
+  return canRenameTools(source, read) || read.some(({ words }) => LOADING_COMMANDS.has(nameOf(words[0] ?? '')))
+}
+
+/**
+ * Whether a command line holds something the guards cannot read: a line nested too deeply for the reader of words, or a shell or eval in one another too many times, or a hand-on that the text does not show.
+ * A folder with the name of a shell (`cd scripts/sh`) runs nothing, unless the line has something that can give `cd` another meaning.
+ */
 export function isUnreadable(source: string): boolean {
-  return allCommands(source).some((command) => command.words.includes(TOO_DEEP))
+  const commands = allCommands(source)
+  const unread = commands.filter((command) => command.words.includes(TOO_DEEP))
+  return unread.some((command) => command.isFolderOfMove !== true) || (unread.length > 0 && canRenameMoves(source, commands))
 }
