@@ -47,7 +47,7 @@ import type { BudgetStatus } from '../ports/index.ts'
 import { readMemberSources, type MemberSource } from '../members/funding.ts'
 import { lintGraphqlAllowance, lintGraphqlUse } from '../board/allowance.ts'
 import { readUse, summarizeUse, type UseSummary } from '../board/graphql-use.ts'
-import { routeToTeams } from '../board/finding-teams.ts'
+import { isLeadSeen, routeToTeams } from '../board/finding-teams.ts'
 import { lintScopes } from '../board/scope-lint.ts'
 import { readScopes, type ScopesRead } from '../board/scopes.ts'
 import { sharedDir } from '../board/shared.ts'
@@ -158,6 +158,8 @@ export type LintContext = {
   readonly noticeAccount?: NoticeAccount | null
   /** What the teams of the machine say of their scopes on the board; null when the teams do not share a folder */
   readonly scopes?: ScopesRead | null
+  /** Whether a session of a team's lead was seen lately in that team's state directory (the lead is running); absent, no lead is taken as running */
+  readonly isLeadSeen?: (stateDir: string, lead: string) => boolean
   /** The state changes of every session of the team (the state log), for the time since a member was last busy */
   readonly stateMarks?: readonly StateMark[]
   /** The items In Progress that no ticket session works on (M-TICKET-ORPHAN) */
@@ -228,13 +230,19 @@ export function lintAll(ctx: LintContext): LintResult {
   const sessionHeld = new Set([...itemsHeldBySession([...(ctx.ticketSessions ?? []), ...(ctx.otherTeamsTicketSessions ?? [])], snapshot), ...(ctx.remoteHeld ?? []), ...waitedItems])
   const claimed = claimedLeftOut(snapshot, ctx.config, ctx.ticketsElsewhere ?? null, sessionHeld)
   const withCutNote = (finding: Finding): Finding => (ctx.ticketsElsewhere?.isPartial === true && finding.rule === 'B-DOING-NO-ASSIGNEE' ? { ...finding, message: `${finding.message}${CUT_NOTE}` } : finding)
-  const board = [
-    ...lintFreshness(ctx.snapshot, ctx.refreshFailure ?? null, ctx.config, ctx.now),
-    ...lintTeamValue(ctx.refreshFailure ?? null),
-    ...lintTeamValues(ctx.snapshot ?? null, ctx.teamsInUse ?? [], ctx.config, ctx.now),
+  // Read from the board itself, so the team an item is for raises the same finding: a team that reads the whole board leaves those of teams that have a lead on this machine to that lead.
+  // What rests on this team's own records or settings (hand-overs, ticket sessions, the reader gate, alerts, the sprint) is raised by no other team, and stays here.
+  const ofItems = routeToTeams([
     ...lintBoard(snapshot, ctx.config, ctx.now, sessionHeld).filter((finding) => !(finding.rule === 'B-DOING-NO-ASSIGNEE' && claimed.has(finding.subject))).map(withCutNote),
     ...lintHeldElsewhere(snapshot, ctx.config, ctx.ticketsElsewhere ?? null, sessionHeld),
     ...lintDoingUntouched(ctx.snapshot, ctx.stateMarks ?? [], ctx.config, ctx.now, new Set([...itemsHeldBySession([...(ctx.ticketSessions ?? []), ...(ctx.otherTeamsTicketSessions ?? [])], snapshot), ...(ctx.remoteHeld ?? [])])),
+    ...lintDecisionsWithoutRequest(snapshot, ctx.orgRequests ?? ctx.requests ?? [], ctx.config),
+  ], ctx.snapshot ?? null, ctx.scopes ?? null, ctx.stateDir ?? '', ctx.now, ctx.isLeadSeen ?? (() => false))
+  const findings = [
+    ...ofItems,
+    ...lintFreshness(ctx.snapshot, ctx.refreshFailure ?? null, ctx.config, ctx.now),
+    ...lintTeamValue(ctx.refreshFailure ?? null),
+    ...lintTeamValues(ctx.snapshot ?? null, ctx.teamsInUse ?? [], ctx.config, ctx.now),
     ...lintTeam(subordinates, snapshot, ctx.config, ctx.now),
     ...lintNoSession(ctx.members, ctx.stateMarks ?? [], ctx.config, ctx.now),
     ...lintAuthRefusals(ctx.authRefusals ?? [], ctx.now, ctx.knownLogins ?? null),
@@ -249,7 +257,6 @@ export function lintAll(ctx: LintContext): LintResult {
     ...lintDispatch(ctx.dispatches ?? [], ctx.config, ctx.now, subordinates, ctx.snapshot, ctx.seen ?? {}),
     ...evaluateAlerts({ ...ctx, dispatches: ctx.dispatches ?? [], alerts: ctx.alerts ?? EMPTY_ALERT_STATE }).findings,
     ...lintRequests(ctx.requests ?? [], ctx.config),
-    ...lintDecisionsWithoutRequest(snapshot, ctx.orgRequests ?? ctx.requests ?? [], ctx.config),
     ...lintStartFailures(ctx.startFailures ?? [], ctx.members),
     ...lintRefusedStarts(ctx.memberSources ?? [], ctx.members),
     ...lintTicketWorktrees(ctx.ticketSessions ?? []),
@@ -287,8 +294,6 @@ export function lintAll(ctx: LintContext): LintResult {
     ...(ctx.otherTeams ?? []),
     ...lintLeadTold(ctx.leadTold ?? null, ctx.config),
   ]
-  // The findings about an item are for the lead of the team the item is for: a team that reads the whole board leaves those of teams that have a lead on this machine to that lead.
-  const findings = routeToTeams(board, ctx.snapshot ?? null, ctx.scopes ?? null, ctx.stateDir ?? '', ctx.now)
   // While the weekly budget is used the harness holds back new work on purpose, so an idle member is no finding.
   // The lead's freeze of new work holds work back in the same way: members that are idle under it are idle on purpose.
   const isHeld = ctx.budget?.team.state === 'over' || activeFreeze(ctx.freeze, ctx.now) !== null
@@ -372,6 +377,7 @@ export function loadContext(p: Paths, config: Config, now: Date, sessions: Sessi
     standby: readStandby(p.memberStandby),
     noticeAccount: readNoticeAccount(p.noticeState),
     scopes: sharedDir() === null ? null : readScopes(sharedDir() as string),
+    isLeadSeen: (stateDir, lead) => isLeadSeen(stateDir, lead, now),
     freeze: readFreeze(p.freeze),
     overThreshold: readOver(p.memberOver),
     memberSources: readMemberSources(p.memberSources),
