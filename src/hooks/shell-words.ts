@@ -68,6 +68,8 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
   // Whether what is read stands between `[[` and `]]` (a `]]` in a parenthesis of the pattern does not end it), where zsh takes a `#` for a part of a pattern.
   let isInTest = false
   let testOpen = 0
+  /** What was waited for in front of the last `<` or `>`: a word of the command, or the file of a redirection before it. */
+  let waited: 'word' | 'redirect' | 'input' = 'word'
   const endWord = (): void => {
     if (!hasWord) return
     if (target === 'redirect') redirects.push(word)
@@ -340,8 +342,10 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
 
   /** Whether the parenthesis at the index opens a process substitution (`<(x)`, `>(x)`, `=(x)`): an operator of one character stands directly in front of it. After a longer operator (`&>`, `>>`, `<>`) it opens a pattern that names a file. */
   const isProcessSubstitution = (): boolean => {
-    const operator = source[reader.index - 1]
-    const before = source[reader.index - 2]
+    const beforeContinued = (from: number): number => (source[from] === '\n' && source[from - 1] === '\\' ? beforeContinued(from - 2) : from)
+    const at = beforeContinued(reader.index - 1)
+    const operator = source[at]
+    const before = source[beforeContinued(at - 1)]
     if (operator === '=') return word === '='
     return (operator === '<' || operator === '>') && before !== '>' && before !== '&' && !(operator === '>' && before === '<')
   }
@@ -403,7 +407,8 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
       } else if (nested) return
     } else if (c === '(' && isProcessSubstitution()) {
       // A process substitution is a word of the command: the commands in it are read as commands of their own, and the words of this command go on behind it.
-      if (!hasWord) target = 'word'
+      // Behind a redirection (`> >(x)`) it is the file of that one, not a word of the command.
+      if (!hasWord) target = waited
       reader.index += 1
       const outer = reader.scope
       reader.scope = [...outer, `${(reader.count += 1)}s`]
@@ -450,6 +455,7 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
         word = ''
         hasWord = false
       } else endWord()
+      waited = target
       reader.index = afterAmpersand + (c === '&' ? 1 : 0)
       const operator = redirectOperator(source, reader.index)
       if (operator === null) {
@@ -465,6 +471,7 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
         word = ''
         hasWord = false
       } else endWord()
+      waited = target
       // A line continued with a backslash is not a break between the two `<` of `<<`.
       const second = skipContinued(source, reader.index + 1)
       if (source[second] === '<' && source[skipContinued(source, second + 1)] !== '<') {
