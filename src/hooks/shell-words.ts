@@ -93,6 +93,8 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
    */
   const hasCase = (): boolean =>
     words.some((one, index) => one === 'case' && !quoted.has(index) && (words[index + 2] === 'in' || words[index + 2]?.startsWith('{') === true || (words.length <= index + 2 && (source[reader.index] === '(' || startsList(source, reader.index)))))
+  /** Whether a word that starts here would be the program of the command: nothing but keywords (and `for`) and assignments stands before it, and no file is waited for. Only there is `((` an arithmetic command. */
+  const isAtCommand = (): boolean => target === 'word' && words.every((one) => BEFORE_A_COMMAND.has(one) || one === 'for' || /^[A-Za-z_]\w*(?:\[.*\])?\+?=/s.test(one))
   const endCommand = (): void => {
     endWord()
     if (nested && hasCase()) {
@@ -336,6 +338,9 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
   while (reader.index < source.length) {
     const c = source[reader.index] as string
     const next = source[reader.index + 1]
+    // An `&` followed by a `>` (also across a line continued with a backslash) makes the operator `&>`.
+    const afterAmpersand = c === '&' ? skipContinued(source, reader.index + 1) : reader.index + 1
+    const isAmpersandRedirect = c === '&' && source[afterAmpersand] === '>'
     if ((c === '\\' && next !== '\n') || c === "'" || c === '"' || (c === '$' && (next === "'" || next === '"'))) isWordQuoted = true
     // What the shell expands into other words when it is not in quotes: a substitution, a variable, a glob or a brace.
     if (c === '$' || c === '`' || c === '{' || c === '*' || c === '?' || c === '[' || c === '^' || (hasWord && (c === '~' || c === '#'))) isWordExpanding = true
@@ -353,10 +358,10 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
     } else if (c === '[' && /^[A-Za-z_]\w*$/.test(word) && words.every((one) => BEFORE_A_COMMAND.has(one) || /^[A-Za-z_]\w*(?:\[.*\])?\+?=/s.test(one)) && isUnclearIndex(source, reader.index)) {
       reader.isTooDeep = true
       reader.index = source.length
-    } else if (c === '(' && !hasWord && isLongArithmetic(source, reader.index)) {
+    } else if (c === '(' && !hasWord && isAtCommand() && isLongArithmetic(source, reader.index)) {
       reader.isTooDeep = true
       reader.index = source.length
-    } else if (c === '(' && !hasWord && isArithmetic(source, reader.index)) {
+    } else if (c === '(' && !hasWord && isAtCommand() && isArithmetic(source, reader.index)) {
       readArithmetic()
       word = ''
       hasWord = false
@@ -385,12 +390,15 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
         open -= 1
         reader.scope = reader.scope.slice(0, -1)
       } else if (nested) return
-    } else if (c === '(' || c === ';' || c === '|' || (c === '&' && next !== '>')) {
+    } else if (c === '(' || c === ';' || c === '|' || (c === '&' && !isAmpersandRedirect)) {
       // A parenthesis after a word of a command is a pattern of zsh or a process substitution: the words of the command go on behind it, where they are not read.
-      if (c === '(' && next !== ')' && !/^[A-Za-z_]\w*\+?=$/.test(word) && (hasWord || words.some((one) => !BEFORE_A_COMMAND.has(one)))) {
-        // A pattern that stands where a file is written (`> (name).json`) still names that file; a substitution of a process (`<(x)`, `>(x)`) is a word of the command.
-        const isWrittenPattern = target === 'redirect' && !hasWord && source[reader.index - 1] !== '>'
-        if (!hasWord && !isWrittenPattern) target = 'word'
+      if (c === '(' && next !== ')' && !/^[A-Za-z_]\w*\+?=$/.test(word) && (hasWord || target !== 'word' || words.some((one) => !BEFORE_A_COMMAND.has(one)))) {
+        // A substitution of a process (`<(x)`, `>(x)`, `=(x)`) directly after an operator of one character is a word of the command. A pattern that stands where a file is written or read
+        // (`> (name).json`, `&>(name)`, `>>(name)`, `<>(name)`) still names that file.
+        const operator = source[reader.index - 1]
+        const before = source[reader.index - 2]
+        const isProcessSubstitution = (operator === '<' || operator === '>' || operator === '=') && before !== '>' && before !== '&' && !(operator === '>' && before === '<')
+        if (!hasWord && isProcessSubstitution) target = 'word'
         word += '()'
         hasWord = true
         isWordExpanding = true
@@ -414,13 +422,13 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
     } else if (c === '#' && !hasWord) {
       const end = source.indexOf('\n', reader.index)
       reader.index = end === -1 ? source.length : end
-    } else if (c === '>' || (c === '&' && next === '>')) {
+    } else if (c === '>' || isAmpersandRedirect) {
       // A file descriptor written before the operator (`2>`) is not a word of the command.
       if (hasWord && /^\d+$/.test(word)) {
         word = ''
         hasWord = false
       } else endWord()
-      reader.index += c === '&' ? 2 : 1
+      reader.index = afterAmpersand + (c === '&' ? 1 : 0)
       const operator = redirectOperator(source, reader.index)
       if (operator === null) {
         reader.isTooDeep = true
@@ -467,6 +475,9 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
  * What stands behind the `>` or `<` of a redirection, from `from`: where its operator ends, and whether a descriptor, or the `-` that closes one, is all that follows an `&` (then no file is named).
  * Null where the shells differ, or where more is glued to a descriptor: zsh takes a `!` and `>>&` for a part of the operator, and bash does not.
  */
+/** A descriptor that a redirection copies or closes (`1`, `12`, `1-`, `-`), of any length, with nothing glued to it. */
+const DESCRIPTOR = /(?:\d+-?|-)(?=[\s;&|()<>]|$)/y
+
 function redirectOperator(source: string, from: number): { readonly end: number; readonly isDescriptor: boolean } | null {
   let end = skipContinued(source, from)
   while (source[end] === '>' || source[end] === '|') end = skipContinued(source, end + 1)
@@ -476,7 +487,8 @@ function redirectOperator(source: string, from: number): { readonly end: number;
   end = skipContinued(source, end + 1)
   if (source[end] === '|' || source[end] === '!' || source[end] === '>') return null
   while (source[end] === ' ' || source[end] === '\t') end = skipContinued(source, end + 1)
-  const descriptor = /^(?:\d+-?|-)(?=[\s;&|()<>]|$)/.exec(source.slice(end, end + 12))
+  DESCRIPTOR.lastIndex = end
+  const descriptor = DESCRIPTOR.exec(source)
   if (descriptor === null && /[\d-]/.test(source[end] ?? '')) return null
   return descriptor === null ? { end, isDescriptor: false } : { end: end + descriptor[0].length, isDescriptor: true }
 }
