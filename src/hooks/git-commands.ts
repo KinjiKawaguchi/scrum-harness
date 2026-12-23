@@ -135,3 +135,25 @@ export function gitCommandLines(arguments_: readonly string[]): readonly string[
   const fromTemplate = subcommand === 'clone' || subcommand === 'init' ? templateLines(words) : []
   return [...settings, ...fromOptions, ...fromWords, ...fromClone, ...fromTemplate, ...externalTransportLines(words)]
 }
+
+/** The subcommands of git that only show what is in the repository: none of them has an option that takes a program, and a word after their `--` is a path. */
+const PATH_READERS = new Set(['log', 'diff', 'show', 'status', 'blame', 'ls-files', 'ls-tree', 'rev-list', 'shortlog', 'cat-file', 'describe', 'rev-parse', 'diff-tree', 'diff-files', 'diff-index', 'whatchanged'])
+
+/** The options of the subcommands that show changes which make git run a program for the files it shows. */
+const PROGRAM_OPTIONS = /^--(?:ext-diff|textconv)(?:=|$)/
+
+/**
+ * Where the paths of a git line start in its arguments (the words after the program): the word after the first `--` of a subcommand that only shows what is in the
+ * repository. Null when the line has no such place: another subcommand (a name that is not one of them may be an alias, which runs what the user's settings say), a setting
+ * given on the line, or an option that has git run a program (an external diff, a conversion of the files).
+ */
+export function gitPathsFrom(arguments_: readonly string[]): number | null {
+  const { rest } = split(arguments_)
+  const globals = arguments_.length - rest.length
+  if (arguments_.slice(0, globals).some((word) => word === '-c' || word.startsWith('--config-env') || word.startsWith('--exec-path'))) return null
+  const subcommand = rest[0]
+  if (subcommand === undefined || !PATH_READERS.has(subcommand)) return null
+  const dashes = rest.indexOf('--', 1)
+  if (dashes === -1 || rest.slice(1, dashes).some((word) => PROGRAM_OPTIONS.test(word))) return null
+  return globals + dashes + 1
+}
