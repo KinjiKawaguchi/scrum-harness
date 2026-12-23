@@ -10,6 +10,7 @@ import { bracesExpanded, MOST_WORDS } from './spelled-names.ts'
 import { allCommands, effective, executedByFind, isInterpreter, SHELLS, TEXT_TOOLS, unwrap, WRITES_ANY, WRITES_LAST } from './command-reach.ts'
 import { includesOnDisk, isInsideOnDisk, isSameOnDisk, nameOf, onDisk } from './disk-names.ts'
 import { gitPathsFrom, gitSubcommand } from './git-commands.ts'
+import { checkTime, OutOfTime, startJudging, stopJudging } from './judging-time.ts'
 import { asUnknownProgram, canRenameTools, mayRunAKeptProgram, linkedProgramNamed, redefinesTrustedTool, renamesGuardedProgram } from './renamed-programs.ts'
 import { setsCodeLoading } from './loading-variables.ts'
 import { isSubstituted, type SimpleCommand } from './shell-words.ts'
@@ -121,15 +122,9 @@ function namesProtected(path: string): boolean {
   return literals.some((part) => STORE_NAMES.some((name) => includesOnDisk(part, name)) || part.split('/').some((segment) => isOneOnDisk(segment, PROTECTED_FILES)))
 }
 
-/** The longest a tool call is judged, in milliseconds: well inside the time the hook has (10 s), since a hook that runs out of it may let the call through. */
-const MOST_TIME = 3000
-/** Until when the call at hand is judged. Every word is read through `expanded` for each folder, which looks at it. */
-let judgedUntil = Number.POSITIVE_INFINITY
-class OutOfTime extends Error {}
-
 /** A word of a command as a path: `~`, `$HOME` and `$SCRUM_STATE_DIR` are what they stand for. A word with another variable in it is not read. */
 function expanded(word: string, p: Paths, cwd: string | null = null, reassigned: ReadonlySet<string> = NONE): string {
-  if (performance.now() > judgedUntil) throw new OutOfTime()
+  checkTime()
   const known = (name: string, value: string | null): ((text: string) => string) => (text) => (value === null || reassigned.has(name) ? text : text.replace(new RegExp(`\\$\\{?${name}\\}?`, 'g'), () => value))
   const home = reassigned.has('HOME') ? null : homedir()
   const steps = [
@@ -149,7 +144,7 @@ const UNTRACED = '\u0000untraced'
 /** The most folders a line may move among, and the most judgements (a part in a folder) made of one line: a line past either is refused, since it cannot be judged in the time a hook has. */
 const MOST_JUDGEMENTS = 10_000
 const MOST_FOLDERS = 64
-const TOO_LONG = 'it has more words and folders than can be judged in the time a hook has: split the line'
+const TOO_LONG = 'it has more words, folders or links than can be judged in the time a hook has (the guard ran out of it): split the line, or write the path out'
 /** The words of a line whose parts run again, or where they are called, not in the order the text has them: a loop, a function, a trap. */
 const RUNS_OUT_OF_ORDER = /\b(?:for|foreach|while|until|select|repeat|function|trap)\b|\(\s*\)/
 /** The variables the hook can tell the value of, that a line may set again before the command that uses them. */
@@ -644,7 +639,7 @@ function bashReason(source: string, p: Paths, scope: GuardScope, startCwd: strin
   let judgements = 0
   for (const [at, command] of commands.entries()) {
     // Each command after the first looks at the time, so that a line of many commands that each take a little is stopped, not only a word that takes long.
-    if (at > 0 && performance.now() > judgedUntil) throw new OutOfTime()
+    if (at > 0) checkTime()
     const inside = command.scope ?? []
     const earlier = possibleIn(inside)
     // A program given by a path is resolved in every folder the command may start in; where a folder is lost, nowhere.
@@ -708,14 +703,14 @@ function keysFileReason(files: readonly string[], scope: GuardScope): string | n
 /** The reason a tool call is refused, or null when it is not. */
 export function selfGuardReason(input: Record<string, unknown>, p: Paths, scope: GuardScope = { isStoreGuarded: true, keys: null }): string | null {
   known.clear()
-  judgedUntil = performance.now() + MOST_TIME
+  startJudging()
   try {
     return judged(input, p, scope)
   } catch (error) {
     if (error instanceof OutOfTime) return TOO_LONG
     throw error
   } finally {
-    judgedUntil = Number.POSITIVE_INFINITY
+    stopJudging()
   }
 }
 
