@@ -9,7 +9,7 @@ import { hasPattern, patternReaches } from './pattern-reach.ts'
 import { bracesExpanded, MOST_WORDS } from './spelled-names.ts'
 import { allCommands, effective, executedByFind, isInterpreter, SHELLS, TEXT_TOOLS, unwrap, WRITES_ANY, WRITES_LAST } from './command-reach.ts'
 import { gitSubcommand } from './git-commands.ts'
-import { linkedProgramNamed, redefinesTextTool, renamesGuardedProgram } from './renamed-programs.ts'
+import { linkedProgramNamed, redefinesTrustedTool, renamesGuardedProgram } from './renamed-programs.ts'
 import { setsCodeLoading } from './loading-variables.ts'
 import { isSubstituted, type SimpleCommand } from './shell-words.ts'
 import { changesOrRuns, isMerelyRead } from './code-reads.ts'
@@ -347,6 +347,13 @@ const CODE_PATTERNS: readonly RegExp[] = [PROTECTED_NAMES]
 /** The longest code an interpreter is given that is read: a longer one is refused without being read, since reading it takes time the hook does not have. */
 export const MOST_INTERPRETER_CODE = 32_768
 
+/** What the code of awk does to open a file of its own: a print or printf redirected or piped, a pipe into `getline`, or a call of `system`. A comparison (`$3 > 100`) or a pattern with a bar is not. */
+const AWK_OPENS_A_FILE = /\bprintf?\b[^;}\n]*[>|]|\|\s*getline|\bsystem\s*\(/
+
+/** Whether awk is given its program on its input (`-f -`, `-f /dev/stdin`). */
+const readsAwkCodeFromInput = (words: readonly string[]): boolean =>
+  /^[gmn]?awk$/.test(basename(words[0] ?? '')) && words.some((word, index) => (word === '-f' && ['-', '/dev/stdin'].includes(words[index + 1] ?? '')) || word === '-f-' || word === '--file=-' || word === '--file=/dev/stdin')
+
 /** The options of an interpreter that carry code in the command's own words, and the file a script is run from. */
 const CODE_OPTION = /^-[A-Za-z]*[ceEpr]$|^--(?:eval|command|print)$/
 const SCRIPT_FILE = /\.(?:py|js|mjs|cjs|ts|rb|pl|php|sh)$/
@@ -454,8 +461,9 @@ function writesTo(command: SimpleCommand, words: readonly string[], target: Targ
   const isNamed = (word: string): boolean => protectedWord(word) || target.spellings.some((spelling) => word.includes(spelling)) || (target.codePatterns ?? []).some((pattern) => pattern.test(word))
   // The code of awk opens files by its own redirections and pipes, and gawk can change a file in place.
   // A word of its code is looked at for the names a file has, not for a variable of its own (`$1`), which is a field.
-  const isNamedByAwk = (word: string): boolean => (isCodeWord(word) ? target.spellings.some((spelling) => word.includes(spelling)) || (target.codePatterns ?? []).some((pattern) => pattern.test(word)) : protectedWord(word))
-  if (/^[gmn]?awk$/.test(name)) return command.words.some(isNamedByAwk) && (rest.includes('inplace') || rest.filter(isCodeWord).some((word) => /[>|]|\bsystem\s*\(/.test(word)))
+  // A file can also be handed to its code as a variable (`-v name=file`, `name=file` among the operands, or in front of the command).
+  const isNamedByAwk = (word: string): boolean => (isCodeWord(word) ? target.spellings.some((spelling) => word.includes(spelling)) || (target.codePatterns ?? []).some((pattern) => pattern.test(word)) : protectedWord(word) || protectedWord(word.replace(/^[A-Za-z_]\w*=/, '')))
+  if (/^[gmn]?awk$/.test(name)) return command.words.some(isNamedByAwk) && (rest.includes('inplace') || rest.filter(isCodeWord).some((word) => AWK_OPENS_A_FILE.test(word)))
   if (isInterpreter(name)) {
     const code = rest.filter(isCodeWord)
     if (code.some((word) => word.length > MOST_INTERPRETER_CODE)) return true
@@ -525,7 +533,7 @@ function bashReason(source: string, p: Paths, scope: GuardScope, startCwd: strin
     (namesFileByInput ??= (PROTECTED_NAMES.test(source) || storeSpellings(p).some((spelling) => source.includes(spelling))) && isCodeOnInputBeyondReading(codeOnInput(commands)))
   const tools: KeyTools = { expand: (word) => { const path = expanded(word, p); return path.includes('$') ? null : path }, canonical, subcommand: agencySubcommand }
   const isGuardedSession = isRuntimeGuarded || scope.isStoreGuarded
-  if (isGuardedSession && redefinesTextTool(source, commands)) return 'it gives a name of the tools that only show text to a function or an alias, so that the name runs something else'
+  if (isGuardedSession && redefinesTrustedTool(source, commands)) return 'it gives the name of a tool the guard trusts to a function, an alias or a path, so that the name runs something else, in a line that names a program the guard keeps from agents'
   for (const command of commands) {
     // Where the working folder was when the command started: its own redirections are opened there, whatever it does to the folder.
     const before = isFolderUnknown ? UNTRACED : folderIn(command.scope ?? [])
@@ -542,7 +550,7 @@ function bashReason(source: string, p: Paths, scope: GuardScope, startCwd: strin
     if (keyReason !== null) return keyReason
     if (scope.project !== undefined && writesProject(command, words, scope.project, p, knownCwd)) return PROJECT_REASON
     if ((isRuntimeGuarded || scope.isStoreGuarded) && retargetsCommands(command.words)) return 'it changes what a name runs or how a command line is read, which ordinary work does not'
-    if (isGuardedSession && renamesGuardedProgram(words, source)) return 'it links, copies or moves a program the guard refuses, which would give it a name the guard does not know'
+    if (isGuardedSession && renamesGuardedProgram(words, source, before === UNTRACED ? null : before)) return 'it links, copies or moves a program the guard refuses, which would give it a name the guard does not know'
     if ((isRuntimeGuarded || scope.isStoreGuarded) && takesSubcommandFromInput(command.words)) return "its subcommand comes from its input, so it may be the runtime's or a signing call, which are refused"
     if (isRuntimeGuarded && runsRuntime(words, isExpanding)) return "it calls the harness's runtime command, which the node alone uses"
     if (isRuntimeGuarded && !isTextTool(words) && words.some((word) => SOCKET_TOOLS.has(basename(word))) && words.some((word) => word.includes('.runtime.so'))) return "it talks to the harness's runtime socket, which the node alone uses"
@@ -550,6 +558,7 @@ function bashReason(source: string, p: Paths, scope: GuardScope, startCwd: strin
     const signing = signingReason(words, isExpanding)
     if (signing !== null) return signing
     if (readsCodeFromInput(words) && inputNamesFile()) return CODE_REASON
+    if (readsAwkCodeFromInput(words) && (PROTECTED_NAMES.test(source) || storeSpellings(p).some((spelling) => source.includes(spelling))) && codeOnInput(commands).mustOnlyRead.some((one) => AWK_OPENS_A_FILE.test(one))) return CODE_REASON
     if (writesStore(command, words, p, before, false, reassigned)) return namesFileInCode(words) ? CODE_REASON : "it writes the harness's configuration or its message store"
     if (scope.refusesUnknownTargets === true && writesStore(command, words, p, before, true, reassigned)) return 'it writes to a path that a variable or a substitution decides, which can be any file: write the path out'
   }

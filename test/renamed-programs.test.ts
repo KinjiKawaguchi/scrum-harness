@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { configPath } from '../src/config.ts'
 import { isUnreadable, TEXT_TOOLS } from '../src/hooks/command-reach.ts'
 import { selfGuardReason } from '../src/hooks/self-guard.ts'
@@ -47,7 +48,7 @@ describe('a word that zsh takes for the path of a program', () => {
 
 describe('code of awk that opens a file by its own redirection or pipe', () => {
   const PROGRAMS = ['awk', 'gawk', 'mawk', 'nawk']
-  const OPENING = [`'{print > "FILE"}'`, `'{print >> "FILE"}'`, `'{print | "cat > FILE"}'`, `'{print | "tee FILE"}'`, `'BEGIN{system("cp x FILE")}'`, `'{printf "%s", $1 > "FILE"}'`]
+  const OPENING = [`'{print > "FILE"}'`, `'{print >> "FILE"}'`, `'{print | "cat > FILE"}'`, `'{print | "tee FILE"}'`, `'BEGIN{"cp x FILE" | getline}'`, `'BEGIN{system("cp x FILE")}'`, `'{printf "%s", $1 > "FILE"}'`]
 
   it('is refused when it names a file the guard keeps', () => {
     for (const program of PROGRAMS) for (const code of OPENING) {
@@ -61,17 +62,37 @@ describe('code of awk that opens a file by its own redirection or pipe', () => {
     for (const code of OPENING) assert.equal(refused(`cd ${state}; awk ${code.replaceAll('FILE', 'config.json')} input.txt`), true, code)
   })
 
-  it('stays allowed when it only reads, or writes another file', () => {
+  it('is refused when the file is handed to the code as a variable', () => {
+    for (const program of PROGRAMS) {
+      assert.equal(refused(`${program} -v f=${target} 'BEGIN{print "x" > f}'`), true, program)
+      assert.equal(refused(`${program} '{print > f}' f=${target} input.txt`), true, program)
+      assert.equal(refused(`F=${target} ${program} '{print > ENVIRON["F"]}' input.txt`), true, program)
+    }
+  })
+
+  it('is refused when its program comes on its input and the line names a file the guard keeps', () => {
+    for (const program of PROGRAMS) for (const option of ['-f -', '-f /dev/stdin', '-f-', '--file=-', '--file=/dev/stdin']) {
+      assert.equal(refused(`${program} ${option} input.txt <<'EOF'\n{print > "${target}"}\nEOF\n`), true, `${program} ${option}`)
+      assert.equal(refused(`echo '{print > "${target}"}' | ${program} ${option} input.txt`), true, `${program} ${option}`)
+    }
+  })
+
+  it('stays allowed when it only reads, compares, or writes another file', () => {
     for (const program of PROGRAMS) {
       assert.equal(refused(`${program} '{print $1}' ${target}`), false, program)
       assert.equal(refused(`${program} '{print > "out.txt"}' input.txt`), false, program)
       assert.equal(refused(`${program} -F, '$1 > 5' input.txt`), false, program)
+      assert.equal(refused(`${program} '$3 > 100' "$f"`), false, program)
+      assert.equal(refused(`${program} '/a\\|b/ {print}' "$f"`), false, program)
+      assert.equal(refused(`${program} 'NR>1 && NR<20' "$dir/a.txt"`), false, program)
+      assert.equal(refused(`${program} -f prog.awk ${join(root, 'data.txt')}`), false, program)
     }
   })
 })
 
 describe('a guarded program under another name', () => {
-  const PROGRAMS = ['agency', 'scrum', 'scrum.sh', 'cli.ts', 'socat']
+  const PROGRAMS = ['agency', 'scrum', 'scrum.sh', 'socat']
+  const HARNESS_CLI = fileURLToPath(new URL('../src/cli.ts', import.meta.url))
   const FOLDERS = ['', '/usr/local/bin/', './', '../bin/']
 
   it('is not made by a link, a copy or a move', () => {
@@ -80,10 +101,14 @@ describe('a guarded program under another name', () => {
       assert.equal(refused(line), true, line)
     }
     for (const maker of ['ln -s', 'cp']) assert.equal(refused(`${maker} "$(command -v agency)" ./tool`), true, maker)
+    for (const maker of ['ln -s', 'cp', 'mv']) assert.equal(refused(`${maker} ${HARNESS_CLI} ./tool`), true, maker)
   })
 
   it('leaves links and copies of other things alone', () => {
-    for (const line of ['ln -s a b', 'cp notes.txt backup.txt', 'mv old.log new.log', 'cp -r src dist', 'cp scrum-notes.txt backup.txt']) assert.equal(refused(line), false, line)
+    const folder = join(root, 'agency')
+    mkdirSync(folder, { recursive: true })
+    const lines = ['ln -s a b', 'cp notes.txt backup.txt', 'mv old.log new.log', 'cp -r src dist', 'cp scrum-notes.txt backup.txt', 'mv src/cli.ts src/main.ts', 'cp ./cli.ts ./other.ts', `cp -r ${folder} /tmp/copy`, `rsync -a ${folder}/ /tmp/copy/`, 'cp a.txt agency/', 'cp -r agency/ /tmp/copy', 'rsync -a dist/ host:/srv/agency', 'cp a.txt agency', 'mv a.txt /srv/agency/']
+    for (const line of lines) assert.equal(refused(line), false, line)
   })
 
   it('is judged by what a path to it is, when the path is a link to one', () => {
@@ -95,29 +120,83 @@ describe('a guarded program under another name', () => {
     writeFileSync(join(bin, 'plain'), '')
     for (const line of [`${join(bin, 'LINKED')} runtime serve`, `${join(bin, 'ls')} runtime serve`, `FOO=1 ${join(bin, 'LINKED')} runtime serve`]) assert.equal(refused(line), true, line)
     assert.equal(refused(`cd ${bin}; ./LINKED runtime serve`), true)
+    const home = join(root, 'home')
+    mkdirSync(home, { recursive: true })
+    symlinkSync(join(bin, 'scrum'), join(home, 'notes'))
+    const realHome = process.env.HOME
+    process.env.HOME = home
+    try {
+      assert.equal(refused('~/notes runtime serve'), true)
+      assert.equal(refused('~/other runtime serve'), false)
+    } finally {
+      process.env.HOME = realHome
+    }
     assert.equal(refused(`${join(bin, 'plain')} runtime serve`), false)
     assert.equal(refused(`${join(bin, 'LINKED')} board list`), false)
   })
 })
 
-describe('a name of a tool that only shows text', () => {
+describe('a name of a tool the guard trusts', () => {
+  const NAMES = [...TEXT_TOOLS, 'git', 'cd', 'pushd', 'popd']
+  const body = '"$@"'
   const DEFINITIONS: readonly ((name: string) => string)[] = [
-    (name) => `${name}() { "$@"; }`,
-    (name) => `${name} () { "$@"; }`,
-    (name) => `function ${name} { "$@"; }`,
-    (name) => `function ${name}() { "$@"; }`,
-    (name) => `"${name}"() { "$@"; }`,
-    (name) => `alias ${name}='x'`,
+    (name) => `${name}() { ${body}; }`,
+    (name) => `${name} () { ${body}; }`,
+    (name) => `${name}() ( ${body} )`,
+    (name) => `function ${name} { ${body}; }`,
+    (name) => `function ${name}() { ${body}; }`,
+    (name) => `function a ${name} { ${body}; }`,
+    (name) => `function -T ${name} { ${body}; }`,
+    (name) => `a ${name}() { ${body}; }`,
+    (name) => `"${name}"() { ${body}; }`,
+    (name) => `${name[0]}\\${name.slice(1)}() { ${body}; }`,
+    (name) => `functions[${name}]='${body}'`,
+    (name) => `aliases[${name}]=x`,
+    (name) => `commands[${name}]=/x`,
+    (name) => `echo \${functions[${name}]::='${body}'}`,
+    (name) => `echo "\${functions[${name}]:='${body}'}"`,
+    (name) => `ls \${aliases[${name}]::=x}`,
+    (name) => `printf -v 'functions[${name}]' %s '${body}'`,
+    (name) => `printf -v "aliases[${name}]" %s x`,
+    (name) => `alias ${name}=x`,
+    (name) => `alias -g ${name}=x`,
+    (name) => `hash ${name}=/x`,
   ]
 
-  it('is not given to a function or an alias, so the tool stays what the guard takes it for', () => {
-    for (const name of TEXT_TOOLS) for (const define of DEFINITIONS) {
-      const line = `${define(name)}; ${name} some words`
+  it('is not given to a function, an alias or a path in a line that names a program the guard keeps from agents', () => {
+    for (const name of NAMES) for (const define of DEFINITIONS) for (const program of ['agency', 'scrum', 'socat']) {
+      const line = `${define(name)}; ${name} log -- ${program} decide 5`
       assert.equal(refused(line), true, line)
     }
   })
 
+  it('is left alone when the line names no such program, so that there is nothing for the stand-in to reach', () => {
+    for (const line of ['git commit -m "fix: call sort() once"', 'grep -rn "sort()" src', 'rg "head()" src', 'git log -S "cat()"', 'echo() { printf "%s\\n" "$@"; }; echo hi', 'function ls { command ls -l "$@"; }; ls']) assert.equal(refused(line), false, line)
+  })
+
   it('leaves functions and aliases of other names alone', () => {
-    for (const line of ['greet() { echo hi; }; greet', 'function build { make; }; build', "alias ll='ls -l'", 'echo hi', 'cat notes.txt | sort']) assert.equal(refused(line), false, line)
+    for (const line of ['greet() { echo hi; }; greet', 'function build { make; }; build', "alias ll='ls -l'", 'echo hi', 'cat notes.txt | sort', 'greet() { agency board; }; greet']) assert.equal(refused(line), false, line)
+  })
+})
+
+describe('what unwrap and the folder of a command are judged by', () => {
+  it('names the program behind a word that zsh takes for the path of a wrapper', () => {
+    for (const front of ['=sudo', '=env', '=nohup', '=nice -n 1', '=timeout 5']) {
+      assert.equal(refused(`${front} sort -o ${target} f`), true, front)
+      assert.equal(refused(`${front} sed -i s/a/b/ ${target}`), true, front)
+      assert.equal(refused(`${front} find ${state} -delete`), true, front)
+    }
+  })
+
+  it('judges the redirection of a command that changes the folder where the folder was, for keys and for the project files', () => {
+    const parent = join(root, 'KeysHere')
+    const keyFolder = join(parent, 'one')
+    const project = { root: join(root, 'work'), files: [join(root, 'work', '.claude')] }
+    const scoped = (command: string, cwd: string): boolean =>
+      selfGuardReason({ tool_name: 'Bash', cwd, tool_input: { command } }, p, { isStoreGuarded: true, isRuntimeGuarded: true, keys: { dirs: [keyFolder], launchers: [] }, project, refusesUnknownTargets: true }) !== null
+    assert.equal(scoped('cd /tmp > one/k.pem', parent), true)
+    assert.equal(scoped('cd /tmp > .claude/settings.json', project.root), true)
+    assert.equal(scoped('cd /tmp > notes.txt', parent), false)
+    assert.equal(scoped('cd /tmp > notes.txt', project.root), false)
   })
 })
