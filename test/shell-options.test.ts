@@ -40,6 +40,29 @@ describe('a shell told to run a string, with options in front of it', () => {
   })
 })
 
+describe('a shell whose string may not be there, or that reads its input as well', () => {
+  const CALLS_ON_INPUT = CALLS.map((call) => `<<< '${call}'`)
+  it('is judged as a shell that reads its input when the option may take a name, or the string is left to come', () => {
+    for (const lead of ['xargs -0', 'xargs', 'env', 'nice']) for (const shell of ['bash', 'sh', 'zsh', 'dash']) for (const input of CALLS_ON_INPUT) {
+      // The letters behind an o may be the name of an option, so the string may not be there: the shell may read its input.
+      for (const options of ['-Oc extglob', '-co errexit', '-oc errexit']) assert.equal(refuses(`${lead} ${shell} ${options} ${input}`), true, `${lead} ${shell} ${options}`)
+    }
+    // The string is left to come from xargs, and what the shell is given on its input is the string.
+    for (const lead of ['xargs', 'xargs -0']) for (const input of CALLS_ON_INPUT) assert.equal(refuses(`${lead} bash -c ${input}`), true, `${lead} bash -c`)
+  })
+
+  it('is judged as a shell that reads its input when an s stands among the options, as dash takes it', () => {
+    for (const options of ['-cs', '-sc', '-csx', '-xcs']) for (const input of CALLS_ON_INPUT) {
+      const line = `dash ${options} true ${input}`
+      assert.equal(refuses(line), true, line)
+    }
+  })
+
+  it('leaves a shell that has its string, and no input of its own, as it was', () => {
+    for (const line of ["bash -c 'echo hi'", "sh -cx 'ls -l'", "dash -c 'true'", "bash -Oc extglob 'ls'"]) assert.equal(refuses(line), false, line)
+  })
+})
+
 describe('env told to split a string', () => {
   it('is read with the letter alone, behind others, or with the string stuck to it', () => {
     for (const flag of ['-S', '-vS', '-iS', '-v -S', '-0S']) for (const call of CALLS) {

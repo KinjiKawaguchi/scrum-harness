@@ -274,7 +274,11 @@ function handedOn(command: SimpleCommand, depth: number): readonly SimpleCommand
   const viaEnv = [...(isAnyShellFilled ? [UNREAD] : []), ...(string === null ? [] : innerOf(string)), ...(flockString === null ? [] : innerOf(flockString))]
   if (SHELLS.has(name)) {
     const strings = shellStrings(arguments_)
-    if (strings.length > 0 && !arguments_.slice(0, strings[0]).some(isSubstitutedFile)) return [...viaEnv, ...strings.flatMap((at) => (arguments_[at] === undefined ? [] : unlessDynamic(inner(arguments_[at] as string))))]
+    const asStrings = strings.flatMap((at) => unlessDynamic(inner(arguments_[at] as string)))
+    // Whether the string is there for certain: not where the letters behind an `o` may be the name of an option (`-onoclobber`), nor with an `s`, which dash puts before the `c`, nor where it is left to come (from `xargs`). The shell may read its input then.
+    const isCertain = !arguments_.slice(0, strings.at(-1)).some((word) => /^-[A-Za-z]*(?:s|[oO][A-Za-z])/.test(word)) && !shellStrings([...arguments_, 'next']).includes(arguments_.length)
+    if (strings.length > 0 && isCertain && !arguments_.slice(0, strings[0]).some(isSubstitutedFile)) return [...viaEnv, ...asStrings]
+    viaEnv.push(...asStrings)
     return [...viaEnv, ...(readsItsInput(arguments_) || command.inputs !== undefined || arguments_.some(isSubstitutedFile) ? [UNREAD] : [])]
   }
   if (name === 'find') return [...viaEnv, ...again(executedByFind(words))]
