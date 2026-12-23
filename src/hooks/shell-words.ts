@@ -225,20 +225,44 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
       if (!isQuoted) readExpansions(body.join('\n'))
     }
   }
-  const readDouble = (): void => {
+  /** The text between double quotes up to `close`: the quote that ends it, or the brace of a parameter that stands in it, whose own quotes open and close inside it. */
+  const readDouble = (close: '"' | '}' = '"'): void => {
     reader.index += 1
     hasWord = true
-    while (reader.index < source.length && source[reader.index] !== '"') {
+    while (reader.index < source.length && source[reader.index] !== close) {
       const c = source[reader.index] as string
       if (c === '$') {
         const behind = skipContinued(source, reader.index + 1)
-        // bash takes `$`, a continued line and `(` for a substitution and zsh does not, so where the quote ends is not the same: the line is not read.
-        if (behind > reader.index + 1 && source[behind] === '(') {
+        const isPair = source[behind] === '$'
+        const opened = source[isPair ? skipContinued(source, behind + 1) : behind]
+        // The shells do not agree on a `$`, a continued line and a `(` or `{`, nor on the same behind `$$`, so where the quote ends is not the same: the line is not read.
+        if ((behind > reader.index + 1 || isPair) && (opened === '(' || opened === '{')) {
           reader.isTooDeep = true
           reader.index = source.length
           return
         }
         reader.index = behind - 1
+        if (isPair) {
+          word += '$$'
+          reader.index += 2
+          continue
+        }
+      }
+      if (close === '}' && c === '"') {
+        readDouble()
+        continue
+      }
+      if (close === '}' && c === "'") {
+        // A single quote in it stands for itself to one shell and quotes to another: it is read only where that makes no difference.
+        const end = source.indexOf("'", reader.index + 1)
+        if (end === -1 || /["'}`$\\]/.test(source.slice(reader.index + 1, end))) {
+          reader.isTooDeep = true
+          reader.index = source.length
+          return
+        }
+        word += source.slice(reader.index, end + 1)
+        reader.index = end + 1
+        continue
       }
       if (c === '\\') {
         // The shell takes a backslash and the line break behind it out, also between double quotes.
@@ -259,8 +283,22 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
         if ((c === '$' && (source[reader.index + 1] === '@' || source[reader.index + 1] === '*')) || ((c === '@' || c === '*') && word.endsWith('['))) isWordExpanding = true
         word += c
         reader.index += 1
+        if (c === '$' && source[reader.index] === '{') {
+          if (reader.depth >= MOST_DEPTH) {
+            reader.isTooDeep = true
+            reader.index = source.length
+            return
+          }
+          reader.depth += 1
+          word += '{'
+          readDouble('}')
+          word += '}'
+          reader.depth -= 1
+        }
       }
     }
+    // A parameter that does not end is not read to an end by any shell.
+    if (close === '}' && reader.index >= source.length) reader.isTooDeep = true
     reader.index += 1
   }
   const readBacktick = (): void => {
@@ -300,6 +338,14 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
           return
         }
         reader.index = behind - 1
+      }
+      if ((c === '<' || c === '>' || c === '=') && close === '}') {
+        const behind = skipContinued(source, reader.index + 1)
+        if (behind > reader.index + 1 && source[behind] === '(') {
+          reader.isTooDeep = true
+          reader.index = source.length
+          return
+        }
       }
       const next = source[reader.index + 1]
       if (c === '\\') {
@@ -378,6 +424,7 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
 
   while (reader.index < source.length) {
     const c = source[reader.index] as string
+    if (c === '$') reader.index = skipContinued(source, reader.index + 1) - 1
     const next = source[reader.index + 1]
     // An `&` followed by a `>` (also across a line continued with a backslash) makes the operator `&>`.
     const afterAmpersand = c === '&' ? skipContinued(source, reader.index + 1) : reader.index + 1
