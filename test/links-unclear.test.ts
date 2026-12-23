@@ -143,7 +143,23 @@ describe('a link that the line leads to in a longer way', () => {
 
   it('is refused where a copy whose source is not shown is run by a shell, by its name, or as a copy of the copy', () => {
     allRefused(['cp "$S" t; sh t decide 5', 'cp "$S" t; . ./t decide 5', 'cp "$S" t; PATH=.:$PATH; t decide 5', 'cp "$S" t; cp t u; ./u decide 5', 'cp "$S" t; cd ./t; ./t decide 5', 'ditto "$S" t; ./t decide 5', 'link "$S" t; ./t decide 5', 'find "$S" -exec cp {} t \\;; ./t decide 5', 'echo "$S" | xargs -I@ cp @ t; ./t decide 5'], clean)
-    allRefused(['cp "$S" t; T=t; ./$T decide 5', 'cp "$S" t; ./? decide 5', 'cp "$S" T1; sh t1 decide 5', 'dd if="$S" of=t bs=1k; sh t decide 5', 'cp "$S" t; /usr/bin/find . -name t -exec {} decide 5 \\;', 'cp "$S" t; ./x decide 5'], clean)
+    allRefused(['cp "$S" t; T=t; ./$T decide 5', 'cp "$S" t; ./? decide 5', 'dd if="$S" of=t bs=1k; sh t decide 5', 'cp "$S" t; /usr/bin/find . -name t -exec {} decide 5 \\;', 'cp "$S" t; ./x decide 5'], clean)
+  })
+
+  it('is refused where the copy is run in other letters, on a disk that takes them for the same name', { skip: process.platform !== 'darwin' }, () => {
+    allRefused(['cp "$S" T1; sh t1 decide 5'], clean)
+  })
+
+  it('is refused where an assignment stands in front of the program that runs it', () => {
+    allRefused(['f+=x', 'f+=a/b', 'f=1 g+=2', 'a[0]=x', 'a[0]+=x'].map((front) => `cp "$S" t; ${front} ./t decide 5`), clean)
+  })
+
+  it('is refused where a program runs the copy, also when a `cd` names it as a folder', () => {
+    allRefused(['cp "$S" t; cd ./t; echo decide 5 | xargs ./t', 'cp "$S" t; false && cd ./t; echo decide 5 | xargs -n9 ./t', 'cp "$S" t; echo decide 5 | xargs ./t; pushd ./t'], clean)
+  })
+
+  it('is allowed where the line only sets a variable or goes to a folder beside the copy', () => {
+    for (const line of ['f=x; f+=a/b; cp "$S" t', 'a[0]=x/y; cp "$S" t', 'cd ./sub && cp "$S" t', 'pushd ./sub; cp "$S" t']) assert.equal(refused(line, clean), false, line)
   })
 })
 
