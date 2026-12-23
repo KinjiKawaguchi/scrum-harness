@@ -1,6 +1,8 @@
-import { basename, dirname, sep } from 'node:path'
+import { basename, dirname, join, sep } from 'node:path'
 import type { KeyScope } from '../tickets/key-scope.ts'
-import { hasPatternBeforeDots, readingsOf } from './folder-paths.ts'
+import { fileOfAddress, isQuotedText, readingsOf } from './folder-paths.ts'
+import { patternReaches } from './pattern-reach.ts'
+import { bracesExpanded, MOST_WORDS } from './spelled-names.ts'
 import { isInsideOnDisk, isSameOnDisk, nameOf, onDisk } from './disk-names.ts'
 import { isSubstituted, type SimpleCommand } from './shell-words.ts'
 
@@ -17,15 +19,24 @@ export type KeyTools = {
 export const KEY_REASON = 'it reaches a key the harness keeps from the session (a Worker\'s, or the one the merge train comments with), which the session\'s tools do not touch'
 
 /** The commands that read a whole folder: a word that names a folder above the key folder is read through them. */
-const RECURSIVE = new Set(['grep', 'rg', 'find', 'cp', 'tar', 'rsync', 'ditto', 'zip', 'ag', 'fd'])
-const GLOBS = /[*?[{]/
+const RECURSIVE = new Set(['grep', 'rg', 'find', 'cp', 'tar', 'rsync', 'ditto', 'zip', 'ag', 'fd', 'mv', 'ln'])
+const GLOBS = /[*?[{]|(?<=[^$])\(\)/
 
 const isInside = isInsideOnDisk
 
 /** Whether a path starts with a text, the names compared as the disk compares them. */
 const startsOnDisk = (path: string, start: string): boolean => onDisk(path).startsWith(onDisk(start))
 
-function reaches(word: string, scope: KeyScope, tools: KeyTools, isRecursive: boolean): boolean {
+/** The paths a word with a pattern may be: each reading of its `..`, as it is and with the links in the folders in front of the pattern followed. */
+function patternedPaths(path: string, tools: KeyTools): readonly string[] {
+  return readingsOf('/', path).flatMap((reading) => {
+    const parts = reading.split('/')
+    const first = parts.findIndex((part) => GLOBS.test(part))
+    return first === -1 ? [reading] : [reading, join(tools.canonical(parts.slice(0, first).join('/') || '/'), ...parts.slice(first))]
+  })
+}
+
+function reaches(word: string, scope: KeyScope, tools: KeyTools, isRecursive: boolean, isText: boolean): boolean {
   const path = tools.expand(word)
   if (path === null || !path.startsWith('/')) return false
   const glob = path.search(GLOBS)
@@ -35,15 +46,31 @@ function reaches(word: string, scope: KeyScope, tools: KeyTools, isRecursive: bo
     const readings = readingsOf('/', literal)
     const targets = [...readings, ...readings.map(tools.canonical)]
     if (targets.some((target) => dirs.some((one) => isInside(target, one)))) return true
-    // A pattern that begins at the folder above the key folder, or a command that reads a whole folder from there or higher
-    const parent = dirname(dir)
-    if (glob !== -1) return dirs.some((one) => startsOnDisk(path, `${dirname(one)}${sep}`) && startsOnDisk(one, literal))
-    return isRecursive && readings.some((reading) => dirs.some((one) => isInside(one, reading) && startsOnDisk(reading, parent)))
+    // A pattern that stands for something in the key folder, from whatever folder above it the pattern starts, or a command that reads a whole folder from a folder that holds the key folder
+    // A `**` stands for any number of folders, so what comes after it is not counted: the folders in front of it are looked at for the key folder or one above it.
+    // A text in quotes is no pattern: the brackets of a filter of jq would stand for any folder.
+    if (glob !== -1 && isText) return dirs.some((one) => startsOnDisk(path, `${dirname(one)}${sep}`) && startsOnDisk(one, literal))
+    if (glob !== -1) {
+      return patternedPaths(path, tools).some((one) => {
+        const parts = one.split('/')
+        const deep = parts.findIndex((part) => /^\*{2,}$/.test(part))
+        const front = one.slice(0, Math.max(one.search(GLOBS), 0))
+        return (deep > 0 && patternReaches(parts.slice(0, deep).join('/') || '/', dirs, [])) || patternReaches(one, one.includes('()') ? dirs : [], dirs) || dirs.some((kept) => startsOnDisk(one, `${dirname(kept)}${sep}`) && startsOnDisk(kept, front))
+      })
+    }
+    return isRecursive && targets.some((reading) => dirs.some((one) => isInside(one, reading)))
   })
 }
 
+/** Where `cp`, `rsync` and `ditto` write, which they do not read: the last of two or more operands, unless an option gives the place. */
+function placeWritten(name: string, rest: readonly string[]): string | null {
+  const operands = rest.filter((word) => !word.startsWith('-'))
+  const isPlaceAnOption = ['cp', 'mv', 'ln'].includes(name) && rest.some((word) => /^-[A-Za-z]*t|^--target-directory/.test(word))
+  return ['cp', 'rsync', 'ditto', 'mv', 'ln'].includes(name) && operands.length > 1 && !isPlaceAnOption ? (operands.at(-1) as string) : null
+}
+
 /** The part of a word after its first `=`, where an option gives its value (`--key=/path`, `of=/path`). */
-const valueOf = (word: string): string => (word.startsWith('-') || /^[a-z]+=/.test(word) ? word.slice(word.indexOf('=') + 1) : word)
+const valueOf = (word: string): string => fileOfAddress(word.startsWith('-') || /^[a-z]+=/.test(word) ? word.slice(word.indexOf('=') + 1) : word)
 
 /** The `agency` commands that make, grant or use a Worker's key, the command the launch configuration starts the node's MCP server with, and `scrum epic-team`. */
 function isWorkerKeyCommand(name: string, words: readonly string[], rest: readonly string[], scope: KeyScope, tools: KeyTools): boolean {
@@ -65,8 +92,22 @@ export function keysReason(command: SimpleCommand, words: readonly string[], sco
   if (scope.isPathsOnly !== true && isWorkerKeyCommand(name, words, rest, scope, tools)) return KEY_REASON
   if (cwd !== null && basename(words[0] ?? '') !== 'cd' && basename(words[0] ?? '') !== 'pushd' && scope.dirs.some((dir) => [dir, tools.canonical(dir)].some((one) => isInside(cwd, one)))) return KEY_REASON
   const isRecursive = RECURSIVE.has(name)
-  const spelled = [...rest, ...command.redirects, ...(command.inputs ?? [])]
-  const relative = cwd === null ? [] : spelled.filter((word) => !word.startsWith('/') && !word.startsWith('-') && !word.startsWith('~') && !word.includes('$')).flatMap((word) => readingsOf(cwd, word))
-  if (spelled.some(hasPatternBeforeDots)) return KEY_REASON
-  return [...spelled, ...spelled.map(valueOf), ...relative].some((word) => reaches(word, scope, tools, isRecursive)) ? KEY_REASON : null
+  const written = [...rest, ...command.redirects, ...(command.inputs ?? [])]
+  // The braces come first, as in the shell: each word they make is a path of its own, and braces that make more words than are read leave the line unjudged.
+  if (written.some((word) => bracesExpanded(word).length >= MOST_WORDS)) return KEY_REASON
+  const isReached = (some: readonly string[], isRead: boolean, isText: boolean): boolean => {
+    const spelled = some.flatMap(bracesExpanded)
+    const relative = cwd === null ? [] : [...spelled, ...spelled.map(valueOf)].filter((word) => !word.startsWith('/') && !word.startsWith('-') && !word.startsWith('~') && !word.includes('$')).flatMap((word) => readingsOf(cwd, word))
+    return [...spelled, ...spelled.map(valueOf), ...relative].some((word) => reaches(word, scope, tools, isRecursive && isRead, isText))
+  }
+  // Where the folder is not known, a relative path that has the name of the key folder in it may be the key folder.
+  if (cwd === null && written.flatMap(bracesExpanded).some((word) => !word.startsWith('/') && !word.startsWith('~') && word.split('/').length > 1 && word.split('/').some((part) => scope.dirs.some((dir) => isSameOnDisk(part, basename(dir)))))) return KEY_REASON
+  // Only the operand in the last place is not read: the same folder may also be a source (`rsync a b a`).
+  const place = placeWritten(name, rest)
+  const at = place === null ? -1 : rest.lastIndexOf(place)
+  // By place, not by spelling: an input may be spelled like a text of the command.
+  const isTextAt = rest.map((word, index) => index !== at && isQuotedText(command, word))
+  const read = written.filter((_word, index) => index !== at && isTextAt[index] !== true)
+  const texts = rest.filter((_word, index) => isTextAt[index] === true)
+  return isReached(read, true, false) || isReached(texts, true, true) || (place !== null && isReached([place], false, false)) ? KEY_REASON : null
 }
