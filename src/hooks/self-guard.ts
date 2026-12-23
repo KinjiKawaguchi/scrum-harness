@@ -1,17 +1,17 @@
-import { existsSync, realpathSync } from 'node:fs'
+import { existsSync, readlinkSync, realpathSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, join, resolve, sep } from 'node:path'
 import { configPath } from '../config.ts'
 import type { Paths } from '../store.ts'
 import type { KeyScope } from '../tickets/key-scope.ts'
 import { KEY_REASON, keysReason, type KeyTools } from './key-guard.ts'
-import { hasPattern, patternReaches } from './pattern-reach.ts'
+import { GROUP, hasPattern, patternReaches } from './pattern-reach.ts'
 import { bracesExpanded, MOST_WORDS } from './spelled-names.ts'
 import { allCommands, effective, executedByFind, isInterpreter, SHELLS, TEXT_TOOLS, unwrap, WRITES_ANY, WRITES_LAST } from './command-reach.ts'
 import { includesOnDisk, isInsideOnDisk, isSameOnDisk, nameOf, onDisk } from './disk-names.ts'
 import { gitPathsFrom, gitSubcommand } from './git-commands.ts'
 import { checkTime, OutOfTime, startJudging, stopJudging } from './judging-time.ts'
-import { hasPatternBeforeDots, readingsOf, resolved } from './folder-paths.ts'
+import { foldersOfOptions, hasPatternBeforeDots, readingsOf, resolved } from './folder-paths.ts'
 import { asUnknownProgram, canRenameTools, mayRunAKeptProgram, linkedProgramNamed, redefinesTrustedTool, renamesGuardedProgram } from './renamed-programs.ts'
 import { setsCodeLoading } from './loading-variables.ts'
 import { isSubstituted, type SimpleCommand } from './shell-words.ts'
@@ -46,7 +46,7 @@ const SOCKET_TOOLS = new Set(['nc', 'ncat', 'socat', 'curl', 'python', 'python3'
 /** Tools whose output flag names the file they write, with the flags: `sort -o f`, `--output=f`, `-of`. */
 const OUTPUT_FLAGS: ReadonlyMap<string, readonly string[]> = new Map([
   ['sort', ['-o', '--output']],
-  ['git', ['-o', '--output']],
+  ['git', ['-o', '--output', '--file', '-f']],
   ['gpg', ['-o', '--output']],
   ['openssl', ['-out']],
   ['zip', []],
@@ -66,8 +66,31 @@ function canonical(path: string): string {
   known.set(path, real)
   return real
 }
+/** Where a link leads when what it leads to is not there yet: a write to it makes that file. The path itself where it is not a link, or where its target is there (a real path is found from that). */
+function followedWhereDangling(path: string): string {
+  let at = path
+  for (let hops = 0; hops < 40; hops += 1) {
+    let target: string
+    try {
+      target = readlinkSync(at)
+    } catch {
+      return at
+    }
+    if (existsSync(at)) return at
+    const folder = dirname(at)
+    let real = folder
+    try {
+      real = realpathSync(folder)
+    } catch {
+      // A folder that is not there is read as text.
+    }
+    at = resolved(real, target)
+  }
+  return at
+}
+
 function canonicalNow(path: string): string {
-  let existing = resolved(process.cwd(), path)
+  let existing = followedWhereDangling(resolved(process.cwd(), path))
   const rest: string[] = []
   while (!existsSync(existing) && dirname(existing) !== existing) {
     rest.unshift(basename(existing))
@@ -148,6 +171,7 @@ const UNTRACED = '\u0000untraced'
 /** The most folders a line may move among, and the most judgements (a part in a folder) made of one line: a line past either is refused, since it cannot be judged in the time a hook has. */
 const MOST_JUDGEMENTS = 10_000
 const MOST_FOLDERS = 64
+const REASON_PATTERN_BEFORE_DOTS = 'it has a pattern, braces or a group in front of `..`, and where the disk goes up from cannot be told: write the folder out'
 const TOO_LONG = 'it has more words, folders or links than can be judged in the time a hook has (the guard ran out of it): split the line, or write the path out'
 /** The words of a line whose parts run again, or where they are called, not in the order the text has them: a loop, a function, a trap. */
 const RUNS_OUT_OF_ORDER = /\b(?:for|foreach|while|until|select|repeat|function|trap)\b|\(\s*\)/
@@ -170,7 +194,6 @@ function reassignedIn(commands: readonly SimpleCommand[]): ReadonlySet<string> {
 function isProtectedWord(word: string, p: Paths, cwd: string | null = null, refusesUnknownTargets = false, reassigned: ReadonlySet<string> = NONE): boolean {
   const path = expanded(word.replace(/^of=/, ''), p, cwd, reassigned)
   if (path.includes('$')) return namesProtected(path) || refusesUnknownTargets
-  if (hasPatternBeforeDots(path)) return true
   if (hasPattern(path) && patternIsGuarded(path, p, cwd)) return true
   // What stands in front of a group is judged as a path of its own too, where the working folder is not known as well.
   const group = path.indexOf('()')
@@ -299,7 +322,7 @@ function movedTo(raw: readonly string[], words: readonly string[], p: Paths, cwd
   const target = nonOptions(words.slice(1))[0]
   if (target === undefined) return name === 'cd' ? homedir() : cwd
   const path = expanded(target, p, cwd)
-  if (path.includes('$')) return UNTRACED
+  if (path.includes('$') || hasPattern(path)) return UNTRACED
   if (path.startsWith('/')) return resolve(path)
   return cwd === null || cwd === UNTRACED ? cwd : resolve(cwd, path)
 }
@@ -645,9 +668,14 @@ function bashReason(source: string, p: Paths, scope: GuardScope, startCwd: strin
   const isRenaming = isGuardedSession && canRenameTools(source, commands)
   if (isGuardedSession && redefinesTrustedTool(source, commands)) return 'it gives the name of a tool the guard trusts to a function, an alias or a path, so that the name runs something else, in a line that names a program the guard keeps from agents'
   let judgements = 0
+  // The reader keeps a group in parentheses as a word of its own, `()`, and what follows it as a command of its own: a group and a `..` in one line cannot be told apart from a way up.
+  const isGroupedWay = (scope.isStoreGuarded || scope.keys != null) && commands.some((one) => one.words.some((word) => word.includes(GROUP))) && commands.some((one) => one.words.some((word) => word.split('/').includes('..')))
+  if (isGroupedWay) return REASON_PATTERN_BEFORE_DOTS
   for (const [at, command] of commands.entries()) {
     // Each command after the first looks at the time, so that a line of many commands that each take a little is stopped, not only a word that takes long.
     if (at > 0) checkTime()
+    // Where the folders in front of a `..` are a pattern, braces or a group, the disk goes up from a place that cannot be told from the text.
+    if ((scope.isStoreGuarded || scope.keys != null) && [...command.words, ...command.redirects, ...(command.inputs ?? [])].some(hasPatternBeforeDots)) return REASON_PATTERN_BEFORE_DOTS
     const inside = command.scope ?? []
     const earlier = possibleIn(inside)
     // A program given by a path is resolved in every folder the command may start in; where a folder is lost, nowhere.
@@ -666,7 +694,9 @@ function bashReason(source: string, p: Paths, scope: GuardScope, startCwd: strin
     const every = [...new Set([...earlier, ...reached, ...(cwd === null ? [] : [cwd])])]
     if (every.length > MOST_FOLDERS) return 'it moves among more folders than the guard can follow: split the line'
     possible.set(inside.join('/'), every)
-    const judgedIn = [...new Set([cwd, ...every])]
+    // A folder that an option gives (`env -C`, `git -C`, `tar -C`) is a folder the relative paths of the command may be read from, too.
+    const givenByOptions = cwd === null || cwd === UNTRACED ? [] : foldersOfOptions(command.words).filter((one) => !one.includes('$')).map((one) => resolved(cwd, one))
+    const judgedIn = [...new Set([cwd, ...every, ...givenByOptions])]
     // The key check, the worktree check and the copy check are made in every folder the store check is: where the folder is lost they are made with none, and in the last one known.
     judgements += judgedIn.length * (command.words.length + command.redirects.length)
     if (judgedIn.length > 1 && judgements > MOST_JUDGEMENTS) return TOO_LONG

@@ -1,6 +1,8 @@
 import { basename, dirname, sep } from 'node:path'
 import type { KeyScope } from '../tickets/key-scope.ts'
-import { hasPatternBeforeDots, readingsOf } from './folder-paths.ts'
+import { fileOfAddress, readingsOf } from './folder-paths.ts'
+import { patternReaches } from './pattern-reach.ts'
+import { bracesExpanded, MOST_WORDS } from './spelled-names.ts'
 import { isInsideOnDisk, isSameOnDisk, nameOf, onDisk } from './disk-names.ts'
 import { isSubstituted, type SimpleCommand } from './shell-words.ts'
 
@@ -35,15 +37,17 @@ function reaches(word: string, scope: KeyScope, tools: KeyTools, isRecursive: bo
     const readings = readingsOf('/', literal)
     const targets = [...readings, ...readings.map(tools.canonical)]
     if (targets.some((target) => dirs.some((one) => isInside(target, one)))) return true
-    // A pattern that begins at the folder above the key folder, or a command that reads a whole folder from there or higher
-    const parent = dirname(dir)
-    if (glob !== -1) return dirs.some((one) => startsOnDisk(path, `${dirname(one)}${sep}`) && startsOnDisk(one, literal))
-    return isRecursive && readings.some((reading) => dirs.some((one) => isInside(one, reading) && startsOnDisk(reading, parent)))
+    // A pattern that stands for something in the key folder, from whatever folder above it the pattern starts, or a command that reads a whole folder from a folder that holds the key folder
+    // A `**` stands for any number of folders, so what comes after it is not counted: the folders in front of it are looked at for the key folder or one above it.
+    const deep = path.split('/').findIndex((part) => /^\*{2,}$/.test(part))
+    if (deep > 0 && patternReaches(path.split('/').slice(0, deep).join('/') || '/', dirs, [])) return true
+    if (glob !== -1) return patternReaches(path, [], dirs) || dirs.some((one) => startsOnDisk(path, `${dirname(one)}${sep}`) && startsOnDisk(one, literal))
+    return isRecursive && readings.some((reading) => dirs.some((one) => isInside(one, reading)))
   })
 }
 
 /** The part of a word after its first `=`, where an option gives its value (`--key=/path`, `of=/path`). */
-const valueOf = (word: string): string => (word.startsWith('-') || /^[a-z]+=/.test(word) ? word.slice(word.indexOf('=') + 1) : word)
+const valueOf = (word: string): string => fileOfAddress(word.startsWith('-') || /^[a-z]+=/.test(word) ? word.slice(word.indexOf('=') + 1) : word)
 
 /** The `agency` commands that make, grant or use a Worker's key, the command the launch configuration starts the node's MCP server with, and `scrum epic-team`. */
 function isWorkerKeyCommand(name: string, words: readonly string[], rest: readonly string[], scope: KeyScope, tools: KeyTools): boolean {
@@ -65,8 +69,10 @@ export function keysReason(command: SimpleCommand, words: readonly string[], sco
   if (scope.isPathsOnly !== true && isWorkerKeyCommand(name, words, rest, scope, tools)) return KEY_REASON
   if (cwd !== null && basename(words[0] ?? '') !== 'cd' && basename(words[0] ?? '') !== 'pushd' && scope.dirs.some((dir) => [dir, tools.canonical(dir)].some((one) => isInside(cwd, one)))) return KEY_REASON
   const isRecursive = RECURSIVE.has(name)
-  const spelled = [...rest, ...command.redirects, ...(command.inputs ?? [])]
-  const relative = cwd === null ? [] : spelled.filter((word) => !word.startsWith('/') && !word.startsWith('-') && !word.startsWith('~') && !word.includes('$')).flatMap((word) => readingsOf(cwd, word))
-  if (spelled.some(hasPatternBeforeDots)) return KEY_REASON
+  const written = [...rest, ...command.redirects, ...(command.inputs ?? [])]
+  // The braces come first, as in the shell: each word they make is a path of its own, and braces that make more words than are read leave the line unjudged.
+  if (written.some((word) => bracesExpanded(word).length >= MOST_WORDS)) return KEY_REASON
+  const spelled = written.flatMap(bracesExpanded)
+  const relative = cwd === null ? [] : [...spelled, ...spelled.map(valueOf)].filter((word) => !word.startsWith('/') && !word.startsWith('-') && !word.startsWith('~') && !word.includes('$')).flatMap((word) => readingsOf(cwd, word))
   return [...spelled, ...spelled.map(valueOf), ...relative].some((word) => reaches(word, scope, tools, isRecursive)) ? KEY_REASON : null
 }

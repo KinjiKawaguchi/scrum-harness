@@ -96,6 +96,11 @@ describe('a pattern of many stars is matched in a time that does not grow with t
     assert.ok(ms < 4500, `${Math.round(ms)} ms`)
   })
 
+  it('when a path has as many folders as a line may hold', () => {
+    const ms = took(() => selfGuardReason({ tool_name: 'Bash', tool_input: { command: `rm /${'*/'.repeat(95_000)}x` }, cwd: work }, p, guarded))
+    assert.ok(ms < 4500, `${Math.round(ms)} ms`)
+  })
+
   it('when a word is very long, in the letters of a name, or as a pattern', () => {
     const ms = took(() => selfGuardReason({ tool_name: 'Bash', tool_input: { command: `echo ${'a'.repeat(120_000)}` }, cwd: work }, p, guarded))
     assert.ok(ms < 2000, `${Math.round(ms)} ms`)
