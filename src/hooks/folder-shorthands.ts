@@ -1,10 +1,12 @@
-import { nameOf } from './disk-names.ts'
+import { userInfo } from 'node:os'
+import { isSameOnDisk, nameOf } from './disk-names.ts'
 import type { SimpleCommand } from './shell-words.ts'
 
 /**
  * The shell's own ways to write a folder that depends on where the shell is or has been: the current folder (`~+`, `~0`, `$PWD`), the previous one (`~-`, `$OLDPWD`) and one of the
  * directory stack (`~2`, `~-1`, `$DIRSTACK`, `cd -2` of zsh). The guard judges a relative path in every folder the line has been in, and the shorthands stand for one of those: so each
- * is written as a relative path, and a command with one that may stand for a folder from before the line is judged where the folder is not known as well.
+ * is written as a relative path, and a command with one that may stand for a folder from before the line is judged where the folder is not known as well. A home folder written by its
+ * user's name (`~name`) is written out where the user is the one the hook runs as, and is a folder that is not known for any other name.
  */
 
 /** A command of a line, and whether a word of it may name a folder the shell was in before the line. */
@@ -18,6 +20,20 @@ const BY_TILDE = /(?<=^|[=:{,])~(\+|-|[+-]?\d+|\{[-+\d,.]*\}|PWD|OLDPWD)(?=[/,}:
 const BY_VARIABLE = new RegExp(String.raw`${IN_FRONT}\$(?:\{(?:\([^)]*\))?[~=^]*(PWD|OLDPWD|DIRSTACK|dirstack)(?!\w)((?:\[[^\]]*\])?[^}]*)\}|[~=^]*(PWD|OLDPWD|DIRSTACK|dirstack)(?!\w)((?:\[[^\]]*\])?(?::[haAP])*))`, 'g')
 /** A parameter of zsh around one that is written out (`${${PWD}}`). */
 const NESTED = /\$\{(?:\([^)]*\))?([./]+)\}/g
+
+/** The tilde in front of braces with a name in them, which each of the words in them gets. */
+const BEFORE_BRACES = /(?<=^|^[\w-]+=|[{,])~\{([^{}]*[A-Za-z$][^{}]*)\}/g
+/** A user's name behind a tilde, or in zsh a variable that holds one, where a shell reads it: at the start of a word or of what a word sets, and in braces. */
+const BY_NAME = /(?<=^|^[\w-]+=|[{,])~([A-Za-z_][\w.@-]*|\$\{?\w+\}?)/g
+
+/** The user the hook runs as, with the home folder the system has for it, which a shell takes for `~name` whatever `HOME` is; null when the system has none. */
+const self = ((): { readonly username: string; readonly homedir: string } | null => {
+  try {
+    return userInfo()
+  } catch {
+    return null
+  }
+})()
 
 /** What an operation makes of the path in a variable: a folder above it for each part it takes off the end (`%/*`, `:h`); null where the text does not say. */
 function folderLeft(given: string): string | null {
@@ -33,6 +49,13 @@ type Written = { readonly word: string; readonly mayBeElsewhere: boolean }
 function writtenOut(word: string): Written {
   let mayBeElsewhere = false
   const shown = word
+    .replace(BEFORE_BRACES, (_, inBraces: string) => `{${inBraces.split(',').map((one) => `~${one}`).join(',')}}`)
+    .replace(BY_NAME, (written, name: string) => {
+      if (self !== null && isSameOnDisk(name, self.username)) return self.homedir
+      if (['PWD', 'OLDPWD'].includes(name)) return written
+      mayBeElsewhere = true
+      return '.'
+    })
     .replace(BY_TILDE, (_, folder: string) => {
       mayBeElsewhere ||= !['+', '0', '+0', 'PWD'].includes(folder)
       return '.'
