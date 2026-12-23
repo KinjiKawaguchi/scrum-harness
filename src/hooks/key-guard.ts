@@ -106,6 +106,6 @@ export function keysReason(command: SimpleCommand, words: readonly string[], sco
   const place = placeWritten(name, rest)
   const at = place === null ? -1 : rest.lastIndexOf(place)
   const read = written.filter((_word, index) => index !== at)
-  const texts = read.filter((word) => isQuotedText(command, word))
+  const texts = rest.filter((word, index) => index !== at && isQuotedText(command, word))
   return isReached(read.filter((word) => !texts.includes(word)), true, false) || isReached(texts, true, true) || (place !== null && isReached([place], false, false)) ? KEY_REASON : null
 }

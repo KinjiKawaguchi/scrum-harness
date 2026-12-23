@@ -665,6 +665,11 @@ function bashReason(source: string, p: Paths, scope: GuardScope, startCwd: strin
   const inputNamesFile = (): boolean =>
     (namesFileByInput ??= (PROTECTED_NAMES.test(onDisk(source)) || storeSpellings(p).some((spelling) => includesOnDisk(source, spelling))) && isCodeOnInputBeyondReading(codeOnInput(commands)))
   const tools: KeyTools = { expand: (word) => { const path = expanded(word, p); return path.includes('$') ? null : path }, canonical, subcommand: agencySubcommand }
+  /** A word as a path, with what HOME and PWD are where the line does not set them; where it does, it may do so for another command only, so what they were is read. */
+  const spelledOut = (word: string, folder: string | null): string => {
+    const path = expanded(word, p, folder, reassigned)
+    return path.includes('$') || path.startsWith('~') ? expanded(word, p, folder) : path
+  }
   const isGuardedSession = isRuntimeGuarded || scope.isStoreGuarded
   const isRenaming = isGuardedSession && canRenameTools(source, commands)
   if (isGuardedSession && redefinesTrustedTool(source, commands)) return 'it gives the name of a tool the guard trusts to a function, an alias or a path, so that the name runs something else, in a line that names a program the guard keeps from agents'
@@ -702,7 +707,7 @@ function bashReason(source: string, p: Paths, scope: GuardScope, startCwd: strin
     // A folder that an option gives (`env -C`, `git -C`, `tar -C`) is a folder the relative paths of the command may be read from, too.
     const optionFolders = foldersOfOptions(command.words)
     const givenByOptions = optionFolders.length === 0 ? [] : [...new Set([cwd, ...every])].flatMap((folder) =>
-      ledByOptions(folder === UNTRACED ? null : folder, optionFolders.map((one) => expanded(one, p, folder, reassigned)).filter((one) => !one.includes('$'))))
+      ledByOptions(folder === UNTRACED ? null : folder, optionFolders.map((one) => spelledOut(one, folder)).filter((one) => !one.includes('$'))))
     const judgedIn = [...new Set([cwd, ...every, ...givenByOptions])]
     // The key check, the worktree check and the copy check are made in every folder the store check is: where the folder is lost they are made with none, and in the last one known.
     judgements += judgedIn.length * (command.words.length + command.redirects.length)
@@ -712,7 +717,7 @@ function bashReason(source: string, p: Paths, scope: GuardScope, startCwd: strin
     const { keys, project } = scope
     // `<(…)` is written as `()` too, and it is no pattern: its commands stand in front of the command, where those of a group stand behind it.
     const isGivenOutput = commands[at - 1]?.scope?.at(-1)?.endsWith('s') === true && commands[at + 1]?.scope?.at(-1)?.endsWith('g') !== true
-    const keyReason = keys === null ? null : judgedIn.map((folder) => keysReason(command, isGivenOutput ? words.filter((word) => word !== '()') : words, keys, folder === UNTRACED ? null : folder, { ...tools, expand: (word) => { const path = expanded(word, p, folder, reassigned); return path.includes('$') ? null : path } })).find((reason) => reason !== null) ?? null
+    const keyReason = keys === null ? null : judgedIn.map((folder) => keysReason(command, isGivenOutput ? words.filter((word) => word !== '()') : words, keys, folder === UNTRACED ? null : folder, { ...tools, expand: (word) => { const path = spelledOut(word, folder); return path.includes('$') ? null : path } })).find((reason) => reason !== null) ?? null
     if (keyReason !== null) return keyReason
     if (project !== undefined && places.some((folder) => writesProject(command, words, project, p, folder))) return PROJECT_REASON
     if ((isRuntimeGuarded || scope.isStoreGuarded) && retargetsCommands(command.words)) return 'it changes what a name runs or how a command line is read, which ordinary work does not'

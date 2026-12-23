@@ -72,7 +72,8 @@ export const isQuotedText = (command: SimpleCommand, word: string): boolean => /
  * The code of sed or a message with such text in it leads to none.
  */
 export function isLaterPattern(word: string, folders: readonly string[]): boolean {
-  if (/\s/.test(word)) return false
+  // A variable without quotes is split at its spaces.
+  if (/\s/.test(word)) return word.trim().split(/\s+/).some((one) => isLaterPattern(one, folders))
   const parts = word.split('/')
   const last = parts.lastIndexOf('..')
   if (last <= 0 || !parts.slice(0, last).some((part) => /[*?[{]/.test(part))) return false
