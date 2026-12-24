@@ -23,6 +23,7 @@ import { linkScan, makesAndRunsUnclear, REASON_MAKES_AND_RUNS, unclearLinkReason
 import { setsCodeLoading } from './loading-variables.ts'
 import { inEitherReading, isSubstituted, type SimpleCommand } from './shell-words.ts'
 import { changesOrRuns, isMerelyRead } from './code-reads.ts'
+import { writesByItsArguments } from './opens-otherwise.ts'
 import { FILE_TOOLS, filesOf, foldersPrintedFrom, isUnreadPatch, READ_TOOLS } from './tool-paths.ts'
 
 /**
@@ -421,7 +422,7 @@ const CODE_REASON = "its code names a file of the guard (config.json, applied-se
 const isCodeWord = (word: string): boolean => word.length > MOST_INTERPRETER_CODE || /[\s()'"]/.test(word) || (/^-[ceE]./.test(word) && /[^\w.\/=-]/.test(word)) || /^--(?:eval|command|print)=/.test(word)
 
 /** Whether any of the code in an interpreter's words does more than read, or is too long to judge. */
-const hasCodeBeyondReading = (words: readonly string[]): boolean => words.slice(1).filter(isCodeWord).some((word) => word.length > MOST_INTERPRETER_CODE || !isMerelyRead(word))
+const hasCodeBeyondReading = (words: readonly string[]): boolean => words.slice(1).filter(isCodeWord).some((word) => word.length > MOST_INTERPRETER_CODE || !isMerelyRead(word, words.slice(0, 1)))
 
 /** Whether an interpreter is given code in its words that does more than read. */
 const namesFileInCode = (words: readonly string[]): boolean => isInterpreter(nameOf(words[0] ?? '')) && hasCodeBeyondReading(words)
@@ -511,6 +512,7 @@ function writesTo(command: SimpleCommand, words: readonly string[], target: Targ
     const code = rest.filter(isCodeWord)
     if (code.some((word) => word.length > MOST_INTERPRETER_CODE)) return true
     const isNamed = (word: string): boolean => protectedWord(word) || target.spellings.some((spelling) => includesOnDisk(word, spelling)) || (target.codePatterns ?? []).some((pattern) => pattern.test(onDisk(word)))
+    if (writesByItsArguments(words, isNamed)) return true
     // A guarded file may be named by a word of the command (an argument, a variable set in front of it) and not by the code: the code is then judged as well.
     if (target.refusesUnlessRead === true) return command.words.some(isNamed) && hasCodeBeyondReading(words)
     return code.some((word) => isNamed(word) && WRITE_CALLS.test(word))
@@ -543,17 +545,20 @@ export type GuardScope = {
 
 /** Whether the code an interpreter may take from its input does more than read, or changes or runs what the guard knows of, or is too long to judge. */
 function isCodeOnInputBeyondReading(code: ReturnType<typeof codeOnInput>): boolean {
-  return code.mustOnlyRead.some((one) => one.length > MOST_INTERPRETER_CODE || !isMerelyRead(one)) || code.mustNotChange.some((one) => one.length > MOST_INTERPRETER_CODE || changesOrRuns(one))
+  return code.mustOnlyRead.some(({ code: one, programs }) => one.length > MOST_INTERPRETER_CODE || !isMerelyRead(one, programs)) || code.mustNotChange.some((one) => one.length > MOST_INTERPRETER_CODE || changesOrRuns(one))
 }
 
 /**
  * What an interpreter on a command line may take as its code from its input: the bodies of its here-documents, what a printing command says, and what a command is redirected from.
  * Code can also reach it from a variable, a group, another program, so every code word of every command is looked at for what changes or runs, too.
  */
-function codeOnInput(commands: readonly SimpleCommand[]): { readonly mustOnlyRead: readonly string[]; readonly mustNotChange: readonly string[] } {
+function codeOnInput(commands: readonly SimpleCommand[]): { readonly mustOnlyRead: readonly { readonly code: string; readonly programs: readonly string[] }[]; readonly mustNotChange: readonly string[] } {
   const feeders = commands.filter((command) => ['echo', 'printf', 'cat'].includes(nameOf(command.words[0] ?? ''))).flatMap((command) => command.words.slice(1).filter(isCodeWord))
+  const all = commands.flatMap(({ words }) => words.filter((word) => isInterpreter(nameOf(word))))
+  // What stands on the input of an interpreter is its own code; what another command is given may reach any of them.
+  const own = ({ words }: SimpleCommand): readonly string[] => (isInterpreter(nameOf(words[0] ?? '')) ? words.slice(0, 1) : all)
   return {
-    mustOnlyRead: [...commands.flatMap((command) => command.heredocs ?? []), ...feeders, ...commands.flatMap((command) => command.inputs ?? [])],
+    mustOnlyRead: [...commands.flatMap((command) => [...(command.heredocs ?? []), ...(command.inputs ?? [])].map((code) => ({ code, programs: own(command) }))), ...feeders.map((code) => ({ code, programs: all }))],
     mustNotChange: commands.flatMap((command) => command.words.filter(isCodeWord)),
   }
 }
@@ -702,7 +707,7 @@ function bashReason(source: string, commands: readonly (PlacedCommand & ShownCom
     const signing = !judgesNames ? null : runs.map((reading) => signingReason(reading, isExpanding)).find((reason) => reason !== null) ?? null
     if (signing !== null) return signing
     if (readsCodeFromInput(words) && inputNamesFile()) return CODE_REASON
-    if (readsAwkCodeFromInput(words) && (PROTECTED_NAMES.test(onDisk(source)) || storeSpellings(p).some((spelling) => includesOnDisk(source, spelling))) && codeOnInput(commands).mustOnlyRead.some((one) => AWK_MAY_OPEN_A_FILE.test(one))) return CODE_REASON
+    if (readsAwkCodeFromInput(words) && (PROTECTED_NAMES.test(onDisk(source)) || storeSpellings(p).some((spelling) => includesOnDisk(source, spelling))) && codeOnInput(commands).mustOnlyRead.some(({ code }) => AWK_MAY_OPEN_A_FILE.test(code))) return CODE_REASON
     if (judgedIn.some((folder) => writesStore(command, words, p, folder, false, reassigned))) return namesFileInCode(words) ? CODE_REASON : "it writes the harness's configuration or its message store"
     if (scope.refusesUnknownTargets === true && judgedIn.some((folder) => writesStore(command, words, p, folder, true, reassigned))) return 'it writes to a path that a variable or a substitution decides, which can be any file: write the path out'
   }

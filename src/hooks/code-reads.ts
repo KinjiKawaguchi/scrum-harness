@@ -1,3 +1,5 @@
+import { asRead, opensOtherwise } from './opens-otherwise.ts'
+
 /**
  * Whether code that an interpreter is given does nothing but read. The guard judges code that names one of its files by this: the code passes only when every call it makes is
  * one of a short list of calls that read (and the way it opens a file is a plain read), and not when it merely makes none of the calls the guard knows to write.
@@ -5,7 +7,7 @@
 
 /** Calls and words that change, move, link or remove a file, start another program, or evaluate a text, wherever they stand in the code: a string and a comment included. */
 const CHANGES_OR_RUNS =
-  /writeFile|writeSync|appendFile|copyFile|rename|symlink|unlink|rmSync|\.write\b|write_text|write_bytes|shutil|replace|truncate|createWriteStream|writelines|\bdump\(|copy(?!right)|cpSync|\bcp\b|move(?!d|ment)|\blink\b|FileUtils|File\.new|IO\.(?:new|popen|sysopen)|sysopen|chmod|chown|utimes|mkdir|\brm\b|remove|system|exec|spawn|popen|subprocess|eval|Function\(|__import__|import\(|fork|getattr|compile\(|openSync|O_WRONLY|O_RDWR|O_CREAT|O_APPEND|O_TRUNC/
+  /writeFile|writeSync|appendFile|copyFile|rename|symlink|unlink|rmSync|\.write\b|write_text|write_bytes|shutil|replace|truncate|createWriteStream|writelines|\bdump\(|copy(?!right)|cpSync|\bcp\b|move(?!d|ment)|\blink\b|FileUtils|File\.new|IO\.(?:new|popen|sysopen)|sysopen|chmod|chown|utimes|mkdir|\brm\b|remove|system|exec|spawn|popen|subprocess|eval|Function\(|__import__|import\(|fork|getattr|compile\(|openSync|FileIO|WriteStream|O_WRONLY|O_RDWR|O_CREAT|O_APPEND|O_TRUNC/
 
 /** What starts another program or opens a pipe to one, wherever it stands in the code. */
 const RUNS_ANYWHERE = /child_process|`|\$\(|\(\s*["']\s*\|/
@@ -97,7 +99,7 @@ function usesOnlyReadingWords(code: string): boolean {
 
 /** Whether every `open(` of the code opens for reading: the mode is not there, or is a plain `r`, `rb` or `rt` written out. */
 function opensOnlyToRead(code: string): boolean {
-  for (const start of code.matchAll(/(?<![\w$])open\(/g)) {
+  for (const start of code.matchAll(/(?<![\w$])open\s*\(/g)) {
     const from = (start.index ?? 0) + start[0].length
     let depth = 1
     let at = from
@@ -118,6 +120,8 @@ function opensOnlyToRead(code: string): boolean {
       }
     }
     args.push(code.slice(argument, at - 1).trim())
+    // What is taken apart, or given as `flags`, does not show how the file is opened; behind `open (a)` a comma gives the mode in ruby.
+    if (args.some((one) => /^(?:\*|flags\s*=)/.test(one)) || (/\s\($/.test(start[0]) && /^\s*,/.test(code.slice(at)))) return false
     // `open(path, mode)`, and for a method (`Path(p).open(mode)`) the mode is the first argument.
     const isMethod = code[(start.index ?? 0) - 1] === '.'
     const modeAt = isMethod ? 0 : 1
@@ -127,12 +131,15 @@ function opensOnlyToRead(code: string): boolean {
   return true
 }
 
+/** The code as it is written, and as its language may read it. Both are judged: a comment or a string can end elsewhere in the second, and hide what the first shows. */
+const readingsOf = (written: string): readonly string[] => [...new Set([written, asRead(written)])]
+
 /** Whether the code changes or runs what the guard knows of: a change, a program, an `open` that is not for reading. It is the narrow judgment, which does not ask that the code reads with the calls of a list. */
-export function changesOrRuns(code: string): boolean {
-  return RUNS_ANYWHERE.test(code) || CHANGES_OR_RUNS.test(code) || !opensOnlyToRead(code)
+export function changesOrRuns(written: string): boolean {
+  return readingsOf(written).some((code) => RUNS_ANYWHERE.test(code) || CHANGES_OR_RUNS.test(code) || !opensOnlyToRead(code))
 }
 
-/** Whether the code does nothing but read: it changes or runs nothing the guard knows of, opens a file only to read it, and makes no call but the calls that read. */
-export function isMerelyRead(code: string): boolean {
-  return !RUNS_ANYWHERE.test(code) && !CHANGES_OR_RUNS.test(code) && opensOnlyToRead(code) && usesOnlyReadingWords(code)
+/** Whether the code does nothing but read: it changes or runs nothing the guard knows of, opens a file only to read it, and makes no call but the calls that read. `programs`: what may run it, where that is known. */
+export function isMerelyRead(written: string, programs: readonly string[] = []): boolean {
+  return !changesOrRuns(written) && readingsOf(written).every((code) => !opensOtherwise(code, programs) && usesOnlyReadingWords(code))
 }
