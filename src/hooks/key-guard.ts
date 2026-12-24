@@ -7,13 +7,13 @@ import { isInsideOnDisk, isSameOnDisk, nameOf, onDisk } from './disk-names.ts'
 import { throughLinks } from './link-patterns.ts'
 import { isInterpreter } from './command-reach.ts'
 import { pathsIn, wordsInFront } from './front-files.ts'
-import { isTextTool } from './guarded-calls.ts'
 import { homeWritten } from './folder-shorthands.ts'
 import { mayLeadTo } from './name-chain.ts'
 import { namedForOutput } from './output-options.ts'
 import { foldersSearched, searchProgram } from './search-operands.ts'
 import { isSubstituted, type SimpleCommand } from './shell-words.ts'
 import { foldersUnpacked } from './unpacks.ts'
+import { isSetting, isSetToPath, runsItsEnvironment, runsNoText } from './text-only.ts'
 import { toolOf } from './tool-names.ts'
 
 /** What the guard needs of the file system and of the `agency` command line, which self-guard.ts has. */
@@ -106,21 +106,20 @@ const CODE_PROGRAMS = new Set(
 )
 /** A runner of packages names a program with its version behind it (`npx tsx@4`). */
 const runsCode = (word: string): boolean => isInterpreter(nameOf(word)) || CODE_PROGRAMS.has(toolOf(word)) || CODE_PROGRAMS.has(nameOf(word).replace(/(?<=\w)@.*$/, ''))
-/** Whether a command runs code. A program whose words are only text runs none, also where one of them has the name of a program that does. */
-const isCodeRun = (words: readonly string[]): boolean => !isTextTool(words) && words.some(runsCode)
-/** Whether the text of any command of a line may be the code of a program in it: one of them runs code, and a pipe or a substitution hands text on. */
-export const handsOnCode = (commands: readonly SimpleCommand[]): boolean =>
-  commands.some(({ isPiped, scope }) => isPiped === true || /[sb]$/.test(scope?.at(-1) ?? '')) && commands.some(({ words }) => isCodeRun(words))
 /** What stands around a path in code: quotes, and the signs of the code itself. A path with a space in it is one between quotes. */
 const AROUND_A_STRING = /["'`]/
 const AROUND_A_PATH = /["'`(){}<>,;|\s]+/
-/** The same with the `=` in front of a value. A path may have a `=` in it too, so code is read in both ways. */
-const AROUND_A_VALUE = /["'`(){}<>,;|=\s]+/
+/** The same with the `=` in front of a value and the `:` between two paths. A path may have them in it too, so code is read in both ways. */
+const AROUND_A_VALUE = /["'`(){}<>,;|=:\s]+/
 
-/** Whether the code that a program is given, or that a command may hand on to one (`isHandedOn`), names a file in a key folder: by its whole path, by the home folder, or by the names on the way down to it (`join(home, '…/x.key')`). */
+/** Whether a text that a program is given, or that a command may hand on to one (`isHandedOn`), names a file in a key folder: by its whole path, by the home folder, or by the names on the way down to it (`join(home, '…/x.key')`). */
 function namesKeyInCode(command: SimpleCommand, words: readonly string[], scope: KeyScope, tools: KeyTools, isHandedOn: boolean): boolean {
-  if (!isHandedOn && !words.some(runsCode)) return false
-  const written = [...words.filter((word) => AROUND_A_VALUE.test(word)), ...(command.heredocs ?? []), ...(command.inputs ?? [])]
+  const isRun = isHandedOn || !runsNoText(words) || words.some(runsCode)
+  if (!isRun && !runsItsEnvironment(command)) return false
+  // What stands in front of a program is its environment, which a program may run that runs none of its words.
+  const front = command.words.slice(0, Math.max(command.words.length - words.length, 0)).filter((word) => !isSetToPath(word))
+  const given = isRun ? [...front, ...(isSetting(words) ? words.filter((word) => !isSetToPath(word)) : words)] : front
+  const written = [...given.filter((word) => AROUND_A_VALUE.test(word)), ...(isRun ? [...(command.heredocs ?? []), ...(command.inputs ?? [])] : [])]
   // Texts that the code puts together one after the other (`"a/" + "b"`), and as the names of a path (`home / "a" / "b"`, `join("a", "b")`).
   const code = written.flatMap((text) => [text, text.replace(/["'`]\s*(?:[+.]\s*)?["'`]/g, ''), text.replace(/["'`]\s*[/,]\s*["'`]/g, '/')])
   const paths = new Set(code.flatMap((text) => [...text.split(AROUND_A_STRING), ...text.split(AROUND_A_PATH), ...text.split(AROUND_A_VALUE)]).map((path) => fileOfAddress(path.replace(/^[<>+\s]+/, ''))).filter((path) => path.includes('/')))
@@ -129,6 +128,13 @@ function namesKeyInCode(command: SimpleCommand, words: readonly string[], scope:
 
 /** The part of a word after its first `=`, where an option gives its value (`--key=/path`, `of=/path`). */
 const valueOf = (word: string): string => fileOfAddress(word.startsWith('-') || /^[a-z]+=/.test(word) ? word.slice(word.indexOf('=') + 1) : word)
+/** The most `@` of one word behind which a file is looked for: more stand in a text, not in front of a file. */
+const MOST_SIGNS = 8
+/** The files that a word may give besides a path of its own: behind the letter of an option (`-F/path`), and by name behind a `@` (`-d @/path`, `field=@/path`, `name@/path`). */
+function filesGiven(word: string): readonly string[] {
+  const behindLetter = /^-[A-Za-z]([^-].*)$/s.exec(word)?.[1]
+  return [...(behindLetter === undefined ? [] : [behindLetter]), ...[...word.matchAll(/@/g)].slice(0, MOST_SIGNS).map(({ index }) => word.slice(index + 1))].map(fileOfAddress)
+}
 
 /** The `agency` commands that make, grant or use a Worker's key, the command the launch configuration starts the node's MCP server with, and `scrum epic-team`. */
 function isWorkerKeyCommand(name: string, words: readonly string[], rest: readonly string[], scope: KeyScope, tools: KeyTools): boolean {
@@ -162,8 +168,10 @@ export function keysReason(command: SimpleCommand, words: readonly string[], sco
   if (written.some((word) => bracesExpanded(word).length >= MOST_WORDS)) return KEY_REASON
   const isReached = (some: readonly string[], isRead: boolean, reading: Reading): boolean => {
     const spelled = some.flatMap(bracesExpanded)
-    const relative = cwd === null ? [] : [...spelled, ...spelled.map(valueOf)].filter((word) => !word.startsWith('/') && !word.startsWith('-') && !word.startsWith('~') && !word.includes('$')).flatMap((word) => readingsOf(cwd, word))
-    return [...spelled, ...spelled.map(valueOf), ...relative].some((word) => reaches(word, scope, tools, isRecursive && isRead, reading))
+    const given = spelled.flatMap(filesGiven)
+    const inFolder = (words: readonly string[]): readonly string[] => (cwd === null ? [] : words.filter((word) => !word.startsWith('/') && !word.startsWith('-') && !word.startsWith('~') && !word.includes('$')).flatMap((word) => readingsOf(cwd, word)))
+    const whole = [...spelled, ...spelled.map(valueOf)]
+    return [...whole, ...inFolder(whole)].some((word) => reaches(word, scope, tools, isRecursive && isRead, reading)) || [...given, ...inFolder(given)].some((word) => reaches(word, scope, tools, false, reading))
   }
   // Where the folder is not known, a relative path that has the name of the key folder in it may be the key folder.
   if (cwd === null && written.flatMap(bracesExpanded).some((word) => !word.startsWith('/') && !word.startsWith('~') && word.split('/').length > 1 && word.split('/').some((part) => scope.dirs.some((dir) => isSameOnDisk(part, basename(dir)))))) return KEY_REASON
