@@ -96,7 +96,8 @@ export function withMovesShown<T extends SimpleCommand>(commands: readonly T[]):
   const shown = commands.flatMap((command, at): readonly T[] => {
     // The reader gives the words of a list a scope of their own, and they are kept for the shell around it.
     const isList = isInGroup(command) && (commands[at - 1]?.words.at(-1) ?? '').endsWith('=')
-    const inList = isList ? command.words.flatMap((word, index) => (isMover(word) ? [moveFrom(command.words, index)] : [])) : []
+    // `set` keeps its words as a list as well, for `$@` or for an array of zsh.
+    const inList = isList || commandName(command.words) === 'set' ? command.words.flatMap((word, index) => (isMover(word) ? [moveFrom(command.words, index)] : [])) : []
     const kept = [...textsKept(command, isValueRun).flatMap(movesInText), ...inList]
     const alone = (words: readonly string[]): T => ({ ...command, words, redirects: [], inputs: [], expanding: undefined, filled: undefined, heredocs: undefined })
     const own = kept.length > 0 ? { ...command, definesFunction: true as const } : command

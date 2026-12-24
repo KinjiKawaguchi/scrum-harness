@@ -17,6 +17,8 @@ writeFileSync(join(WORK, 'way.txt'), '../..\n')
 for (const name of ['up.sh', 'up']) writeFileSync(join(WORK, name), 'cd ..\ncd ..\n')
 writeFileSync(join(WORK, 'line.txt'), 'cd ../..\n')
 after(() => rmSync(TOP, { recursive: true, force: true }))
+// A `cd` alone goes to the home folder, and what stands there can refuse a line for a reason of its own: the lines are asked with a home that holds nothing.
+process.env.HOME = '/work/home'
 
 const refuses = (command: string, cwd = WORK): boolean =>
   isUnreadable(command) || selfGuardReason({ tool_name: 'Bash', cwd, tool_input: { command } }, paths(join(TOP, 'scrum')), { isStoreGuarded: true, isRuntimeGuarded: true, keys: { dirs: [join(TOP, 'agent-keys')], launchers: [] }, refusesUnknownTargets: true }) !== null
@@ -40,7 +42,7 @@ const MOVES: Readonly<Record<string, readonly string[]>> = {
     'functions[f]=$(<up.sh); f',
   ],
   'a text that the shell runs': [
-    "emulate zsh -c 'cd ..; cd ..'", ": up(e:'cd ../..':)", "x=(up(e:'cd ../..':))", "zstyle -e ':x' y 'cd ../..'; zstyle -s ':x' y z", "x=(cd ../..); $x", "x=(builtin cd ../..); $x", "x='cd ../..'; $=x", "{trap 'cd ../..' USR1}; kill -USR1 $$; :", '$(echo cd ../..)', '$(printf "cd ../..")', '$(cat line.txt)', '$(<line.txt)', '$(perl -e \'print "cd ../.."\')', 'set -A x cd ../..; $x', '`echo cd ../..`',
+    "emulate zsh -c 'cd ..; cd ..'", ": up(e:'cd ../..':)", "x=(up(e:'cd ../..':))", "zstyle -e ':x' y 'cd ../..'; zstyle -s ':x' y z", "x=(cd ../..); $x", "x=(builtin cd ../..); $x", "x='cd ../..'; $=x", "{trap 'cd ../..' USR1}; kill -USR1 $$; :", '$(echo cd ../..)', '$(printf "cd ../..")', '$(cat line.txt)', '$(<line.txt)', '$(perl -e \'print "cd ../.."\')', 'set -A x cd ../..; $x', 'set -- cd ../..; "$@"', 'set -- x cd ../..; shift; "$@"', 'set cd ../..; $*', 'builtin set -- cd ../..; "$@"', '`echo cd ../..`',
     "alias g='cd ../..'; eval g", "alias -g G='../..'; eval cd G", "saliases[sh]='.'; eval './up.sh'",
   ],
   'a file that the shell runs': ['. ./up.sh', 'source up.sh', '{. ./up.sh}', 'repeat 1 . ./up.sh', 'repeat 1 repeat 1 . ./up.sh', 'repeat 1 repeat 1 {. ./up.sh}', 'for i in 1; do . ./up.sh; done', 'set -- 1; for i do . ./up.sh; done', '[[ a ]] && . ./up.sh', 'if [[ a ]] . ./up.sh', 'noglob . ./up.sh', 'if ((1)) {. ./up.sh}', 'for i in 1; {. ./up.sh}', 'autoload -Uz $PWD/up; up', 'functions -u $PWD/up; up', 'typeset -fu $PWD/up; up'],
