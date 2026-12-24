@@ -9,7 +9,7 @@ export const GROUP = '()'
 /** Whether a class can be read as it is; one that cannot (`[z-a]`) stands for any one character. */
 function isRegex(source: string): boolean {
   try {
-    new RegExp(source)
+    new RegExp(source, 'u')
     return true
   } catch {
     return false
@@ -39,12 +39,17 @@ function segmentPieces(segment: string): readonly Piece[] | null {
       const made = `[${isNegated ? '^' : ''}${(isNegated ? body.slice(1) : body).replace(/[\\[\]^]/g, '\\$&')}]`
       // A class that is negated or has a range stands for any one character: it is matched by the case of the letters, and what it covers changes when the names are folded.
       if (isRegex(made) && !isNegated && !body.includes('-')) {
-        const oneOf = new RegExp(made)
+        const oneOf = new RegExp(made, 'u')
         out.push({ kind: 'one', takes: (character) => oneOf.test(character) })
       } else out.push(ANY_IN_NAME)
       index = close
     } else if (c === '[') return null
-    else out.push(...itself(c))
+    else {
+      // A letter outside the first Unicode plane is two units of the text and one character of the pattern.
+      const letter = String.fromCodePoint(segment.codePointAt(index) as number)
+      out.push(...itself(letter))
+      index += letter.length - 1
+    }
   }
   return out
 }
@@ -133,11 +138,19 @@ function withoutDeepStars(path: string): readonly string[] {
 export function patternReaches(path: string, targets: readonly string[], stores: readonly string[]): boolean {
   // The shell matches the pattern with the names as they are written, and the disk takes names for the same that are written another way. A pattern reaches when it matches in
   // any of the readings: as written, with the accents in one piece or in two, or folded as the disk folds names. (Folded alone changes how many characters a name has.)
-  return READINGS.some((read) => reaches(read(path), targets.map(read), stores.map(read)))
+  const readings = [...targets, ...stores].every(isAscii) ? READINGS : [...READINGS, ...BYTE_READINGS]
+  return readings.some((read) => reaches(read(path), targets.map(read), stores.map(read)))
 }
+
+/** The name as the bytes of its UTF-8 text, a byte being one character: how a shell that has no multibyte locale counts the characters of a name (`?` is one byte there). */
+const bytesOf = (text: string): string => Buffer.from(text, 'utf8').toString('latin1')
 
 /** The ways to read a name that the pattern and the guarded paths are both put through before they are matched. */
 const READINGS: readonly ((text: string) => string)[] = [(text) => text, (text) => text.normalize('NFC'), (text) => text.normalize('NFD'), onDisk, foldedPerCharacter]
+
+/** The same for the bytes of a name. Where the guarded paths are plain ASCII a byte is a character, so these say nothing that the others do not, and are left out for the time they take. */
+const BYTE_READINGS: readonly ((text: string) => string)[] = [bytesOf, (text) => bytesOf(text.normalize('NFC')), (text) => bytesOf(text.normalize('NFD'))]
+const isAscii = (text: string): boolean => !/[^\0-\x7f]/.test(text)
 
 /** The name with each character folded as the disk folds it, except one that folds into more than one, which stays as it is: the number of characters is the one the pattern counts. */
 function foldedPerCharacter(text: string): string {

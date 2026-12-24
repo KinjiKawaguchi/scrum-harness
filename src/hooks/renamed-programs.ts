@@ -4,7 +4,7 @@ import { basename, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { GUARDED_PROGRAMS, TEXT_TOOLS, effective } from './command-reach.ts'
 import { nameOf, onDisk } from './disk-names.ts'
-import { ANY_IN_NAME, itself, MANY_IN_NAME, matchesWhole } from './glob-match.ts'
+import { ANY_IN_NAME, charactersOf, itself, MANY_IN_NAME, matchesWhole } from './glob-match.ts'
 import { checkTime, OutOfTime } from './judging-time.ts'
 import { isSubstituted, type SimpleCommand } from './shell-words.ts'
 
@@ -182,7 +182,7 @@ export function matchedBy(word: string, cwd: string | null): readonly string[] {
   if (PATTERN_CHARACTERS.test(folder) || !PATTERN_CHARACTERS.test(last)) return []
   const where = folder.startsWith('/') ? folder : cwd === null ? null : fromFolder(cwd, folder)
   if (where === null) return []
-  const wanted = last.replace(CLASS, '?').replace(/\*+/g, '*').split('').flatMap((one) => (one === '*' ? [MANY_IN_NAME] : one === '?' ? [ANY_IN_NAME] : itself(one)))
+  const wanted = charactersOf(last.replace(CLASS, '?').replace(/\*+/g, '*')).flatMap((one) => (one === '*' ? [MANY_IN_NAME] : one === '?' ? [ANY_IN_NAME] : itself(one)))
   checkTime()
   try {
     // Only a link can be a guarded program under another name, and a folder has few of them: the pattern is matched against those alone.
