@@ -1,7 +1,8 @@
 import { basename } from 'node:path'
 import { nameOf } from './disk-names.ts'
 import { linesOfEditor } from './editor-lines.ts'
-import { asNamedProgram, SPLITS_LONG, takesNextByForm } from './front-forms.ts'
+import { asNamedProgram, CHROOT_VALUED, SPLITS_LONG, takesNextByForm } from './front-forms.ts'
+import { TEXT_TOOLS } from './program-kinds.ts'
 import { foldersItStartsIn } from './folder-paths.ts'
 import { gitCommandLines } from './git-commands.ts'
 import { handsOverItsWords, optionCommandLines } from './option-programs.ts'
@@ -15,6 +16,8 @@ import { isUnclearName, otherSpellings } from './spelled-names.ts'
 import { ORDINARY_WORDS, toolAmongArguments, toolOf, usualName } from './tool-names.ts'
 import { linesTypedBy, typedInTurn, typesInto } from './typed-lines.ts'
 import { commandOpened, linesOfTerminal } from './window-lines.ts'
+
+export { TEXT_TOOLS }
 
 /**
  * The commands a line of shell runs, as far as they can be told from the text: the ones it names, and the ones it hands on to (a shell's string, `eval`, `find -exec`,
@@ -42,7 +45,7 @@ export const WRAPPERS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
   ['taskset', new Set(['-c', '--cpu-list'])],
   ['ionice', new Set(['-c', '-n', '-t', '-p', '-P', '-u'])],
   ['unbuffer', new Set()],
-  ['chroot', new Set(['--userspec', '--groups'])],
+  ['chroot', CHROOT_VALUED],
   ['nsenter', new Set(['-t', '--target', '-S', '--setuid', '-G', '--setgid', '-W', '--wd'])],
   ['unshare', new Set(['-R', '--root', '-w', '--wd', '-S', '--setuid', '-G', '--setgid', '--propagation', '--setgroups', '--map-user', '--map-group', '--map-users', '--map-groups'])],
   ['setpriv', new Set(['--reuid', '--regid', '--ruid', '--euid', '--rgid', '--egid', '--groups', '--inh-caps', '--bounding-set', '--ambient-caps', '--securebits', '--pdeathsig', '--selinux-label', '--apparmor-profile'])],
@@ -84,8 +87,6 @@ const ADDED_SHELLS = new Set(['bash5', 'zsh5', 'rzsh', 'static-sh'])
 export const WRITES_ANY = new Set(['mv', 'ln', 'tar', 'touch', 'chmod', 'chown', 'truncate', 'tee', 'rm', 'rmdir', 'unlink', 'shred', 'patch', 'gzip', 'gunzip', 'bzip2', 'bunzip2', 'xz', 'unxz', 'zstd', 'mkfifo'])
 /** Commands that write their last argument (the destination); their sources are only read. */
 export const WRITES_LAST = new Set(['cp', 'install', 'rsync', 'ditto', 'scp', 'split', 'csplit'])
-/** Commands that only show their arguments or read what they are given, so that a protected program named among them is text and not run. */
-export const TEXT_TOOLS = new Set(['echo', 'printf', 'grep', 'egrep', 'fgrep', 'rg', 'cat', 'head', 'tail', 'wc', 'ls', 'which', 'man', 'diff', 'sort'])
 /** Commands that run none of the words they are given and have no option that names a program to run: a word of theirs that is spelled like a shell is a file, a folder or a name. */
 export const RUNS_NO_WORD = new Set(['mkdir', 'du', 'df', 'stat', 'file', 'basename', 'dirname', 'realpath', 'readlink', 'test', 'type', 'whence', 'whereis', 'pgrep', 'cmp', 'comm', 'cut', 'uniq', 'nl', 'tac', 'rev', 'shasum', 'sha256sum', 'md5', 'md5sum', 'cksum', 'strings', 'xxd', 'od', 'hexdump', 'tree', 'jq', 'ps', 'lsof'])
 /** Programs a guard keeps an agent from, which a program that takes its arguments from its input can be made to run with the word that is refused. */

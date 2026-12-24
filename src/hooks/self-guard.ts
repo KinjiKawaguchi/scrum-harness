@@ -708,8 +708,11 @@ function bashReason(source: string, commands: readonly (PlacedCommand & ShownCom
     const optionFolders = foldersOfOptions(command.words)
     const wordsAndFiles = [...command.words, ...command.redirects, ...(command.inputs ?? [])]
     const givenByOptions = optionFolders.length === 0 ? [] : [...new Set([cwd, ...every])].flatMap((folder) => {
-      const given = optionFolders.map((one) => spelledOut(one, folder)).filter((one) => !one.includes('$'))
-      return ledByOptions(folder === UNTRACED ? null : folder, given, cutWhereAlike(given, wordsAndFiles, allGuarded()))
+      // A login or a new root need not move the command (`sudo -D dir -i`, `chroot --skip-chdir /`): the options lead on from one another without it as well.
+      return [optionFolders, foldersOfOptions(command.words, false)].flatMap((folders) => {
+        const given = folders.map((one) => spelledOut(one, folder)).filter((one) => !one.includes('$'))
+        return ledByOptions(folder === UNTRACED ? null : folder, given, cutWhereAlike(given, wordsAndFiles, allGuarded()))
+      })
     })
     const mayStartIn = (given: readonly string[]): readonly (string | null)[] => [...new Set([cwd, ...every, ...given, ...(command.mayBeElsewhere === true ? [UNTRACED] : [])])]
     const judgedIn = mayStartIn(foldersToldApart([...new Set(givenByOptions)], wordsAndFiles, allGuarded()))
