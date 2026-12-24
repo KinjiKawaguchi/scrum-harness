@@ -58,9 +58,9 @@ describe('the parts of it', () => {
     assert.deepEqual(linesOfEditor(['nvim', 'term:///x//12:a b']), ['/x//12:a b', 'cd /x\na b'])
   })
   it('reads what a script of the desktop hands over, by itself and put together', () => {
-    assert.deepEqual(linesOfEditor(['osascript', '-e', 'do shell script "a " & "b"']), ['a', 'b', 'a b', 'a\nb'])
+    assert.deepEqual(linesOfEditor(['osascript', '-e', 'do shell script "a " & "b"']), ['a b', 'a', 'b', 'a\nb'])
     assert.deepEqual(linesOfEditor(['osascript', '-e', 'display dialog "a b"', '-e', 'activate']), [])
-    assert.deepEqual(linesOfEditor(['osascript'], ['do script "a \\"b\\""\ndisplay dialog "c d"']), ['a "b"'])
+    assert.deepEqual(linesOfEditor(['osascript'], ['do script "a \\"b\\""\ndisplay dialog "c d"']), ['a "b"', 'c d', 'a "b"\nc d'])
   })
   it('reads the code on the input of `expect`, and of no other program', () => {
     assert.ok(linesTypedBy(['expect'], ['spawn a b']).includes('a b'))

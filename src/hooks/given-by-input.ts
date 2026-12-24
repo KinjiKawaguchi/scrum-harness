@@ -1,6 +1,7 @@
 import { basename } from 'node:path'
 import { foldersItStartsIn } from './folder-paths.ts'
 import { nameOf } from './disk-names.ts'
+import { linesOfEditor, runsCode } from './editor-lines.ts'
 import { allCommands, effective, nonOptions, readsItsInput, SHELLS, unwrap, WRITES_LAST, xargsMarks } from './command-reach.ts'
 import { checkTime, OutOfTime } from './judging-time.ts'
 import { linesOfParallel, PARALLELS, readBy } from './parallel-lines.ts'
@@ -9,6 +10,7 @@ import type { SimpleCommand } from './shell-words.ts'
 import { startsShellOnFedInput, startsShellOnInput } from './shell-starters.ts'
 import { printedBy } from './shown-values.ts'
 import { toolOf } from './tool-names.ts'
+import { isExpect, linesTypedBy } from './typed-lines.ts'
 
 /**
  * The words that `xargs` gives to a command: it makes them from its input by rules of its own, which are not those of a shell. The line shows them where it shows what is printed into the
@@ -164,11 +166,22 @@ function shellInput(commands: readonly SimpleCommand[], at: number, textsOfLine:
   return { texts, isUntold: texts.length === 0 || mayBeFile || isOpaque || isProcessOpaque || isExpanded }
 }
 
-/** The commands of the text that a shell is given on its input, as the commands of `sh -c` with that text are. */
+/** Whether the command at a place is an editor, `osascript` or `expect` whose code comes through a pipe or from a process. Code in a here-document or a here-string is read with its words. */
+function readsCodeFromInput(commands: readonly SimpleCommand[], at: number): boolean {
+  const command = commands[at] as SimpleCommand
+  const words = effective(command.words)
+  if (!runsCode(words[0] ?? '') && !isExpect(words)) return false
+  return command.inputs?.includes('()') === true || commands.slice(0, at).some((one) => one.isPiped === true)
+}
+
+/** The commands of the text that a shell is given on its input, as the commands of `sh -c` with that text are, or of the lines in the code that another program is given there. */
 function runByShell<T extends SimpleCommand>(commands: readonly T[], at: number, textsOfLine: () => readonly string[]): readonly T[] {
   const command = commands[at] as T
-  if (command.isGiven === true || !readsCommandsFromInput(commands, at)) return []
-  const { texts } = shellInput(commands, at, textsOfLine)
+  const isShell = readsCommandsFromInput(commands, at)
+  if (command.isGiven === true || (!isShell && !readsCodeFromInput(commands, at))) return []
+  const { texts: given } = shellInput(commands, at, textsOfLine)
+  const words = effective(command.words)
+  const texts = isShell ? given : [...linesTypedBy(words, given), ...linesOfEditor(words, given)]
   checkTime()
   if (texts.reduce((sum, text) => sum + text.length, 0) > MOST_SHELL_TEXT) throw new OutOfTime()
   const alone = { ...command, filled: undefined, expanding: undefined, inputs: undefined, heredocs: undefined, isPiped: undefined, definesFunction: undefined }
@@ -184,7 +197,7 @@ export function hasUntoldShellInput(commands: readonly SimpleCommand[]): boolean
 
 /** The commands of a line, with each that `xargs` or `parallel` runs once more with the words that the line shows on its input. */
 export function withInputGiven<T extends SimpleCommand>(commands: readonly T[], isShown = false): readonly T[] {
-  const isOfInterest = ({ words }: SimpleCommand): boolean => words.some((word) => nameOf(word).endsWith('xargs') || PARALLELS.has(nameOf(word)) || SHELLS.has(toolOf(word))) || startsShellOnInput(words, unwrap(words).rest, unwrap(words).wrappers)
+  const isOfInterest = ({ words }: SimpleCommand): boolean => words.some((word) => nameOf(word).endsWith('xargs') || PARALLELS.has(nameOf(word)) || SHELLS.has(toolOf(word)) || runsCode(word) || nameOf(word) === 'expect') || startsShellOnInput(words, unwrap(words).rest, unwrap(words).wrappers)
   if (!commands.some(isOfInterest)) return commands
   let texts: readonly string[] | null = null
   const textsOfLine = (): readonly string[] => (texts ??= [...new Set(commands.flatMap(textsOf))])
