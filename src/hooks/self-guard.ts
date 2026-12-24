@@ -725,7 +725,7 @@ function judged(input: Record<string, unknown>, p: Paths, scope: GuardScope): st
   const hookCwd = typeof input.cwd === 'string' && input.cwd.startsWith('/') ? resolve(input.cwd) : null
   if (command === null) return null
   let isBack = false
-  const reasonOf = (commands: readonly ShownCommand[], isShown: boolean): string | null => inEachReading(withMovesShown(isShown ? withInputGiven(commands) : commands), (placed) => bashReason(command, placed, p, isShown ? { ...scope, isPathsOnly: true, refusesUnknownTargets: false } : scope, hookCwd, isBack))
+  const reasonOf = (commands: readonly ShownCommand[], isShown: boolean): string | null => inEachReading(withMovesShown(isShown ? withInputGiven(commands, true) : commands), (placed) => bashReason(command, placed, p, isShown ? { ...scope, isPathsOnly: true, refusesUnknownTargets: false } : scope, hookCwd, isBack))
   return inEitherReading(() => {
     const commands = allCommands(command)
     isBack = comesBack(command, commands, hookCwd)

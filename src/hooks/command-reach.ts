@@ -3,6 +3,7 @@ import { nameOf } from './disk-names.ts'
 import { gitCommandLines } from './git-commands.ts'
 import { optionCommandLines } from './option-programs.ts'
 import { OutOfTime } from './judging-time.ts'
+import { linesOfParallel, PARALLELS, readBy, templateOf, UNTOLD } from './parallel-lines.ts'
 import { inEitherReading } from './shell-escapes.ts'
 import { simpleCommands, TOO_DEEP, type SimpleCommand } from './shell-words.ts'
 import { isUnclearName, otherSpellings } from './spelled-names.ts'
@@ -309,20 +310,6 @@ function watchString(arguments_: readonly string[]): string | null {
   return index < arguments_.length ? arguments_.slice(index).join(' ') : null
 }
 
-/** What `parallel` runs: the command it is given with each item (stands as one command with the items as its arguments), or each item as a command when none is given. */
-function parallelCommands(arguments_: readonly string[]): { readonly items: readonly string[]; readonly template: readonly string[]; readonly hasItems: boolean } {
-  const valued = new Set(['-j', '--jobs', '-n', '-N', '-a', '--arg-file', '-S', '--sshlogin', '-I', '--results'])
-  const separator = arguments_.findIndex((word) => /^:::[:+]?$/.test(word))
-  const before = separator === -1 ? arguments_ : arguments_.slice(0, separator)
-  const template: string[] = []
-  for (let index = 0; index < before.length; index += 1) {
-    const word = before[index] as string
-    if (word.startsWith('-')) index += valued.has(word) ? 1 : 0
-    else template.push(word)
-  }
-  return { items: separator === -1 ? [] : arguments_.slice(separator + 1).filter((word) => !/^:::[:+]?$/.test(word)), template, hasItems: separator !== -1 }
-}
-
 /**
  * The places, among the words behind a shell's name, of the words that may be the string it is told to run: with a `c` among its options (`-c`, `-cx`, `-xce`, `-c -e --`) it is the first word
  * that is not an option. A name of an option (`-o errexit`, `-O extglob`) stands behind the letters or stuck to them, which the shells do not all take the same way, so each word it can be is given.
@@ -440,7 +427,7 @@ function handedOn(command: SimpleCommand, depth: number): readonly SimpleCommand
     const text = watchString(arguments_)
     return [...viaEnv, ...(text === null ? [] : innerOf(text))]
   }
-  if (name === 'parallel') return [...viaEnv, ...parallelRuns(arguments_, again, inner)]
+  if (PARALLELS.has(name)) return [...viaEnv, ...parallelRuns(name, arguments_, again, inner)]
   if (wrappers.has('xargs') && GUARDED_PROGRAMS.has(name) && nonOptions(arguments_).length === 0) return [...viaEnv, UNREAD]
   // A shell that takes its commands from a process substitution (the reader marks it as a word `()`) leaves `source` and `.` with nothing to read.
   if ((name === 'source' || name === '.') && (namedFiles(arguments_).length === 0 || arguments_.some(isSubstitutedFile) || runsInputFile(arguments_))) return [...viaEnv, UNREAD]
@@ -464,17 +451,27 @@ const PROGRAM_OPTIONS: ReadonlyMap<string, readonly string[]> = new Map([
   ['sort', ['--compress-program']],
 ])
 
-/** What `parallel` runs, with what it cannot be told marked as unread: items it takes from its input where the command it runs is one a guard keeps, or no command at all. */
+/** What `parallel` runs: the commands of each line it makes, and its words as one command (another program of that name gives them to it unchanged). A line whose program, or whose part of a guarded program, is left to its input is marked as unread. */
 function parallelRuns(
+  name: string,
   arguments_: readonly string[],
   again: (found: readonly SimpleCommand[]) => readonly SimpleCommand[],
   inner: (text: string) => readonly SimpleCommand[],
 ): readonly SimpleCommand[] {
-  const { items, template, hasItems } = parallelCommands(arguments_)
-  if (template.length === 0) return hasItems ? items.flatMap(inner) : [UNREAD]
-  const program = nameOf(template[0] as string)
-  if (!hasItems) return GUARDED_PROGRAMS.has(program) || SHELLS.has(program) ? (template.length === 1 ? [UNREAD] : again([{ words: template, redirects: [] }])) : []
-  return again([{ words: [...template, ...items], redirects: [] }])
+  const { files, values, isInputRead } = readBy(name, arguments_)
+  const template = templateOf(name, arguments_)
+  // A file of whole lines is a script by another name, which is let through as one.
+  const lines = linesOfParallel(name, arguments_, isInputRead || (files.length > 0 && template.length > 0) ? [UNTOLD] : [])
+  if (lines === null) return [UNREAD]
+  const found = lines.flatMap(inner)
+  const isLeftToInput = found.some(({ words }) => {
+    const { rest } = unwrap(words)
+    return rest[0] === UNTOLD || (GUARDED_PROGRAMS.has(nameOf(rest[0] ?? '')) && nonOptions(rest.slice(1))[0]?.includes(UNTOLD) === true)
+  })
+  const program = nameOf(template[0] ?? '')
+  const isKept = values.length > 0 || GUARDED_PROGRAMS.has(program) || SHELLS.has(program)
+  const asOne = template.length === 0 || !isKept ? [] : again([{ words: [...template, ...values], redirects: [] }])
+  return [...found, ...(isLeftToInput ? [UNREAD] : []), ...asOne]
 }
 
 /** More words than this that may each be the program, and the line is not read; and the most text that is read again for them, so that a long line is judged in the time a hook has. */

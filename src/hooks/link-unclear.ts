@@ -294,7 +294,7 @@ function madeBy(words: readonly string[]): readonly string[] {
 const OF_THE_SYSTEM = /^\/(?:bin|sbin|usr\/(?:bin|sbin|libexec)|nix\/store|run\/current-system)\/(?!.*\.\.)/
 
 /** Programs that run the command that their words are, and are not taken off in front of it as `env` is. */
-const RUNS_ITS_WORDS = new Set(['script', 'caffeinate', 'arch', 'watch', 'expect', 'entr', 'parallel', 'sandbox-exec', 'lldb', 'gdb'])
+const RUNS_ITS_WORDS = new Set(['script', 'caffeinate', 'arch', 'watch', 'expect', 'entr', 'sandbox-exec', 'lldb', 'gdb'])
 
 /** Code that runs a command, in the languages of the interpreters and of awk. */
 const CODE_RUNS = /\b(?:system|exec\w*|popen\w*|spawn\w*|subprocess|qx)\b|[`|]/i
