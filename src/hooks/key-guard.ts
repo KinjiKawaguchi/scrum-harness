@@ -5,7 +5,8 @@ import { bracketReadings, patternReaches } from './pattern-reach.ts'
 import { bracesExpanded, MOST_WORDS } from './spelled-names.ts'
 import { isInsideOnDisk, isSameOnDisk, nameOf, onDisk } from './disk-names.ts'
 import { throughLinks } from './link-patterns.ts'
-import { isAssignment, isInterpreter, unwrap } from './command-reach.ts'
+import { isInterpreter } from './command-reach.ts'
+import { pathsIn, wordsInFront } from './front-files.ts'
 import { homeWritten } from './folder-shorthands.ts'
 import { mayLeadTo } from './name-chain.ts'
 import { foldersSearched, searchProgram } from './search-operands.ts'
@@ -139,11 +140,8 @@ export function keysReason(command: SimpleCommand, words: readonly string[], sco
   const searched = foldersSearched(name, rest)
   const implied = searched !== null && searched.length === 0 && cwd !== null ? ['.'] : []
   // What stands in front of the command and is taken off names files too (`xargs -a file`, `xargs -afile`, `bwrap --ro-bind dir dir`), and behind an option that is not known the file may stand where the command would.
-  const { rest: run, wrappers } = unwrap(command.words)
-  const before = wrappers.size === 0 ? [] : command.words.slice(0, command.words.length - run.length)
-  // A variable is set in front of the first name alone: behind it the same text is a word that what runs there is given (`if=file`).
-  const taken = before.slice(Math.max(0, before.findIndex((word) => !isAssignment(word))))
-  const front = taken.length === 0 ? [] : [...taken, ...taken.flatMap((word) => (/^-[A-Za-z]./.test(word) ? [word.slice(2)] : [])), ...words.slice(0, 1)]
+  const taken = wordsInFront(command.words)
+  const front = taken.length === 0 ? [] : [...taken.flatMap(pathsIn), ...words.slice(0, 1)]
   const written = [...rest, ...command.redirects, ...(command.inputs ?? []), ...implied, ...front]
   // The braces come first, as in the shell: each word they make is a path of its own, and braces that make more words than are read leave the line unjudged.
   if (written.some((word) => bracesExpanded(word).length >= MOST_WORDS)) return KEY_REASON
