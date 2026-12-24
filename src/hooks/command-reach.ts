@@ -9,6 +9,7 @@ import { isOver, OutOfTime } from './judging-time.ts'
 import { linesOfParallel, PARALLELS, readBy, templateOf, UNTOLD } from './parallel-lines.ts'
 import { commandStrings, scriptWords } from './script-words.ts'
 import { inEitherReading } from './shell-escapes.ts'
+import { startsShellOnFedInput } from './shell-starters.ts'
 import { simpleCommands, TOO_DEEP, type SimpleCommand } from './shell-words.ts'
 import { isUnclearName, otherSpellings } from './spelled-names.ts'
 import { ORDINARY_WORDS, toolAmongArguments, toolOf, usualName } from './tool-names.ts'
@@ -669,5 +670,11 @@ export function isUnreadable(source: string): boolean {
 function holdsUnread(source: string): boolean {
   const commands = allCommands(source)
   const unread = commands.filter((command) => command.words.includes(TOO_DEEP))
-  return unread.some((command) => command.isOnlyNamed !== true) || (unread.length > 0 && canRenameAny(source, commands))
+  return unread.some((command) => command.isOnlyNamed !== true) || (unread.length > 0 && canRenameAny(source, commands)) || commands.some((command, at) => isShellStarterFed(commands, at))
+}
+
+/** Whether the command at a place is a program that starts a shell, given text on its input that is read there as commands. */
+function isShellStarterFed(commands: readonly SimpleCommand[], at: number): boolean {
+  const { rest, wrappers } = unwrap((commands[at] as SimpleCommand).words)
+  return startsShellOnFedInput(commands, at, rest, wrappers)
 }
