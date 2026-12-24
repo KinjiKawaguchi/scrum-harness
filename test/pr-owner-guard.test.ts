@@ -246,6 +246,10 @@ describe('the owner line of a member\'s pull request', () => {
     for (const command of ways(`gh pr create --title t --body-file ${dir}/ok.md`)) assert.equal(run(command), null, command)
   })
 
+  it('does not take a `cd` that is only shown for one that moves the shell, so a body file is still read', () => {
+    assert.equal(run('stat bash -c \'cd /elsewhere\' && bash -c \'gh pr create --title t --body-file ok.md\'', { cwd: dir }), null)
+  })
+
   it('holds the call in a text that a shell reads from its input', () => {
     const fed = (call: string): readonly string[] => [`bash <<E\n${call}\nE`, `echo '${call}' | sh`, `printf '%s\\n' '${call}' | bash`, `bash <<< '${call}'`, `echo --title t | xargs ${call}`]
     for (const command of fed('gh pr create --title t --body Why')) assert.match(run(command) ?? '', /must start with the line/, command)

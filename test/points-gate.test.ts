@@ -32,6 +32,102 @@ describe('pointsGateReason', () => {
     }
   })
 
+  it('holds every name of the command that opens a pull request, and the hand-over label, wherever the options of `gh` stand', () => {
+    const places = (verb: string, rest: string): readonly string[] => [
+      `gh pr ${verb} ${rest}`,
+      `gh -R o/r pr ${verb} ${rest}`,
+      `gh --repo o/r pr ${verb} ${rest}`,
+      `gh --repo=o/r pr ${verb} ${rest}`,
+      `gh -Ro/r pr ${verb} ${rest}`,
+      `gh pr -R o/r ${verb} ${rest}`,
+      `gh pr --repo o/r ${verb} ${rest}`,
+      `gh -R o/r pr -R o/r ${verb} ${rest}`,
+      `gh pr ${verb} ${rest} -R o/r`,
+    ]
+    for (const verb of ['create', 'new', 'revert']) {
+      for (const command of places(verb, '--title t')) assert.match(held(command) ?? '', new RegExp(`^gh pr ${verb} is held`), command)
+    }
+    for (const command of places('edit 9', '--add-label merge-ready')) assert.match(held(command) ?? '', /^gh pr edit --add-label merge-ready is held/, command)
+    for (const command of ['gh --add-label merge-ready pr edit 9', 'gh pr --add-label=merge-ready edit 9']) assert.match(held(command) ?? '', /is held/, command)
+    for (const command of places('edit 9', '--add-label bug')) assert.equal(held(command), null, command)
+    for (const command of places('view 9', '--json title')) assert.equal(held(command), null, command)
+    for (const command of ['gh -X POST api repos/example-org/app/pulls', 'gh --method POST api repos/example-org/app/pulls', 'gh -f title=t api repos/example-org/app/pulls']) assert.match(held(command) ?? '', /^gh api POST pulls is held/, command)
+  })
+
+  it('holds the call wherever the owner rule finds it: behind what runs it, in the words of a shell, in a text handed on and in one a shell reads from its input', () => {
+    const ways = (call: string): readonly string[] => [
+      `GH_HOST=h ${call}`,
+      `env GH_HOST=h ${call}`,
+      `timeout -s KILL 5s ${call}`,
+      `nohup ${call}`,
+      `sudo -u alice ${call}`,
+      `command ${call}`,
+      `! ${call}`,
+      `noglob ${call}`,
+      `repeat 2 ${call}`,
+      `noglob env A=1 ${call}`,
+      `if true; then ${call}; fi`,
+      `for i in 1; do ${call}; done`,
+      `( ${call} )`,
+      `echo $(${call})`,
+      `bash -c '${call}'`,
+      `eval '${call}'`,
+      `ssh host '${call}'`,
+      `su alice -c '${call}'`,
+      `echo x | xargs ${call}`,
+      `find . -name x -exec ${call} \\;`,
+      `bash <<E\n${call}\nE`,
+      `echo '${call}' | sh`,
+      `bash <<< '${call}'`,
+    ]
+    for (const call of ['gh pr create --title t', 'gh pr new', 'gh pr edit 9 --add-label merge-ready', 'gh api repos/example-org/app/pulls -f title=t']) {
+      for (const command of ways(call)) assert.match(held(command) ?? '', /is held/, command)
+    }
+    // The last is `gh` where the shell is zsh, which the guard does not know: it reads the line in each way a shell may.
+    for (const command of ['g\\h pr create', '"gh" pr create', "$'g\\h' pr create", 'echo "pr create" | xargs gh']) assert.match(held(command) ?? '', /is held/, command)
+  })
+
+  it('does not hold a call that only asks for its help text, as the owner rule does not', () => {
+    for (const command of [
+      'gh pr create --help',
+      'gh pr new --help | grep -i attach',
+      'gh pr revert --help',
+      'gh --help pr create',
+      'gh -R o/r pr create --help',
+      'gh pr edit 9 --add-label merge-ready --repo=o/r --help',
+      'gh pr edit --help',
+      'gh api repos/example-org/app/pulls -f title=t --help',
+      'GH_HOST="$H" gh pr create --help',
+      'bash -c \'gh pr create --help\'',
+    ]) assert.equal(held(command), null, command)
+    for (const command of [
+      'gh pr create --title --help',
+      'gh pr create --draft --help',
+      'gh pr create -- --help',
+      'gh pr create --help --help=false',
+      'gh pr create $A x --help',
+      'gh -R* pr create --title t --help',
+      'gh pr edit 9 --add-label merge-ready -b --help',
+      'gh api repos/example-org/app/pulls -f --help -f title=t',
+      'gh pr create --help && gh pr create --title t',
+    ]) assert.match(held(command) ?? '', /is held/, command)
+  })
+
+  it('does not take for a call a command line that is only shown or read, nor one whose words `gh` reads otherwise', () => {
+    for (const command of [
+      'echo gh pr create --fill',
+      'grep -r "gh pr create" docs',
+      'git log --grep "gh pr new"',
+      'stat bash -c \'gh pr create --title t\'',
+      'gh -R pr create',
+      'gh pr -d create',
+      'gh -- pr create',
+      'gh pr view create',
+      'gh issue create --body Why',
+      'gh pr comment 5 --body revert',
+    ]) assert.equal(held(command), null, command)
+  })
+
   it('reads the subcommand past every global option that takes a value, in both forms', () => {
     for (const command of ['git --git-dir /w/g commit -m x', 'git --work-tree /w/app-42 push', 'git --namespace n commit -m x', 'git --attr-source HEAD commit -m x', 'git --super-prefix p push', 'git --config-env core.x=VAR commit -m x', 'git --git-dir=/w/g --no-pager -c a.b=c -C /w commit -m x', 'git -C /w --git-dir /g --work-tree /w commit -m x']) {
       assert.match(held(command) ?? '', /^git (commit|push) is held/, command)
@@ -83,6 +179,13 @@ describe('pointsGateReason', () => {
       assert.match(held(command) ?? '', /is held/, command)
     }
     for (const command of ['gh pr edit 9 --add-label merge-ready-not', 'gh pr edit 9 --add-label bug,docs', 'gh pr edit 9 --remove-label merge-ready']) assert.equal(held(command), null, command)
+  })
+
+  it('holds no label of a team that hands over without one, and still the pull request itself', () => {
+    const { handoffLabel: _, ...unlabelled } = ticket
+    const on = parseConfig({ ...withLaunch, launch: { ...withLaunch.launch, ticket: unlabelled }, sprint }) as Config
+    assert.equal(held('gh pr edit 9 --add-label merge-ready', { on }), null)
+    assert.match(held('gh pr create --title t', { on }) ?? '', /^gh pr create is held/)
   })
 
   it('says how to set the points: the command, the tiers and the basis', () => {
