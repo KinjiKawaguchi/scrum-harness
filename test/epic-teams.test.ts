@@ -89,15 +89,20 @@ describe('the Team of an open Epic', () => {
     assert.deepEqual(rules(lintEpicTeams([epic(1, 'Frontend')], own('Frontend', 'shared'), reading(), null)), ['B-EPIC-TEAM-UNKNOWN'])
   })
 
-  it('says nothing of a value that is no unit\'s id where the records of the teams are not read, or one of them is kept without its unit', () => {
+  it('says nothing of a value that is no unit\'s id where the records of the teams are not read', () => {
     const items = [epic(1, 'Frontend'), epic(2, 'shared')]
     for (const scopes of [{ status: 'missing' }, { status: 'unreadable' }] as const) {
       const found = lintEpicTeams(items, whole, reading(), scopes)
       assert.match(found[0]?.message ?? '', /1 open Epic has .*: app#2 \("shared"\)\./, scopes.status)
     }
-    const old = scopesOf({ a: scopeRecord({ value: 'Other' }) })
-    assert.match(lintEpicTeams(items, whole, reading(), old)[0]?.message ?? '', /1 open Epic has .*: app#2 \("shared"\)\./)
-    assert.deepEqual(lintEpicTeams([epic(1, 'Frontend')], whole, reading(), old), [])
+  })
+
+  it('knows the value of a team of the machine that has no unit, and still reports a value that names no team', () => {
+    const noUnit = scopesOf({ a: scopeRecord({ value: 'Other' }), b: scopeRecord({ value: 'Frontend', unit: 'web' }) })
+    const found = lintEpicTeams([epic(1, 'Other'), epic(2, 'frontend'), epic(3, 'ghosts')], whole, reading(), noUnit)
+    assert.deepEqual(rules(found), ['B-EPIC-TEAM-UNKNOWN'])
+    assert.match(found[0]?.message ?? '', /1 open Epic has .*: app#3 \("ghosts"\)\./)
+    assert.deepEqual(lintEpicTeams([epic(1, 'Other')], whole, reading(), noUnit), [])
   })
 
   it('gets both findings where an Epic has none and another has a value the definition does not know', () => {
