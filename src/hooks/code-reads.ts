@@ -1,4 +1,10 @@
-import { asRead, opensOtherwise } from './opens-otherwise.ts'
+import { callsUnseen } from './bare-calls.ts'
+import { argumentsOfEach } from './call-arguments.ts'
+import { readCode } from './code-texts.ts'
+import { checkTime } from './judging-time.ts'
+import { asRead, languageOf, opensOtherwise, type Language } from './opens-otherwise.ts'
+import { callsWhatItSets } from './set-names.ts'
+import { worksOutNames } from './worked-out-names.ts'
 
 /**
  * Whether code that an interpreter is given does nothing but read. The guard judges code that names one of its files by this: the code passes only when every call it makes is
@@ -7,7 +13,7 @@ import { asRead, opensOtherwise } from './opens-otherwise.ts'
 
 /** Calls and words that change, move, link or remove a file, start another program, or evaluate a text, wherever they stand in the code: a string and a comment included. */
 const CHANGES_OR_RUNS =
-  /writeFile|writeSync|appendFile|copyFile|rename|symlink|unlink|rmSync|\.write\b|write_text|write_bytes|shutil|replace|truncate|createWriteStream|writelines|\bdump\(|copy(?!right)|cpSync|\bcp\b|move(?!d|ment)|\blink\b|FileUtils|File\.new|IO\.(?:new|popen|sysopen)|sysopen|chmod|chown|utimes|mkdir|\brm\b|remove|system|exec|spawn|popen|subprocess|eval|Function\(|__import__|import\(|fork|getattr|compile\(|openSync|FileIO|WriteStream|O_WRONLY|O_RDWR|O_CREAT|O_APPEND|O_TRUNC/
+  /writeFile|writeSync|appendFile|copyFile|rename|symlink|unlink|rmSync|\.write\b|write_text|write_bytes|shutil|replace|truncate|createWriteStream|writelines|\bdump\(|copy(?!right)|cpSync|\bcp\b|move(?!d|ment)|\blink\b|FileUtils|File\.new|IO\.(?:new|popen|sysopen)|sysopen|chmod|chown|utimes|mkdir|\brm\b|remove|system|exec|spawn|popen|syscall|subprocess|eval|Function\(|__import__|import\(|fork|getattr|compile\(|openSync|FileIO|WriteStream|O_WRONLY|O_RDWR|O_CREAT|O_APPEND|O_TRUNC/
 
 /** What starts another program or opens a pipe to one, wherever it stands in the code. */
 const RUNS_ANYWHERE = /child_process|`|\$\(|\(\s*["']\s*\|/
@@ -61,18 +67,18 @@ function definedIn(bare: string): ReadonlySet<string> {
   const take = (list: string | undefined): void => {
     for (const name of (list ?? '').split(/[\s,()*[\]{}]+/)) if (name !== '') names.add(name)
   }
-  for (const match of bare.matchAll(/([A-Za-z_$][\w$]*(?:\s*,\s*[A-Za-z_$][\w$]*)*)\s*(?:=(?!=|>)|:=|\+=)/g)) take(match[1])
+  // The sign is not asked for, so that a list of names without one is read once and not again from each of its names.
+  for (const match of bare.matchAll(/(?<![\w$])([A-Za-z_$][\w$]*(?:\s*,\s*[A-Za-z_$][\w$]*)*)(\s*(?:=(?!=|>)|:=|\+=))?/g)) if (match[2] !== undefined) take(match[1])
   for (const match of bare.matchAll(/\b(?:as|let|const|var|function|def|catch)\b\s*[[{(]?([\w$,\s]*)/g)) take(match[1])
   for (const match of bare.matchAll(/\bfor\s+\(?([\w$,\s()[\]{}]*?)\s+(?:in|of)\b/g)) take(match[1])
   for (const match of bare.matchAll(/\blambda\s+([\w,\s*]*):/g)) take(match[1])
-  for (const match of bare.matchAll(/([A-Za-z_$][\w$]*|\([\w$,\s]*\))\s*=>/g)) take(match[1])
+  for (const match of bare.matchAll(/((?<![\w$])[A-Za-z_$][\w$]*|\([\w$,\s]*\))\s*=>/g)) take(match[1])
   for (const match of bare.matchAll(/\|([\w,\s]*)\|/g)) take(match[1])
   return names
 }
 
 /** Whether every call the code makes is a call that reads: each name in it is a word of the list, a name the code makes itself, or a constant (all capitals), and nothing is called by an alias or by the result of a call. */
-function usesOnlyReadingWords(code: string): boolean {
-  const bare = withoutStrings(code)
+function usesOnlyReadingWords(bare: string): boolean {
   // A call through an expression (`f()()`, `o[k]()`) or a name that is an alias of `open` is not a call by name.
   if (/[)\]]\s*\(/.test(bare) || /\bopen\b(?!\s*\()/.test(bare)) return false
   const defined = definedIn(bare)
@@ -99,31 +105,15 @@ function usesOnlyReadingWords(code: string): boolean {
 
 /** Whether every `open(` of the code opens for reading: the mode is not there, or is a plain `r`, `rb` or `rt` written out. */
 function opensOnlyToRead(code: string): boolean {
-  for (const start of code.matchAll(/(?<![\w$])open\s*\(/g)) {
-    const from = (start.index ?? 0) + start[0].length
-    let depth = 1
-    let at = from
-    const args: string[] = []
-    let argument = from
-    let quote = ''
-    for (; at < code.length && depth > 0; at += 1) {
-      const char = code[at] as string
-      if (quote !== '') {
-        if (char === '\\') at += 1
-        else if (char === quote) quote = ''
-      } else if (char === '"' || char === "'") quote = char
-      else if (char === '(' || char === '[' || char === '{') depth += 1
-      else if (char === ')' || char === ']' || char === '}') depth -= 1
-      else if (char === ',' && depth === 1) {
-        args.push(code.slice(argument, at).trim())
-        argument = at + 1
-      }
-    }
-    args.push(code.slice(argument, at - 1).trim())
+  const starts = [...code.matchAll(/(?<![\w$])open\s*\(/g)]
+  const calls = argumentsOfEach(code, starts.map((start) => start.index + start[0].length))
+  if (calls === null) return false
+  for (const [at, start] of starts.entries()) {
+    const { args, end } = calls[at] as (typeof calls)[number]
     // What is taken apart, or given as `flags`, does not show how the file is opened; behind `open (a)` a comma gives the mode in ruby.
-    if (args.some((one) => /^(?:\*|flags\s*=)/.test(one)) || (/\s\($/.test(start[0]) && /^\s*,/.test(code.slice(at)))) return false
+    if (args.some((one) => /^(?:\*|flags\s*=)/.test(one)) || (/\s\($/.test(start[0]) && /^\s*,/.test(code.slice(end)))) return false
     // `open(path, mode)`, and for a method (`Path(p).open(mode)`) the mode is the first argument.
-    const isMethod = code[(start.index ?? 0) - 1] === '.'
+    const isMethod = code[start.index - 1] === '.'
     const modeAt = isMethod ? 0 : 1
     const mode = args.find((one, index) => index === modeAt && one !== '' && !/^\w+\s*=/.test(one)) ?? args.find((one) => /^mode\s*=/.test(one))?.replace(/^mode\s*=\s*/, '')
     if (mode !== undefined && !/^(['"])[rbt<]*\1$/.test(mode)) return false
@@ -139,7 +129,25 @@ export function changesOrRuns(written: string): boolean {
   return readingsOf(written).some((code) => RUNS_ANYWHERE.test(code) || CHANGES_OR_RUNS.test(code) || !opensOnlyToRead(code))
 }
 
+/** Code as one reader takes it apart: `plain` is the code, and `bare` the same with its strings emptied. */
+type TakenApart = { readonly plain: string; readonly bare: string }
+
+/** The code as it is read line by line, and sign by sign as each language that may run it does: null where that one cannot tell it apart from its strings. */
+function takenApart(code: string, languages: ReadonlySet<Language | undefined>): readonly (TakenApart | null)[] {
+  const byLine = { plain: code, bare: withoutStrings(code) }
+  const bySign = [...languages].flatMap((language) => (language === undefined ? [] : [readCode(code, language)]))
+  // What both read in the same way is judged once.
+  return [byLine, ...bySign.filter((one) => one === null || one.plain !== byLine.plain || one.bare !== byLine.bare)]
+}
+
+/** Whether code that is taken apart reads and does nothing else. */
+function onlyReads({ plain, bare }: TakenApart, programs: readonly string[], languages: ReadonlySet<Language | undefined>): boolean {
+  checkTime()
+  return opensOnlyToRead(plain) && !opensOtherwise(plain, programs) && usesOnlyReadingWords(bare) && !worksOutNames(plain, bare, languages, WORDS) && !callsWhatItSets(bare, languages, WORDS) && !callsUnseen(plain, bare, languages, WORDS)
+}
+
 /** Whether the code does nothing but read: it changes or runs nothing the guard knows of, opens a file only to read it, and makes no call but the calls that read. `programs`: what may run it, where that is known. */
 export function isMerelyRead(written: string, programs: readonly string[] = []): boolean {
-  return !changesOrRuns(written) && readingsOf(written).every((code) => !opensOtherwise(code, programs) && usesOnlyReadingWords(code))
+  const languages = new Set(programs.map(languageOf))
+  return !changesOrRuns(written) && readingsOf(written).flatMap((code) => takenApart(code, languages)).every((one) => one !== null && onlyReads(one, programs, languages))
 }
