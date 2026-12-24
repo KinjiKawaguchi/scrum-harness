@@ -38,6 +38,7 @@ import { EDITORS, toolOf } from './tool-names.ts'
 import { writtenInFront } from './front-files.ts'
 import { scriptWords } from './script-words.ts'
 import { foldersUnpacked, type Unpacked } from './unpacks.ts'
+import { hasUntoldTyping, TYPED_REASON } from './typed-lines.ts'
 import { FILE_TOOLS, filesOf, foldersPrintedFrom, isUnreadPatch, READ_TOOLS } from './tool-paths.ts'
 import { textsHandedOn } from './text-only.ts'
 
@@ -779,6 +780,7 @@ function judged(input: Record<string, unknown>, p: Paths, scope: GuardScope): st
     isBack = comesBack(command, commands, hookCwd)
     const given = withInputGiven(commands)
     if ((scope.isStoreGuarded || scope.keys != null) && hasUntoldShellInput(given) && namesGuardedFile(command, p, scope)) return SHELL_INPUT_REASON
+    if ((scope.isStoreGuarded || scope.keys != null) && hasUntoldTyping(given, effective) && namesGuardedFile(command, p, scope)) return TYPED_REASON
     return inShownReading(given, reasonOf)
   }, (reason) => reason !== null)
 }

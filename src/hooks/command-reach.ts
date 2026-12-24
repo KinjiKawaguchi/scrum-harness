@@ -9,10 +9,11 @@ import { inEitherReading } from './shell-escapes.ts'
 import { simpleCommands, TOO_DEEP, type SimpleCommand } from './shell-words.ts'
 import { isUnclearName, otherSpellings } from './spelled-names.ts'
 import { ORDINARY_WORDS, toolAmongArguments, toolOf, usualName } from './tool-names.ts'
+import { linesTypedBy, typedInTurn, typesInto } from './typed-lines.ts'
 
 /**
  * The commands a line of shell runs, as far as they can be told from the text: the ones it names, and the ones it hands on to (a shell's string, `eval`, `find -exec`,
- * `env -S`, `su -c`, `script -c`, `watch`, `parallel`). What is handed on in a way the text does not show (a shell that reads its commands from its input, a program that
+ * `env -S`, `su -c`, `script -c`, `watch`, `parallel`, a text typed into a shell that runs). What is handed on in a way the text does not show (a shell that reads its commands from its input, a program that
  * takes its arguments from its input) is said so, as a command whose word is `TOO_DEEP`, so that what decides on the commands can refuse the line instead of clearing the part it saw.
  */
 
@@ -221,7 +222,7 @@ function behindUnknown(command: SimpleCommand, words: readonly string[]): readon
     const one = nameOf(word)
     return !ORDINARY_WORDS.has(one) && isInterpreter(one)
   })
-  return [atHidden, atInterpreter]
+  return [atHidden, atInterpreter, words.findIndex((word, index) => index > 0 && typesInto(word))]
     .filter((at) => at !== -1)
     .map((at) => ({ words: words.slice(at), redirects: command.redirects, ...(command.inputs === undefined ? {} : { inputs: command.inputs }), ...(isOnlyNamed ? { isOnlyNamed } : {}) }))
 }
@@ -451,7 +452,7 @@ function handedOn(command: SimpleCommand, depth: number): readonly SimpleCommand
   if ((name === 'source' || name === '.') && (namedFiles(arguments_).length === 0 || arguments_.some(isSubstitutedFile) || runsInputFile(arguments_))) return [...viaEnv, UNREAD]
   // The same behind a word that runs what follows it (`noglob . /dev/stdin`).
   if (!TEXT_TOOLS.has(basename(words[0] ?? '')) && words.some((word, index) => index > 0 && (word === 'source' || word === '.') && isInputFile(words[index + 1] ?? ''))) return [...viaEnv, UNREAD]
-  const lines = optionCommandLines(name, arguments_, GUARDED_PROGRAMS).flatMap(inner)
+  const lines = [...optionCommandLines(name, arguments_, GUARDED_PROGRAMS), ...linesTypedBy(words)].flatMap(inner)
   const behind = behindUnknown(command, words)
   const read = again(behind)
   return [...viaEnv, ...lines, ...(depth === 0 && behind.some(({ isOnlyNamed }) => isOnlyNamed === true) ? onlyNamed(read) : read)]
@@ -514,7 +515,8 @@ function behindQuotedAssignments(commands: readonly SimpleCommand[]): readonly S
 /** The commands a line runs, with the ones it hands on to read too. */
 export function allCommands(source: string, depth = 0): readonly SimpleCommand[] {
   const written = simpleCommands(source, depth)
-  const commands = [...written, ...written.flatMap(namedOtherwise), ...behindQuotedAssignments(written)]
+  const typed = typedInTurn(written.map(({ words }) => effective(words)))
+  const commands = [...written, ...written.flatMap(namedOtherwise), ...behindQuotedAssignments(written), ...(typed === null || depth >= MOST_SHELL_DEPTH ? [] : allCommands(typed, depth + 1))]
   return [...commands, ...commands.flatMap((command) => (depth === 0 && isLookup(command.words) ? onlyNamed(handedOn(command, depth)) : handedOn(command, depth)))]
 }
 
