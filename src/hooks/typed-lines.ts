@@ -130,7 +130,7 @@ export function behindFolders(folders: readonly string[], lines: readonly string
 }
 
 /** `expect` runs code that starts a program and types into it. */
-const isExpect = (words: readonly string[]): boolean => nameOf(words[0] ?? '') === 'expect'
+export const isExpect = (words: readonly string[]): boolean => nameOf(words[0] ?? '') === 'expect'
 /** The lines in the code of `expect`, which may stand in several words: each text in quotes or braces, what it sends put together, and what it starts, each behind the folders that the code goes to. */
 function linesOfExpect(words: readonly string[]): readonly string[] {
   const code = words.slice(1).filter((word) => /\s/.test(word)).join('\n')
