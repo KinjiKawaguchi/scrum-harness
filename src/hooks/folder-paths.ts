@@ -6,6 +6,7 @@ import { checkTime } from './judging-time.ts'
 import { patternMatches } from './pattern-reach.ts'
 import type { SimpleCommand } from './shell-words.ts'
 import { bracesExpanded } from './spelled-names.ts'
+import { foldersOfWindows, opensAWindow } from './window-lines.ts'
 
 /**
  * A path for a file that a word names, as the disk reads it. The disk goes up from the folder that a link leads to when `..` stands behind a link to a folder, and `resolve` takes `..`
@@ -112,26 +113,28 @@ const FOLDER_OPTIONS = new Set(['-C', '-D', '--chdir', '--directory', '--work-tr
 /** The folders a command is given by options (`env -C dir`, `git -C dir`, `tar -C dir`, `make -C dir`): the relative paths among its words may be read from them. */
 export function foldersOfOptions(words: readonly string[]): readonly string[] {
   const inFront = foldersGivenInFront(words)
-  return words.flatMap((word, at) => {
+  const given = words.flatMap((word, at) => {
     if (FOLDER_OPTIONS.has(word)) return words[at + 1] === undefined ? [] : [words[at + 1] as string]
     const joined = /^(--chdir|--directory|--work-tree)=(.+)$/s.exec(word) ?? /^(-[CD])(.+)$/s.exec(word)
-    const given = joined?.[2] ?? inFront[at] ?? null
-    return given === null ? [] : [given]
+    const folder = joined?.[2] ?? inFront[at] ?? null
+    return folder === null ? [] : [folder]
   })
+  return opensAWindow(words) ? [...new Set([...given, ...foldersItStartsIn(words)])] : given
 }
 
 /** The options by which a program is told the folder that it starts another one in. More names than above: here a folder too many only adds a place that a text is judged in. */
 const STARTS_IN = /^(-[CD]|--(?:chdir|directory|cwd|wd|dir|prefix|work-?dir|working-dir(?:ectory)?))(?:=(.+))?$/s
 
-/** The folders in which a command may start what it hands on (`env -C dir sh -c '…'`, `parallel --wd dir '…'`). */
+/** The folders in which a command may start what it hands on (`env -C dir sh -c '…'`, `parallel --wd dir '…'`, `tmux new-window -c dir '…'`). */
 export function foldersItStartsIn(words: readonly string[]): readonly string[] {
   const inFront = foldersGivenInFront(words)
-  return words.flatMap((word, at) => {
+  const given = words.flatMap((word, at) => {
     const found = STARTS_IN.exec(word)
-    const given = found === null ? /^-[CD](.+)$/s.exec(word)?.[1] : (found[2] ?? words[at + 1])
-    const folder = given ?? inFront[at] ?? null
+    const ofOption = found === null ? /^-[CD](.+)$/s.exec(word)?.[1] : (found[2] ?? words[at + 1])
+    const folder = ofOption ?? inFront[at] ?? null
     return folder === null ? [] : [folder]
   })
+  return [...given, ...foldersOfWindows(words)]
 }
 
 /** The folders that options one after another lead to from a folder: each of them on its own, and each from the one before it (`git -C a -C b`, `env -C a env -C b`). From no folder, only whole paths count. */

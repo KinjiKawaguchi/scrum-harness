@@ -79,7 +79,7 @@ function commandsOfTmux(words: readonly string[]): readonly (readonly string[])[
 }
 
 /** A text with the signs written out that such a program puts in their place (`\015`, `^M`, `\r`, `\x0d`). */
-const signsWritten = (text: string): string =>
+export const signsWritten = (text: string): string =>
   text.replace(/\\x([0-9a-f]{2})|\\([0-3]?[0-7]{2})|\\([rn])|\^([A-Za-z])/gi, (_, hex?: string, octal?: string, letter?: string, control?: string) => {
     const code = hex !== undefined ? Number.parseInt(hex, 16) : octal !== undefined ? Number.parseInt(octal, 8) : letter !== undefined ? 10 : (control as string).toUpperCase().charCodeAt(0) - 64
     return String.fromCharCode(code)
@@ -117,25 +117,36 @@ const typedOf = (words: readonly string[]): Typed => {
  * One that the line gives something to run stays: behind a pipe, with an input of its own, in a group or a loop behind a pipe, or run by a program that gives it words.
  */
 const GIVES_TO_A_SHELL = /\|&?\s*(?:[{(\n]|while\b|until\b|for\b|if\b)|\bexec\s+\d*<|\b(?:coproc|xargs|parallel|find)\b/
-const withoutOpenedShells = (text: string): string =>
+export const withoutOpenedShells = (text: string): string =>
   GIVES_TO_A_SHELL.test(text) ? text : text.split(/([\n;]+|(?<!\|)&+)/).map((part, at) => (at % 2 === 1 || /(?<!\|)\|(?!\|)|[<>]/.test(part) ? part : part.trimEnd().replace(/(^|\s|\/bin\/)(?:ba|z|da|k|fi)?sh(?:\s+(?:-[il]+|--login))*$/, '$1true'))).join('')
+
+/** The most lines that are written once more for each folder. Above it all of them stand behind the folders together. */
+const MOST_BEHIND_FOLDERS = 2_000
+/** Lines as they are, and behind the folders that the code around them goes to: each by itself, so that a quote left open in one does not take in the next. */
+export function behindFolders(folders: readonly string[], lines: readonly string[]): readonly string[] {
+  const moves = [...new Set(folders)].map((folder) => `cd ${folder}`)
+  if (moves.length === 0) return lines
+  return [...lines, ...(moves.length * lines.length > MOST_BEHIND_FOLDERS ? [[...moves, ...lines].join('\n')] : lines.map((line) => [...moves, line].join('\n')))]
+}
 
 /** `expect` runs code that starts a program and types into it. */
 const isExpect = (words: readonly string[]): boolean => nameOf(words[0] ?? '') === 'expect'
-/** The lines in the code of `expect`: each text in quotes or braces, what it sends put together, and what it starts. */
+/** The lines in the code of `expect`, which may stand in several words: each text in quotes or braces, what it sends put together, and what it starts, each behind the folders that the code goes to. */
 function linesOfExpect(words: readonly string[]): readonly string[] {
-  const lines = words.slice(1).filter((word) => /\s/.test(word)).flatMap((code) => {
+  const code = words.slice(1).filter((word) => /\s/.test(word)).join('\n')
+  const linesIn = (): readonly string[] => {
     checkTime()
     const texts = [...code.matchAll(/"((?:[^"\\]|\\.)*)"|\{([^{}]*)\}/gs)].map((found) => signsWritten(found[1] ?? found[2] ?? ''))
-    const sent = [...code.matchAll(/\bsend\s+(?:-\S+\s+)*(?:"((?:[^"\\]|\\.)*)"|\{([^{}]*)\}|([^\s;"{]+))/gs)].map((found) => signsWritten(found[1] ?? found[2] ?? found[3] ?? ''))
-    return [...texts, sent.join(''), ...[...code.matchAll(/\b(?:spawn|exec|system)\s+([^;\n]+)/g)].map((found) => found[1] as string)]
-  })
-  return lines.map(withoutOpenedShells)
+    const sent = [...code.matchAll(/\b(?:exp_)?send\s+(?:-\S+\s+)*(?:"((?:[^"\\]|\\.)*)"|\{([^{}]*)\}|([^\s;"{]+))/gs)].map((found) => signsWritten(found[1] ?? found[2] ?? found[3] ?? ''))
+    return [...texts, sent.join(''), ...[...code.matchAll(/\b(?:(?:exp_)?spawn|exec|system)\s+([^;\n]+)/g)].map((found) => found[1] as string)]
+  }
+  const folders = [...code.matchAll(/(?:^|[;\n{])\s*cd\s+("[^"]*"|\{[^{}]*\}|[^\s;}]+)/g)].map((found) => (found[1] as string).replace(/^[{](.*)[}]$/s, '"$1"'))
+  return behindFolders(folders, linesIn().map(withoutOpenedShells))
 }
 
 /** The lines that a command of such a program hands to a shell: what it types, and each of its words, with one of its own commands among them. */
-export function linesTypedBy(words: readonly string[]): readonly string[] {
-  if (isExpect(words)) return linesOfExpect(words)
+export function linesTypedBy(words: readonly string[], inputs: readonly string[] = []): readonly string[] {
+  if (isExpect(words)) return linesOfExpect([...words, ...inputs])
   if (!typesInto(words[0] ?? '')) return []
   const { text } = typedOf(words)
   const name = nameOf(words[0] ?? '')

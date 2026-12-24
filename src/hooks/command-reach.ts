@@ -1,5 +1,6 @@
 import { basename } from 'node:path'
 import { nameOf } from './disk-names.ts'
+import { linesOfEditor } from './editor-lines.ts'
 import { asNamedProgram, SPLITS_LONG, takesNextByForm } from './front-forms.ts'
 import { foldersItStartsIn } from './folder-paths.ts'
 import { gitCommandLines } from './git-commands.ts'
@@ -12,6 +13,7 @@ import { simpleCommands, TOO_DEEP, type SimpleCommand } from './shell-words.ts'
 import { isUnclearName, otherSpellings } from './spelled-names.ts'
 import { ORDINARY_WORDS, toolAmongArguments, toolOf, usualName } from './tool-names.ts'
 import { linesTypedBy, typedInTurn, typesInto } from './typed-lines.ts'
+import { commandOpened, linesOfTerminal } from './window-lines.ts'
 
 /**
  * The commands a line of shell runs, as far as they can be told from the text: the ones it names, and the ones it hands on to (a shell's string, `eval`, `find -exec`,
@@ -487,7 +489,9 @@ function handedOn(command: SimpleCommand, depth: number): readonly SimpleCommand
   if ((name === 'source' || name === '.') && (namedFiles(arguments_).length === 0 || arguments_.some(isSubstitutedFile) || runsInputFile(arguments_))) return [...viaEnv, UNREAD]
   // The same behind a word that runs what follows it (`noglob . /dev/stdin`).
   if (!TEXT_TOOLS.has(basename(words[0] ?? '')) && words.some((word, index) => index > 0 && (word === 'source' || word === '.') && isInputFile(words[index + 1] ?? ''))) return [...viaEnv, UNREAD]
-  const lines = [...optionCommandLines(name, arguments_, GUARDED_PROGRAMS), ...linesTypedBy(words)].flatMap(inner)
+  const opened = commandOpened(words)
+  const inputs = [...(command.inputs ?? []), ...(command.heredocs ?? [])]
+  const lines = [...[...optionCommandLines(name, arguments_, GUARDED_PROGRAMS), ...linesTypedBy(words, inputs), ...linesOfTerminal(words), ...linesOfEditor(words, inputs)].flatMap(inner), ...(opened === null ? [] : again([{ words: opened, redirects: [] }]))]
   const behind = behindUnknown(command, words)
   const read = again(behind)
   const isOnlyNamed = behind.some((one) => one.isOnlyNamed === true)
@@ -552,12 +556,12 @@ function behindQuotedAssignments(commands: readonly SimpleCommand[]): readonly S
 
 /**
  * What a command hands on, in the place it runs in: the folder of the group or the substitution that the command stands in, or the one that an option of it gives. `at` keeps the groups
- * of one text apart from those of another and of the line, which the reader counts from one again.
+ * of one text apart from those of another and of the line, which the reader counts from one again. `opened` are the folders of the windows that the line opens, for what is typed into one.
  */
-function startedFrom(command: SimpleCommand, at: number, found: readonly SimpleCommand[]): readonly SimpleCommand[] {
+function startedFrom(command: SimpleCommand, at: number, found: readonly SimpleCommand[], opened: readonly string[] = []): readonly SimpleCommand[] {
   if (found.length === 0) return found
   const outer = command.scope === undefined || command.scope.length === 0 ? [] : [...command.scope, 'text']
-  const folders = foldersItStartsIn(command.words)
+  const folders = [...new Set([...foldersItStartsIn(command.words), ...opened])]
   const place = folders.length === 0 ? outer : [...outer, `${at}option`]
   const moves = folders.map((folder): SimpleCommand => ({ words: ['cd', folder], redirects: [], scope: place }))
   return [...moves, ...found.map((one): SimpleCommand => {
@@ -570,13 +574,18 @@ function startedFrom(command: SimpleCommand, at: number, found: readonly SimpleC
 export function allCommands(source: string, depth = 0): readonly SimpleCommand[] {
   const written = simpleCommands(source, depth).map(asNamedProgram)
   const typed = typedInTurn(written.map(({ words }) => effective(words)))
-  const commands = [...written, ...written.flatMap(namedOtherwise), ...behindQuotedAssignments(written), ...(typed === null || depth >= MOST_SHELL_DEPTH ? [] : allCommands(typed, depth + 1))]
+  const typing = written.filter(({ words }) => typesInto(effective(words)[0] ?? ''))
+  const windows = [...new Set(written.flatMap(({ words }) => foldersItStartsIn(words)))]
+  if (typing.length * windows.length > MOST_READ_AGAIN) return [...written, UNREAD]
+  const inWindows = (words: readonly string[]): readonly string[] => (typesInto(effective(words)[0] ?? '') ? windows : [])
+  const ofTyped = typed === null || depth >= MOST_SHELL_DEPTH ? [] : startedFrom({ words: [], redirects: [] }, -1, allCommands(typed, depth + 1), windows)
+  const commands = [...written, ...written.flatMap(namedOtherwise), ...behindQuotedAssignments(written), ...ofTyped]
   const handed = (command: SimpleCommand): readonly SimpleCommand[] => {
     const found = handedOn(command, depth)
     if (!isLookup(command.words)) return found
     return depth === 0 ? onlyNamed(found) : unreadIfRenamed(found)
   }
-  return [...commands, ...commands.flatMap((command, at) => startedFrom(command, at, handed(command)))]
+  return [...commands, ...commands.flatMap((command, at) => startedFrom(command, at, handed(command), inWindows(command.words)))]
 }
 
 /** The commands a command may be besides what its program's word says (an empty expansion in the word, a default, braces): the same command with each of the other words in the program's place. */
