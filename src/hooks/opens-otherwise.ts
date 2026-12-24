@@ -6,9 +6,10 @@ import { usualName } from './tool-names.ts'
  * variable holds the file, a list of files that is changed in place. `code-reads.ts` judges the calls by name, for every language alike; this adds what only the language tells.
  */
 
-type Language = 'perl' | 'ruby' | 'python' | 'R' | 'node'
-const LANGUAGES: readonly (readonly [Language, RegExp])[] = [['perl', /^perl/], ['ruby', /^ruby/], ['python', /^python/], ['R', /^[Rr]script$/], ['node', /^(?:node|deno|bun)/]]
-const languageOf = (program: string): Language | undefined => LANGUAGES.find(([, names]) => names.test(usualName(nameOf(program).replace(/^=/, ''))))?.[0]
+export type Language = 'perl' | 'ruby' | 'python' | 'R' | 'node' | 'php'
+const LANGUAGES: readonly (readonly [Language, RegExp])[] = [['perl', /^perl/], ['ruby', /^ruby/], ['python', /^python/], ['R', /^[Rr]script$/], ['node', /^(?:node|deno|bun)/], ['php', /^php/]]
+/** The language of the code that a program runs, where it is one of those that have rules of their own. */
+export const languageOf = (program: string): Language | undefined => LANGUAGES.find(([, names]) => names.test(usualName(nameOf(program).replace(/^=/, ''))))?.[0]
 
 /** Code as its language reads it: a letter of another width is the plain one, and a line that ends in a backslash goes on in the next. */
 export const asRead = (code: string): string => code.normalize('NFKC').replace(/\\\n/g, '')
