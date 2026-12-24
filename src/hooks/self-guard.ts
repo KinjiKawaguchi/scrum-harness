@@ -29,6 +29,8 @@ import { isSubstituted, type SimpleCommand } from './shell-words.ts'
 import { withoutOwnSigns, wordsFilled } from './own-signs.ts'
 import { changesOrRuns, isMerelyRead } from './code-reads.ts'
 import { writesByItsArguments } from './opens-otherwise.ts'
+import { namedForOutput } from './output-options.ts'
+import { foldersToldApart } from './option-folders.ts'
 import { EDITORS, toolOf } from './tool-names.ts'
 import { writtenInFront } from './front-files.ts'
 import { scriptWords } from './script-words.ts'
@@ -443,6 +445,8 @@ const writesProject = (command: SimpleCommand, words: readonly string[], project
 function writesTo(command: SimpleCommand, words: readonly string[], target: Target): boolean {
   const protectedWord = target.isWord
   if (command.redirects.some(target.isRedirect ?? protectedWord)) return true
+  // Where a variable can be any file, only an option that says that it writes is judged.
+  if (namedForOutput(words, command.words).some(({ place, isPlain }) => (isPlain || target.isOfUnknownFiles !== true) && protectedWord(place))) return true
   // What a program in front writes by an option of its own (`time -o file`) is written as by a redirection.
   if (writtenInFront(command.words).some(protectedWord)) return true
   const name = toolOf(words[0] ?? '')
@@ -550,6 +554,8 @@ function bashReason(source: string, commands: readonly (PlacedCommand & ShownCom
   const possible = new Map<string, readonly string[]>([['', startCwd === null ? [] : [startCwd]]])
   // A loop may go from one of its folders to the next: of the many ways there are, the ones on the way to a guarded folder, or in it, are followed.
   const guardedFolders = [...(scope.keys?.dirs ?? []), p.dir]
+  let everyGuarded: readonly string[] | null = null
+  const allGuarded = (): readonly string[] => (everyGuarded ??= [...guardedTargets(p), ...[...(scope.keys?.dirs ?? []), ...(scope.project?.files ?? [])].flatMap((one) => [one, canonical(one)])])
   const isOnTheWay = (folder: string): boolean => guardedFolders.some((one) => isInsideOnDisk(one, folder) || isInsideOnDisk(folder, one))
   const isOther = (command: ShownCommand): boolean => (command.reading ?? 0) > 0
   const ledOnFrom = (folders: readonly string[], command: ShownCommand, words: readonly string[]): readonly string[] =>
@@ -663,13 +669,14 @@ function bashReason(source: string, commands: readonly (PlacedCommand & ShownCom
     const optionFolders = foldersOfOptions(command.words)
     const givenByOptions = optionFolders.length === 0 ? [] : [...new Set([cwd, ...every])].flatMap((folder) =>
       ledByOptions(folder === UNTRACED ? null : folder, optionFolders.map((one) => spelledOut(one, folder)).filter((one) => !one.includes('$'))))
-    const judgedIn = [...new Set([cwd, ...every, ...givenByOptions, ...(command.mayBeElsewhere === true ? [UNTRACED] : [])])]
+    const mayStartIn = (given: readonly string[]): readonly (string | null)[] => [...new Set([cwd, ...every, ...given, ...(command.mayBeElsewhere === true ? [UNTRACED] : [])])]
+    const judgedIn = mayStartIn(foldersToldApart([...new Set(givenByOptions)], [...command.words, ...command.redirects, ...(command.inputs ?? [])], allGuarded()))
     // The key check, the worktree check and the copy check are made in every folder the store check is: where the folder is lost they are made with none, and in the last one known.
     judgements += judgedIn.length * (command.words.length + command.redirects.length)
     if (judgedIn.length > 1 && judgements > MOST_JUDGEMENTS) return TOO_LONG
     const readFrom = [...new Set([...judgedIn, ...above])]
     const places = judgedIn.map((folder) => (folder === UNTRACED ? null : folder))
-    const unclear = isGuardedSession ? unclearLinkReason({ command, words: asWritten, places, scan }) : null
+    const unclear = isGuardedSession ? unclearLinkReason({ command, words: asWritten, places: mayStartIn(givenByOptions).map((folder) => (folder === UNTRACED ? null : folder)), scan }) : null
     if (unclear !== null) return unclear
     const name = nameOf(words[0] ?? '')
     const { keys, project } = scope

@@ -9,6 +9,7 @@ import { isInterpreter } from './command-reach.ts'
 import { pathsIn, wordsInFront } from './front-files.ts'
 import { homeWritten } from './folder-shorthands.ts'
 import { mayLeadTo } from './name-chain.ts'
+import { namedForOutput } from './output-options.ts'
 import { foldersSearched, searchProgram } from './search-operands.ts'
 import { isSubstituted, type SimpleCommand } from './shell-words.ts'
 import { toolOf } from './tool-names.ts'
@@ -142,7 +143,7 @@ export function keysReason(command: SimpleCommand, words: readonly string[], sco
   // What stands in front of the command and is taken off names files too (`xargs -a file`, `xargs -afile`, `bwrap --ro-bind dir dir`), and behind an option that is not known the file may stand where the command would.
   const taken = wordsInFront(command.words)
   const front = taken.length === 0 ? [] : [...taken.flatMap(pathsIn), ...words.slice(0, 1)]
-  const written = [...rest, ...command.redirects, ...(command.inputs ?? []), ...implied, ...front]
+  const written = [...rest, ...command.redirects, ...(command.inputs ?? []), ...implied, ...front, ...namedForOutput(words, command.words).map(({ place }) => place)]
   // The braces come first, as in the shell: each word they make is a path of its own, and braces that make more words than are read leave the line unjudged.
   if (written.some((word) => bracesExpanded(word).length >= MOST_WORDS)) return KEY_REASON
   const isReached = (some: readonly string[], isRead: boolean, reading: Reading): boolean => {
