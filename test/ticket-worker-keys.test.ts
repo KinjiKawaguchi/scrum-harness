@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { parseGrants } from '../src/adapters/agency/grants.ts'
@@ -25,6 +25,42 @@ const LIST = `FINGERPRINT       TEAM           AGENT       STATE    EXPIRES     
 a1b2c3d4e5f60718  acme/epic-808  Epic808Worker  active   2026-12-20T06:00:00Z  -                     -
 A grant holds for whoever has the key file, whatever session it was made for: revoke it when the agent's work ends (agency agent-key revoke <fingerprint>).
 `
+
+/** A key file in a folder with `mode`, asked to be removed; the folder is opened again before the answer is looked at. */
+const removalIn = (mode: number): { readonly answer: string | null; readonly file: string; readonly isThere: boolean } => {
+  const folder = mkdtempSync(join(tmpdir(), 'scrum-closed-keys-'))
+  const file = join(folder, 'acme@app@AppWorker.key')
+  writeFileSync(file, 'made up')
+  chmodSync(folder, mode)
+  try {
+    const answer = agencyWorkerKeys().remove({ agency: '/bin/agency', file, org: 'acme', team: 'app', worker: 'AppWorker' })
+    chmodSync(folder, 0o700)
+    return { answer, file, isThere: existsSync(file) }
+  } finally {
+    chmodSync(folder, 0o700)
+  }
+}
+
+describe('taking a key file away', { skip: process.getuid?.() === 0 ? 'root can look into every folder' : false }, () => {
+  it('does not take a folder it cannot look into for a folder without the file, and says the command', () => {
+    const { answer, file, isThere } = removalIn(0o000)
+    assert.equal(isThere, true)
+    assert.ok(answer?.includes('is not taken as removed'), String(answer))
+    assert.ok(answer?.endsWith(`sudo rm -- '${file}'`), String(answer))
+  })
+
+  it('says why when the folder can be seen into and not written', () => {
+    const { answer, isThere } = removalIn(0o500)
+    assert.equal(isThere, true)
+    assert.match(String(answer), /could not be removed \(E(ACCES|PERM)\)/)
+  })
+
+  it('answers that it is removed when it is, and when it was not there', () => {
+    const { answer, file, isThere } = removalIn(0o700)
+    assert.deepEqual([answer, isThere], [null, false])
+    assert.equal(agencyWorkerKeys().remove({ agency: '/bin/agency', file, org: 'acme', team: 'app', worker: 'AppWorker' }), null)
+  })
+})
 
 describe('the grants the node lists', () => {
   it('reads one grant for each row, and nothing of the header or the note', () => {
@@ -157,14 +193,14 @@ describe('the grant file and the revoke file', () => {
     const valid = JSON.stringify({ ...base, techlead: 'Lead', members: [] })
     assert.equal(writeTeamConfig(stateDir, valid).isOk, true)
     writeFileSync(grantFileOf(stateDir), `# the key made on desk\nagency agent-key add --org acme --team epic-808 --as W --key ${PUB_A} --days 30\n`)
-    const said = removeTeamConfig(stateDir, { make: () => 'x', remove: () => true })
+    const said = removeTeamConfig(stateDir, { make: () => 'x', remove: () => null })
     assert.equal(said.isOk, true)
     assert.match(said.text, /the commands that end the grants of its keys, for the node's owner, are in .*epic-808\.agent-keys-revoke\.txt/)
     assert.equal(readFileSync(revokeFileOf(stateDir), 'utf8'), `# the key made on desk\nagency agent-key revoke ${FINGERPRINT_A}\n`)
-    assert.match(removeTeamConfig(stateDir, { make: () => 'x', remove: () => true }).text, /is not there; the commands that end/, 'again, when the team is gone already')
+    assert.match(removeTeamConfig(stateDir, { make: () => 'x', remove: () => null }).text, /is not there; the commands that end/, 'again, when the team is gone already')
     const none = join(root, 'epic-900')
     writeTeamConfig(none, valid)
-    assert.doesNotMatch(removeTeamConfig(none, { make: () => 'x', remove: () => true }).text, /grants/)
+    assert.doesNotMatch(removeTeamConfig(none, { make: () => 'x', remove: () => null }).text, /grants/)
   })
 })
 
@@ -265,6 +301,27 @@ describe('scrum epic-team create, with keys', () => {
     assert.equal(existsSync(join(own.dir, 'epic-808.agent-keys.txt')), false)
   })
 
+  it('tells whoever makes the team what a machine said when its key could not be taken back', () => {
+    const keysDir = mkdtempSync(join(tmpdir(), 'scrum-epic-keyfiles-'))
+    const { p, template, own } = setup(keysDir)
+    const host = hostOf((words) => {
+      if (words[1] === 'write') return { isOk: true, output: 'ok' }
+      return { isOk: false, output: words[1] === 'key' ? 'agency: cannot make it' : 'by hand: sudo rm -- made-up.key' }
+    })
+    const made = createEpicTeam({ epics: own, template, talkDir: p.talk, remote: host.remote, localMachine: 'box', repos: ['acme/app'], schedule: noSchedule, keys: agencyWorkerKeys(runOf().run) }, 'app#808')
+    assert.match(made.text, /1 step could not be taken back[^\n]*\nrack \(rack-host\): by hand: sudo rm -- made-up\.key$/)
+  })
+
+  it('leaves the team and says why when the key of this machine is not known to be gone', () => {
+    const keysDir = mkdtempSync(join(tmpdir(), 'scrum-epic-keyfiles-'))
+    const { template } = setup(keysDir)
+    const stateDir = join(mkdtempSync(join(tmpdir(), 'scrum-epic-here-')), 'epic-808')
+    assert.equal(writeTeamConfig(stateDir, JSON.stringify(JSON.parse(template.replaceAll('{team}', 'epic-808').replaceAll('{worker}', 'Epic808Worker')))).isOk, true)
+    const removed = removeTeamConfig(stateDir, { make: () => 'P=', remove: () => 'not removed, run this' }, 'desk')
+    assert.deepEqual(removed, { isOk: false, text: 'not removed, run this; once it is removed, run `scrum epic-team remove` without --machine' })
+    assert.equal(existsSync(join(stateDir, 'config.json')), true)
+  })
+
   it('takes the local key file away when a machine after it fails, and leaves a key that was there already', () => {
     const keysDir = mkdtempSync(join(tmpdir(), 'scrum-epic-keyfiles-'))
     const { p, template, own } = setup(keysDir)
@@ -312,14 +369,14 @@ describe('what is laid over the team\'s configuration on one machine', () => {
     const { p, template, own } = setupOverlay(keysDir, { launch: { ticket: { worktrees: '/srv/tickets' } } })
     const sent: string[] = []
     const remote: RemoteHost = { run: (_destination, _command, input) => { if (input !== undefined) sent.push(input); return { isOk: true, output: 'public-key P=' } } }
-    const made = createEpicTeam({ epics: own, template, talkDir: p.talk, remote, localMachine: 'box', repos: ['acme/app'], schedule: noSchedule, keys: { make: () => 'PUB=', remove: () => true } }, 'app#808')
+    const made = createEpicTeam({ epics: own, template, talkDir: p.talk, remote, localMachine: 'box', repos: ['acme/app'], schedule: noSchedule, keys: { make: () => 'PUB=', remove: () => null } }, 'app#808')
     assert.equal(made.isOk, true, made.text)
     const there = JSON.parse(sent[0] ?? '{}') as { launch: { ticket: { worktrees: string } } }
     const here = JSON.parse(readFileSync(join(own.dir, 'epic-808', 'config.json'), 'utf8')) as { launch: { ticket: { worktrees: string } } }
     assert.equal(there.launch.ticket.worktrees, '/srv/tickets')
     assert.equal(here.launch.ticket.worktrees, '/w')
     const bad = setupOverlay(keysDir, { launch: { ticket: { maxSessions: 'many' } } })
-    const refused = createEpicTeam({ epics: bad.own, template: bad.template, talkDir: bad.p.talk, remote, localMachine: 'box', repos: ['acme/app'], schedule: noSchedule, keys: { make: () => 'PUB=', remove: () => true } }, 'app#808')
+    const refused = createEpicTeam({ epics: bad.own, template: bad.template, talkDir: bad.p.talk, remote, localMachine: 'box', repos: ['acme/app'], schedule: noSchedule, keys: { make: () => 'PUB=', remove: () => null } }, 'app#808')
     assert.match(refused.text, /the configuration made for rack from the template and its `config` is not valid/)
   })
 })
