@@ -176,8 +176,8 @@ const MOST_FOLDERS = 64
 const MOST_SHOWN_FOLDERS = 256
 const REASON_PATTERN_BEFORE_DOTS = 'it has a pattern, braces or a group in front of `..`, and where the disk goes up from cannot be told: write the folder out'
 const TOO_LONG = 'it has more words, folders or links than can be judged in the time a hook has (the guard ran out of it): split the line, or write the path out'
-/** The words of a line whose parts run again, or where they are called, not in the order the text has them: a loop, a function, a trap. */
-const RUNS_OUT_OF_ORDER = /\b(?:for|foreach|while|until|select|repeat|function|trap)\b|\(\s*\)/
+/** The words of the shell whose parts run again, or where they are called, not in the order the text has them: a loop, a function. zsh takes one right behind a `{` too, and a parenthesis behind one is read as `()`. In a word with more in it they are a text: a message, or the code of another program. */
+const RUNS_OUT_OF_ORDER = /^\W*(?:for|foreach|while|until|select|repeat|function)\W*$/
 /** The variables the hook can tell the value of, that a line may set again before the command that uses them. */
 const KNOWN_VARIABLES = ['HOME', 'TMPDIR', 'PWD', 'SCRUM_STATE_DIR', 'CDPATH']
 
@@ -564,8 +564,6 @@ function bashReason(source: string, commands: readonly (PlacedCommand & ShownCom
   const reassigned = reassignedIn(commands)
   const isGitItself = runsGitItself(source, commands)
   // A word that can move the working folder where the reading does not follow (a file run in this shell, a function, an `eval`) leaves it unknown for the whole line.
-  // The shell joins a line that ends in a backslash to the next one, in the middle of a word too.
-  const joined = source.replace(/\\\n/g, '')
   // A function is one that the reader of the commands meets, also in a string that a shell is given to run: a call such as `print()` in a quoted argument, a here-document or a comment is text.
   const isFolderUnknown = commands.some((command) => movesFolderUntraceably(command) || command.definesFunction === true)
   const folders = new Map<string, string | null>([['', isFolderUnknown ? UNTRACED : startCwd]])
@@ -594,7 +592,7 @@ function bashReason(source: string, commands: readonly (PlacedCommand & ShownCom
     return startCwd === null ? [] : [startCwd]
   }
   // A loop, a function, a trap or an `eval` runs parts in another order or place than the text has: each part is then judged in every folder any part leads to.
-  const isOutOfOrder = isFolderUnknown || RUNS_OUT_OF_ORDER.test(joined)
+  const isOutOfOrder = isFolderUnknown || commands.some(({ words }) => words.some((word) => RUNS_OUT_OF_ORDER.test(word)))
   const mostFolders = judgesNames ? MOST_FOLDERS : MOST_SHOWN_FOLDERS
   if (isOutOfOrder) {
     let all: readonly string[] = startCwd === null ? [] : [startCwd]
