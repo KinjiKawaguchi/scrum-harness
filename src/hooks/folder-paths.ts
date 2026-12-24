@@ -117,6 +117,18 @@ export function foldersOfOptions(words: readonly string[]): readonly string[] {
   })
 }
 
+/** The options by which a program is told the folder that it starts another one in. More names than above: here a folder too many only adds a place that a text is judged in. */
+const STARTS_IN = /^(-[CD]|--(?:chdir|directory|cwd|wd|dir|prefix|work-?dir|working-dir(?:ectory)?))(?:=(.+))?$/s
+
+/** The folders in which a command may start what it hands on (`env -C dir sh -c '…'`, `parallel --wd dir '…'`). */
+export function foldersItStartsIn(words: readonly string[]): readonly string[] {
+  return words.flatMap((word, at) => {
+    const found = STARTS_IN.exec(word)
+    const given = found === null ? /^-[CD](.+)$/s.exec(word)?.[1] : (found[2] ?? words[at + 1])
+    return given === undefined ? [] : [given]
+  })
+}
+
 /** The folders that options one after another lead to from a folder: each of them on its own, and each from the one before it (`git -C a -C b`, `env -C a env -C b`). From no folder, only whole paths count. */
 export function ledByOptions(folder: string | null, given: readonly string[]): readonly string[] {
   const found: string[] = []

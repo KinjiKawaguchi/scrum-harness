@@ -1,4 +1,5 @@
 import { basename } from 'node:path'
+import { foldersItStartsIn } from './folder-paths.ts'
 import { nameOf } from './disk-names.ts'
 import { allCommands, effective, nonOptions, readsItsInput, SHELLS, unwrap, WRITES_LAST, xargsMarks } from './command-reach.ts'
 import { checkTime, OutOfTime } from './judging-time.ts'
@@ -112,6 +113,9 @@ function givenTo<T extends SimpleCommand>(command: T, texts: readonly string[]):
   return [[...command.words, ...words], ...each].map((all) => ({ ...command, words: all, isGiven: true }))
 }
 
+/** The changes of folder that the options of a command stand for, in front of what it starts. */
+const movesInFront = ({ words }: SimpleCommand): readonly SimpleCommand[] => foldersItStartsIn(words).map((folder) => ({ words: ['cd', folder], redirects: [] }))
+
 /** The commands of the lines that `parallel` makes of its input, or of a file that the line writes. Where the line shows what its words stand for (`isShown`), those of its arguments as well. */
 function madeByParallel<T extends SimpleCommand>(commands: readonly T[], at: number, textsOfLine: () => readonly string[], isShown: boolean): readonly T[] {
   const command = commands[at] as T
@@ -166,7 +170,7 @@ function runByShell<T extends SimpleCommand>(commands: readonly T[], at: number,
   checkTime()
   if (texts.reduce((sum, text) => sum + text.length, 0) > MOST_SHELL_TEXT) throw new OutOfTime()
   const alone = { ...command, filled: undefined, expanding: undefined, inputs: undefined, heredocs: undefined, isPiped: undefined, definesFunction: undefined }
-  return texts.flatMap((text) => withInputGiven(allCommands(text))).map((one) => ({ ...alone, ...one, scope: [...(command.scope ?? []), `${at}i`, ...(one.scope ?? [])] }))
+  return [...movesInFront(command), ...texts.flatMap((text) => withInputGiven(allCommands(text)))].map((one) => ({ ...alone, ...one, scope: [...(command.scope ?? []), `${at}i`, ...(one.scope ?? [])] }))
 }
 
 /** Whether a shell that takes its commands from its input may be given more than the line shows. */
