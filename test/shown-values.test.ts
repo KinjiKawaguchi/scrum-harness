@@ -43,6 +43,27 @@ describe('a path that the line puts together', () => {
     areRefused(['cat ${q:-F}/K', 'cat ${q-F}/K', ': ${d:=F}; cat $d/K', 'd=x; cat ${d:+F}/K', 'd=F/x; cat ${d%/*}/K', 'd=F/x/y; cat ${d%/*/*}/K', 'd=FZaZb; cat ${d%%Z*}/K', 'd=xZF; cat ${d#xZ}/K', 'd=xZyZF; cat ${d##*Z}/K', 'd=a/b/agent-keys; cat F/${d##*/}/one.key', 'd=F/Q; cat ${d/Q/agent-keys}/one.key', 'd=F/aQgent-keQys; cat ${d//Q/}/one.key', 'd=F; cat ${d:0}/K', 'd=xF; cat ${d/#x/}/K', 'd=Fx; cat ${d/%x/}/K', 'd=agent-keys/one.key; cat ${d/#/F/}', 'd=x/K; cat ${d/#*x/F}', 'd=xF; cat ${d:1}/K', 'd=xFyy; cat ${d:1:-2}/K', 'd=F/x/y; cat ${d:h:h}/K', 'd=x/one.key; cat F/agent-keys/${d:t}', 'd=(x F); cat ${d[@]:1}/K'])
     areLeftAlone([written('k=F/x/agent-keys; cat notes/${k##*/}/one.md'), written('d=Fx/y; cat ${d%x/y}ish/one.key'), written('d=a/b/agent-keys; cat F/${d#*/}/one.key')])
   })
+  it('is judged with a default where zsh leaves out the name, or has another expansion in its place', () => {
+    areRefused(['cat ${:-F}/K', 'cat ${x::=F}/K', ': ${d::=F}; cat $d/K', 'cat ${${x}:-F}/K', 'cat ${$x:-F}/K', 'cat ${$():-F}/K', 'echo x > ${:-F/scrum/config.json}', 'cat < ${x::=F}/K', 'cat < ${d:=F}/a; cat $d/K', 'echo x > ${x::=F/scrum/config.json}'], false)
+  })
+  it('is judged with the text put in the place of a value that the line does not show', () => {
+    areRefused(['cat ${HOME/*/F}/K', 'cat ${HOME/#*/F}/K', 'cat ${x//a/F}/K', 'echo x > ${HOME/*/F/scrum/config.json}'], false)
+    areLeftAlone([written('cat ${HOME/F/x}/K')])
+  })
+  it('is judged with nothing in the place of what the line does not show, in front of it or in it', () => {
+    areRefused(['cat ${x}F/K', 'cat $x${y:-F}/K', 'cat $(true)F/K', 'cat F/$x/K', 'cat F/${x%y}K', 'cat ${@}F/K', 'echo x > ${x}F/scrum/config.json'], false)
+    areLeftAlone([written('ls F/$x'), written('grep -r x F/$x/'), written('cat $HOME/F/K'), 'cat $x/notes/one.md', 'cat ~/$x/one.key'])
+  })
+  it('is judged as it is written too, where the guard knows more of a value than the line shows', () => {
+    areRefused(['cd F; d=agent-keys; cat ${PWD/zz/x}/$d/one.key', 'cd F; d=agent-keys; cat ${PWD/zz}/$d/one.key', 'cd F; cat "${PWD/ /_}"/${q:-agent-keys}/one.key', 'cd F; for d in agent-keys; do cat < ${PWD//zz/x}/$d/one.key; done', 'cd F; d=agent-keys; cat ${PWD:-/x}/$d/one.key', 'cat F/${x/a/b}/K'], false)
+  })
+  it('is judged with the value of an expansion that stands in the place of a name, and as it is written', () => {
+    areRefused(['d=F; cat ${${d}/zz/y}/K', 'd=F/x; cat ${${d}%/x}/K', 'd=F/x; cat ${${d}:h}/K', 'd=F/x; cat ${${d%/x}}/K', 'd=F; cat ${${d}:-x}/K', 'cd F; d=agent-keys; cat ${${PWD}:-x}/$d/one.key'], false)
+    areRefused(['cd F/x; d=..; cat ${${d}:-x}/K'])
+  })
+  it('is judged where a value names itself, or two name each other', () => {
+    areLeftAlone(["x='${!x}'; cat ${!x}/a", 'for x in a b; do x=${!x}; echo ${!x}; done', "x='${!y}'; y='${!x}'; cat ${!x}/a", "x='${${y}:-a}'; y='${${x}:-b}'; cat ${${y}:-a}/a"])
+  })
   it('is judged with the first part replaced or with each, at its place and only where it is there', () => {
     areRefused(['d=F/#Qgent-keys; cat ${d//#Q/a}/one.key', 'd=a/agent-keys; cat F/${d:t}/one.key'])
     areLeftAlone([written('d=F/QQagent-keys/one.key; cat ${d/Q/}'), written('d=agent-keys/one.key; cat ${d/#zz/F/}')])
