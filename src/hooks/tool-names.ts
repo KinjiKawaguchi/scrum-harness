@@ -57,18 +57,28 @@ export const OTHER_NAMES: Readonly<Record<string, readonly string[]>> = {
   cat: ['gcat'],
   make: ['gmake'],
   xargs: ['gxargs'],
-  env: ['genv'],
-  timeout: ['gtimeout'],
-  nice: ['gnice'],
-  nohup: ['gnohup'],
-  stdbuf: ['gstdbuf'],
+  // Programs put in front of a command. A system that has both sets of the core tools names one of them `g…`, `gnu…` or `u…`.
+  env: ['genv', 'gnuenv', 'uenv'],
+  timeout: ['gtimeout', 'gnutimeout', 'utimeout'],
+  nice: ['gnice', 'gnunice', 'unice'],
+  nohup: ['gnohup', 'gnunohup', 'unohup'],
+  stdbuf: ['gstdbuf', 'gnustdbuf', 'ustdbuf'],
+  chroot: ['gchroot', 'gnuchroot', 'uchroot'],
+  runcon: ['gruncon', 'gnuruncon'],
+  time: ['gtime'],
+  sudo: ['sudo-rs', 'sudo.ws'],
+  su: ['su-rs'],
+  setarch: ['linux32', 'linux64', 'uname26', 'i386', 'x86_64'],
+  unbuffer: ['expect_unbuffer'],
+  bwrap: ['flatpak-bwrap'],
+  busybox: ['busybox.static'],
 }
 
 /** The other names that are also ordinary words among the arguments of a program: behind a program the guard does not know, they are not taken for the tool. */
 export const ORDINARY_WORDS: ReadonlySet<string> = new Set(['editor', 'view', 'star', 'link', 'compress', 'js'])
 
 /** The editors, by their usual names: a file that one is given is a file it writes. */
-export const EDITORS: ReadonlySet<string> = new Set(['vim', 'ed', 'nano', 'emacs'])
+export const EDITORS: ReadonlySet<string> = new Set(['vim', 'ed', 'nano', 'emacs', 'sudoedit'])
 
 const USUAL: ReadonlyMap<string, string> = new Map(Object.entries(OTHER_NAMES).flatMap(([usual, others]) => others.map((other): [string, string] => [other, usual])))
 

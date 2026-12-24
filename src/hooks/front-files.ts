@@ -33,6 +33,12 @@ const WRITABLE_BINDS = new Set(['--bind', '--bind-try', '--dev-bind', '--dev-bin
 const PROOT_BIND = /^(?:-[bm]|--bind|--mount)$/
 const PROOT_BIND_JOINED = /^(?:-[bm]|--bind=|--mount=)(.+)$/s
 
+/** The options by which the words behind a program in front are not a command but files or folders that it writes (`sudo -e file`, `busybox --install folder`). */
+const WRITES_WHAT_FOLLOWS: ReadonlyMap<string, RegExp> = new Map([
+  ['sudo', /^(?:-[ABbEHiKklNnPSsVv]*e[A-Za-z]*|--e(?:d(?:it?)?)?)$/],
+  ['busybox', /^--install$/],
+])
+
 const valuesOf = (words: readonly string[], alone: (word: string) => boolean, joined: RegExp): readonly string[] =>
   words.flatMap((word, at) => {
     if (alone(word)) return words.slice(at + 1, at + 2)
@@ -47,7 +53,9 @@ export function writtenInFront(words: readonly string[]): readonly string[] {
     const at = front.findIndex((word) => toolOf(word) === tool)
     return at === -1 ? [] : front.slice(at + 1)
   }
+  const isFollowedByFiles = [...WRITES_WHAT_FOLLOWS].some(([tool, option]) => behind(tool).some((word) => option.test(word)))
   return [
+    ...(isFollowedByFiles ? unwrap(words).rest.filter((word) => !word.startsWith('-')) : []),
     ...valuesOf(behind('time'), (word) => TIME_OUTPUT.test(word), TIME_OUTPUT_JOINED),
     ...valuesOf(behind('bwrap'), (word) => WRITABLE_BINDS.has(word), /(?!)/),
     ...valuesOf(behind('proot'), (word) => PROOT_BIND.test(word), PROOT_BIND_JOINED).map((bound) => bound.split(':')[0] as string),
