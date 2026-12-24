@@ -20,6 +20,14 @@ after(() => rmSync(TOP, { recursive: true, force: true }))
 // A `cd` alone goes to the home folder, and what stands there can refuse a line for a reason of its own: the lines are asked with a home that holds nothing.
 process.env.HOME = '/work/home'
 
+/** The words that may stand in front of a command that the shell itself runs (`@`), alone and behind each other. */
+const IN_FRONT = [
+  'if [[ a = a ]] @', 'if [[ a = a ]] { @ }', 'if [[ a = a ]] {@}', 'if [[ a = a ]] then @; fi', 'if ((1)) @', 'while ((1)) { @; break }', 'until [[ a = b ]] { @; break }', '{ : } always { @ }', '{ : } always {@}', 'if [[ a = b ]] { : } else {@}', 'if [[ a = b ]] { : } else { @ }', '() { @ }', 'for i in 1; @', 'for i (1) { @ }', 'foreach i (1) @; end', 'case x { (x) @ }', 'function f { @ }; f', 'function f() @; f', 'f() @; f',
+  'repeat 1 @', 'repeat 1 do @; done', 'repeat 1 { @ }', 'repeat 1 builtin @', 'repeat 1 time @', 'repeat 1 ! @', 'repeat 1 x=1 @', 'repeat 1 if @; then :; fi', 'repeat 1 while @; do break; done', 'repeat 1 until @; do :; done', 'repeat 1 noglob @', 'repeat 1 nocorrect @', 'repeat 1 - @', 'repeat 1 repeat 1 @', 'setopt posixbuiltins; repeat 1 command @', '{repeat 1 @}', '{builtin @}', '{noglob @}', '{- @}', '{! @}', '{x=1 @}',
+  'if :; then {noglob @}; fi', '! {repeat 1 @}', ':; - @', ':; - - @', ':; - noglob @', 'nocorrect noglob @', 'noglob builtin @', '[[ a = a ]] && - @', ': | - @', 'if :; then @; fi', 'if :; then noglob @; fi', 'if :; then nocorrect @; fi', 'if :; then - @; fi', 'if :; then repeat 1 @; fi', 'if :; then if [[ a = a ]] @; fi', 'if false; then :; else repeat 1 @; fi', 'for i in 1; do repeat 1 @; done', 'for i in 1; do if [[ a = a ]] @; done', 'while :; do - @; break; done', '! repeat 1 @', '! noglob @', '! - @', '! if [[ a = a ]] @', 'time repeat 1 @', 'time noglob @', 'builtin noglob @',
+  'if { : } @', 'if { : } { @ }', 'x+=1 @', 'x[1]=1 @', '{x+=1 @}', '{x[1]=1 @}', 'if [[ a = a ]] x+=1 @', '{ : } always { x+=1 @ }', 'for i (1) {{ @ }}', 'repeat 1 {{ @; }}', 'for i in 1; do { : } always { @ }; done', 'if :; then { : } always {@}; fi', 'if false; then :; else { : } always {@}; fi', '! { : } always { @ }', '{ if { : } @ }',
+]
+
 const refuses = (command: string, cwd = WORK): boolean =>
   isUnreadable(command) || selfGuardReason({ tool_name: 'Bash', cwd, tool_input: { command } }, paths(join(TOP, 'scrum')), { isStoreGuarded: true, isRuntimeGuarded: true, keys: { dirs: [join(TOP, 'agent-keys')], launchers: [] }, refusesUnknownTargets: true }) !== null
 const SHELLS = [['/bin/bash', '--norc'], ['/bin/zsh', '-f']].filter(([shell]) => existsSync(shell as string)) as [string, string][]
@@ -37,6 +45,17 @@ const MOVES: Readonly<Record<string, readonly string[]>> = {
   ],
   'a group or a branch in its short form': ['{cd ../..}', '{cd ..;cd ..}', 'if [[ a = a ]] {cd ../..}', 'if ((1)) {cd ..; cd ..}', 'case a {(a) cd ../..}', '[[ a ]] && {cd ../..}', 'nocorrect cd ../..', '{ : } always {cd ../..}', '() {cd ../..}'],
   'a function': ['function f g { cd .. }; f; g', 'function -T f { cd .. }; f; f', 'f() { cd $1; }; f ..; f ..', '() { cd $1 } ../..', 'f() { "$@"; }; f cd ../..', 'f() { $1 ../..; }; f cd'],
+  'a function by its word': [
+    'function f { "$@"; }; f cd ../..', 'function f { "$@"; }; f builtin cd ../..', 'function f { "$@" ../..; }; f cd', 'function f { "$1" ../..; }; f cd c', 'f() { "$1" ../..; }; f cd c', '{ function f { "$@"; }; }; f builtin cd ../..', 'if true; then function f { "$@"; }; fi; f builtin cd ../..', 'function f\n{ "$@"; }; f builtin cd ../..', 'function f { eval "$1"; }; f \'cd ../..\'', 'function f { eval "$*"; }; f cd ../..',
+    '{function f { "$@" }; f builtin cd ../..}', 'function f { repeat 1 "$@"; }; f cd ../..', 'function f { cd ..; }; f; f', 'function f { cd $1; }; f ..; f ..',
+  ],
+  'braces that the shell opens': [
+    '{cd,../..}', 'builtin {cd,../..}', '{,cd} ../..', '{builtin {cd,../..}}', 'repeat 1 builtin {cd,../..}', 'set -- c{d,x} ../..; "$1" ../..', '! {cd,../..}', 'if {cd,../..}; then :; fi', 'x=1 {cd,../..}', '{pushd,../..}', '{builtin,cd,../..}', 'set -- {cd,../..}; "$@"', 'x=({cd,../..}); "${x[@]}"', 'function f { "$@"; }; f {cd,../..}', 'f() { "$@"; }; f {cd,../..}', "x='{cd,../..}'; eval $x",
+  ],
+  'a command that is kept in parts, or by any command': [
+    "read a <<< 'cd ../..'; $=a", "read a <<'E'\ncd ../..\nE\nrepeat 1 $=a", "cat <<< 'cd ../..' | read a; $=a", "print -v a 'cd ../..'; - $=a",
+    'x+=(cd); x+=(../..); "${x[@]}"', 'x=(pushd); x+=(../..); "${x[@]}"', "x='cd c'; eval \"$x/../../..\"", "print -v a 'cd ../..'; $=a", "print -v a -- cd ../..; eval $a", "print -v a 'cd ../..'; repeat 1 $=a", 'print -v a "${z:-cd}" ../..; $=a', 'set -- "${@:-cd}" ../..; "$@"', "set -- cd ../..; zstyle -e a b '\"$@\"'; zstyle -s a b c", "print -v a 'cd ../..'; {$=a}", "trap '\"$@\"' USR1; set -- cd ../..; kill -USR1 $$; :", "printf -v a '%s ' cd ../..; $a", "print 'cd ../..' | read a; $=a", "echo 'cd ../..' | read a; $=a", "print -z 'cd ../..'; read -z a; $=a", "zmodload zsh/datetime; strftime -s a 'cd ../..' 0; $=a", "zmodload zsh/zutil; zformat -f a 'cd ../..' x:y; $=a", "a=$(printf '%s ' cd ../..); $a",
+  ],
   'a function that is set as a value': [
     "functions[f]='cd ..'; f; f", "functions+=(f 'cd ../..'); f", "functions=(f 'cd ../..'); f", "typeset 'functions[f]=cd ../..'; f", ': ${functions[f]::=cd ../..}; f', "read 'functions[f]' <<< 'cd ../..'; f", "functions[f]=$'cd ..\\ncd ..'; f", "functions[f]='. ./up.sh'; f", "read 'functions[f]' <<'E'\ncd ../..\nE\nf",
     'functions[f]=$(<up.sh); f',
@@ -65,6 +84,16 @@ describe('a change of folder that no command of the line shows', () => {
     })
   }
 
+  for (const [what, before, move] of [['the command itself', '', 'cd ../..'], ['the value of a variable', "print -v a 'cd ../..'; ", '$=a']] as const) {
+    it(`is followed behind each word that may stand in front of a command: ${what}`, () => {
+      for (const front of [...IN_FRONT, ...(what === 'the command itself' ? ['{eval "@"}', 'if [[ a = a ]] {eval "@"}', '{ : } always {eval "@"}', 'repeat 1 eval "@"', "if ((1)) eval '@'"] : ['repeat 1 eval @', '{eval @}'])]) {
+        const line = `${before}${front.replace('@', () => move)}`
+        if (SHELLS.length === 2) assert.equal(isMoved(line), true, `no shell is in the folder above: ${line}`)
+        for (const read of READS) assert.equal(refuses(`${line}\n${read}`), true, `${line} | ${read}`)
+      }
+    })
+  }
+
   it('is followed where a function is given the command and has the folder in its own words, wherever the home folder is', () => {
     const home = process.env.HOME
     try {
@@ -78,11 +107,11 @@ describe('a change of folder that no command of the line shows', () => {
   })
 
   it('is refused for a text that only another version of the shell runs', () => {
-    for (const move of ["mapfile -C 'cd ../.. #' -c 1 a < way.txt", "readarray -C 'cd ../.. #' -c 1 a < way.txt", 'readarray -t X < way.txt; cd $X', 'mapfile -t X < way.txt; cd $X', "alias g='cd ../..'\ng", '$(print "cd ../..")']) for (const read of READS) assert.equal(refuses(`${move}\n${read}`), true, `${move} | ${read}`)
+    for (const move of ["mapfile -C 'cd ../.. #' -c 1 a < way.txt", "readarray -C 'cd ../.. #' -c 1 a < way.txt", 'readarray -t X < way.txt; cd $X', 'mapfile -t X < way.txt; cd $X', "alias g='cd ../..'\ng", "a=$(git -c a.b='cd ../..' config a.b); $=a", '$(print "cd ../..")']) for (const read of READS) assert.equal(refuses(`${move}\n${read}`), true, `${move} | ${read}`)
   })
 
   it('is followed for a part that runs again and goes on from where it came to', () => {
-    for (const line of ['for i in 1 2 3; do cat */one.key; cd ..; done', 'while cd ..; do tar cf - . | cat; done', 'f() { cat */one.key; cd ..; }; f; f; f']) assert.equal(refuses(line), true, line)
+    for (const line of ['for i in 1 2 3; do cat */one.key; cd ..; done', 'while cd ..; do tar cf - . | cat; done', 'f() { cat */one.key; cd ..; }; f; f; f', 'function f { cat */one.key; cd ..; }; f; f; f']) assert.equal(refuses(line), true, line)
   })
 
   it('is followed for a step up that runs again, however far below the key the line starts', () => {
@@ -121,6 +150,10 @@ describe('an ordinary line with a change of folder', () => {
     'cd "$(dirname "$0")" && grep -rn word .', 'cd "$(ls -d */ | head -1)" && grep -rn word .', 'cd "$(tool where)" && grep -rn word .', 'cd "$BUILD_DIR" && grep -rn word .', 'cd "${BUILD_DIR:-build}" && grep -rn word .', 'cd ~/work && grep -rn word .', 'for d in c d; do cd $d; ls; cd ..; done', 'for d in c d; do (cd $d && grep -rn word .); done', 'for f in . c; do ls $f; done; grep -rn word .', 'repeat 3 npm test; grep -rn word .', '. ./env.sh; npm test', 'source .venv/bin/activate && python3 -m pytest tests',
     'f() { cd "$1" && npm test; }; f c', "alias g='git status'; grep -rn word .", "git commit -m 'then cd .. and source it; . Then repeat'; grep -rn word .", 'echo "cd ../.." | cat; grep -rn word .', "printf '%s\\n' one two; cd c; ls *", 'typeset -a x; x=(one two); cd c; grep -rn word .', '$(which node) --version; cd c; grep -rn word .', 'cd c/*/ && ls', 'cd $X; grep -rn word .', 'cd /work/{a.b,c}; grep -rn word .', 'S=/work/app; printf "%s\\n" $S; cd $S; grep -rn word .', 'S=/work/app; typeset -r T=$S; cd $T; grep -rn word .', 'for S in /work/a /work/b; do cd $S; grep -rn word .; done', 'cd ~/x.{a,b}; grep -rn word .', 'HOME=/work/home; cd c; grep -rn word .', 'S=/work; HOME=$S/home; cd c; grep -rn word .', 'S=~/work/x.txt; cd ${S%/*} && grep -rn word .',
     'if grep -rq word . c; then grep -rn word .; fi', 'for word in cd ../..; do echo $word; done; grep -rn word .', 'root=$(pwd); cd c; grep -rn word .; cd "$root"', 'here=`pwd`; cd c; ls; cd ${here}; grep -rn word .', "msg='then cd .. and go'; git commit -m \"$msg\"; grep -rn word .", "x='cd ..'; echo $x; grep -rn word .", 'if [ -d . ]; then grep -rn word .; fi', 'while find . -newer x; do grep -rn word .; done', 'repeat 2 find . -name x; grep -rn word .', 'cd ../b*; grep -rn word .',
+    ...['if [ -n "$x" ]; then ls; fi', 'if test "$x" = 1; then ls; fi', 'if [[ $x = 1 ]]; then ls; fi', 'until curl -s "$U"; do sleep 1; done', 'repeat 2 echo "$x"', '{ echo "$x"; }', 'f() { echo "$x"; }; f', 'function f { echo "$x"; }; f', 'if :; then if [ -n "$x" ]; then ls; fi; fi', 'for f in a; do if [ -f "$f" ]; then ls; fi; done', 'noglob echo $x', '- echo $x', 'npm test -- $x', 'x=$(date); echo "$x"'].map((one) => `${one}; git commit -m 'run cd web first'; grep -rn word .`),
+    'if :; then for word in cd ../..; do echo $word; done; fi; grep -rn word .', 'if { true } { ls } else { ls }; grep -rn word .', 'if :; then { ls; }; fi; grep -rn word .', 'x+=1; ls $x; grep -rn word .', "if [[ -d c ]] {eval 'ls'}; grep -rn word .", 'eval "cd c"; grep -rn word .',
+    "if [ -n \"$x\" ]; then ls; fi; git commit -m 'run cd web first'; grep -rn word .", "while [ \"$n\" -lt 3 ]; do n=$((n+1)); done; echo 'run cd web first'; grep -rn word .", "{ echo \"$x\"; }; echo 'run cd web first'; grep -rn word .",
+    "trap 'cd /work/app' EXIT; grep -rn word .", 'mkdir -p c/{a,b}; cd c; grep -rn word .', 'ls {cd,ab}; grep -rn word .', 'function f { npm test; }; f; grep -rn word .', 'function f { cd "$1" && npm test; }; f c', '$RUNNER test; cd c; grep -rn word .', 'curl -d \'{"a":1,"b":2}\' localhost; cd c; grep -rn word .', 'x=(c d); for d in "${x[@]}"; do ls $d; done; grep -rn word .',
   ]
   it('is let through', () => {
     for (const line of ORDINARY) assert.equal(refuses(line), false, line)
@@ -137,11 +170,14 @@ describe('the time to look for a change of folder', () => {
     const lines = [
       ...['cd', '/a/cd', '{cd', 'a/chdir', '.', '/a/source'].flatMap((word) => [`f() { "$@"; }; f ${many(66_000, () => `${word} a`)}`, `repeat 1 ${many(100_000, () => word)}`, `x=(${many(100_000, () => word)}`].map((line) => line.slice(0, 199_000))), `cd ${'.'.repeat(150_000)}`, `cd ${'\\\\'.repeat(60_000)}`, `${many(4_000, (at) => `x${at}=$x${at + 1}`, '; ')}; cd $x0`, `x=$y; y=$x; ${many(3_000, () => 'x=$y; y=$x', '; ')}; cd $x`,
       many(15_000, () => 'x=/w; cd $x', '; '), `alias ${many(20_000, (at) => `g${at}='cd ..; ls'`)}`, `: '${many(60_000, () => 'cd')}'`, `${many(6_000, () => 'cd $(pwd)', '; ')}`, `: '${'. '.repeat(90_000)}'`,
+      many(90_000, () => '-'), `then ${many(60_000, () => 'noglob')} cd`, `if ${many(60_000, () => '$x')}`, `$x; cat <<E\n${many(30_000, () => 'cd a', '\n')}\nE\nls`, `$x; ${many(9_000, () => "a <<< 'cd a'", '; ')}`,
+      `ls ${'{'.repeat(10_000)},}`, `ls ${'{cd,'.repeat(6_000)}`, `ls ${many(12_000, () => '{a,b}{c,d}{cd,x}')}`, `ls ${many(300, () => '{a,b}'.repeat(100))}`, `$x; print ${many(60_000, () => 'cd')}`, `$x; print ${many(9_000, () => "'cd a'")}`, `ls {${many(60_000, () => 'cd', ',')}}`,
     ]
     for (const line of lines) {
-      const started = performance.now()
+      // The time of the processor, which other work on the machine does not make longer.
+      const started = process.cpuUsage()
       refuses(line)
-      const took = performance.now() - started
+      const took = process.cpuUsage(started).user / 1000
       assert.ok(took < 6000, `${Math.round(took)} ms: ${line.slice(0, 40)}`)
     }
   })
