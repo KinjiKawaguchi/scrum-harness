@@ -1,6 +1,6 @@
 import { isInterpreter } from './command-reach.ts'
-import { nameOf } from './disk-names.ts'
 import type { SimpleCommand } from './shell-words.ts'
+import { EDITORS, toolOf } from './tool-names.ts'
 
 /**
  * A dollar sign that the shell puts nothing in the place of belongs to the code of the program that is run: the end of a line in a regular expression, or a part it found. It makes no path
@@ -35,8 +35,10 @@ const READS_AND_PRINTS = {
 /** The word of a command without the dollar signs that stand for nothing outside it, where the line shows that the shell leaves them alone. */
 export function withoutOwnSigns(word: string, program: string, filled: ReadonlySet<string>): string {
   if (!word.includes('$') || filled.has(word)) return word
-  const name = nameOf(program)
-  if (name === 'sed') return word.replaceAll('$', '')
+  const name = toolOf(program)
+  // A word of an editor that starts with `+` is a command of its own; in its other words a variable that the editor puts in the place of a name stays.
+  if (name === 'sed' || (EDITORS.has(name) && word.startsWith('+'))) return word.replaceAll('$', '')
+  if (EDITORS.has(name)) return word.replace(AT_AN_END, '')
   if (!isInterpreter(name)) return word
   const language = /^(?:perl|ruby)/.exec(name)?.[0] as keyof typeof READS_AND_PRINTS | undefined
   if (language !== undefined) return READS_AND_PRINTS[language].test(word) ? word.replaceAll('$', '') : word

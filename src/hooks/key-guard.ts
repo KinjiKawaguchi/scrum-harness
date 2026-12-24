@@ -5,11 +5,12 @@ import { bracketReadings, patternReaches } from './pattern-reach.ts'
 import { bracesExpanded, MOST_WORDS } from './spelled-names.ts'
 import { isInsideOnDisk, isSameOnDisk, nameOf, onDisk } from './disk-names.ts'
 import { throughLinks } from './link-patterns.ts'
-import { isInterpreter } from './command-reach.ts'
+import { isAssignment, isInterpreter, unwrap } from './command-reach.ts'
 import { homeWritten } from './folder-shorthands.ts'
 import { mayLeadTo } from './name-chain.ts'
 import { foldersSearched, searchProgram } from './search-operands.ts'
 import { isSubstituted, type SimpleCommand } from './shell-words.ts'
+import { toolOf } from './tool-names.ts'
 
 /** What the guard needs of the file system and of the `agency` command line, which self-guard.ts has. */
 export type KeyTools = {
@@ -95,7 +96,7 @@ function placeWritten(name: string, rest: readonly string[]): string | null {
 }
 
 /** The programs that take code as a word and can open a file by a name in it. */
-const runsCode = (word: string): boolean => isInterpreter(nameOf(word)) || /^(?:[gmn]?awk|tclsh|expect|swift|sqlite3|duckdb|gnuplot|vim?|ex|ed|emacs)$/.test(nameOf(word))
+const runsCode = (word: string): boolean => isInterpreter(nameOf(word)) || /^(?:awk|tclsh|expect|swift|sqlite3|duckdb|gnuplot|vim|ed|emacs)$/.test(toolOf(word))
 /** What stands around a path in code: quotes, and the signs of the code itself. A path with a space in it is one between quotes. */
 const AROUND_A_STRING = /["'`]/
 const AROUND_A_PATH = /["'`(){}<>,;|\s]+/
@@ -128,7 +129,7 @@ function isWorkerKeyCommand(name: string, words: readonly string[], rest: readon
  * folder (or a pattern that matches into one), as written and as the file it really is. After a `cd` into a key folder every command is refused.
  */
 export function keysReason(command: SimpleCommand, words: readonly string[], scope: KeyScope, cwd: string | null, tools: KeyTools): string | null {
-  const name = nameOf(words[0] ?? '')
+  const name = toolOf(words[0] ?? '')
   const rest = words.slice(1)
   if (scope.isPathsOnly !== true && isWorkerKeyCommand(name, words, rest, scope, tools)) return KEY_REASON
   if (cwd !== null && basename(words[0] ?? '') !== 'cd' && basename(words[0] ?? '') !== 'pushd' && scope.dirs.some((dir) => [dir, tools.canonical(dir)].some((one) => isInside(cwd, one)))) return KEY_REASON
@@ -137,7 +138,13 @@ export function keysReason(command: SimpleCommand, words: readonly string[], sco
   // A search that names no folder looks in the working folder: it is judged as one that names it.
   const searched = foldersSearched(name, rest)
   const implied = searched !== null && searched.length === 0 && cwd !== null ? ['.'] : []
-  const written = [...rest, ...command.redirects, ...(command.inputs ?? []), ...implied]
+  // What stands in front of the command and is taken off names files too (`xargs -a file`, `xargs -afile`, `bwrap --ro-bind dir dir`), and behind an option that is not known the file may stand where the command would.
+  const { rest: run, wrappers } = unwrap(command.words)
+  const before = wrappers.size === 0 ? [] : command.words.slice(0, command.words.length - run.length)
+  // A variable is set in front of the first name alone: behind it the same text is a word that what runs there is given (`if=file`).
+  const taken = before.slice(Math.max(0, before.findIndex((word) => !isAssignment(word))))
+  const front = taken.length === 0 ? [] : [...taken, ...taken.flatMap((word) => (/^-[A-Za-z]./.test(word) ? [word.slice(2)] : [])), ...words.slice(0, 1)]
+  const written = [...rest, ...command.redirects, ...(command.inputs ?? []), ...implied, ...front]
   // The braces come first, as in the shell: each word they make is a path of its own, and braces that make more words than are read leave the line unjudged.
   if (written.some((word) => bracesExpanded(word).length >= MOST_WORDS)) return KEY_REASON
   const isReached = (some: readonly string[], isRead: boolean, reading: Reading): boolean => {

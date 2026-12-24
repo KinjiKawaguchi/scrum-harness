@@ -6,6 +6,7 @@ import { nameOf, onDisk } from './disk-names.ts'
 import { checkTime } from './judging-time.ts'
 import { fromFolder, isKeptProgramFile, isMakingAnotherName, literalAssignments, PATTERN_CHARACTERS, withKnownVariables } from './renamed-programs.ts'
 import { isSubstituted, type SimpleCommand } from './shell-words.ts'
+import { toolOf } from './tool-names.ts'
 
 /**
  * A program the line names in a way the guard cannot follow to the file it is (a folder or a name that a variable, a pattern, an option or the search path decides), and a link to a
@@ -178,7 +179,7 @@ function foldersNamedIn(commands: readonly SimpleCommand[], { places, isWithPare
 
 /** Whether the line decides where a bare name is looked for: it sets the search path (`path` in zsh), as an assignment or as the name of a variable that a command fills, or a table of names. */
 export const setsSearchPath = (commands: readonly SimpleCommand[]): boolean =>
-  commands.some(({ words }) => (words[0] === 'hash' && words.length > 1) || (words.some((word) => nameOf(word) === 'env') && words.some((word) => /^-[A-Za-z]*P/.test(word))) || words.some((word) => /^(?:PATH|path)(?:$|\[|\+?=)/.test(word)))
+  commands.some(({ words }) => (words[0] === 'hash' && words.length > 1) || (words.some((word) => toolOf(word) === 'env') && words.some((word) => /^-[A-Za-z]*P/.test(word))) || words.some((word) => /^(?:PATH|path)(?:$|\[|\+?=)/.test(word)))
 
 /** Whether the folder a command runs in is decided by an option of what runs it (`env -C dir`, `sudo -D dir`). */
 const isFolderOfOptions = (front: readonly string[]): boolean => front.some((word) => /^--chdir(?:=|$)|^-[A-Za-z]*[CD]/.test(word))
@@ -206,7 +207,7 @@ function givesCode(name: string, word: string): boolean {
 
 /** The words that may be the file a shell or an interpreter is given to run: the first that is no option, and the one behind it when the first may be the value of an option. */
 function filesGiven(words: readonly string[]): readonly string[] {
-  const name = nameOf(words[0] ?? '')
+  const name = toolOf(words[0] ?? '')
   const found: string[] = []
   for (let at = 1; at < words.length; at += 1) {
     const word = words[at] as string
@@ -226,7 +227,7 @@ const runsAFile = (name: string): boolean => isInterpreter(name) || SHELLS.has(n
 function namingWords(words: readonly string[]): readonly { readonly word: string; readonly isProgram: boolean }[] {
   const program = words[0] ?? ''
   const found = [{ word: program, isProgram: true }]
-  const name = nameOf(program)
+  const name = toolOf(program)
   const operands = words.slice(1).filter((word) => !word.startsWith('-'))
   if (runsAFile(name)) found.push(...filesGiven(words).map((word) => ({ word, isProgram: false })))
   if (isMakingAnotherName(name)) found.push(...(operands.length > 1 ? operands.slice(0, -1) : operands).map((word) => ({ word, isProgram: false })))
@@ -275,12 +276,12 @@ export function unclearLinkReason({ command, words, places, scan }: UnclearInput
   return `it names a program in a way that cannot be followed to the file (a variable, a pattern, an option or the search path decides where it is), and a link to a program the guard keeps from agents may stand there: ${WAY_OUT}`
 }
 
-const isMaker = (words: readonly string[]): boolean => isMakingAnotherName(nameOf(words[0] ?? '')) || ['tee', 'dd', 'ditto', 'link'].includes(nameOf(words[0] ?? ''))
+const isMaker = (words: readonly string[]): boolean => isMakingAnotherName(toolOf(words[0] ?? '')) || ['tee', 'dd', 'ditto'].includes(toolOf(words[0] ?? ''))
 
 /** The names of what a maker leaves behind, as far as the text shows them: the last part of the place, and the name of the source where the place is a folder. */
 function madeBy(words: readonly string[]): readonly string[] {
   const isDash = (word: string): boolean => word.startsWith('-')
-  const maker = nameOf(words[0] ?? '')
+  const maker = toolOf(words[0] ?? '')
   const operands = maker === 'dd' ? words.flatMap((word) => (word.startsWith('of=') ? [word.slice(3)] : [])) : words.slice(1).filter((word) => !isDash(word))
   const place = operands.at(-1) ?? ''
   const isIntoFolder = ['.', '..', ''].includes(basename(place)) || operands.length === 1 || words.some((word) => word === '-t' || word.startsWith('--target-directory'))
@@ -316,7 +317,9 @@ const madeIn = (names: ReadonlySet<string>) => {
 function runsMade(words: readonly string[], names: ReadonlySet<string>, isMadeIn: (text: string) => boolean, shown: (word: string) => string): boolean {
   const program = words[0] ?? ''
   if (program.includes('/') && !OF_THE_SYSTEM.test(program)) return true
-  const name = nameOf(program)
+  const name = toolOf(program)
+  // The tools that only show text are let through by the name as it is written.
+  const isText = TEXT_TOOLS.has(nameOf(program))
   const isNamed = (word: string): boolean => word.includes('{}') || word.split('/').some((part) => names.has(onDisk(part)))
   const isNotShown = (word: string): boolean => {
     const last = basename(shown(word))
@@ -325,14 +328,14 @@ function runsMade(words: readonly string[], names: ReadonlySet<string>, isMadeIn
   const given = runsAFile(name) ? filesGiven(words) : []
   if ([program, ...given].some(isNamed) || given.some(isNotShown)) return true
   const others = words.slice(1)
-  if (RUNS_ITS_WORDS.has(name) || (program.includes('/') && !TEXT_TOOLS.has(name) && !isMaker(words))) return others.some(isMadeIn)
-  if (isInterpreter(name) || /^[gmn]?awk$/.test(name)) return others.some((word) => CODE_RUNS.test(word) && isMadeIn(word))
-  return /^g?sed$/.test(name) && others.some((word) => SED_RUNS.test(word) && isMadeIn(word))
+  if (RUNS_ITS_WORDS.has(name) || (program.includes('/') && !isText && !isMaker(words))) return others.some(isMadeIn)
+  if (isInterpreter(name) || name === 'awk') return others.some((word) => CODE_RUNS.test(word) && isMadeIn(word))
+  return name === 'sed' && others.some((word) => SED_RUNS.test(word) && isMadeIn(word))
 }
 
 /** Whether the line makes a link, a copy or a file whose source or place an expansion decides, and also runs what it may have made. */
 export function makesAndRunsUnclear(commands: readonly SimpleCommand[], effectiveWords: (words: readonly string[]) => readonly string[]): boolean {
-  const all = commands.filter((command) => command.isOnlyNamed !== true).map((command) => ({ words: effectiveWords(command.words), isFilledByInput: command.words.some((word) => nameOf(word) === 'xargs') }))
+  const all = commands.filter((command) => command.isOnlyNamed !== true).map((command) => ({ words: effectiveWords(command.words), isFilledByInput: command.words.some((word) => toolOf(word) === 'xargs') }))
   const names = new Set<string>()
   let isMade = false
   for (const { words, isFilledByInput } of all) {

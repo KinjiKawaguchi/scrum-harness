@@ -1,4 +1,5 @@
 import { nameOf } from './disk-names.ts'
+import { usualName } from './tool-names.ts'
 
 /**
  * The ways in which the code of one language opens a file for writing with nothing but names that read in another: an object that stands for a file, a mode given as an option, a handle whose
@@ -7,7 +8,7 @@ import { nameOf } from './disk-names.ts'
 
 type Language = 'perl' | 'ruby' | 'python' | 'R' | 'node'
 const LANGUAGES: readonly (readonly [Language, RegExp])[] = [['perl', /^perl/], ['ruby', /^ruby/], ['python', /^python/], ['R', /^[Rr]script$/], ['node', /^(?:node|deno|bun)/]]
-const languageOf = (program: string): Language | undefined => LANGUAGES.find(([, names]) => names.test(nameOf(program).replace(/^=/, '')))?.[0]
+const languageOf = (program: string): Language | undefined => LANGUAGES.find(([, names]) => names.test(usualName(nameOf(program).replace(/^=/, ''))))?.[0]
 
 /** Code as its language reads it: a letter of another width is the plain one, and a line that ends in a backslash goes on in the next. */
 export const asRead = (code: string): string => code.normalize('NFKC').replace(/\\\n/g, '')

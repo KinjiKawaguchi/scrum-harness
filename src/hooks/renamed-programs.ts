@@ -7,6 +7,7 @@ import { nameOf, onDisk } from './disk-names.ts'
 import { ANY_IN_NAME, charactersOf, itself, MANY_IN_NAME, matchesWhole } from './glob-match.ts'
 import { checkTime, OutOfTime } from './judging-time.ts'
 import { isSubstituted, type SimpleCommand } from './shell-words.ts'
+import { usualName } from './tool-names.ts'
 
 /**
  * What changes which program a name runs, so that a line the guard takes for text, or for a harmless program, is something else: a function or an alias with the name of a
@@ -49,7 +50,7 @@ export const namesKeptProgramIn = (source: string, commands: readonly SimpleComm
   namesKeptProgram(source) || commands.some(({ words }) => words.some((word) => (!word.includes('/') && KEPT_PROGRAMS.has(nameOf(word))) || KEPT_PROGRAMS.has(nameOf(valueOfAssignment(word)))))
 
 /** The names that a line gives to a function, an alias or a command path, in any of the forms the shells have. */
-function givenNames(source: string, commands: readonly SimpleCommand[]): readonly string[] {
+export function givenNames(source: string, commands: readonly SimpleCommand[]): readonly string[] {
   const found: string[] = []
   for (const match of source.matchAll(FUNCTION_DEFINITION)) found.push(match[1] as string)
   for (const match of source.matchAll(FUNCTION_KEYWORD)) found.push(...(match[1] as string).split(/\s+/).filter((word) => word !== '' && !word.startsWith('-')))
@@ -69,13 +70,13 @@ function givenNames(source: string, commands: readonly SimpleCommand[]): readonl
  */
 export function redefinesTrustedTool(source: string, commands: readonly SimpleCommand[]): boolean {
   if (!namesKeptProgramIn(source, commands)) return false
-  return givenNames(source, commands).some((name) => TRUSTED_NAMES.has(name))
+  return givenNames(source, commands).some((name) => TRUSTED_NAMES.has(usualName(name)))
 }
 
 const MAKES_ANOTHER_NAME = new Set(['ln', 'cp', 'mv', 'install', 'rsync'])
 
 /** Whether a program makes another name for a file: a link, a copy or a move. */
-export const isMakingAnotherName = (name: string): boolean => MAKES_ANOTHER_NAME.has(name)
+export const isMakingAnotherName = (name: string): boolean => MAKES_ANOTHER_NAME.has(usualName(name))
 
 const expandedHome = (word: string): string => (word === '~' || word.startsWith('~/') ? `${homedir()}${word.slice(1)}` : word)
 
@@ -146,7 +147,7 @@ function factsOf(source: string, commands: readonly SimpleCommand[]): { readonly
  * tool) is out of reach: a list of ways to copy a file has no end, and a script file does the same.
  */
 export function renamesGuardedProgram(words: readonly string[], source: string, cwd: string | null, commands: readonly SimpleCommand[]): boolean {
-  if (!MAKES_ANOTHER_NAME.has(nameOf(words[0] ?? ''))) return false
+  if (!isMakingAnotherName(nameOf(words[0] ?? ''))) return false
   const operands = words.slice(1).filter((word) => !word.startsWith('-'))
   const sources = operands.length > 1 ? operands.slice(0, -1) : operands
   const { known, namesKept } = factsOf(source, commands)

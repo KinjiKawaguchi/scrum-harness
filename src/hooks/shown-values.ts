@@ -5,6 +5,7 @@ import { checkTime, OutOfTime } from './judging-time.ts'
 import { withoutEnd, withoutStart, withReplaced } from './shell-patterns.ts'
 import { textsPrinted } from './shell-escapes.ts'
 import type { SimpleCommand } from './shell-words.ts'
+import { toolOf } from './tool-names.ts'
 
 /**
  * What the line itself shows of its variables and of its substitutions: the text a variable is set to (an assignment, a list, a loop, `set --`, `read`, `printf -v`, a default in
@@ -207,7 +208,7 @@ const PLACE_OF_INPUT = /^-[IJ]/
 /** `xargs -I name` with what the command in front of it prints in the place of the name. */
 function withInputPut(command: SimpleCommand, before: readonly SimpleCommand[]): readonly SimpleCommand[] {
   const at = command.words.findIndex((word) => PLACE_OF_INPUT.test(word))
-  if (at === -1 || !command.words.slice(0, at).some((word) => basename(word) === 'xargs')) return [command]
+  if (at === -1 || !command.words.slice(0, at).some((word) => toolOf(word) === 'xargs')) return [command]
   const written = command.words[at] as string
   const name = written.length > 2 ? written.slice(2) : (command.words[at + 1] ?? '')
   const printed = name === '' ? [] : before.flatMap(printedBy).flatMap((text) => text.split('\n'))

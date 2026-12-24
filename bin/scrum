@@ -152,7 +152,7 @@ talk_queued() { [ -e "$STATE/talk/queued" ] && [ -n "$(find "$STATE/talk/queued"
 # message store. Node decides; this only keeps it from starting for the calls that have nothing to do with them.
 # The pattern is loose on purpose (a tab, a quote or a `$(...)` in a command all reach node, which reads the command as it is meant) and is only used while the
 # owner's messages are on (line 7 of shell-patterns).
-SELF_GUARD_PATTERN='shell-patterns|\.claude|scrum|runtime|\.so|decide|device-(add|remove)|root-(rotate|recover)|config\.json|/talk|talk/(messages|inbox|agent-messages|agent-inbox|definitions|awaiting|feed|queued)|SCRUM_STATE_DIR|(^|[^a-zA-Z])ln([^a-zA-Z]|$)'
+SELF_GUARD_PATTERN='shell-patterns|\.claude|scrum|runtime|\.so|decide|device-(add|remove)|root-(rotate|recover)|config\.json|/talk|talk/(messages|inbox|agent-messages|agent-inbox|definitions|awaiting|feed|queued)|SCRUM_STATE_DIR|(^|[^a-zA-Z])(g?ln|link)([^a-zA-Z]|$)'
 # What can write a word of a command so that the patterns above do not see it, and node reads as it is meant: a variable or a substitution (`$`, a backtick), a quote or a
 # backslash inside a word, a glob or a brace. The command is not read here: a text cannot be out-read against the shell, so a command with any of them is asked, whatever
 # its words are. The quote and backslash are looked at in the JSON the hook is given, where a real backslash is `\\` and a real double quote is `\"`; `\n` and the like are not.
