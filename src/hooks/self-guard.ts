@@ -21,6 +21,7 @@ import { foldersAbove, movesUnseen, withMovesShown } from './hidden-moves.ts'
 import { foldersOfOptions, hasGroupBeforeDots, hasPatternBeforeDots, isLaterPattern, ledByOptions, readingsOf, resolved } from './folder-paths.ts'
 import { agencySubcommand, isTextTool, mayCallBehindAName, runsRuntime, setIn, signingReason } from './guarded-calls.ts'
 import { asUnknownProgram, linkedProgramNamed, redefinesTrustedTool, renamesGuardedProgram } from './renamed-programs.ts'
+import { withInputGiven } from './given-by-input.ts'
 import { inShownReading, type ShownCommand } from './shown-values.ts'
 import { linkScan, makesAndRunsUnclear, REASON_MAKES_AND_RUNS, unclearLinkReason } from './link-unclear.ts'
 import { setsCodeLoading } from './loading-variables.ts'
@@ -684,7 +685,7 @@ function bashReason(source: string, commands: readonly (PlacedCommand & ShownCom
     if (readsCodeFromInput(words) && inputNamesFile()) return CODE_REASON
     if (readsAwkCodeFromInput(words) && (PROTECTED_NAMES.test(onDisk(source)) || storeSpellings(p).some((spelling) => includesOnDisk(source, spelling))) && codeOnInput(commands).mustOnlyRead.some(({ code }) => AWK_MAY_OPEN_A_FILE.test(code))) return CODE_REASON
     if (readFrom.some((folder) => writesStore(command, words, p, folder, false, reassigned))) return namesFileInCode(words) ? CODE_REASON : "it writes the harness's configuration or its message store"
-    if (scope.refusesUnknownTargets === true && judgedIn.some((folder) => writesStore(command, words, p, folder, true, reassigned, filled))) return 'it writes to a path that a variable or a substitution decides, which can be any file: write the path out'
+    if (scope.refusesUnknownTargets === true && command.isGiven !== true && judgedIn.some((folder) => writesStore(command, words, p, folder, true, reassigned, filled))) return 'it writes to a path that a variable or a substitution decides, which can be any file: write the path out'
   }
   return null
 }
@@ -725,10 +726,10 @@ function judged(input: Record<string, unknown>, p: Paths, scope: GuardScope): st
   const hookCwd = typeof input.cwd === 'string' && input.cwd.startsWith('/') ? resolve(input.cwd) : null
   if (command === null) return null
   let isBack = false
-  const reasonOf = (commands: readonly ShownCommand[], isShown: boolean): string | null => inEachReading(withMovesShown(commands), (placed) => bashReason(command, placed, p, isShown ? { ...scope, isPathsOnly: true, refusesUnknownTargets: false } : scope, hookCwd, isBack))
+  const reasonOf = (commands: readonly ShownCommand[], isShown: boolean): string | null => inEachReading(withMovesShown(isShown ? withInputGiven(commands) : commands), (placed) => bashReason(command, placed, p, isShown ? { ...scope, isPathsOnly: true, refusesUnknownTargets: false } : scope, hookCwd, isBack))
   return inEitherReading(() => {
     const commands = allCommands(command)
     isBack = comesBack(command, commands, hookCwd)
-    return inShownReading(commands, reasonOf)
+    return inShownReading(withInputGiven(commands), reasonOf)
   }, (reason) => reason !== null)
 }
