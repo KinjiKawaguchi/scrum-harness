@@ -10,7 +10,7 @@ import { EDITORS, ORDINARY_WORDS, OTHER_NAMES, usualName } from '../src/hooks/to
 import { paths, type Paths } from '../src/store.ts'
 
 /** The tools whose usual names are trusted with more (their words are only shown, or read as the tool reads them): another name of one may be another program, so it is asked to be no more lenient. */
-const TRUSTED_AS_WRITTEN = new Set(['cat', 'grep', 'sort', 'find', 'bash', 'zsh', 'sh'])
+const TRUSTED_AS_WRITTEN = new Set(['cat', 'grep', 'sort', 'find', 'rsync', 'bash', 'zsh', 'sh'])
 const SHELL_NAMES: Readonly<Record<string, readonly string[]>> = { bash: ['bash5', 'rbash'], zsh: ['zsh5', 'rzsh'], sh: ['static-sh', 'dash'] }
 
 type Ask = { readonly refused: (command: string) => boolean; readonly lines: (name: string) => readonly string[] }
