@@ -145,6 +145,54 @@ describe('a file named by a program in front of a command', () => {
     ]) assert.ok(!ask.refused(line), line)
   })
 
+  it('is judged as written under each name of the program', () => {
+    const { store } = ask
+    refuses([
+      `gtime -o ${store} echo x`,
+      `gtime -vo ${store} echo x`,
+      `gtime --output=${store} echo x`,
+      `su-rs -c 'rm ${store}' someone`,
+    ])
+  })
+
+  it('is read behind the string that `env` splits, under each of its names', () => {
+    const { store } = ask
+    for (const name of ['env', 'genv', 'gnuenv', 'uenv']) {
+      refuses([`${name} -S bash -c 'rm ${store}'`, `${name} -Sbash -c 'rm ${store}'`, `${name} -S 'bash -c' 'rm ${store}'`, `${name} --split-string=bash -c 'rm ${store}'`, `${name} -S 'A=b bash' -c 'rm ${store}'`, `${name} -S rm ${store}`, `${name} -S 'rm ${store}'`])
+      for (const line of [`${name} -S bash -c 'rm out.txt'`, `${name} -S 'cat -n' ${store}`, `${name} -S echo 'rm ${store}'`, `${name} -S 'node --test' "it's"`]) assert.ok(!ask.refused(line), line)
+    }
+  })
+
+  it('is judged as written where an option makes the words behind it files that the program writes', () => {
+    const { store, state } = ask
+    refuses([
+      `sudo -e ${store}`,
+      `sudo -ke ${store}`,
+      `sudo --edit ${store}`,
+      `sudo --ed ${store}`,
+      `sudo -u alice -e ${store}`,
+      `sudo-rs -e ${store}`,
+      `sudoedit ${store}`,
+      'sudo -e .claude/settings.json',
+      `busybox --install -s ${state}`,
+    ])
+    for (const line of ['sudo -e notes.txt', 'sudoedit notes.txt', `sudo -E cat ${store}`, `sudo -l cat ${store}`, 'busybox --install -s bin']) assert.ok(!ask.refused(line), line)
+  })
+
+  it('is judged in both readings of an option that takes a value on one system and none on another', () => {
+    const { store } = ask
+    refuses([
+      `script -F ${store} out.txt`,
+      `script -F${store} out.txt`,
+      `script -qF ${store} out.txt`,
+      `script -F out.fifo ${store}`,
+      `script -F out.fifo out.txt rm ${store}`,
+      // Read with a value, the word behind it is the file of the session, and the next one is the program that runs.
+      `script -F out.txt cat ${store}`,
+    ])
+    for (const line of ['script -F out.fifo out.txt echo x', `script -F out.fifo out.txt cat ${store}`, 'script -qF out.txt', 'script -t -q out.txt']) assert.ok(!ask.refused(line), line)
+  })
+
   it('takes the rest of a word for the value of a letter that takes one, not for a command', () => {
     assert.deepEqual(commandStrings(['-Ologc/x', '-qc', 'npm test', 'out.txt']), ['npm test'])
   })

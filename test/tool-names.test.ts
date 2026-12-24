@@ -84,6 +84,30 @@ describe('a tool under the other names it is installed by', () => {
     for (const name of ['ln', ...(OTHER_NAMES['ln'] ?? [])]) assert.match(`{"command":"${name} /opt/tool/app x"}`, pattern, name)
   })
 
+  it('knows each program put in front of a command by the other names it is installed as', () => {
+    // Written out here: the test above asks only of the names that the table holds.
+    const installed: Readonly<Record<string, string>> = {
+      env: 'genv gnuenv uenv',
+      timeout: 'gtimeout gnutimeout utimeout',
+      nice: 'gnice gnunice unice',
+      nohup: 'gnohup gnunohup unohup',
+      stdbuf: 'gstdbuf gnustdbuf ustdbuf',
+      chroot: 'gchroot gnuchroot uchroot',
+      runcon: 'gruncon gnuruncon',
+      time: 'gtime',
+      sudo: 'sudo-rs sudo.ws',
+      su: 'su-rs',
+      setarch: 'linux32 linux64 uname26 i386 x86_64',
+      unbuffer: 'expect_unbuffer',
+      bwrap: 'flatpak-bwrap',
+      busybox: 'busybox.static',
+      xargs: 'gxargs',
+    }
+    for (const [usual, others] of Object.entries(installed)) {
+      for (const other of others.split(' ')) assert.equal(usualName(other), usual, other)
+    }
+  })
+
   it('is known by its name with a version or a machine behind it', () => {
     const versioned: Readonly<Record<string, string>> = { 'perl5.34-arm64': 'perl', 'gawk-5.3.0': 'awk', 'sed-4.9': 'sed', node22: 'node', 'ptar5.34': 'tar', 'tclsh8.6': 'tclsh', 'lua5.4': 'lua' }
     for (const [name, usual] of Object.entries(versioned)) assert.equal(usualName(name), usual, name)

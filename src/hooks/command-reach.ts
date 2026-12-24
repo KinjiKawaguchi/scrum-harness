@@ -242,8 +242,8 @@ function callbackOf(arguments_: readonly string[]): string | null {
   return word.slice(word.indexOf('C') + 1)
 }
 
-/** The string `env -S` splits into a command, wherever `env` stands in the words. */
-function envString(words: readonly string[]): string | null {
+/** The string `env -S` splits into a command, wherever `env` stands in the words. The words behind it are given on as they are, so `behind` writes each as one word of a line (`env -S bash -c 'a b'`). */
+function envString(words: readonly string[], behind: (word: string) => string = (word) => word): string | null {
   const at = words.findIndex((word) => toolOf(word) === 'env')
   if (at === -1) return null
   const rest = words.slice(at + 1)
@@ -255,8 +255,9 @@ function envString(words: readonly string[]): string | null {
   const isAlone = word === '--split-string' || /^-[0a-zA-Z]*S$/.test(word)
   if (isAlone && rest[found + 1] === undefined) return null
   const string = isAlone ? (rest[found + 1] as string) : word.startsWith('--split-string=') ? word.slice('--split-string='.length) : word.slice(word.indexOf('S') + 1)
-  return [string, ...rest.slice(found + (isAlone ? 2 : 1))].join(' ')
+  return [string, ...rest.slice(found + (isAlone ? 2 : 1)).map(behind)].join(' ')
 }
+const asOneWord = (word: string): string => `'${word.replaceAll("'", `'\\''`)}'`
 
 /** What `xargs` puts each line in place of, in the options that stand between it and its command. */
 export function xargsMarks(words: readonly string[]): readonly string[] {
@@ -363,6 +364,7 @@ function handedOn(command: SimpleCommand, depth: number): readonly SimpleCommand
   const inner = (text: string): readonly SimpleCommand[] => (isTooDeep ? [UNREAD] : allCommands(text, depth + 1))
   const again = (found: readonly SimpleCommand[]): readonly SimpleCommand[] => found.flatMap((one) => (isTooDeep ? [UNREAD] : [one, ...handedOn(one, depth + 1)]))
   const string = envString(command.words)
+  const stringWithWords = envString(command.words, asOneWord)
   // `flock lockfile -c command` runs its string in a shell.
   const flockAt = command.words.findIndex((word) => nameOf(word) === 'flock')
   const flockString = wrappers.has('flock') && flockAt !== -1 ? optionValue(command.words.slice(flockAt + 1), ['-c', '--command']) : null
@@ -393,7 +395,7 @@ function handedOn(command: SimpleCommand, depth: number): readonly SimpleCommand
   // The mark as the program, as the subcommand of a guarded one, or in a string of `env -S`.
   const isMarkRun = marks.length > 0 && (hasMark(words[0] ?? '') || isMarkOption(command.words, marks) || (string !== null && hasMark(string)) || (GUARDED_PROGRAMS.has(name) && arguments_.filter((word, index) => (!word.startsWith('-') || hasMark(word)) && !(arguments_[index - 1] ?? '').startsWith('--')).slice(0, 1).some(hasMark)))
   const innerOf = (text: string): readonly SimpleCommand[] => [...inner(text), ...(hasMark(text) ? [UNREAD] : []), ...(command.filled?.some((index) => (command.words[index] ?? '').includes(text) || text.includes(command.words[index] ?? '')) === true ? [UNREAD] : [])]
-  const viaEnv = [...(isAnyShellFilled || isEvalFilled || isMarkInString || isMarkRun || isMarkUnknown || isProgramRead ? [UNREAD] : []), ...(string === null ? [] : innerOf(string)), ...(flockString === null ? [] : innerOf(flockString))]
+  const viaEnv = [...(isAnyShellFilled || isEvalFilled || isMarkInString || isMarkRun || isMarkUnknown || isProgramRead ? [UNREAD] : []), ...(string === null ? [] : innerOf(string)), ...(stringWithWords === null ? [] : innerOf(stringWithWords)), ...(flockString === null ? [] : innerOf(flockString))]
   if (SHELLS.has(name)) {
     // Braces with a list put other words in their place, so which one is the string is not in the text. Without an option there is none (`bash {a,b}.sh`).
     const isListed = (word: string, index: number): boolean => /\{.*(?:,|\.\.).*\}/s.test(word) && command.expanding?.includes(index + 1 + behind_) === true
@@ -425,8 +427,8 @@ function handedOn(command: SimpleCommand, depth: number): readonly SimpleCommand
   }
   if (name === 'script' || name === 'su' || name === 'runuser') {
     // On macOS the command stands behind the name of the file (`script -q file sh -ic '…'`).
-    const behindFile = name === 'script' ? scriptWords(arguments_).command : []
-    return [...viaEnv, ...commandStrings(arguments_).flatMap(innerOf), ...again(behindUnknown(command, words)), ...(behindFile.length === 0 ? [] : again([{ ...command, words: behindFile, redirects: [] }]))]
+    const behindFile = name === 'script' ? scriptWords(arguments_).commands : []
+    return [...viaEnv, ...commandStrings(arguments_).flatMap(innerOf), ...again(behindUnknown(command, words)), ...again(behindFile.map((one) => ({ ...command, words: one, redirects: [] })))]
   }
   if (name === 'man') {
     const text = optionValue(arguments_, ['-P', '--pager'])
