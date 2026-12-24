@@ -98,10 +98,10 @@ function placeWritten(name: string, rest: readonly string[]): string | null {
   return ['cp', 'rsync', 'ditto', 'mv', 'ln'].includes(name) && operands.length > 1 && !isPlaceAnOption ? (operands.at(-1) as string) : null
 }
 
-/** The programs beside the interpreters that take code, as a word or on their input, and can open a file by a name in it: editors and databases, debuggers and `make`, the prompts of languages, other shells. In small letters, as `nameOf` gives a name. */
+/** The programs beside the interpreters that take code, as a word or on their input, and can open a file by a name in it: editors and databases, debuggers and `make`, the prompts of languages, other shells. Written as `nameOf` gives a name, which is in small letters only where the disk does not tell case apart: a program that is installed with a capital stands in both ways. */
 const CODE_PROGRAMS = new Set(
   `awk tclsh expect swift sqlite3 duckdb gnuplot vim ed emacs lldb gdb make gmake irb pry jshell ipython ipython3 bpython ptpython pypy pypy3 micropython tsx ts-node ts-node-esm qjs electron
-  r julia elixir iex erl groovy groovysh scala kotlin guile racket clojure clj bb ghc ghci runghc ocaml nu pwsh powershell elvish xonsh`.split(/\s+/),
+  R r julia elixir iex erl groovy groovysh scala kotlin guile racket clojure clj bb ghc ghci runghc ocaml nu pwsh powershell elvish xonsh`.split(/\s+/),
 )
 /** A runner of packages names a program with its version behind it (`npx tsx@4`). */
 const runsCode = (word: string): boolean => isInterpreter(nameOf(word)) || CODE_PROGRAMS.has(toolOf(word)) || CODE_PROGRAMS.has(nameOf(word).replace(/(?<=\w)@.*$/, ''))
