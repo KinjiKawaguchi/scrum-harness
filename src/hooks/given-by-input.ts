@@ -1,13 +1,15 @@
+import { basename } from 'node:path'
 import { nameOf } from './disk-names.ts'
-import { effective, nonOptions, unwrap, WRITES_LAST, xargsMarks } from './command-reach.ts'
-import { checkTime } from './judging-time.ts'
+import { allCommands, effective, nonOptions, unwrap, WRITES_LAST, xargsMarks } from './command-reach.ts'
+import { checkTime, OutOfTime } from './judging-time.ts'
+import { linesOfParallel, PARALLELS, readBy } from './parallel-lines.ts'
 import { textsPrinted } from './shell-escapes.ts'
 import type { SimpleCommand } from './shell-words.ts'
 import { printedBy } from './shown-values.ts'
 
 /**
  * The words that `xargs` gives to a command: it makes them from its input by rules of its own, which are not those of a shell. The line shows them where it shows what is printed into the
- * pipe, a here-string or a here-document. The command is then judged with them, as if they stood in the line.
+ * pipe, a here-string or a here-document. The command is then judged with them, as if they stood in the line. The lines that `parallel` makes of its input are judged in the same way.
  */
 
 /** The commands that hand on what they read, and how many words they take in front of the files they read: with no file they read their input. */
@@ -102,10 +104,29 @@ function givenTo<T extends SimpleCommand>(command: T, texts: readonly string[]):
   return [[...command.words, ...words], ...each].map((all) => ({ ...command, words: all, isGiven: true }))
 }
 
-/** The commands of a line, with each that `xargs` runs once more with the words that the line shows on its input. */
-export function withInputGiven<T extends SimpleCommand>(commands: readonly T[]): readonly T[] {
-  if (!commands.some(({ words }) => words.some((word) => nameOf(word).endsWith('xargs')))) return commands
+/** The commands of the lines that `parallel` makes of its input, or of a file that the line writes. Where the line shows what its words stand for (`isShown`), those of its arguments as well. */
+function madeByParallel<T extends SimpleCommand>(commands: readonly T[], at: number, textsOfLine: () => readonly string[], isShown: boolean): readonly T[] {
+  const command = commands[at] as T
+  const words = effective(command.words)
+  const name = nameOf(words[0] ?? '')
+  if (!PARALLELS.has(name) || command.isGiven === true) return []
+  const { files, isInputRead } = readBy(name, words.slice(1))
+  const isWritten = (file: string): boolean => commands.some((one) => one !== command && [...one.words, ...one.redirects].some((word) => basename(word) === basename(file)))
+  // A text or a file of its own is all that it reads.
+  const own = [...(command.inputs ?? []), ...(command.heredocs ?? [])]
+  const isOwn = own.length > 0 && !own.some((text) => isWritten(text) || /^&|^\/dev\/|\(\)/.test(text))
+  const texts = [...(!isInputRead ? [] : isOwn ? own : inputOf(commands, at, textsOfLine)), ...(files.some(isWritten) ? textsOfLine() : [])]
+  if (texts.length === 0 && !isShown) return []
+  const alone = { ...command, filled: undefined, expanding: undefined, inputs: undefined, heredocs: undefined, isPiped: undefined, definesFunction: undefined }
+  const lines = linesOfParallel(name, words.slice(1), texts)
+  if (lines === null) throw new OutOfTime()
+  return lines.flatMap((line) => withInputGiven(allCommands(line))).map((one) => ({ ...alone, ...one, scope: [...(command.scope ?? []), `${at}p`, ...(one.scope ?? [])], isGiven: true }))
+}
+
+/** The commands of a line, with each that `xargs` or `parallel` runs once more with the words that the line shows on its input. */
+export function withInputGiven<T extends SimpleCommand>(commands: readonly T[], isShown = false): readonly T[] {
+  if (!commands.some(({ words }) => words.some((word) => nameOf(word).endsWith('xargs') || PARALLELS.has(nameOf(word))))) return commands
   let texts: readonly string[] | null = null
   const textsOfLine = (): readonly string[] => (texts ??= [...new Set(commands.flatMap(textsOf))])
-  return commands.flatMap((command, at) => (command.isGiven !== true && unwrap(command.words).wrappers.has('xargs') ? [command, ...givenTo(command, inputOf(commands, at, textsOfLine))] : [command]))
+  return commands.flatMap((command, at) => [command, ...(command.isGiven !== true && unwrap(command.words).wrappers.has('xargs') ? givenTo(command, inputOf(commands, at, textsOfLine)) : []), ...madeByParallel(commands, at, textsOfLine, isShown)])
 }
