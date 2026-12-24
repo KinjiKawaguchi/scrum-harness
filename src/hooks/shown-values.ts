@@ -22,9 +22,9 @@ const MOST_STEPS = 256
 const MOST_EARLIER = 64
 
 const MARK = '$()'
-/** A variable, plain or in braces, with an element of a list or a default behind its name; and in zsh the name of one behind a tilde. */
-const VARIABLE = /\$(?:([A-Za-z_]\w*|[0-9@*])|\{(?:\(([^)]{0,64})\)|(!))?([A-Za-z_]\w*|\d+|[@*])(?:\[[^\]]{0,64}\])?(?:(:?[-=+]|[%#/:^,])([^{}]*))?\})|^~([A-Za-z_]\w*)(?=\/|$)/g
-const DEFAULT = /\$\{([A-Za-z_]\w*):?=([^{}]*)\}/g
+/** A variable, plain or in braces, with an element of a list or a default behind its name (in zsh the name may be left out, or be another expansion); and in zsh the name of one behind a tilde. */
+const VARIABLE = /\$(?:([A-Za-z_]\w*|[0-9@*])|\{(?:\(([^)]{0,64})\)|(!))?(\$\{[^{}]*\}|\$[A-Za-z_]\w*|\$\(\)|[A-Za-z_]\w*|\d+|[@*]|)(?:\[[^\]]{0,64}\])?(?:(:?[-=+]|[%#/:^,])([^{}]*))?\})|^~([A-Za-z_]\w*)(?=\/|$)/g
+const DEFAULT = /\$\{([A-Za-z_]\w*):{0,2}=([^{}]*)\}/g
 const ASSIGNMENT = /^([A-Za-z_]\w*)(?:\[[^\]]*\])?(\+?)=(.*)$/s
 
 const unique = (all: readonly string[]): readonly string[] => [...new Set(all)]
@@ -97,14 +97,40 @@ function optionsOf(match: RegExpExecArray, values: Values): readonly string[] | 
   const name = (bare ?? braced ?? tilde) as string
   // `${!x}`, and in zsh `${(P)x}`, stands for the variable whose name is in `x`.
   const held = points === undefined && flags?.includes('P') !== true ? [name] : (values.get(name) ?? [])
-  const known = held.flatMap((one) => values.get(one) ?? []).filter((value) => !holds(value, name) && (tilde === undefined || value.startsWith('/') || value.startsWith('~')))
+  // An expansion in the place of the name is opened by one step (or stays as it is), and not the text of a value: a value can hold itself.
+  const known = held.flatMap((one) => one === name && one.startsWith('$') ? (withOneVariable(one, values) ?? [one]) : (values.get(one) ?? [])).filter((value) => !holds(value, name) && (tilde === undefined || value.startsWith('/') || value.startsWith('~')))
   const isDefault = operation !== undefined && /[-=+]$/.test(operation)
   const all = operation === undefined ? known : !isDefault ? known.flatMap((value) => leftOf(value, `${operation}${behind}`)) : operation.endsWith('+') ? [behind as string] : [...known, behind as string]
+  // What is put in the place of a part of a value stands in the line, also where the value does not.
+  if (all.length === 0 && operation === '/') return [REPLACEMENT.exec(behind as string)?.[1] ?? '']
   return all.length === 0 ? null : all
 }
 
-function withOneVariable(word: string, values: Values): readonly string[] | null {
+/** What stands behind the pattern of `${x/pattern/text}`, from behind the first slash on. */
+const REPLACEMENT = /^\/?(?:\\.|[^/])*\/([\s\S]*)$/
+/** What the line does not show of a word, with more of a path behind it. */
+const NOT_SHOWN = /\$(?:\(\)|\{(?:\([^)]*\))?(\w*)[^{}]*\}|(\w+|[@*]))(?=.*\w)/gs
+/** The variables that the guard knows the value of. */
+const KNOWN = new Set(['HOME', 'TMPDIR', 'PWD', 'OLDPWD', 'DIRSTACK', 'dirstack', 'SCRUM_STATE_DIR'])
+
+const staysWritten = ([, bare, , , braced, operation]: RegExpExecArray, values: Values): boolean => KNOWN.has(bare ?? braced ?? '') || (operation === '/' && !values.has(braced ?? ''))
+
+/** The readings of a word with the values of the line in it: also with the places as they are written that the rules on paths know more of than the line shows. */
+function shownIn(word: string, values: Values): readonly string[] {
+  const all = readingsOf(word, (one) => withOneVariable(one, values))
+  return [...word.matchAll(VARIABLE)].some((match) => staysWritten(match, values)) ? unique([...all, ...readingsOf(word, (one) => withOneVariable(one, values, true))]) : all
+}
+
+/** The reading of a word as it is, and with nothing in the place of what the line does not show: a variable that is not set leaves the path behind it whole. */
+function withNothing(word: string): readonly string[] {
+  const left = word.replace(NOT_SHOWN, (written, braced: string | undefined, plain: string | undefined) => (KNOWN.has(braced ?? plain ?? '') ? written : ''))
+  return left === word ? [word] : [word, left]
+}
+
+/** `isKept`: what the guard knows of itself (`$HOME`, `$PWD`) and what is put in a value that the line does not show stay as they are written. */
+function withOneVariable(word: string, values: Values, isKept = false): readonly string[] | null {
   for (const match of word.matchAll(VARIABLE)) {
+    if (isKept && staysWritten(match, values)) continue
     const options = optionsOf(match, values)
     if (options === null) continue
     // One variable holds one text at a time: every place of the word that is written the same way gets the same one.
@@ -233,7 +259,7 @@ function valuesSet(commands: readonly (readonly SimpleCommand[])[]): Values {
   for (const [at, readings] of commands.entries()) for (const command of readings) {
     checkTime()
     const { words } = command
-    for (const word of words) {
+    for (const word of [...words, ...command.redirects, ...(command.inputs ?? [])]) {
       const [, name, appends, text] = ASSIGNMENT.exec(word) ?? []
       if (name !== undefined) add(name, textsSet(name, appends === '+', text as string, values))
       for (const [, defaulted, text] of word.matchAll(DEFAULT)) add(defaulted as string, [text as string])
@@ -266,7 +292,7 @@ function withValuesShown(commands: readonly SimpleCommand[]): readonly ShownComm
   if (!commands.some(({ words, redirects, inputs }) => [...words, ...redirects, ...(inputs ?? [])].some((word) => mayStandForMore(word) || PLACE_OF_INPUT.test(word)))) return null
   const printed = withPrintedText(commands)
   const values = valuesSet(printed)
-  const shown = printed.map((readings) => readings.flatMap((command) => commandsOf(command, (word) => readingsOf(word, (one) => withOneVariable(one, values)), true)))
+  const shown = printed.map((readings) => readings.flatMap((command) => commandsOf(command, (word) => unique(shownIn(word, values).flatMap(withNothing)), true)))
   if (shown.every((readings, at) => readings.length === 1 && readings[0] === commands[at])) return null
   return shown.flatMap((readings) => (readings.length === 1 ? readings : readings.map((command, reading): ShownCommand => ({ ...command, reading }))))
 }
