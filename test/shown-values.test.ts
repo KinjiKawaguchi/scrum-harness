@@ -130,6 +130,15 @@ describe('ordinary lines with variables', () => {
     areLeftAlone(['x=src/a.ts; cat $x', 'for f in *.ts; do cat $f; done', 'd=$(git rev-parse --show-toplevel); ls $d/src', 'd=~/app; cd $d && git status', 'export PATH=$PATH:~/bin; tsc', 'x=$x$x; echo $x', 'x=$y$y; y=$x$x; echo $x', 'n=3; head -n $n a.md', 'set -- a b; echo "$@"', written('set -- x F; ls $1/K'), written('d=Fxx; cat ${d:0:-1}/K; ls ${d:2}'), 'cat ${CONFIG:-config.json}',
       `for n in 1 2 3; do echo "$n: $(gh api "repos/acme/app/issues/$n" --jq .title 2>&1 | cut -c1-80)"; done`, 'for t in a b; do f=$(ls test/*$t*.ts 2>/dev/null | head -1); [ -n "$f" ] && node --test "$f" 2>&1 | tail -3; done'])
   })
+  it('are left out alone where they are a digit: what follows it is part of the path', () => {
+    areRefused(['cat F/agent-keys/one.ke$1y', 'cat F/$1agent-keys/one.key', 'cat F/agent-keys/one.$9key', 'cat F/agent$12-keys/one.key', 'cat F/agent-keys/one.ke$!y', 'cat F/agent$!$12-keys/one.key'])
+    // Here the folder of the keys has a digit in its name, which bash leaves in the path.
+    const isRefused = (command: string): boolean => selfGuardReason({ tool_name: 'Bash', cwd: '/work/app', tool_input: { command } }, p, { isStoreGuarded: true, isRuntimeGuarded: true, keys: { dirs: [`${HOME}/a2/agent-keys`], launchers: [] }, refusesUnknownTargets: true }) !== null
+    assert.deepEqual(['cat ~/a$12/agent-keys/one.key', 'cat ~/a$!$12/agent-keys/one.key'].map(isRefused), [true, true])
+  })
+  it('go through when the code of another program names its variables in more than one letter', () => {
+    areLeftAlone([`perl -e 'my $name = "${ABOVE}/scrum/config.json"; print $name'`, `perl -e 'open(my $file, "<", "${ABOVE}/scrum/config.json"); print <$file>'`])
+  })
   it('are asked for places that are not known as they are written, and not once more', () => {
     areLeftAlone(["o='--output=$OUT'; sort $o a.txt"])
   })
