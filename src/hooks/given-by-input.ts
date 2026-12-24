@@ -1,6 +1,6 @@
 import { basename } from 'node:path'
 import { nameOf } from './disk-names.ts'
-import { allCommands, effective, nonOptions, unwrap, WRITES_LAST, xargsMarks } from './command-reach.ts'
+import { allCommands, effective, nonOptions, readsItsInput, SHELLS, unwrap, WRITES_LAST, xargsMarks } from './command-reach.ts'
 import { checkTime, OutOfTime } from './judging-time.ts'
 import { linesOfParallel, PARALLELS, readBy } from './parallel-lines.ts'
 import { textsPrinted } from './shell-escapes.ts'
@@ -49,8 +49,8 @@ function mayReadOn(command: SimpleCommand): boolean {
   return own !== undefined && command.inputs === undefined && command.heredocs === undefined && nonOptions(words.slice(1)).length <= own
 }
 
-/** The texts that may stand on the input of the command at a place: of its own pipe, and of the whole line where the pipe is not told from the text (a group, a loop, a function, a shell in it, a file). */
-function inputOf(commands: readonly SimpleCommand[], at: number, textsOfLine: () => readonly string[]): readonly string[] {
+/** The commands that print into the pipe that the command at a place reads, nearest first, and the place of the first command that is not one of them. */
+function pipeBefore(commands: readonly SimpleCommand[], at: number): { readonly pipe: readonly SimpleCommand[]; readonly before: number } {
   const command = commands[at] as SimpleCommand
   const pipe: SimpleCommand[] = []
   let before = at - 1
@@ -60,6 +60,13 @@ function inputOf(commands: readonly SimpleCommand[], at: number, textsOfLine: ()
     if (one.isPiped !== true || !isBeside(one, command) || ENDS_A_PART.has(one.words[0] ?? '')) break
     pipe.push(one)
   }
+  return { pipe, before }
+}
+
+/** The texts that may stand on the input of the command at a place: of its own pipe, and of the whole line where the pipe is not told from the text (a group, a loop, a function, a shell in it, a file). */
+function inputOf(commands: readonly SimpleCommand[], at: number, textsOfLine: () => readonly string[]): readonly string[] {
+  const command = commands[at] as SimpleCommand
+  const { pipe, before } = pipeBefore(commands, at)
   const isCut = commands.some((one) => one.definesFunction === true) || commands[before]?.isPiped === true || pipe.length === 0 || mayReadOn(pipe.at(-1) as SimpleCommand)
   return isCut ? textsOfLine() : [command, ...pipe].flatMap(textsOf)
 }
@@ -124,10 +131,55 @@ function madeByParallel<T extends SimpleCommand>(commands: readonly T[], at: num
   return lines.flatMap((line) => withInputGiven(allCommands(line))).map((one) => ({ ...alone, ...one, scope: [...(command.scope ?? []), `${at}p`, ...(one.scope ?? [])], isGiven: true }))
 }
 
-/** The commands of a line, with each that `xargs` or `parallel` runs once more with the words that the line shows on its input. */
-export function withInputGiven<T extends SimpleCommand>(commands: readonly T[], isShown = false): readonly T[] {
-  if (!commands.some(({ words }) => words.some((word) => nameOf(word).endsWith('xargs') || PARALLELS.has(nameOf(word))))) return commands
+/** The most text that a shell is given on its input and that is read as commands: more is not judged in the time a hook has. */
+const MOST_SHELL_TEXT = 100_000
+
+/** Whether a command is a shell that takes its commands from its input: no string to run and no script file. */
+function readsCommandsFromInput(command: SimpleCommand): boolean {
+  const words = effective(command.words)
+  return SHELLS.has(toolOf(words[0] ?? '')) && readsItsInput(words.slice(1))
+}
+
+/**
+ * What a shell that takes its commands from its input is given, as far as the line shows it: the text of a here-document or a here-string, what the commands of its pipe print, and what a
+ * process substitution prints. Whether more may come than the line shows: a pipe with a command that prints no text of its own, a file or a process that is not told from the text.
+ */
+function shellInput(commands: readonly SimpleCommand[], at: number, textsOfLine: () => readonly string[]): { readonly texts: readonly string[]; readonly isUntold: boolean } {
+  const own = [...((commands[at] as SimpleCommand).heredocs ?? []), ...((commands[at] as SimpleCommand).inputs ?? [])]
+  const isProcess = own.includes('()')
+  const piped = own.length === 0 ? inputOf(commands, at, textsOfLine) : isProcess ? textsOfLine() : []
+  const texts = [...own.filter((text) => text !== '()'), ...piped]
+  // A here-string and a file that is redirected into the shell are written alike: a word with no blank in it may be a file.
+  const mayBeFile = ((commands[at] as SimpleCommand).inputs ?? []).some((text) => text !== '()' && !/\s/.test(text))
+  const isOpaque = own.length === 0 && pipeBefore(commands, at).pipe.some((one) => textsOf(one).length === 0 && !HANDS_ON.has(toolOf(effective(one.words)[0] ?? '')))
+  // A process that prints no text of its own, and a text that the shell expands when it runs it, is not told from the line.
+  const isProcessOpaque = isProcess && commands.some((one) => /[sb]$/.test(one.scope?.at(-1) ?? '') && textsOf(one).length === 0)
+  const isExpanded = texts.some((text) => /[$`]/.test(text))
+  return { texts, isUntold: texts.length === 0 || mayBeFile || isOpaque || isProcessOpaque || isExpanded }
+}
+
+/** The commands of the text that a shell is given on its input, as the commands of `sh -c` with that text are. */
+function runByShell<T extends SimpleCommand>(commands: readonly T[], at: number, textsOfLine: () => readonly string[]): readonly T[] {
+  const command = commands[at] as T
+  if (command.isGiven === true || !readsCommandsFromInput(command)) return []
+  const { texts } = shellInput(commands, at, textsOfLine)
+  checkTime()
+  if (texts.reduce((sum, text) => sum + text.length, 0) > MOST_SHELL_TEXT) throw new OutOfTime()
+  const alone = { ...command, filled: undefined, expanding: undefined, inputs: undefined, heredocs: undefined, isPiped: undefined, definesFunction: undefined }
+  return texts.flatMap((text) => withInputGiven(allCommands(text))).map((one) => ({ ...alone, ...one, scope: [...(command.scope ?? []), `${at}i`, ...(one.scope ?? [])] }))
+}
+
+/** Whether a shell that takes its commands from its input may be given more than the line shows. */
+export function hasUntoldShellInput(commands: readonly SimpleCommand[]): boolean {
   let texts: readonly string[] | null = null
   const textsOfLine = (): readonly string[] => (texts ??= [...new Set(commands.flatMap(textsOf))])
-  return commands.flatMap((command, at) => [command, ...(command.isGiven !== true && unwrap(command.words).wrappers.has('xargs') ? givenTo(command, inputOf(commands, at, textsOfLine)) : []), ...madeByParallel(commands, at, textsOfLine, isShown)])
+  return commands.some((command, at) => command.isGiven !== true && readsCommandsFromInput(command) && shellInput(commands, at, textsOfLine).isUntold)
+}
+
+/** The commands of a line, with each that `xargs` or `parallel` runs once more with the words that the line shows on its input. */
+export function withInputGiven<T extends SimpleCommand>(commands: readonly T[], isShown = false): readonly T[] {
+  if (!commands.some(({ words }) => words.some((word) => nameOf(word).endsWith('xargs') || PARALLELS.has(nameOf(word)) || SHELLS.has(toolOf(word))))) return commands
+  let texts: readonly string[] | null = null
+  const textsOfLine = (): readonly string[] => (texts ??= [...new Set(commands.flatMap(textsOf))])
+  return commands.flatMap((command, at) => [command, ...(command.isGiven !== true && unwrap(command.words).wrappers.has('xargs') ? givenTo(command, inputOf(commands, at, textsOfLine)) : []), ...madeByParallel(commands, at, textsOfLine, isShown), ...runByShell(commands, at, textsOfLine)])
 }
