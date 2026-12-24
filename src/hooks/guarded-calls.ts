@@ -46,10 +46,12 @@ export function runsRuntime(words: readonly string[], isExpanding: (index: numbe
   if (isTextTool(words)) return false
   return words.some((word, index) => {
     const isProgram = ['scrum', 'scrum.sh'].includes(nameOf(word)) || nameOf(word) === 'cli.ts' || (index === 0 && isSubstituted(word))
+    const isPattern = isPatternOfOne(words, index)
+    if (!isPattern && !isProgram) return false
+    // Copied only here: a copy for each word of a long line takes a time that grows with the square of its words.
     const rest = words.slice(index + 1)
     // A pattern in front is a program in a call, and the first word of a list in `x=(*.ts "$y")`: it counts where the subcommand is written out.
-    if (isPatternOfOne(words, index)) return bracesExpanded(nonOptions(rest)[0] ?? '').some((one) => RUNTIME_COMMANDS.has(one))
-    if (!isProgram) return false
+    if (isPattern) return bracesExpanded(nonOptions(rest)[0] ?? '').some((one) => RUNTIME_COMMANDS.has(one))
     return isRuntimeSubcommand(nonOptions(rest)[0] ?? '') || isExpandedUpTo(rest, rest.findIndex((one) => !one.startsWith('-')), index + 1, isExpanding)
   })
 }
