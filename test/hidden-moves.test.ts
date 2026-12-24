@@ -68,8 +68,8 @@ const MOVES: Readonly<Record<string, readonly string[]>> = {
   'a folder that is worked out as the line runs': [
     'cd "$(dirname "$(dirname "$PWD")")"', 'x=$PWD; cd ${x%/*/*}', 'x=$PWD; x=${x%/*}; x=${x%/*}; cd $x', 'y=$PWD; x=$y; cd ${x:h:h}', 'x=$(pwd); cd $x/../..', 'x=$(pwd)/../..; cd $x', 'x=$(pwd); y=$x/..; cd $y/..', 'x=$(cd ../..; pwd); cd $x', "x='cd ../..'; y=$x; repeat 1 $=y", '0=../..; cd $0', 'x=$(pwd); cd ${x%/*/*}', 'x=`dirname $PWD`; cd `dirname $x`', 'cd $(pwd)/../..', 'cd $(cd ../..; pwd)', 'cd $(head -1 way.txt)', 'cd "$(sh -c "echo ../..")"', 'zmodload zsh/zutil; zstyle a b ../..; zstyle -s a b X; cd $X', 'dirstack=(../..); popd', 'M=eval; $M cd ../..', '$Z cd ../..', 'CDPATH=../..; cd agent-keys/..', 'cd $(ls -d ../..)', 'x=${PWD:h:h}; cd ~x', 'hash -d x=${PWD:h:h}; cd ~x', 'cd ${${:-c}:a:h:h:h}', 'shopt -s cdable_vars; x=../..; cd x', 'OLDPWD=../..; cd -', 'cd ${UNSET:-../..}', 'for X (../..) cd $X', 'for X Y in ../.. z; do cd $X; break; done', 'foreach X (../..); cd $X; end', 'set -- ../..; for X do cd $X; done', 'x=X; read $x < way.txt; cd $X', 'x=X; printf -v $x ../..; cd $X', 'x=X; typeset $x=../..; cd $X', 'select X in ../..; do cd $X; break; done 2>/dev/null',
     'read X <<< ../..; cd $X', 'read X < way.txt; cd $X', 'read -r < way.txt; cd $REPLY', 'mapfile -t X < way.txt; [[ -n $X ]] || X=../..; cd $X', 'set -- -a ../..; getopts a: X; cd $OPTARG', 'read <<< ../..; cd $REPLY', 'HOME=../..; cd ~', 'HOME=../..; cd', 'cdpath=(../..); cd agent-keys/..',
-    'cd ..{/..,}', 'cd ../.[.]', 'cd ../.?', 'x=$(realpath .); cd ${x%/*/*}', 'x=$(readlink -f .); cd ${x%/*/*}', 'x=c; cd ${x:a:h:h:h}', 'cd $(cat way.txt)', 'cd $(base64 -d <<< Li4vLi4K)', 'cd $(xxd -r -p <<< 2e2e2f2e2e)', 'cd $(tail -1 way.txt)',
-    'cd $(sed -n 1p way.txt)', 'cd $(tr x y < way.txt)', 'cd $(cut -c1-9 way.txt)', 'cd $(rev way.txt)', 'cd $(awk 1 way.txt)', 'cd $(grep . way.txt)', 'cd $(sort way.txt)', 'cd $(uniq way.txt)', 'cd $(paste way.txt)', 'cd $(fold way.txt)', 'cd $(tee < way.txt)', 'cd $(dd if=way.txt 2>/dev/null)', 'cd $(xargs < way.txt)', 'cd $(strings way.txt)', 'cd $(less way.txt)', 'cd $(more way.txt)', 'cd $(comm way.txt /dev/null)',
+    'x=$(realpath .); cd ${x%/*/*}', 'x=$(readlink -f .); cd ${x%/*/*}', 'x=c; cd ${x:a:h:h:h}', 'cd $(cat way.txt)', 'cd $(base64 -d <<< Li4vLi4K)', 'cd $(xxd -r -p <<< 2e2e2f2e2e)', 'cd $(tail -1 way.txt)',
+    'cd $(sed -n 1p way.txt)', 'cd $(tr x y < way.txt)', 'cd $(cut -c1-9 way.txt)', 'cd $(rev way.txt)', 'cd $(awk 1 way.txt)', 'cd $(grep . way.txt)', 'cd $(sort way.txt)', 'cd $(uniq way.txt)', 'cd $(paste way.txt)', 'cd $(fold way.txt)', 'cd $(tee < way.txt)', 'cd $(dd if=way.txt 2>/dev/null)', 'cd $(xargs < way.txt)', 'cd $(strings way.txt)', 'cd $(less way.txt)', 'cd $(comm way.txt /dev/null)',
     'cd $(m4 way.txt)', 'cd $(date +../..)', 'cd $(diff way.txt /dev/null | grep -o "[.].*")', "cd $'\\x2e\\x2e/..'",
   ],
 }
@@ -106,8 +106,9 @@ describe('a change of folder that no command of the line shows', () => {
     }
   })
 
-  it('is refused for a text that only another version of the shell runs', () => {
-    for (const move of ["mapfile -C 'cd ../.. #' -c 1 a < way.txt", "readarray -C 'cd ../.. #' -c 1 a < way.txt", 'readarray -t X < way.txt; cd $X', 'mapfile -t X < way.txt; cd $X', "alias g='cd ../..'\ng", "a=$(git -c a.b='cd ../..' config a.b); $=a", '$(print "cd ../..")']) for (const read of READS) assert.equal(refuses(`${move}\n${read}`), true, `${move} | ${read}`)
+  // These are not asked of the machine's shells: whether one of them moves depends on the version of the shell, or of the program that the line reads with.
+  it('is refused for a text that only another version of a shell or of a program runs', () => {
+    for (const move of ['cd ..{/..,}', 'cd ../.[.]', 'cd ../.?', 'cd $(more way.txt)', "mapfile -C 'cd ../.. #' -c 1 a < way.txt", "readarray -C 'cd ../.. #' -c 1 a < way.txt", 'readarray -t X < way.txt; cd $X', 'mapfile -t X < way.txt; cd $X', "alias g='cd ../..'\ng", "a=$(git -c a.b='cd ../..' config a.b); $=a", '$(print "cd ../..")']) for (const read of READS) assert.equal(refuses(`${move}\n${read}`), true, `${move} | ${read}`)
   })
 
   it('is followed for a part that runs again and goes on from where it came to', () => {
