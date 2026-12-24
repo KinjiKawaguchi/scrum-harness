@@ -2,10 +2,10 @@ import { basename } from 'node:path'
 import { isInterpreter, nonOptions, SHELLS, TEXT_TOOLS, WRITES_ANY, WRITES_LAST } from './command-reach.ts'
 import { nameOf, onDisk } from './disk-names.ts'
 import { checkTime } from './judging-time.ts'
-import { patternMatches } from './pattern-reach.ts'
+import { bracketReadings, patternMatches } from './pattern-reach.ts'
 import { literalAssignments, withKnownVariables } from './renamed-programs.ts'
 import { isSubstituted, type SimpleCommand } from './shell-words.ts'
-import { bracesExpanded } from './spelled-names.ts'
+import { bracesExpanded, MOST_WORDS, otherSpellings } from './spelled-names.ts'
 
 /**
  * What a call of a program the guard keeps an agent from is: the runtime's commands and the signing calls of the `agency` CLI, read from the words of one command; and what a line may
@@ -20,6 +20,18 @@ const AGENCY_VALUE_OPTIONS = new Set(['--dir', '--config', '--node', '--org', '-
 
 /** A word that a program fills in when it runs the command (`{}` of `find -exec` and `xargs -I{}`), so that what it is cannot be told from the text, like a substitution. */
 const isFilledIn = (word: string): boolean => isSubstituted(word) || word.includes('{}')
+/** The names of the guarded programs. */
+const PROGRAM_NAMES = ['agency', 'scrum', 'scrum.sh', 'cli.ts']
+const runsAFile = (name: string): boolean => isInterpreter(name) || SHELLS.has(name)
+/** Whether the word at `index` is a pattern that the name of a guarded program matches (`[[` is the test of the shell), where a program stands: first, or behind an interpreter and its options. One with a variable in it is not shown at all, which is asked for itself. */
+const isPatternOfOne = (words: readonly string[], index: number): boolean => {
+  const word = words[index] as string
+  if (word === '[[' || !/[*?[]/.test(word) || isSubstituted(word)) return false
+  checkTime()
+  if (index !== 0 && !(runsAFile(nameOf(words[0] ?? '')) && words.findIndex((one, at) => at > 0 && !one.startsWith('-')) === index)) return false
+  return bracketReadings(nameOf(word)).some((one) => PROGRAM_NAMES.some((name) => patternMatches(one, name)))
+}
+
 /** Whether a subcommand is one of the runtime's, or is a word the line does not show (a variable or a substitution can stand for any of them). */
 const isRuntimeSubcommand = (word: string): boolean => RUNTIME_COMMANDS.has(word) || isFilledIn(word)
 
@@ -34,8 +46,10 @@ export function runsRuntime(words: readonly string[], isExpanding: (index: numbe
   if (isTextTool(words)) return false
   return words.some((word, index) => {
     const isProgram = ['scrum', 'scrum.sh'].includes(nameOf(word)) || nameOf(word) === 'cli.ts' || (index === 0 && isSubstituted(word))
-    if (!isProgram) return false
     const rest = words.slice(index + 1)
+    // A pattern in front is a program in a call, and the first word of a list in `x=(*.ts "$y")`: it counts where the subcommand is written out.
+    if (isPatternOfOne(words, index)) return bracesExpanded(nonOptions(rest)[0] ?? '').some((one) => RUNTIME_COMMANDS.has(one))
+    if (!isProgram) return false
     return isRuntimeSubcommand(nonOptions(rest)[0] ?? '') || isExpandedUpTo(rest, rest.findIndex((one) => !one.startsWith('-')), index + 1, isExpanding)
   })
 }
@@ -75,9 +89,11 @@ export const signingReason = (words: readonly string[], isExpanding: (index: num
   if (isTextTool(words)) return null
   let reason: string | null = null
   words.forEach((word, index) => {
-    if (nameOf(word) !== 'agency' && !(index === 0 && isSubstituted(word))) return
+    const isMatched = isPatternOfOne(words, index)
+    if (nameOf(word) !== 'agency' && !(index === 0 && isSubstituted(word)) && !isMatched) return
     const rest = words.slice(index + 1)
     const subcommand = agencySubcommand(rest)
+    if (isMatched && !bracesExpanded(subcommand).some((one) => SIGNING_COMMANDS.has(one))) return
     // A word in front of the subcommand, or the subcommand itself, that the shell expands into other words can bring the subcommand with it.
     const isUnknown = isFilledIn(subcommand) || isExpandedUpTo(rest, agencySubcommandIndex(rest), index + 1, isExpanding)
     if (!isUnknown && printsOnlyItsHelp(rest)) return
@@ -104,50 +120,85 @@ const BETWEEN_WORDS = /[\s;&|()'"`]+/
 const MOST_WORDS_BEHIND = 64
 const GUARDED_SUBCOMMANDS = [...RUNTIME_COMMANDS, ...SIGNING_COMMANDS]
 const never = (): boolean => false
-/** An expansion, which can stand for any text, and an escape, which stands for one character (`$'\x64'`, whose quotes the reader takes out). */
-const EXPANSIONS = /\$\{[^}]*\}|\$\w+/g
+/** An expansion, which can stand for any text (`$()` is every substitution to the reader), and an escape, which stands for one character (`$'\x64'`, whose quotes the reader takes out). */
+const EXPANSIONS = /\$\(\)|\$\{[^}]*\}|\$[=~^]*\w+|\$[@*]/g
 const ESCAPES = /\\(?:x[\dA-Fa-f]{1,2}|u[\dA-Fa-f]{1,4}|[0-7]{1,3}|.)/g
+/** A variable whose value is cut or changed in the braces (`${x%y}`, `${x:0:6}`, `${x/a/b}`), or by a flag of zsh. */
+const CHANGED_VALUE = /\$\{(?:\([^)]*\))?(\w+)(?:\[[^\]]*\])?(?:\/[/#%]?([^/}]+)\/([^}]*)|[^}]*)\}/g
 
-/** What a line sets, as far as it is written out: the variables with one value, and whether both words of a guarded call stand in it on their own, which a loop or a `read` can put into variables. */
+/** What a line sets, as far as it is written out: the variables with one value; every value it gives to a name; and whether a guarded subcommand stands in it on its own, which a loop, a `read`, an array or a substitution can put behind a program. */
 export interface SetInLine {
   readonly values: ReadonlyMap<string, string>
+  readonly given: ReadonlyMap<string, string>
   readonly namesACall: boolean
 }
 
+/** A list of words that starts with a guarded program or with one of its subcommands, on its own or as a value. */
+const STARTS_A_CALL = new RegExp(String.raw`^(?:\w+=)?(?:agency|scrum|${GUARDED_SUBCOMMANDS.join('|')})\s`)
+
 export function setIn(commands: readonly SimpleCommand[]): SetInLine {
-  // Words and lists of words only: a text or code that has both words somewhere names no call.
-  const written = new Set(commands.flatMap(({ words, inputs }) => [...words, ...(inputs ?? [])]).filter((word) => /^[\w\s./=-]+$/.test(word)).flatMap((word) => word.split(/[\s=]+/)))
-  return { values: literalAssignments(commands), namesACall: ['agency', 'scrum'].some((name) => written.has(name)) && GUARDED_SUBCOMMANDS.some((name) => written.has(name)) }
+  // Words, and lists that are read or that start as a call: a text or code that has such a word somewhere names no call.
+  const words = commands.flatMap(({ words, inputs }) => [...words.filter((word) => !/\s/.test(word) || STARTS_A_CALL.test(word)), ...(inputs ?? [])]).filter((word) => /^[\w\s./=-]+$/.test(word))
+  const written = new Set(words.flatMap((word) => word.split(/[\s=]+/)))
+  const given = new Map<string, string>()
+  for (const word of words) {
+    const [, name, value] = /^(\w+)=(.*)$/s.exec(word) ?? []
+    if (name !== undefined && value !== undefined) given.set(name, `${given.get(name) ?? ''} ${value.toLowerCase()}`)
+  }
+  return { values: literalAssignments(commands), given, namesACall: GUARDED_SUBCOMMANDS.some((name) => written.has(name)) }
 }
 
-/** The word as the subcommand it can be: itself where it shows, and else the guarded one that what it shows is a part of (`decid${x}`), or any one where the line names a call. */
-function asSubcommand(word: string, namesACall: boolean): string {
-  if (!DOES_NOT_SHOW.test(word)) return word
-  if (namesACall && /^\$(?:\w+|\{\w+\})$/.test(word)) return GUARDED_SUBCOMMANDS[0] as string
-  const pattern = word.replace(/^\$(?=\\)/, '').replace(EXPANSIONS, '*').replace(ESCAPES, '?')
-  // Not a pattern of the shell with a class, nor code: what is left of a subcommand is letters.
-  if (!/^[\w*?-]*[\w?-]{2}[\w*?-]*$/.test(pattern)) return 'not-shown'
-  return GUARDED_SUBCOMMANDS.find((name) => patternMatches(pattern, name)) ?? 'not-shown'
+/** The most characters that a value may have once its parts are replaced. */
+const MOST_CHANGED = 1_000_000
+/** Whether a variable of the word is one whose value has a guarded subcommand in it, which what the braces do to the value can leave. */
+const isCutFromOne = (word: string, given: ReadonlyMap<string, string>): boolean =>
+  [...word.matchAll(CHANGED_VALUE)].some(([, name, from, to]) => {
+    const value = given.get(name as string) ?? ''
+    // A value that a replacement makes very long is not followed.
+    if (value.length * (to ?? '').length > MOST_CHANGED) return true
+    const changed = from === undefined ? value : value.replaceAll(from.toLowerCase(), () => (to ?? '').toLowerCase())
+    return GUARDED_SUBCOMMANDS.some((one) => value.includes(one) || changed.includes(one))
+  })
+
+/** Stands for a word that can be any of the guarded subcommands. */
+const ANY_GUARDED = '$()'
+/** What such a word is read as: a subcommand that signs, and one of the runtime. */
+const ANY_OF_EACH = ['decide', 'runtime']
+
+/** The word as the subcommand it can be: itself where it shows, and else the guarded one that a spelling of it is, or that what it shows is a part of (`decid${x}`), or any one where only the line around it tells. */
+function asSubcommand(word: string, { given, namesACall }: SetInLine): string {
+  if (!DOES_NOT_SHOW.test(word) && !word.includes('{')) return word
+  checkTime()
+  const spelled = [word, ...otherSpellings(word).flat()]
+  // Braces that make more words than are read can make any, but not those of code.
+  if ((spelled.length > MOST_WORDS && !/\n|;\s/.test(word)) || (namesACall && word.replace(EXPANSIONS, '') === '') || isCutFromOne(word, given)) return ANY_GUARDED
+  for (const one of spelled) {
+    const pattern = one.replace(/^\$(?=\\)/, '').replace(EXPANSIONS, '*').replace(ESCAPES, '?')
+    // Not a pattern of the shell with a class, nor code: what is left of a subcommand is letters.
+    const found = /^[\w*?-]*[\w?-]{2}[\w*?-]*$/.test(pattern) ? GUARDED_SUBCOMMANDS.find((name) => patternMatches(pattern, name)) : undefined
+    if (found !== undefined) return found
+  }
+  return 'not-shown'
 }
 
 const isGuardedCall = (words: readonly string[]): boolean => runsRuntime(words, never) || signingReason(words, never) !== null
 
 /** Whether one of the words that does not show which program it is, or that braces or a variable of the line make into a guarded program, has a guarded subcommand behind it. */
-function callsWhatIsNotShown(words: readonly string[], { values, namesACall }: SetInLine): boolean {
+function callsWhatIsNotShown(words: readonly string[], set: SetInLine): boolean {
   // What the line shows of a variable is one more reading, as the words it makes without quotes, and not the only one: the line may set the variable again in a way that is not seen.
-  const given = words.map((word): readonly string[] => {
-    const shown = DOES_NOT_SHOW.test(word) ? withKnownVariables(word, values) : null
-    return shown === null ? [word] : shown.split(/\s+/)
-  })
-  const read = given.map((some) => some.map((word) => asSubcommand(word, namesACall)))
-  if (!read.some((some) => some.some((word) => GUARDED_SUBCOMMANDS.some((name) => word.includes(name))))) return false
-  return words.some((word, index) => {
-    const isHidden = DOES_NOT_SHOW.test(word)
-    if (!isHidden && !word.includes('{')) return false
-    checkTime()
-    const behind = read.slice(index + 1, index + 1 + MOST_WORDS_BEHIND).flat()
-    const shown = (given[index] as readonly string[]).filter((one) => !DOES_NOT_SHOW.test(one))
-    return (isHidden && (isGuardedCall(['agency', ...behind]) || isGuardedCall(['scrum', ...behind]))) || isGuardedCall([...bracesExpanded(word), ...behind]) || isGuardedCall([...shown, ...behind])
+  const asSet = words.map((word): readonly string[] => (DOES_NOT_SHOW.test(word) ? withKnownVariables(word, set.values)?.split(/\s+/) : undefined) ?? [word])
+  return [words.map((word) => [word]), asSet].some((given) => {
+    const read = given.map((some) => some.map((word) => asSubcommand(word, set)))
+    if (!read.some((some) => some.some((word) => word === ANY_GUARDED || GUARDED_SUBCOMMANDS.some((name) => word.includes(name))))) return false
+    return words.some((word, index) => {
+      const isHidden = DOES_NOT_SHOW.test(word)
+      if (!isHidden && !word.includes('{')) return false
+      checkTime()
+      const behind = read.slice(index + 1, index + 1 + MOST_WORDS_BEHIND).flat()
+      const shown = (given[index] as readonly string[]).filter((one) => !DOES_NOT_SHOW.test(one))
+      const fronts = [bracesExpanded(word).filter((one) => one !== ''), shown].filter((front) => front.length > 0)
+      return fronts.some((front) => ANY_OF_EACH.some((any) => isGuardedCall([...front, ...behind.map((one) => (one === ANY_GUARDED ? any : one))])))
+    })
   })
 }
 
