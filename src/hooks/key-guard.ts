@@ -7,6 +7,7 @@ import { isInsideOnDisk, isSameOnDisk, nameOf, onDisk } from './disk-names.ts'
 import { throughLinks } from './link-patterns.ts'
 import { isInterpreter } from './command-reach.ts'
 import { pathsIn, wordsInFront } from './front-files.ts'
+import { isTextTool } from './guarded-calls.ts'
 import { homeWritten } from './folder-shorthands.ts'
 import { mayLeadTo } from './name-chain.ts'
 import { namedForOutput } from './output-options.ts'
@@ -97,19 +98,31 @@ function placeWritten(name: string, rest: readonly string[]): string | null {
   return ['cp', 'rsync', 'ditto', 'mv', 'ln'].includes(name) && operands.length > 1 && !isPlaceAnOption ? (operands.at(-1) as string) : null
 }
 
-/** The programs that take code as a word and can open a file by a name in it. */
-const runsCode = (word: string): boolean => isInterpreter(nameOf(word)) || /^(?:awk|tclsh|expect|swift|sqlite3|duckdb|gnuplot|vim|ed|emacs)$/.test(toolOf(word))
+/** The programs beside the interpreters that take code, as a word or on their input, and can open a file by a name in it: editors and databases, debuggers and `make`, the prompts of languages, other shells. In small letters, as `nameOf` gives a name. */
+const CODE_PROGRAMS = new Set(
+  `awk tclsh expect swift sqlite3 duckdb gnuplot vim ed emacs lldb gdb make gmake irb pry jshell ipython ipython3 bpython ptpython pypy pypy3 micropython tsx ts-node ts-node-esm qjs electron
+  r julia elixir iex erl groovy groovysh scala kotlin guile racket clojure clj bb ghc ghci runghc ocaml nu pwsh powershell elvish xonsh`.split(/\s+/),
+)
+/** A runner of packages names a program with its version behind it (`npx tsx@4`). */
+const runsCode = (word: string): boolean => isInterpreter(nameOf(word)) || CODE_PROGRAMS.has(toolOf(word)) || CODE_PROGRAMS.has(nameOf(word).replace(/(?<=\w)@.*$/, ''))
+/** Whether a command runs code. A program whose words are only text runs none, also where one of them has the name of a program that does. */
+const isCodeRun = (words: readonly string[]): boolean => !isTextTool(words) && words.some(runsCode)
+/** Whether the text of any command of a line may be the code of a program in it: one of them runs code, and a pipe or a substitution hands text on. */
+export const handsOnCode = (commands: readonly SimpleCommand[]): boolean =>
+  commands.some(({ isPiped, scope }) => isPiped === true || /[sb]$/.test(scope?.at(-1) ?? '')) && commands.some(({ words }) => isCodeRun(words))
 /** What stands around a path in code: quotes, and the signs of the code itself. A path with a space in it is one between quotes. */
 const AROUND_A_STRING = /["'`]/
 const AROUND_A_PATH = /["'`(){}<>,;|\s]+/
+/** The same with the `=` in front of a value. A path may have a `=` in it too, so code is read in both ways. */
+const AROUND_A_VALUE = /["'`(){}<>,;|=\s]+/
 
-/** Whether the code that an interpreter is given names a file in a key folder: by its whole path, by the home folder, or by the names on the way down to it (`join(home, '…/x.key')`). */
-function namesKeyInCode(command: SimpleCommand, words: readonly string[], scope: KeyScope, tools: KeyTools): boolean {
-  if (!words.some(runsCode)) return false
-  const written = [...words.filter((word) => AROUND_A_PATH.test(word)), ...(command.heredocs ?? [])]
+/** Whether the code that a program is given, or that a command may hand on to one (`isHandedOn`), names a file in a key folder: by its whole path, by the home folder, or by the names on the way down to it (`join(home, '…/x.key')`). */
+function namesKeyInCode(command: SimpleCommand, words: readonly string[], scope: KeyScope, tools: KeyTools, isHandedOn: boolean): boolean {
+  if (!isHandedOn && !words.some(runsCode)) return false
+  const written = [...words.filter((word) => AROUND_A_VALUE.test(word)), ...(command.heredocs ?? []), ...(command.inputs ?? [])]
   // Texts that the code puts together one after the other (`"a/" + "b"`), and as the names of a path (`home / "a" / "b"`, `join("a", "b")`).
   const code = written.flatMap((text) => [text, text.replace(/["'`]\s*(?:[+.]\s*)?["'`]/g, ''), text.replace(/["'`]\s*[/,]\s*["'`]/g, '/')])
-  const paths = new Set(code.flatMap((text) => [...text.split(AROUND_A_STRING), ...text.split(AROUND_A_PATH)]).map((path) => fileOfAddress(path.replace(/^[<>+\s]+/, ''))).filter((path) => path.includes('/')))
+  const paths = new Set(code.flatMap((text) => [...text.split(AROUND_A_STRING), ...text.split(AROUND_A_PATH), ...text.split(AROUND_A_VALUE)]).map((path) => fileOfAddress(path.replace(/^[<>+\s]+/, ''))).filter((path) => path.includes('/')))
   return [...paths].some((path) => mayLeadTo(path.replace(/^\/+/, ''), scope.dirs, 'inside') || (!isRelativeName(path) && reaches(homeWritten(path), scope, tools, false, 'text')))
 }
 
@@ -130,12 +143,12 @@ function isWorkerKeyCommand(name: string, words: readonly string[], rest: readon
  * `agent-key` or `mcp`, or with `--key`; the command the launch configuration starts the MCP server with; `scrum epic-team`; and any word that is a path in a key
  * folder (or a pattern that matches into one), as written and as the file it really is. After a `cd` into a key folder every command is refused.
  */
-export function keysReason(command: SimpleCommand, words: readonly string[], scope: KeyScope, cwd: string | null, tools: KeyTools): string | null {
+export function keysReason(command: SimpleCommand, words: readonly string[], scope: KeyScope, cwd: string | null, tools: KeyTools, isHandedOn = false): string | null {
   const name = toolOf(words[0] ?? '')
   const rest = words.slice(1)
   if (scope.isPathsOnly !== true && isWorkerKeyCommand(name, words, rest, scope, tools)) return KEY_REASON
   if (cwd !== null && basename(words[0] ?? '') !== 'cd' && basename(words[0] ?? '') !== 'pushd' && scope.dirs.some((dir) => [dir, tools.canonical(dir)].some((one) => isInside(cwd, one)))) return KEY_REASON
-  if (namesKeyInCode(command, words, scope, tools)) return KEY_REASON
+  if (namesKeyInCode(command, words, scope, tools, isHandedOn)) return KEY_REASON
   const isRecursive = RECURSIVE.has(searchProgram(name))
   // A search that names no folder looks in the working folder: it is judged as one that names it.
   const searched = foldersSearched(name, rest)
