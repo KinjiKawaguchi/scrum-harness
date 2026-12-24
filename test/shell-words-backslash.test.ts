@@ -5,7 +5,8 @@ import { join } from 'node:path'
 import { describe, it } from 'node:test'
 import { selfGuardReason } from '../src/hooks/self-guard.ts'
 import { isUnreadable } from '../src/hooks/command-reach.ts'
-import { inEitherReading, simpleCommands } from '../src/hooks/shell-words.ts'
+import { inEitherReading } from '../src/hooks/shell-escapes.ts'
+import { simpleCommands } from '../src/hooks/shell-words.ts'
 import { paths } from '../src/store.ts'
 
 const wordOf = (quoted: string): string | undefined => simpleCommands(`echo ${quoted}`)[0]?.words[1]

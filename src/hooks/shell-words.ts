@@ -1,3 +1,4 @@
+import { ansiQuoted, dollarOfQuote, isBackslashKept, readNextAt, settled } from './shell-escapes.ts'
 import { isArithmetic, isLongArithmetic, isUnclearIndex, runsCommands, isUnclearArithmetic, closesBeforeBrace, behindParenthesis, skipContinued } from './shell-unclear.ts'
 /**
  * A command line of the shell cut into the simple commands it runs, each with its words and the targets of its output redirects, the way a person reads it:
@@ -86,6 +87,7 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
   let waited: 'word' | 'redirect' | 'input' = 'word'
   const endWord = (): void => {
     if (!hasWord) return
+    word = settled(word)
     if (target === 'redirect') redirects.push(word)
     else if (target === 'input') inputs.push(word)
     else if (target === 'word') {
@@ -297,6 +299,10 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
           continue
         }
       }
+      if (close === '}' && c === '$' && source[reader.index + 1] === '"') {
+        readTranslated()
+        continue
+      }
       if (close === '}' && c === '"') {
         readDouble()
         continue
@@ -316,8 +322,7 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
       if (c === '\\') {
         // Between double quotes the shell takes out a backslash with the line break behind it, and a backslash in front of `$`, a backtick, `"` or `\\`: in front of anything else it stays. In the braces of a parameter the closing brace is one more that it is taken out in front of.
         const isLeft = !`\n$\`"\\${close}`.includes(source[reader.index + 1] ?? '')
-        if (isLeft) hasLeftBackslash = true
-        if (source[reader.index + 1] !== '\n') word += `${isLeft && !isEachBackslashOut ? '\\' : ''}${source[reader.index + 1] ?? ''}`
+        if (source[reader.index + 1] !== '\n') word += `${isLeft && isBackslashKept() ? '\\' : ''}${source[reader.index + 1] ?? ''}`
         reader.index += 2
       } else if (c === '$' && source[reader.index + 1] === '(') {
         // Arithmetic has no comments and no here-documents in it.
@@ -362,16 +367,18 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
     substitution()
   }
 
-  /** `$'...'`: a quote after a backslash does not close it. */
+  /** `$'...'`. */
   const readAnsi = (): void => {
-    const from = reader.index
-    reader.index += 2
-    while (reader.index < source.length && source[reader.index] !== "'") reader.index += source[reader.index] === '\\' ? 2 : 1
-    reader.index = Math.min(reader.index + 1, source.length)
-    const text = source.slice(from + 2, reader.index - 1)
-    // With no backslash in it, it is the text between the quotes.
-    word += text.includes('\\') ? `$${text}` : text
+    const { text, end } = ansiQuoted(source, reader.index + 2)
+    word += text
+    reader.index = end
     hasWord = true
+  }
+  /** `$"..."`, which bash takes for a text in double quotes that has a translation. */
+  const readTranslated = (): void => {
+    word += dollarOfQuote()
+    reader.index += 1
+    readDouble()
   }
   /** A part of a word that ends at `close` and in which nothing but a substitution is a command. */
   const readPart = (close: string, open: string | null): void => {
@@ -417,6 +424,7 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
         word += '$$'
         reader.index += 2
       } else if (c === '$' && next === "'") readAnsi()
+      else if (c === '$' && next === '"') readTranslated()
       else if (c === '$' && next === '(') readDollarParenthesis()
       else if ((c === '<' || c === '>' || c === '=') && next === '(' && close === '}') readDollarParenthesis()
       else if (c === '$' && next === '{') readBraces()
@@ -501,6 +509,7 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
       hasWord = true
       reader.index += 2
     } else if (c === '$' && next === "'") readAnsi()
+    else if (c === '$' && next === '"') readTranslated()
     else if (c === '$' && next === '{') readBraces()
     else if (c === '$' && next === '[') {
       word += '$'
@@ -702,29 +711,10 @@ function startsList(source: string, index: number): boolean {
   return LIST_START.test(source)
 }
 
-/** Whether the reading at hand takes every backslash between double quotes out (`inEitherReading`). */
-let isEachBackslashOut = false
-/** Whether a reading met a backslash between double quotes that the shell leaves there. */
-let hasLeftBackslash = false
-
-/**
- * What a check finds in a line, read as the shell reads it, and then, where that finds nothing, with every backslash between double quotes taken out. The shell leaves a backslash there that escapes nothing to it,
- * and the program that is given the word may take it out itself (a string in the code of node, ruby or perl, the input of xargs or `read`, a pattern of find): the file it opens is then the one without it.
- */
-export function inEitherReading<T>(find: () => T, isFound: (found: T) => boolean): T {
-  hasLeftBackslash = false
-  const found = find()
-  if (isFound(found) || !hasLeftBackslash) return found
-  isEachBackslashOut = true
-  try {
-    return find()
-  } finally {
-    isEachBackslashOut = false
-  }
-}
-
-export function simpleCommands(source: string): readonly SimpleCommand[] {
+/** The commands of a line that stands `depth` lines deep in the one that is judged. */
+export function simpleCommands(source: string, depth = 0): readonly SimpleCommand[] {
   const reader = new Reader(source)
+  readNextAt(depth)
   readCommands(reader, false)
   return reader.isTooDeep ? [...reader.out, { words: [TOO_DEEP], redirects: [] }] : reader.out
 }

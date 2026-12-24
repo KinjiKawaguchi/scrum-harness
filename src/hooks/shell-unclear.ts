@@ -40,8 +40,16 @@ function arithmeticAt(source: string, index: number): 'yes' | 'no' | 'long' {
   return index + MOST_ARITHMETIC < source.length ? 'long' : 'no'
 }
 
-/** Whether the `${` whose brace is at `index` runs commands (`${ command; }` and `${| command; }` of bash 5.3), which another shell takes for a parameter with an error in it. */
-export const runsCommands = (source: string, index: number): boolean => source[index] === '{' && /[\s|]/.test(source[skipContinued(source, index + 1)] ?? '')
+/** The flags of zsh that take quotes or escapes out of a text, or make a sign of a number, in front of a text or another expansion: what they give is not read. */
+const GIVES_A_TEXT = /\([^)]*[Qg#%][^)]*\)[$:]/y
+
+/** Whether the `${` whose brace is at `index` runs commands (`${ command; }` and `${| command; }` of bash 5.3), which another shell takes for a parameter with an error in it, or gives a text by the flags of zsh. */
+export function runsCommands(source: string, index: number): boolean {
+  if (source[index] !== '{') return false
+  const behind = skipContinued(source, index + 1)
+  GIVES_A_TEXT.lastIndex = behind
+  return /[\s|]/.test(source[behind] ?? '') || GIVES_A_TEXT.test(source)
+}
 
 /**
  * Whether the shells may end the arithmetic that opens at `index` (`((` or `[`) at different places: a quote in it is a character of its own to zsh and quotes to bash. It is so when the end that is
