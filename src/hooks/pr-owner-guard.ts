@@ -5,8 +5,8 @@ import { isAbsolute } from 'node:path'
 import { commandOfCall } from '../command-tools.ts'
 import type { Config } from '../config.ts'
 import { ownerOf } from '../notices/gave-up.ts'
-import { allCommands, effective, mayStandInFront } from './command-reach.ts'
-import { nameOf } from './disk-names.ts'
+import { allCommands, effective } from './command-reach.ts'
+import { asksOnlyForHelp, ghWords, prCall, type GhPrCall } from './gh-calls.ts'
 import { withInputGiven } from './given-by-input.ts'
 import { inEitherReading } from './shell-escapes.ts'
 import { isSubstituted, type SimpleCommand } from './shell-words.ts'
@@ -65,76 +65,24 @@ function bodyOf(args: readonly string[], command: string, cwd: string | null, is
   return { text: literal === '$()' ? heredocText(command) : isSubstituted(literal) ? null : literal }
 }
 
-type Verb = 'create' | 'edit'
-
-/** One call that makes or changes a pull request: its arguments, whether the shell hands them on as they are written, and whether a `cd` came before it. */
-type PrCall = { readonly verb: Verb; readonly args: readonly string[]; readonly isAsWritten: boolean; readonly isMoved: boolean }
-
-/** What the words behind `gh pr` do: the names that make a pull request (`new` is another name of `create`, and `revert` makes one that takes a change back), and the one that changes one. */
-const VERBS = new Map<string, Verb>([['create', 'create'], ['new', 'create'], ['revert', 'create'], ['edit', 'edit']])
+/** One call that makes or changes a pull request, with whether a `cd` came before it. */
+type PrCall = GhPrCall & { readonly isMoved: boolean }
 
 /**
- * The place of the next word from `from` that `gh` reads as the name of a command, or -1. As `gh` looks for it: an option is passed over, and with it the next word where the option
- * holds no value of its own (`-R o/r`, `--repo o/r`; not `-Ro/r`, `--repo=o/r` or `--help`), whether or not `gh` knows the option. Behind `--` no word names a command.
- */
-function nameAt(words: readonly string[], from: number): number {
-  for (let at = from; at < words.length; at += 1) {
-    const word = words[at] as string
-    if (word === '--') return -1
-    if (word !== '' && !word.startsWith('-')) return at
-    if (!word.includes('=') && word !== '--help' && (word.startsWith('--') || word.length === 2)) at += 1
-  }
-  return -1
-}
-
-/** A call of `gh` that makes or changes a pull request: every word of it but the program and the two names is an argument, since `gh` takes the options of a command in front of its name too. */
-function prCall(words: readonly string[]): { readonly verb: Verb; readonly args: readonly string[] } | null {
-  if (nameOf(words[0] ?? '') !== 'gh') return null
-  const noun = nameAt(words, 1)
-  if (noun === -1 || words[noun] !== 'pr') return null
-  const named = nameAt(words, noun + 1)
-  const verb = named === -1 ? undefined : VERBS.get(words[named] as string)
-  return verb === undefined ? null : { verb, args: words.filter((_, at) => at !== 0 && at !== noun && at !== named) }
-}
-
-/**
- * Whether the shell hands the words of a call on as they are written: none from the program on is expanded, and none holds a `$`, which every word the shell fills a value into keeps,
- * also in a command found behind another.
- */
-function isAsWritten({ expanding, words }: SimpleCommand, call: readonly string[]): boolean {
-  const from = words.length - call.length
-  return !(expanding ?? []).some((at) => at >= from) && !call.some((word) => word.includes('$'))
-}
-
-/**
- * The calls that make or change a pull request among the commands a line runs. The commands are those the other guards judge: what stands in front of a command (an assignment, a
- * keyword, a program that runs it) is taken off, and a text that is handed on to a shell is read too.
+ * The calls that make or change a pull request among the commands a line runs, without those that only ask for help. The commands are those the other guards judge: what stands in
+ * front of a command is taken off, and a text that is handed on to a shell is read too.
  */
 function prCalls(commands: readonly SimpleCommand[]): readonly PrCall[] {
   let isMoved = false
   return commands.flatMap((command) => {
     // A word of a command that runs none of its words is not run.
     if (command.isOnlyNamed === true) return []
-    const words = effective(command.words)
-    if (words[0] === 'cd' || words[0] === 'pushd') isMoved = true
-    // A modifier of zsh (`noglob`, `repeat 2`) or a word that may turn out empty can stand in front of the program too.
-    const behind = effective(words.slice(words.findIndex((word) => !mayStandInFront(word))))
-    const from = prCall(words) === null ? behind : words
-    const call = prCall(from)
-    return call === null ? [] : [{ ...call, isAsWritten: isAsWritten(command, from), isMoved }]
+    const [program] = effective(command.words)
+    if (program === 'cd' || program === 'pushd') isMoved = true
+    const words = ghWords(command)
+    const call = words === null ? null : prCall(words)
+    return words === null || call === null || asksOnlyForHelp(command, words, call.args) ? [] : [{ ...call, isMoved }]
   })
-}
-
-/**
- * Whether a call only asks for its help text, which makes and changes nothing. `--help` counts only where no word in front of it can take it as its value: at the start, behind a word
- * that is not an option, or behind an option that holds its value (with a `=`). So the rule keeps no list of the options of `gh`, and one that `gh` gets later changes nothing.
- * Behind `--` it is no option, a later `--help=false` takes it back, and a word the shell fills in may be any of these.
- */
-function asksOnlyForHelp({ args, isAsWritten }: PrCall): boolean {
-  const at = args.indexOf('--help')
-  if (at === -1 || !isAsWritten || args.includes('--') || args.some((word) => word.startsWith('--help='))) return false
-  const before = args[at - 1]
-  return before === undefined || !before.startsWith('-') || before.includes('=')
 }
 
 const firstLineIs = (text: string, name: string): boolean => ownerOf(text) === name
@@ -156,7 +104,7 @@ export function prOwnerReason(input: Record<string, unknown>, config: Config, na
 
 /** Why one of the calls is refused to the member `name`, or null. */
 function reasonAmong(calls: readonly PrCall[], command: string, cwd: string | null, name: string): string | null {
-  for (const call of calls.filter((one) => !asksOnlyForHelp(one))) {
+  for (const call of calls) {
     const body = bodyOf(call.args, command, cwd, call.isMoved)
     if (body === null && call.verb === 'edit') continue
     if (body === null) return `a pull request of ${name} must say who owns it, and this one has no body to say it in: ${fix(name)}`
