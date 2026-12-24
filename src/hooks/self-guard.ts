@@ -22,6 +22,7 @@ import { inShownReading, type ShownCommand } from './shown-values.ts'
 import { linkScan, makesAndRunsUnclear, REASON_MAKES_AND_RUNS, unclearLinkReason } from './link-unclear.ts'
 import { setsCodeLoading } from './loading-variables.ts'
 import { inEitherReading, isSubstituted, type SimpleCommand } from './shell-words.ts'
+import { withoutOwnSigns, wordsFilled } from './own-signs.ts'
 import { changesOrRuns, isMerelyRead } from './code-reads.ts'
 import { FILE_TOOLS, filesOf, foldersPrintedFrom, isUnreadPatch, READ_TOOLS } from './tool-paths.ts'
 
@@ -430,8 +431,8 @@ const namesFileInCode = (words: readonly string[]): boolean => isInterpreter(nam
 const storeSpellings = (p: Paths): readonly string[] => [...STORE_NAMES, configPath(p.dir), join(p.dir, 'talk'), '$SCRUM_STATE_DIR']
 
 /** Whether a command writes the configuration or the message store. */
-const writesStore = (command: SimpleCommand, words: readonly string[], p: Paths, cwd: string | null, refusesUnknownTargets: boolean, reassigned: ReadonlySet<string>): boolean =>
-  writesTo(command, words, { isWord: (word) => isProtectedWord(word, p, cwd, refusesUnknownTargets, reassigned), spellings: storeSpellings(p), codePatterns: CODE_PATTERNS, refusesUnlessRead: true, isOfUnknownFiles: refusesUnknownTargets })
+const writesStore = (command: SimpleCommand, words: readonly string[], p: Paths, cwd: string | null, refusesUnknownTargets: boolean, reassigned: ReadonlySet<string>, filled: ReadonlySet<string> = NONE): boolean =>
+  writesTo(command, words, { isWord: (word) => isProtectedWord(refusesUnknownTargets ? withoutOwnSigns(word, words[0] ?? '', filled) : word, p, cwd, refusesUnknownTargets, reassigned), spellings: storeSpellings(p), codePatterns: CODE_PATTERNS, refusesUnlessRead: true, isOfUnknownFiles: refusesUnknownTargets })
 
 /** What a ticket session's worktree has that runs code at its next start (`projectHookFilesOf`), and the worktree: a relative word is the worktree's until a `cd`. */
 export type ProjectFiles = { readonly root: string; readonly files: readonly string[] }
@@ -563,6 +564,7 @@ function bashReason(source: string, commands: readonly (PlacedCommand & ShownCom
   const isRuntimeGuarded = judgesNames && (scope.isRuntimeGuarded ?? scope.isStoreGuarded)
   const reassigned = reassignedIn(commands)
   const isGitItself = runsGitItself(source, commands)
+  const filled = wordsFilled(commands)
   // A word that can move the working folder where the reading does not follow (a file run in this shell, a function, an `eval`) leaves it unknown for the whole line.
   // The shell joins a line that ends in a backslash to the next one, in the middle of a word too.
   const joined = source.replace(/\\\n/g, '')
@@ -704,7 +706,7 @@ function bashReason(source: string, commands: readonly (PlacedCommand & ShownCom
     if (readsCodeFromInput(words) && inputNamesFile()) return CODE_REASON
     if (readsAwkCodeFromInput(words) && (PROTECTED_NAMES.test(onDisk(source)) || storeSpellings(p).some((spelling) => includesOnDisk(source, spelling))) && codeOnInput(commands).mustOnlyRead.some((one) => AWK_MAY_OPEN_A_FILE.test(one))) return CODE_REASON
     if (judgedIn.some((folder) => writesStore(command, words, p, folder, false, reassigned))) return namesFileInCode(words) ? CODE_REASON : "it writes the harness's configuration or its message store"
-    if (scope.refusesUnknownTargets === true && judgedIn.some((folder) => writesStore(command, words, p, folder, true, reassigned))) return 'it writes to a path that a variable or a substitution decides, which can be any file: write the path out'
+    if (scope.refusesUnknownTargets === true && judgedIn.some((folder) => writesStore(command, words, p, folder, true, reassigned, filled))) return 'it writes to a path that a variable or a substitution decides, which can be any file: write the path out'
   }
   return null
 }
