@@ -48,7 +48,7 @@ export function fakePorts(overrides: Partial<Ports> = {}): Ports {
     worktrees: fakeWorktrees(),
     grants: null,
     projectTrust: { outsideImports: () => [], approveImports: () => undefined, realPathOf: (path: string) => path },
-    workerKeys: { make: () => 'PUB=', remove: () => true },
+    workerKeys: { make: () => 'PUB=', remove: () => null },
     agentMessages: { send: () => ({ kind: 'unreachable', reason: 'no node in this test' }) },
     teams: { run: () => ({ isOk: false, output: 'no other team in this test' }) },
     machine: { read: () => ({ freeMemoryMB: 65_536, freeDiskMB: 1_000_000, loadPerCpu: 0 }) },

@@ -214,11 +214,12 @@ describe('what is run as the user', () => {
     assert.equal(keys.make(plan), 'PUB1')
     assert.deepEqual(calls[0], [...SUDO, '/bin/agency', 'agent-key', 'new', '--org', 'acme', '--team', 'app', '--as', 'AppWorker', '--out', plan.file])
     calls.length = 0
-    const gone = agencyWorkerKeys((command, args) => (calls.push([command, ...args]), { status: args.includes('test') ? 1 : 0, stdout: '', stderr: '' }))
-    assert.equal(gone.remove(plan), true)
-    assert.deepEqual(calls, [[...SUDO, 'rm', '-f', plan.file], [...SUDO, 'test', '-e', plan.file]])
-    const stays = agencyWorkerKeys(() => ({ status: 0, stdout: '', stderr: '' }))
-    assert.equal(stays.remove(plan), false)
+    const gone = agencyWorkerKeys((command, args) => (calls.push([command, ...args]), { status: 0, stdout: '', stderr: '' }))
+    assert.equal(gone.remove(plan), null)
+    assert.deepEqual(calls, [[...SUDO, 'rm', '-f', plan.file], [...SUDO, 'sh', '-c', '[ -x "$1" ] && [ ! -e "$2" ]', 'sh', '/home/team-app/keys', plan.file]])
+    // The file is still there, the folder is closed to the user, or `sudo` is refused: each ends the look with a failure, and none of them says the file is gone.
+    const unseen = agencyWorkerKeys(() => ({ status: 1, stdout: '', stderr: 'sudo: a password is required' }))
+    assert.ok(unseen.remove(plan)?.includes(`sudo -u 'team-app' rm -- '${plan.file}'`))
   })
 
   it('runs git for the worktrees as the user, with the group able to read what it makes, and the environment given as env', () => {

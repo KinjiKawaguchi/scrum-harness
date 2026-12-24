@@ -30,7 +30,7 @@ const ref = { repo: 'app', number: 42 }
 
 /** A machine whose scheduler is not asked: the tests of the team's configuration need none. */
 const noSchedule = (): null => null
-const NO_KEYS = { make: (): string => { throw new Error('no key is made here') }, remove: () => true }
+const NO_KEYS = { make: (): string => { throw new Error('no key is made here') }, remove: () => null }
 
 describe('the epics section', () => {
   it('takes where the teams are and how they are named, with tickets that have no parent staying with the team that was asked', () => {
@@ -322,7 +322,7 @@ describe('scrum epic-team create, on every machine the template reaches', () => 
     const { p, template, own } = setup()
     const host = hostOf((destination, command) => destination === 'rack-host' && !command.includes('remove'))
     const made = createEpicTeam({ epics: own, template, talkDir: p.talk, remote: host.remote, localMachine: 'box', keys: NO_KEYS, schedule: noSchedule, repos: ['example-org/app'] }, 'app#808')
-    assert.match(made.text, /could not be made on shed .*; 1 step could not be taken back: run `scrum epic-team remove` on the machines it was made on$/)
+    assert.match(made.text, /could not be made on shed .*; 1 step could not be taken back: run `scrum epic-team remove` on the machines it was made on\nrack \(rack-host\): rack-host refused$/)
   })
 
   it('asks no machine when the org has not the unit or the worker', () => {
