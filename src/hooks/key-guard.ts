@@ -2,6 +2,7 @@ import { basename, dirname, join, sep } from 'node:path'
 import type { KeyScope } from '../tickets/key-scope.ts'
 import { fileOfAddress, readingsOf, wordsExpanded } from './folder-paths.ts'
 import { bracketReadings, patternReaches } from './pattern-reach.ts'
+import { SETS_A_VALUE } from './values-read-back.ts'
 import { bracesExpanded, MOST_WORDS } from './spelled-names.ts'
 import { isInsideOnDisk, isSameOnDisk, nameOf, onDisk } from './disk-names.ts'
 import { throughLinks } from './link-patterns.ts'
@@ -114,12 +115,13 @@ const AROUND_A_PATH = /["'`(){}<>,;|\s]+/
 const AROUND_A_VALUE = /["'`(){}<>,;|=:\s]+/
 
 /** Whether a text that a program is given, or that a command may hand on to one (`isHandedOn`), names a file in a key folder: by its whole path, by the home folder, or by the names on the way down to it (`join(home, '…/x.key')`). */
-function namesKeyInCode(command: SimpleCommand, words: readonly string[], scope: KeyScope, tools: KeyTools, isHandedOn: boolean): boolean {
+function namesKeyInCode(command: SimpleCommand, words: readonly string[], scope: KeyScope, tools: KeyTools, isHandedOn: boolean, isValueRead: boolean): boolean {
   const isRun = isHandedOn || !runsNoText(words) || words.some(runsCode)
-  if (!isRun && !runsItsEnvironment(command)) return false
+  if (!isRun && !isValueRead && !runsItsEnvironment(command)) return false
+  const isNoText = (word: string): boolean => !isValueRead && isSetToPath(word)
   // What stands in front of a program is its environment, which a program may run that runs none of its words.
-  const front = command.words.slice(0, Math.max(command.words.length - words.length, 0)).filter((word) => !isSetToPath(word))
-  const given = isRun ? [...front, ...(isSetting(words) ? words.filter((word) => !isSetToPath(word)) : words)] : front
+  const front = command.words.slice(0, Math.max(command.words.length - words.length, 0)).filter((word) => !isNoText(word))
+  const given = isRun ? [...front, ...(isSetting(words) ? words.filter((word) => !isNoText(word)) : words)] : isValueRead ? command.words.filter((word) => SETS_A_VALUE.test(word)) : front
   const written = [...given.filter((word) => AROUND_A_VALUE.test(word)), ...(isRun ? [...(command.heredocs ?? []), ...(command.inputs ?? [])] : [])]
   // Texts that the code puts together one after the other (`"a/" + "b"`), and as the names of a path (`home / "a" / "b"`, `join("a", "b")`).
   const code = written.flatMap((text) => [text, text.replace(/["'`]\s*(?:[+.]\s*)?["'`]/g, ''), text.replace(/["'`]\s*[/,]\s*["'`]/g, '/')])
@@ -151,12 +153,12 @@ function isWorkerKeyCommand(name: string, words: readonly string[], rest: readon
  * `agent-key` or `mcp`, or with `--key`; the command the launch configuration starts the MCP server with; `scrum epic-team`; and any word that is a path in a key
  * folder (or a pattern that matches into one), as written and as the file it really is. After a `cd` into a key folder every command is refused.
  */
-export function keysReason(command: SimpleCommand, words: readonly string[], scope: KeyScope, cwd: string | null, tools: KeyTools, isHandedOn = false): string | null {
+export function keysReason(command: SimpleCommand, words: readonly string[], scope: KeyScope, cwd: string | null, tools: KeyTools, isHandedOn = false, isValueRead = false): string | null {
   const name = toolOf(words[0] ?? '')
   const rest = words.slice(1)
   if (scope.isPathsOnly !== true && isWorkerKeyCommand(name, words, rest, scope, tools)) return KEY_REASON
   if (cwd !== null && basename(words[0] ?? '') !== 'cd' && basename(words[0] ?? '') !== 'pushd' && scope.dirs.some((dir) => [dir, tools.canonical(dir)].some((one) => isInside(cwd, one)))) return KEY_REASON
-  if (namesKeyInCode(command, words, scope, tools, isHandedOn)) return KEY_REASON
+  if (namesKeyInCode(command, words, scope, tools, isHandedOn, isValueRead)) return KEY_REASON
   const isRecursive = RECURSIVE.has(searchProgram(name))
   // A search that names no folder looks in the working folder: it is judged as one that names it.
   const searched = foldersSearched(name, rest)

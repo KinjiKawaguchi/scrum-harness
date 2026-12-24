@@ -40,7 +40,8 @@ import { scriptWords } from './script-words.ts'
 import { foldersUnpacked, type Unpacked } from './unpacks.ts'
 import { hasUntoldTyping, TYPED_REASON } from './typed-lines.ts'
 import { FILE_TOOLS, filesOf, foldersPrintedFrom, isUnreadPatch, READ_TOOLS } from './tool-paths.ts'
-import { textsHandedOn } from './text-only.ts'
+import { runsNoText, textsHandedOn } from './text-only.ts'
+import { valuesReadBack } from './values-read-back.ts'
 
 /**
  * What the `PreToolUse` guard refuses an agent of the team while the owner's messages are on: the commands and file writes that would make the owner's
@@ -648,7 +649,8 @@ function bashReason(source: string, commands: readonly (PlacedCommand & ShownCom
   if (isGuardedSession && redefinesTrustedTool(source, commands)) return 'it gives the name of a tool the guard trusts to a function, an alias or a path, so that the name runs something else, in a line that names a program the guard keeps from agents'
   if (isGuardedSession && makesAndRunsUnclear(commands, effective)) return REASON_MAKES_AND_RUNS
   const scan = linkScan(canonical, commands)
-  const handedOn = scope.keys == null ? [] : textsHandedOn(commands)
+  const handedOn = scope.keys == null ? [] : textsHandedOn(commands, source)
+  const valuesRead = scope.keys == null ? [] : valuesReadBack(commands, commands.map(({ words }, at) => handedOn[at] === true || !runsNoText(effective(words))))
   // Where the line can move the shell unseen, a relative path may be read from any folder above a guarded one.
   const above = isUnseen ? foldersAbove(guardedFolders) : []
   let judgements = 0
@@ -716,7 +718,7 @@ function bashReason(source: string, commands: readonly (PlacedCommand & ShownCom
     const { keys, project } = scope
     // `<(…)` is written as `()` too, and it is no pattern: its commands stand in front of the command, where those of a group stand behind it.
     const isGivenOutput = commands[at - 1]?.scope?.at(-1)?.endsWith('s') === true && commands[at + 1]?.scope?.at(-1)?.endsWith('g') !== true
-    const keyReason = keys === null ? null : readFrom.map((folder) => keysReason(command, isGivenOutput ? words.filter((word) => word !== '()') : words, keys, folder === UNTRACED ? null : folder, { ...tools, expand: (word) => { const path = spelledOut(word, folder); return path.includes('$') ? null : path } }, handedOn[at])).find((reason) => reason !== null) ?? null
+    const keyReason = keys === null ? null : readFrom.map((folder) => keysReason(command, isGivenOutput ? words.filter((word) => word !== '()') : words, keys, folder === UNTRACED ? null : folder, { ...tools, expand: (word) => { const path = spelledOut(word, folder); return path.includes('$') ? null : path } }, handedOn[at], valuesRead[at])).find((reason) => reason !== null) ?? null
     if (keyReason !== null) return keyReason
     if (project !== undefined && places.some((folder) => writesProject(command, words, project, p, folder))) return PROJECT_REASON
     if (isGuardedSession && retargetsCommands(command.words)) return 'it changes what a name runs or how a command line is read, which ordinary work does not'
