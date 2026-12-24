@@ -108,20 +108,34 @@ function byOptions(words: readonly string[]): readonly Place[] {
 /** The option of python that names a module, alone or behind others that take nothing (`-um`), and what stands in the same word. */
 const MODULE_OPTION = /^-[bBdEhiIOPqRsSuvVx]*m(.*)$/s
 
-/** The places that the arguments of a module of python name. An archive is unpacked in the folder behind it, or else in the one the line is in. */
-function byModule(words: readonly string[]): readonly Place[] {
-  if (!/^=?python/.test(toolOf(words[0] ?? ''))) return []
+/** The module that python is told to run, and what it is given. */
+function moduleOf(words: readonly string[]): { readonly module: string; readonly behind: readonly string[] } | null {
+  if (!/^=?python/.test(toolOf(words[0] ?? ''))) return null
   const at = words.findIndex((word, index) => index > 0 && MODULE_OPTION.test(word))
-  if (at === -1) return []
+  if (at === -1) return null
   const inWord = MODULE_OPTION.exec(words[at] as string)?.[1] ?? ''
   const [module = '', ...behind] = [...(inWord === '' ? [] : [inWord]), ...words.slice(at + 1)]
-  if (module === 'zipfile' || module === 'tarfile') {
-    if (!behind.some((word) => /^(?:-[A-Za-z]*e|--e)/.test(word))) return []
-    // Which of the words is the folder is told by options that each version adds to, so any of them may be. It is the one the line is in where there are no more words than the options and the archive take.
-    const files = behind.filter((word) => !word.startsWith('-'))
-    const taken = behind.filter((word) => /^(?:-[A-Za-z]*e|--(?!e)[a-z-]+|--e[a-z]*)$/.test(word)).length
-    return [...files, ...(files.length <= taken ? ['.'] : [])].map((place, index) => ({ place, by: 'words', isPlain: index >= taken }))
-  }
+  return { module, behind }
+}
+
+const UNPACKS = new Set(['zipfile', 'tarfile'])
+
+/** The places in which python unpacks an archive with a module of its own: the folder behind the archive, or else the one the line is in. */
+export function unpackedByPython(words: readonly string[]): readonly Place[] {
+  const { module, behind } = moduleOf(words) ?? { module: '', behind: [] }
+  if (!UNPACKS.has(module) || !behind.some((word) => /^(?:-[A-Za-z]*e|--e)/.test(word))) return []
+  // Which of the words is the folder is told by options that each version adds to, so any of them may be. It is the one the line is in where there are no more words than the options and the archive take.
+  const files = behind.filter((word) => !word.startsWith('-'))
+  const taken = behind.filter((word) => /^(?:-[A-Za-z]*e|--(?!e)[a-z-]+|--e[a-z]*)$/.test(word)).length
+  return [...files, ...(files.length <= taken ? ['.'] : [])].map((place, index) => ({ place, by: 'words', isPlain: index >= taken }))
+}
+
+/** The places that the arguments of a module of python name. */
+function byModule(words: readonly string[]): readonly Place[] {
+  const told = moduleOf(words)
+  if (told === null) return []
+  const { module, behind } = told
+  if (UNPACKS.has(module)) return unpackedByPython(words)
   if (MODULES_THAT_READ.has(module)) return []
   if (MODULES_JUDGED.has(module)) return behind.filter((word) => /^--[\w-]+=/.test(word)).flatMap((word) => placesInOption(word).map((place) => ({ place, by: word.slice(0, word.indexOf('=')), isPlain: SAYS_IT_WRITES.test(word.slice(0, word.indexOf('='))) })))
   const isRead = (index: number): boolean => HAS_A_CONFIGURATION.has(module) && /^(?:-c|--config-file)(?:=|$)/.test(`${behind[index]?.startsWith('-') === true ? behind[index] : behind[index - 1]}`)
