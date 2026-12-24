@@ -1,4 +1,4 @@
-import { homedir, tmpdir } from 'node:os'
+import { homedir } from 'node:os'
 import { basename, dirname, join, resolve, sep } from 'node:path'
 import { awkNamesByInput } from './awk-targets.ts'
 import { commandOfCall } from '../command-tools.ts'
@@ -17,6 +17,7 @@ import { canonical, forgetRealPaths, targetsOf } from './real-paths.ts'
 import { checkTime, inTime } from './judging-time.ts'
 import { comesBack } from './loops-back.ts'
 import { inEachReading, type PlacedCommand } from './folder-shorthands.ts'
+import { temporaryFolder } from './home-values.ts'
 import { foldersAbove, movesUnseen, withMovesShown } from './hidden-moves.ts'
 import { runsInTurn } from './in-turn.ts'
 import { foldersOfOptions, hasGroupBeforeDots, hasPatternBeforeDots, isLaterPattern, ledByOptions, readingsOf, resolved } from './folder-paths.ts'
@@ -128,7 +129,7 @@ function expanded(word: string, p: Paths, cwd: string | null = null, reassigned:
     (text: string): string => (home === null ? text : text.replace(/^~(?=\/|$)/, home)),
     known('HOME', home),
     known('SCRUM_STATE_DIR', p.dir),
-    known('TMPDIR', (process.env.TMPDIR ?? tmpdir()).replace(/\/$/, '')),
+    known('TMPDIR', temporaryFolder()),
     // Where a `cd` that the line does not show went is not known, so `$PWD` stands for nothing then.
     known('PWD', cwd === UNTRACED ? null : (cwd ?? process.cwd())),
   ]
@@ -162,8 +163,9 @@ function reassignedIn(commands: readonly SimpleCommand[]): ReadonlySet<string> {
   return found
 }
 
-/** Whether a word names the configuration or something in the message store. After a `cd` into somewhere, a relative word is that place's. */
+/** Whether a word names the configuration or something in the message store. After a `cd` into somewhere, a relative word is that place's. A variable that the line sets may still hold what it did before (`HOME=x a; b ~/c`), so it is read with that too. */
 function isProtectedWord(word: string, p: Paths, cwd: string | null = null, refusesUnknownTargets = false, reassigned: ReadonlySet<string> = NONE): boolean {
+  if (reassigned.size > 0 && isProtectedWord(word, p, cwd)) return true
   const path = expanded(word.replace(/^of=/, ''), p, cwd, reassigned)
   if (path.includes('$')) return namesProtected(path) || refusesUnknownTargets
   if (hasPattern(path) && patternIsGuarded(path, p, cwd)) return true
@@ -412,6 +414,7 @@ const writesStore = (command: SimpleCommand, words: readonly string[], p: Paths,
 /** Whether a tool that takes the names of its files from an archive or a patch writes in a guarded folder: in the folder itself, or in one above it where the tool makes the folders below. */
 function unpacksIntoStore(unpacked: readonly Unpacked[], p: Paths, cwd: string | null, reassigned: ReadonlySet<string>): boolean {
   if (unpacked.length === 0) return false
+  if (reassigned.size > 0 && unpacksIntoStore(unpacked, p, cwd, NONE)) return true
   const guarded = guardedTargets(p)
   return unpacked.some(({ place, isBelowToo }) => {
     if (isProtectedWord(place, p, cwd, false, reassigned)) return true

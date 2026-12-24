@@ -1,6 +1,7 @@
 import { basename } from 'node:path'
 import { effective, SHELLS } from './command-reach.ts'
 import { homeWritten } from './folder-shorthands.ts'
+import { heldBefore, setsAWay, withHomeNamed, withWaysNamed } from './home-values.ts'
 import { checkTime, OutOfTime } from './judging-time.ts'
 import { withoutEnd, withoutStart, withReplaced } from './shell-patterns.ts'
 import { textsPrinted } from './shell-escapes.ts'
@@ -120,7 +121,9 @@ const staysWritten = ([, bare, , , braced, operation]: RegExpExecArray, values: 
 /** The readings of a word with the values of the line in it: also with the places as they are written that the rules on paths know more of than the line shows. */
 function shownIn(word: string, values: Values): readonly string[] {
   const all = readingsOf(word, (one) => withOneVariable(one, values))
-  return [...word.matchAll(VARIABLE)].some((match) => staysWritten(match, values)) ? unique([...all, ...readingsOf(word, (one) => withOneVariable(one, values, true))]) : all
+  const kept = [...word.matchAll(VARIABLE)].some((match) => staysWritten(match, values)) ? unique([...all, ...readingsOf(word, (one) => withOneVariable(one, values, true))]) : all
+  // A tilde, also one in the text of a variable, stays as it is written too: it is the home folder from before the line, or of a command that the line does not set the variable for.
+  return unique(kept.flatMap((one) => [one, ...readingsOf(withHomeNamed(one, values) ?? one, (part) => withOneVariable(part, values))]))
 }
 
 /** The reading of a word as it is, and with nothing in the place of what the line does not show: a variable that is not set leaves the path behind it whole. */
@@ -236,7 +239,7 @@ function withPrintedText(commands: readonly SimpleCommand[]): readonly (readonly
 
 /** The texts that an assignment gives a variable: with `+=`, or where the text holds the variable itself (`x=$x/b`), one with each text it had before. */
 function textsSet(name: string, isAdded: boolean, text: string, values: Values): readonly string[] {
-  const earlier = (values.get(name) ?? []).filter((one) => !holds(one, name) && one.length * text.length <= MOST_CHARACTERS).slice(-MOST_EARLIER)
+  const earlier = [...heldBefore(name), ...(values.get(name) ?? [])].filter((one) => !holds(one, name) && one.length * text.length <= MOST_CHARACTERS).slice(-MOST_EARLIER)
   if (isAdded) return [text, ...earlier.map((one) => `${one}${text}`)]
   if (earlier.length === 0 || !holds(text, name)) return [text]
   return earlier.flatMap((one) => readingsOf(text, (word) => withOneVariable(word, new Map([[name, [one]]]))))
@@ -291,10 +294,10 @@ export type ShownCommand = SimpleCommand & { readonly reading?: number }
 
 /** The commands with what the line shows of its variables and its substitutions written out, or null when it shows nothing of them. */
 function withValuesShown(commands: readonly SimpleCommand[]): readonly ShownCommand[] | null {
-  if (!commands.some(({ words, redirects, inputs }) => [...words, ...redirects, ...(inputs ?? [])].some((word) => mayStandForMore(word) || PLACE_OF_INPUT.test(word)))) return null
+  if (!setsAWay(commands) && !commands.some(({ words, redirects, inputs }) => [...words, ...redirects, ...(inputs ?? [])].some((word) => mayStandForMore(word) || PLACE_OF_INPUT.test(word)))) return null
   const printed = withPrintedText(commands)
   const values = valuesSet(printed)
-  const shown = printed.map((readings) => readings.flatMap((command) => commandsOf(command, (word) => unique(shownIn(word, values).flatMap(withNothing)), true)))
+  const shown = printed.map((readings) => readings.flatMap((command) => withWaysNamed(command, effective(command.words), values)).flatMap((command) => commandsOf(command, (word) => unique(shownIn(word, values).flatMap(withNothing)), true)))
   if (shown.every((readings, at) => readings.length === 1 && readings[0] === commands[at])) return null
   return shown.flatMap((readings) => (readings.length === 1 ? readings : readings.map((command, reading): ShownCommand => ({ ...command, reading }))))
 }
