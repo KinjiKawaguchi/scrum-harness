@@ -98,6 +98,28 @@ function remoteCommand(arguments_: readonly string[]): string | null {
   return index + 1 < arguments_.length ? arguments_.slice(index + 1).join(' ') : null
 }
 
+/** An option of `ssh` that takes no value, alone or several in one word. */
+const SSH_FLAGS = /^-[46AaCfGgKkMNnqsTtVvXxYy]+$/
+
+/** What the shell may make more words of, or another text: a variable, a substitution, braces, a pattern. */
+const MAY_BE_MORE_WORDS = /[${*?[^#]/
+
+/**
+ * Whether the command line `ssh` is given is surely the words after the host: every option in front of the host is one that is known, with its value in the next word or in the same one,
+ * no word may be more words than one, which would move the host or put a sign of the shell in the command, and the command does not start as an option, which `ssh` would still take as its own.
+ */
+export function handsOverItsWords(arguments_: readonly string[]): boolean {
+  let index = 0
+  while (index < arguments_.length && (arguments_[index] as string).startsWith('-')) {
+    const word = arguments_[index] as string
+    if (SSH_VALUED.has(word)) index += 2
+    else if (SSH_FLAGS.test(word) || SSH_VALUED.has(word.slice(0, 2))) index += 1
+    else return false
+  }
+  const command = arguments_[index + 1]
+  return command !== undefined && !command.startsWith('-') && !arguments_.some((word) => MAY_BE_MORE_WORDS.test(word))
+}
+
 /** A value of an option, as a command line: the `exec=` of a checkpoint action taken off. */
 function lineOf(value: string): string {
   const action = value.match(/^exec=(.*)$/s)
