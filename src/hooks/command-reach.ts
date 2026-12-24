@@ -1,6 +1,7 @@
 import { basename } from 'node:path'
 import { nameOf } from './disk-names.ts'
 import { asNamedProgram, takesNextByForm } from './front-forms.ts'
+import { foldersItStartsIn } from './folder-paths.ts'
 import { gitCommandLines } from './git-commands.ts'
 import { handsOverItsWords, optionCommandLines } from './option-programs.ts'
 import { isOver, OutOfTime } from './judging-time.ts'
@@ -547,6 +548,22 @@ function behindQuotedAssignments(commands: readonly SimpleCommand[]): readonly S
   return found.flatMap(({ command, places }) => places.map((place) => ({ ...command, words: command.words.map((word, index) => (index === place ? `./${word}` : word)) })))
 }
 
+/**
+ * What a command hands on, in the place it runs in: the folder of the group or the substitution that the command stands in, or the one that an option of it gives. `at` keeps the groups
+ * of one text apart from those of another and of the line, which the reader counts from one again.
+ */
+function startedFrom(command: SimpleCommand, at: number, found: readonly SimpleCommand[]): readonly SimpleCommand[] {
+  if (found.length === 0) return found
+  const outer = command.scope === undefined || command.scope.length === 0 ? [] : [...command.scope, 'text']
+  const folders = foldersItStartsIn(command.words)
+  const place = folders.length === 0 ? outer : [...outer, `${at}option`]
+  const moves = folders.map((folder): SimpleCommand => ({ words: ['cd', folder], redirects: [], scope: place }))
+  return [...moves, ...found.map((one): SimpleCommand => {
+    const [first, ...inner] = one.scope ?? []
+    return { ...one, scope: [...place, ...(first === undefined ? [] : [`${at}/${first}`, ...inner])] }
+  })]
+}
+
 /** The commands a line runs, with the ones it hands on to read too. */
 export function allCommands(source: string, depth = 0): readonly SimpleCommand[] {
   const written = simpleCommands(source, depth).map(asNamedProgram)
@@ -557,7 +574,7 @@ export function allCommands(source: string, depth = 0): readonly SimpleCommand[]
     if (!isLookup(command.words)) return found
     return depth === 0 ? onlyNamed(found) : unreadIfRenamed(found)
   }
-  return [...commands, ...commands.flatMap(handed)]
+  return [...commands, ...commands.flatMap((command, at) => startedFrom(command, at, handed(command)))]
 }
 
 /** The commands a command may be besides what its program's word says (an empty expansion in the word, a default, braces): the same command with each of the other words in the program's place. */
