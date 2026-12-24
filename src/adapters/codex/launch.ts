@@ -21,12 +21,22 @@ const shellWord = (word: string): string => (/^[A-Za-z0-9_@%+=:,./-]+$/.test(wor
 const tomlString = (value: string): string => JSON.stringify(value)
 
 /**
+ * What `PreToolUse` is given beside the other hooks, so that a call the guard gives no answer for is refused: `onFailure` is the setting of Codex for a hook that fails, as Claude Code has one.
+ * The ending of the command refuses by itself as well, with a sentence that Codex shows the member, so the refusal does not rest on the setting alone.
+ */
+const BLOCK_ON_FAILURE = ',onFailure="block"'
+const OR_REFUSE = " || { echo 'scrum-harness: the guard did not answer, so the call is refused' >&2; exit 2; }"
+
+/**
  * `-c hooks.<Event>=[{hooks=[{type="command",command="<scrum> hook <Event>",timeout=<n>}]}]`: a hook given at the start of the session, so nothing is
  * written under `~/.codex`. With no matcher it sees every tool call. Codex gives its hooks the same event names and input as Claude Code, and the
  * environment of the member (`SCRUM_STATE_DIR`, `SCRUM_NAME`) reaches them.
  */
 function hookArguments(scrum: string): readonly string[] {
-  return HOOKS.flatMap(([event, seconds]) => ['-c', `hooks.${event}=[{hooks=[{type="command",command=${tomlString(`${shellWord(scrum)} hook ${event}`)},timeout=${seconds}}]}]`])
+  return HOOKS.flatMap(([event, seconds]) => {
+    const [ending, setting] = event === 'PreToolUse' ? [OR_REFUSE, BLOCK_ON_FAILURE] : ['', '']
+    return ['-c', `hooks.${event}=[{hooks=[{type="command",command=${tomlString(`${shellWord(scrum)} hook ${event}${ending}`)},timeout=${seconds}${setting}}]}]`]
+  })
 }
 
 /** `-c mcp_servers.agency={command=...,args=[...]}`: the node's MCP server for this member, given at the start, so nothing is written under `~/.codex`. */

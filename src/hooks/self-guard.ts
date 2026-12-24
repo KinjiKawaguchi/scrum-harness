@@ -13,7 +13,7 @@ import { gitPathsFrom, gitSubcommand } from './git-commands.ts'
 import { mayLeadTo } from './name-chain.ts'
 import { foldersMatching } from './pattern-folders.ts'
 import { canonical, forgetRealPaths, targetsOf } from './real-paths.ts'
-import { checkTime, OutOfTime, startJudging, stopJudging } from './judging-time.ts'
+import { checkTime, inTime } from './judging-time.ts'
 import { comesBack } from './loops-back.ts'
 import { inEachReading, type PlacedCommand } from './folder-shorthands.ts'
 import { foldersAbove, movesUnseen, withMovesShown } from './hidden-moves.ts'
@@ -132,7 +132,7 @@ const MOST_FOLDERS = 64
 /** The most where the texts that variables stand for are written out: a loop over many folders is one `cd` in the line, and one for each folder there. */
 const MOST_SHOWN_FOLDERS = 256
 const REASON_PATTERN_BEFORE_DOTS = 'it has a pattern, braces or a group in front of `..`, and where the disk goes up from cannot be told: write the folder out'
-const TOO_LONG = 'it has more words, folders or links than can be judged in the time a hook has (the guard ran out of it): split the line, or write the path out'
+export const TOO_LONG = 'it has more words, folders or links than can be judged in the time a hook has (the guard ran out of it): split the line, or write the path out'
 /** The words of the shell whose parts run again, or where they are called, not in the order the text has them: a loop, a function. zsh takes one right behind a `{` too, and a parenthesis behind one is read as `()`. In a word with more in it they are a text: a message, or the code of another program. */
 const RUNS_OUT_OF_ORDER = /^\W*(?:for|foreach|while|until|select|repeat|function)\W*$/
 /** The variables the hook can tell the value of, that a line may set again before the command that uses them. */
@@ -700,15 +700,7 @@ function keysFileReason(input: Record<string, unknown>, scope: GuardScope): stri
 /** The reason a tool call is refused, or null when it is not. */
 export function selfGuardReason(input: Record<string, unknown>, p: Paths, scope: GuardScope = { isStoreGuarded: true, keys: null }): string | null {
   forgetRealPaths()
-  startJudging()
-  try {
-    return judged(input, p, scope)
-  } catch (error) {
-    if (error instanceof OutOfTime) return TOO_LONG
-    throw error
-  } finally {
-    stopJudging()
-  }
+  return inTime(() => judged(input, p, scope), () => TOO_LONG)
 }
 
 function judged(input: Record<string, unknown>, p: Paths, scope: GuardScope): string | null {
