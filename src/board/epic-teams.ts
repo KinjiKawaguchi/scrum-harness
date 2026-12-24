@@ -13,15 +13,15 @@ const hasNoTeam = (item: BoardItem): boolean => item.team === undefined || item.
 
 /**
  * What is known of the Team values that stand for a team of the definition: the id of a unit that has a team; this team's own value, when its own unit has a team; and the value of every team that
- * has a record in the shared scopes file whose unit is such a unit (a team of this machine). `isComplete` is false where the records are not read, or where a record cannot say which unit it is of (it was written
- * before the unit was kept): a value that is no unit's id can then be a right one, and nothing is said of it.
+ * has a record in the shared scopes file, when its unit is such a unit or when it has no unit (a team of this machine that is not in the org; its value is a team's all the same). `isComplete` is false
+ * where the records are not read (missing or unreadable): a value that is no unit's id can then be a right one, and nothing is said of it.
  */
 function valuesOfTeams(definition: Definition, config: Config, scopes: ScopesRead | null): { readonly values: ReadonlySet<string>; readonly isComplete: boolean } {
   const teams = new Set(definition.units.filter((unit) => unit.hasTeam).map((unit) => unit.id.toLowerCase()))
   const own = config.team?.value !== undefined && teams.has((orgUnitOf(config) ?? '').toLowerCase()) ? [config.team.value.toLowerCase()] : []
   const records = scopes?.status === 'ok' ? [...scopes.records.values()] : []
-  const mapped = records.flatMap((record) => (record.value !== null && record.unit !== undefined && teams.has(record.unit.toLowerCase()) ? [record.value.toLowerCase()] : []))
-  const isComplete = scopes === null || (scopes.status === 'ok' && records.every((record) => record.unit !== undefined))
+  const mapped = records.flatMap((record) => (record.value !== null && (record.unit === undefined || teams.has(record.unit.toLowerCase())) ? [record.value.toLowerCase()] : []))
+  const isComplete = scopes === null || scopes.status === 'ok'
   return { values: new Set([...teams, ...own, ...mapped]), isComplete }
 }
 
@@ -34,7 +34,7 @@ const named = (items: readonly BoardItem[], withTeam = false): string => {
  * An open Epic is for one team: its Team value on the board, which is the team the tickets under it are for (the findings about them go to that team's lead). B-EPIC-NO-TEAM (medium): open
  * Epics with no Team value, so their tickets that have no Team of their own are for no team and no lead is told of them as theirs. B-EPIC-TEAM-UNKNOWN (medium): open Epics whose Team value is no
  * team of the org's definition, where the definition is read: a value is known as the id of a unit that has a team, as this team's own value, or as the value of a team that has a record
- * in the shared scopes file. Where the records cannot be read (missing, unreadable, or one of them kept before it said its unit), a value that is no unit's id is not called unknown: that
+ * in the shared scopes file. Where the records cannot be read (missing or unreadable), a value that is no unit's id is not called unknown: that
  * the records are not read is M-SCOPE-UNREAD's to say. With sharing off only the ids of the units and this team's own value are known, and the message says so. Said by a team that reads the whole
  * board with the Team field, and by a team of its own that adopts the items with no value (from the whole board's copy). One finding for each rule, naming the Epics.
  */
