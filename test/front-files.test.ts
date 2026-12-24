@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { configPath } from '../src/config.ts'
+import { asNamedProgram } from '../src/hooks/front-forms.ts'
 import { commandStrings } from '../src/hooks/script-words.ts'
 import { selfGuardReason, type GuardScope } from '../src/hooks/self-guard.ts'
 import { paths, type Paths } from '../src/store.ts'
@@ -177,6 +178,51 @@ describe('a file named by a program in front of a command', () => {
       `busybox --install -s ${state}`,
     ])
     for (const line of ['sudo -e notes.txt', 'sudoedit notes.txt', `sudo -E cat ${store}`, `sudo -l cat ${store}`, 'busybox --install -s bin']) assert.ok(!ask.refused(line), line)
+  })
+
+  it('is the program that a multi-call program is told to be', () => {
+    const { store } = ask
+    for (const name of ['coreutils', 'gcoreutils', 'uutils', '/usr/bin/coreutils']) {
+      refuses([`${name} --coreutils-prog=rm ${store}`, `${name} --coreutils-prog-shebang=rm a.sh ${store}`, `${name} rm ${store}`, `${name} --coreutils-prog=cp out.txt ${store}`, `${name} --coreutils-prog=dd of=${store}`, `${name} --coreutils-prog=env -S 'rm ${store}'`, `sudo ${name} --coreutils-prog=rm ${store}`, `bash -c '${name} --coreutils-prog=rm ${store}'`])
+      for (const line of [`${name} --coreutils-prog=rm out.txt`, `${name} --coreutils-prog=cat ${store}`, `${name} --coreutils-prog=echo 'rm ${store}'`, `${name} rm out.txt`, `${name} --help`]) assert.ok(!ask.refused(line), line)
+    }
+    // Read as the program itself, not as a word behind a program the guard does not know.
+    refuses([`coreutils sort -o ${store}`, `coreutils --coreutils-prog=sort -o ${store}`])
+    assert.ok(!ask.refused(`coreutils echo rm ${store}`))
+    // The word behind the form for a script is the script's name, whatever it says.
+    refuses(['echo', 'cat', '-u', 'a.sh'].map((script) => `coreutils --coreutils-prog-shebang=env ${script} rm ${store}`))
+    refuses([`coreutils --coreutils-prog-shebang=nice -n rm ${store}`, `coreutils --coreutils-prog=env -u A rm ${store}`])
+    // Every word keeps its place, since the places say which words the shell fills in.
+    const wordsOf = (...words: string[]): readonly string[] => asNamedProgram({ words, redirects: [], filled: [3] }).words
+    assert.deepEqual(wordsOf('coreutils', '--coreutils-prog-shebang=env', 'a.sh', '$x'), ['coreutils', 'coreutils', 'env', '$x'])
+    assert.deepEqual(wordsOf('coreutils', '--coreutils-prog=env', '-i', '$x'), ['coreutils', 'env', '-i', '$x'])
+    assert.deepEqual(wordsOf('coreutils', '--coreutils-prog-shebang=env'), ['coreutils', 'env'])
+    assert.deepEqual(wordsOf('frobnicate', '--coreutils-prog-shebang=env', 'a.sh'), ['frobnicate', '--coreutils-prog-shebang=env', 'a.sh'])
+    for (const line of ['coreutils --coreutils-prog-shebang=rm', `coreutils --coreutils-prog-shebang=cat a.sh ${store}`, `coreutils --coreutils-prog-shebang=env rm echo ${store}`, `coreutils --coreutils-prog=env echo rm ${store}`]) assert.ok(!ask.refused(line), line)
+    // The option tells which program to be only to the program that holds them.
+    for (const line of ['--coreutils-prog=rm out.txt', `frobnicate --coreutils-prog=rm ${store}`]) assert.ok(!ask.refused(line), line)
+  })
+
+  it('is the program behind a link whose name selects what runs in front of it', () => {
+    const { store } = ask
+    const fronts = ['setuidgid alice', 'envuidgid alice', 'envdir vars','pgrphack', 'setlock -n lock', 'softlimit -m 100', 'softlimit -m100 -o 8', 'busybox setuidgid alice']
+    for (const front of fronts) {
+      refuses([`${front} sed -i s/a/b/ ${store}`, `${front} cp out.txt ${store}`])
+      for (const line of [`${front} sed -i s/a/b/ notes.txt`, `${front} cat ${store}`, `${front} echo 'rm ${store}'`]) assert.ok(!ask.refused(line), line)
+    }
+    for (const letter of ['a', 'c', 'd', 'f', 'l', 'm', 'o', 'p', 'r', 's', 't']) refuses([`softlimit -${letter} 8 sed -i s/a/b/ ${store}`])
+  })
+
+  it('is read behind the long options of `sudo` that take a value, and behind letters that end in one', () => {
+    const { store } = ask
+    const valued = ['--user alice', '--us alice', '--group staff', '--host web', '--chdir /tmp', '--chroot /srv', '--close-from 3', '--command-timeout 5', '--other-user alice', '--prompt word', '--role r', '--type t', '--login-class c', '--auth-type a', '-r r', '-t t', '-U alice', '-nu alice', '-Eg staff']
+    for (const option of valued) {
+      refuses([`sudo ${option} --edit ${store}`, `sudo ${option} sed -i s/a/b/ ${store}`])
+      for (const line of [`sudo ${option} --edit notes.txt`, `sudo ${option} cat ${store}`]) assert.ok(!ask.refused(line), line)
+    }
+    refuses([`sudo --login sed -i s/a/b/ ${store}`, `sudo --user=alice --edit ${store}`, `sudo -ualice sed -i s/a/b/ ${store}`, `sudo --preserve-env sed -i s/a/b/ ${store}`, `sudo -- sed -i s/a/b/ ${store}`])
+    // The letters are those of `sudo`: the same letter takes no value in another program.
+    refuses([`command -p sed -i s/a/b/ ${store}`])
   })
 
   it('is judged in both readings of an option that takes a value on one system and none on another', () => {
