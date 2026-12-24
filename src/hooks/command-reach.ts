@@ -4,6 +4,7 @@ import { gitCommandLines } from './git-commands.ts'
 import { optionCommandLines } from './option-programs.ts'
 import { isOver, OutOfTime } from './judging-time.ts'
 import { linesOfParallel, PARALLELS, readBy, templateOf, UNTOLD } from './parallel-lines.ts'
+import { commandWithLetters, scriptWords } from './script-words.ts'
 import { inEitherReading } from './shell-escapes.ts'
 import { simpleCommands, TOO_DEEP, type SimpleCommand } from './shell-words.ts'
 import { isUnclearName, otherSpellings } from './spelled-names.ts'
@@ -26,7 +27,7 @@ export const WRAPPERS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
   ['nohup', new Set()],
   ['command', new Set()],
   ['builtin', new Set()],
-  ['time', new Set()],
+  ['time', new Set(['-o', '--output', '-f', '--format'])],
   ['stdbuf', new Set(['-i', '-o', '-e'])],
   ['setsid', new Set()],
   ['doas', new Set(['-u', '-C'])],
@@ -51,6 +52,8 @@ export const WRAPPERS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
   ['proot', new Set(['-r', '-R', '-b', '-B', '-w', '-q', '-k', '-i', '-v'])],
   ['bwrap', new Set(['--tmpfs', '--proc', '--dev', '--dir', '--chdir', '--uid', '--gid', '--hostname', '--remount-ro', '--lock-file', '--sync-fd', '--userns', '--userns2', '--pidns', '--block-fd', '--info-fd', '--json-status-fd', '--seccomp', '--exec-label', '--file-label', '--cap-add', '--cap-drop', '--perms', '--argv0', '--unsetenv'])],
 ])
+/** An option of `time` that takes the next word, with its flags written in front of it (`-ao file`) or its long name cut short. */
+const TIME_VALUED = /^(?:-[apqvV]*[of]|--(?:o(?:u(?:t(?:p(?:ut?)?)?)?)?|f(?:o(?:r(?:m(?:at?)?)?)?)?))$/
 /** The options of a program put in front of a command that take two values (`bwrap --bind from to`), which are not the command either. */
 const PAIR_OPTIONS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
   ['bwrap', new Set(['--bind', '--bind-try', '--dev-bind', '--dev-bind-try', '--ro-bind', '--ro-bind-try', '--symlink', '--setenv', '--file', '--bind-data', '--ro-bind-data', '--chmod'])],
@@ -142,7 +145,7 @@ export function unwrap(words: readonly string[]): { readonly rest: readonly stri
         }
         if (isOfXargs && word === '-') break
         if (word.startsWith('-') && isOfXargs) start += xargsOption(word, words[from + start + 1]).length
-        else if (word.startsWith('-')) start += PAIR_OPTIONS.get(wrapper)?.has(word) === true ? 3 : valued.has(word) ? 2 : 1
+        else if (word.startsWith('-')) start += PAIR_OPTIONS.get(wrapper)?.has(word) === true ? 3 : valued.has(word) || (wrapper === 'time' && TIME_VALUED.test(word)) ? 2 : 1
         else if (isAssignment(word) || (wrapper === 'timeout' && /^\d+[smhd]?$/.test(word))) start += 1
         else break
       }
@@ -421,9 +424,10 @@ function handedOn(command: SimpleCommand, depth: number): readonly SimpleCommand
     return [...viaEnv, ...(text === null ? [] : innerOf(text))]
   }
   if (name === 'script' || name === 'su' || name === 'runuser') {
-    const text = optionValue(arguments_, ['-c', '--command'])
-    // On macOS the program stands behind the name of the file (`script -q file sh -ic '…'`).
-    return [...viaEnv, ...(text === null ? [] : innerOf(text)), ...again(behindUnknown(command, words))]
+    const text = optionValue(arguments_, ['-c', '--command']) ?? commandWithLetters(arguments_)
+    // On macOS the command stands behind the name of the file (`script -q file sh -ic '…'`).
+    const behindFile = name === 'script' ? scriptWords(arguments_).command : []
+    return [...viaEnv, ...(text === null ? [] : innerOf(text)), ...again(behindUnknown(command, words)), ...(behindFile.length === 0 ? [] : again([{ ...command, words: behindFile, redirects: [] }]))]
   }
   if (name === 'man') {
     const text = optionValue(arguments_, ['-P', '--pager'])

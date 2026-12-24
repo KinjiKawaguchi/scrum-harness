@@ -30,6 +30,8 @@ import { withoutOwnSigns, wordsFilled } from './own-signs.ts'
 import { changesOrRuns, isMerelyRead } from './code-reads.ts'
 import { writesByItsArguments } from './opens-otherwise.ts'
 import { EDITORS, toolOf } from './tool-names.ts'
+import { writtenInFront } from './front-files.ts'
+import { scriptWords } from './script-words.ts'
 import { FILE_TOOLS, filesOf, foldersPrintedFrom, isUnreadPatch, READ_TOOLS } from './tool-paths.ts'
 
 /**
@@ -441,8 +443,11 @@ const writesProject = (command: SimpleCommand, words: readonly string[], project
 function writesTo(command: SimpleCommand, words: readonly string[], target: Target): boolean {
   const protectedWord = target.isWord
   if (command.redirects.some(target.isRedirect ?? protectedWord)) return true
+  // What a program in front writes by an option of its own (`time -o file`) is written as by a redirection.
+  if (writtenInFront(command.words).some(protectedWord)) return true
   const name = toolOf(words[0] ?? '')
   const rest = words.slice(1)
+  if (name === 'script') return scriptWords(rest).written.some(protectedWord)
   const files = nonOptions(rest)
   if (WRITES_ANY.has(name) || EDITORS.has(name)) return rest.some((word) => protectedWord(word))
   if (WRITES_LAST.has(name)) return protectedWord(files.at(-1) ?? '')
