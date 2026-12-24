@@ -3,16 +3,17 @@ import type { BoardItem } from '../board/types.ts'
 import type { Config } from '../config.ts'
 import { makeFinding, type Finding } from '../findings/types.ts'
 import { epicsNamedBy } from './addressee.ts'
+import { NO_UNIT, type UnitOfEpic } from './epic-unit.ts'
 
 const nonEmpty = (value: string | null | undefined): string | null => (value === undefined || value === null || value.trim() === '' ? null : value.trim())
 const isSame = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase()
 
 /** The teams that a ticket's Epic is for, from the board: one for each Epic that the ticket's `epic` names, null where an Epic has no Team value. */
-const teamsOfEpics = (epics: readonly BoardItem[]): readonly (string | null)[] => epics.map((one) => nonEmpty(one.team))
+const teamsOfEpics = (epics: readonly BoardItem[], unitOf: UnitOfEpic): readonly (string | null)[] => epics.map((one) => unitOf(one) ?? nonEmpty(one.team))
 
 /** How a ticket's Team value and its Epic's differ, or null where they do not: the finding's message. */
-function whyDiffers(ticket: BoardItem, epics: readonly BoardItem[]): string | null {
-  const teams = teamsOfEpics(epics)
+function whyDiffers(ticket: BoardItem, epics: readonly BoardItem[], unitOf: UnitOfEpic): string | null {
+  const teams = teamsOfEpics(epics, unitOf)
   const distinct = [...new Set(teams.map((team) => team?.toLowerCase() ?? null))]
   if (epics.length > 1 && distinct.length > 1) {
     const named = epics.map((one, index) => `${one.repo}#${one.number} (${teams[index] ?? 'no team'})`).join(' and ')
@@ -29,12 +30,12 @@ function whyDiffers(ticket: BoardItem, epics: readonly BoardItem[]): string | nu
  * the team of its Epic (`ticketTeam`), so the first reaches the Epic's team's lead whatever the ticket says of itself, and the second reaches the lead of the team that started the
  * session. Only where the Team field of the board is read, by a team that reads the whole board or one that adopts the items with no value (as for B-EPIC-NO-TEAM).
  */
-export function lintTicketTeams(items: readonly BoardItem[] | null, config: Config): readonly Finding[] {
+export function lintTicketTeams(items: readonly BoardItem[] | null, config: Config, unitOf: UnitOfEpic = NO_UNIT): readonly Finding[] {
   const isListingUnassigned = config.team === undefined ? config.boardTeamField !== undefined : config.team.adoptsUnassigned === true
   if (items === null || !isListingUnassigned) return []
   return items.flatMap((ticket) => {
     if (ticket.kind !== 'issue' || ticket.state !== 'OPEN') return []
-    const why = whyDiffers(ticket, epicsNamedBy(ticket, items))
+    const why = whyDiffers(ticket, epicsNamedBy(ticket, items), unitOf)
     return why === null
       ? []
       : [
