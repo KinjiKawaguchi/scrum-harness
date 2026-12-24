@@ -1,6 +1,7 @@
 import { realpathSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { onDisk } from './disk-names.ts'
+import { foldersGivenInFront } from './front-forms.ts'
 import { checkTime } from './judging-time.ts'
 import { patternMatches } from './pattern-reach.ts'
 import type { SimpleCommand } from './shell-words.ts'
@@ -110,10 +111,12 @@ const FOLDER_OPTIONS = new Set(['-C', '-D', '--chdir', '--directory', '--work-tr
 
 /** The folders a command is given by options (`env -C dir`, `git -C dir`, `tar -C dir`, `make -C dir`): the relative paths among its words may be read from them. */
 export function foldersOfOptions(words: readonly string[]): readonly string[] {
+  const inFront = foldersGivenInFront(words)
   return words.flatMap((word, at) => {
     if (FOLDER_OPTIONS.has(word)) return words[at + 1] === undefined ? [] : [words[at + 1] as string]
     const joined = /^(--chdir|--directory|--work-tree)=(.+)$/s.exec(word) ?? /^(-[CD])(.+)$/s.exec(word)
-    return joined === null ? [] : [joined[2] as string]
+    const given = joined?.[2] ?? inFront[at] ?? null
+    return given === null ? [] : [given]
   })
 }
 
@@ -122,10 +125,12 @@ const STARTS_IN = /^(-[CD]|--(?:chdir|directory|cwd|wd|dir|prefix|work-?dir|work
 
 /** The folders in which a command may start what it hands on (`env -C dir sh -c '…'`, `parallel --wd dir '…'`). */
 export function foldersItStartsIn(words: readonly string[]): readonly string[] {
+  const inFront = foldersGivenInFront(words)
   return words.flatMap((word, at) => {
     const found = STARTS_IN.exec(word)
     const given = found === null ? /^-[CD](.+)$/s.exec(word)?.[1] : (found[2] ?? words[at + 1])
-    return given === undefined ? [] : [given]
+    const folder = given ?? inFront[at] ?? null
+    return folder === null ? [] : [folder]
   })
 }
 

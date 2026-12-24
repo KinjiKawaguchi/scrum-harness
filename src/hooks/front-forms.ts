@@ -13,13 +13,37 @@ const SUDO_LETTERS_VALUED = /^-[ABbEeHiKklNnPSsVv]*[acCDghpRrTtUu]$/
 /** The long options of `sudo` that take the next word. */
 const SUDO_LONG_VALUED: readonly string[] = ['--auth-type', '--chdir', '--chroot', '--close-from', '--command-timeout', '--group', '--host', '--login-class', '--other-user', '--prompt', '--role', '--type', '--user']
 
+/** An option of `env` that takes the next word, behind the letters that take no value (`-iu NAME`). */
+const ENV_LETTERS_VALUED = /^-[0iv]*[aCPSu]$/
+/** The long options of `env` that take the next word. */
+const ENV_LONG_VALUED: readonly string[] = ['--argv0', '--chdir', '--split-string', '--unset']
+
 /** Whether an option of a program in front takes the next word by a form that the list of its options does not hold: letters written together, or a long name, perhaps cut short. */
 export function takesNextByForm(wrapper: string, option: string): boolean {
   if (wrapper === 'time') return TIME_VALUED.test(option)
+  if (wrapper === 'env') return ENV_LETTERS_VALUED.test(option) || (option.length > 2 && ENV_LONG_VALUED.some((name) => name.startsWith(option)))
   if (wrapper !== 'sudo') return false
   // `--login` is an option of its own, which takes no value, and not `--login-class` cut short.
   return SUDO_LETTERS_VALUED.test(option) || (option.length > 2 && option !== '--login' && SUDO_LONG_VALUED.some((name) => name.startsWith(option)))
 }
+
+/** The option of `env` and of `sudo` for the folder to run in: the letter, alone or behind those that take no value, or the long name, perhaps cut short, with its value behind it in the same word or in the next one. */
+const FOLDER_FORMS: readonly (readonly [string, RegExp])[] = [
+  ['env', /^(?:-[0iv]*C|--c(?:h(?:d(?:ir?)?)?)?(?:=|$))(.+)?$/s],
+  ['sudo', /^(?:-[ABbEeHiKklNnPSsVv]*D|--chd(?:ir?)?(?:=|$))(.+)?$/s],
+]
+
+/** For each word behind `env` or `sudo`, the folder that it gives as their option, or null. A word of the command behind them may be written like one: a folder too many only adds a place that the command is judged in. */
+export function foldersGivenInFront(words: readonly string[]): readonly (string | null)[] {
+  const forms = FOLDER_FORMS.map(([program, form]) => ({ form, from: words.findIndex((word) => toolOf(word) === program) })).filter(({ from }) => from !== -1)
+  return words.map((word, at) => {
+    const found = forms.map(({ form, from }) => (at > from ? form.exec(word) : null)).find((match) => match !== null)
+    return found === undefined ? null : (found[1] ?? words[at + 1] ?? null)
+  })
+}
+
+/** The long name of the option of `env` that holds a command line, whole or cut short, with the line behind it in the same word or in the next one. */
+export const SPLITS_LONG = /^--s(?:p(?:l(?:i(?:t(?:-(?:s(?:t(?:r(?:i(?:ng?)?)?)?)?)?)?)?)?)?)?(?:=|$)/
 
 /** The option that tells the multi-call program of the core tools which of them to be. */
 const NAMES_PROGRAM = /^--coreutils-prog(?:-shebang)?=/
