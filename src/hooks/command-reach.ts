@@ -610,7 +610,7 @@ export function canRenameTools(source: string, commands: readonly SimpleCommand[
 const LOADING_COMMANDS = new Set(['enable', 'disable', 'zmodload'])
 
 /** Whether a word may stand in front of a command that the shell itself runs: a modifier of zsh (`noglob`, `repeat 2`), what `unwrap` takes off, an option of those, and a word that may turn out empty. */
-const mayStandInFront = (word: string): boolean =>
+export const mayStandInFront = (word: string): boolean =>
   /^(?:noglob|nocorrect|repeat|\d+|[-$].*|)$/s.test(word) || isAssignment(word) || COMMAND_KEYWORDS.has(word) || WRAPPERS.has(toolOf(word))
 
 /** Whether the line has anything that can give the name of a command that runs none of its words another meaning, so that a word of it may be run. */
