@@ -49,6 +49,31 @@ with open(path + ".tmp", "w") as f:
 os.replace(path + ".tmp", path)
 PY`
 
+/**
+ * Makes the new folder as protected as the one of the key it replaces: the same owner, and nothing for the group or others. `as_owner` runs a command as that owner,
+ * which is the account that runs the script, or else the user of the machine's entry (`ENTRY_USER`) through `sudo`, and no other account. The script stops here,
+ * before a key is made, when it cannot.
+ */
+const protectedFolder = [
+  'stop() { echo "$1 This run made no key and granted nothing."; exit 1; }',
+  'look() { stat -L -c "%U %a" "$1" 2>/dev/null || stat -L -f "%Su %Lp" "$1" 2>/dev/null; }',
+  'ME=$(id -un)',
+  'HELD=$(look "$OLD") || stop "$ME cannot look at the key folder $OLD. Run this on the machine that has it, from an account that reaches it."',
+  'OWNER=${HELD% *}',
+  'if [ "$OWNER" = "$ME" ]; then',
+  '  as_owner() { "$@"; }',
+  'elif [ "$OWNER" != "$ENTRY_USER" ]; then',
+  '  stop "The key folder $OLD belongs to $OWNER, which is neither $ME nor the user of the entry of this machine. Run this as $OWNER, or, when $OWNER is the user the sessions run as, set launch.ticket.machines.$MACHINE.user to it and print the steps again."',
+  'elif sudo -n -H -u "$OWNER" -- true; then',
+  '  as_owner() { sudo -n -H -u "$OWNER" -- "$@"; }',
+  'else',
+  '  stop "The key folder $OLD belongs to $OWNER, and $ME may not run commands as $OWNER without a password. Give $ME that sudo rule (scripts/setup-team-user.sh writes it) and run this again."',
+  'fi',
+  'as_owner mkdir -p -m 700 "$NEW" || stop "$OWNER cannot make the folder $NEW. Let $OWNER write in the folder above it and run this again."',
+  'MADE=$(look "$NEW") || MADE=""',
+  '[ "${MADE% *}" = "$OWNER" ] && [ $((0${MADE#* } & 077)) -eq 0 ] || stop "The folder $NEW is not a folder of $OWNER that is closed to the group and others. Move it away and run this again."',
+].join('\n')
+
 function scriptOf(rotation: Rotation, plan: WorkerKeyPlan, lead: { readonly team: string; readonly name: string }): string {
   const dir = plan.nodeDir === undefined ? '' : ` --dir ${quoted(plan.nodeDir)}`
   const who = `--org ${quoted(plan.org)} --team ${quoted(plan.team)} --as ${quoted(plan.worker)}`
@@ -60,7 +85,7 @@ function scriptOf(rotation: Rotation, plan: WorkerKeyPlan, lead: { readonly team
     '#!/bin/bash',
     `# Rotates the key of the Worker ${plan.worker} of the team ${plan.team} (org ${plan.org}) on ${rotation.machine}${plan.user === undefined ? '' : `, as the user ${plan.user}`}.`,
     "# Run it there, with the node's owner at hand: it grants a key and writes the team's configuration. It prints nothing of a private half.",
-    `#  1. It makes a new key in a new folder; only the public half is read.`,
+    '#  1. It makes a new key in a new folder that has the owner of the old one and is closed to the group and others; only the public half is read. It stops first when it cannot.',
     `#  2. It grants the new key for ${GRANT_DAYS} days, for calls from: ${rotation.froms.join(' ')}.`,
     '#  3. It points keys.dir of the team\'s configuration at the new folder (the old configuration is kept as <configuration>.bak-new-key).',
     `#  4. It sends one test message to ${lead.name} of ${lead.team} with the new key. When the node takes it, it ends the old grant${rotation.old.length === 1 ? '' : 's'} (${rotation.old.join(' ') || 'none is named'}).`,
@@ -69,12 +94,14 @@ function scriptOf(rotation: Rotation, plan: WorkerKeyPlan, lead: { readonly team
     `AGENCY=${quoted(plan.agency)}`,
     `MACHINE=${quoted(rotation.machine)}`,
     `CONFIG=${quoted(rotation.configPath)}`,
+    `OLD=${quoted(dirname(plan.file))}`,
     `NEW=${quoted(`${dirname(plan.file)}-${rotation.stamp}`)}`,
     `KEY="$NEW/${basename(plan.file)}"`,
+    `ENTRY_USER=${quoted(plan.user ?? '')}`,
     'PUB=""',
-    'mkdir -p -m 700 "$NEW"',
-    'if [ ! -e "$KEY" ]; then',
-    `  PUB=$("$AGENCY"${dir} agent-key new ${who} --out "$KEY" | sed -n 's/^Its public key: //p')`,
+    protectedFolder,
+    'if ! as_owner test -e "$KEY"; then',
+    `  PUB=$(as_owner "$AGENCY"${dir} agent-key new ${who} --out "$KEY" | sed -n 's/^Its public key: //p')`,
     '  [ -n "$PUB" ] || { echo "no public key was printed; stopped"; exit 1; }',
     `  "$AGENCY"${dir} agent-key add ${who} --key "$PUB" --days ${GRANT_DAYS} ${froms} | head -n 1`,
     'else',
@@ -82,7 +109,7 @@ function scriptOf(rotation: Rotation, plan: WorkerKeyPlan, lead: { readonly team
     'fi',
     '[ -e "$CONFIG.bak-new-key" ] || cp -p "$CONFIG" "$CONFIG.bak-new-key"',
     pointConfig,
-    `if "$AGENCY"${dir} agent-key send-message ${who} --key "$KEY" --to-team ${quoted(lead.team)} --to ${quoted(lead.name)} --text ${quoted(`${plan.team}: test of the new Worker key`)}; then`,
+    `if as_owner "$AGENCY"${dir} agent-key send-message ${who} --key "$KEY" --to-team ${quoted(lead.team)} --to ${quoted(lead.name)} --text ${quoted(`${plan.team}: test of the new Worker key`)}; then`,
     ...ends,
     'else',
     '  echo "The node did not take the test message. The old grant is kept."',
