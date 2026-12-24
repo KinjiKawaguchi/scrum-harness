@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { configPath } from '../src/config.ts'
+import { commandStrings } from '../src/hooks/script-words.ts'
 import { selfGuardReason, type GuardScope } from '../src/hooks/self-guard.ts'
 import { paths, type Paths } from '../src/store.ts'
 
@@ -69,6 +70,8 @@ describe('a file named by a program in front of a command', () => {
       `/usr/bin/time -o ${store} echo x`,
       `/usr/bin/time -o${store} echo x`,
       `/usr/bin/time -ao ${store} echo x`,
+      `/usr/bin/time -lo ${store} echo x`,
+      `/usr/bin/time -hlo${store} echo x`,
       `/usr/bin/time --output=${store} echo x`,
       `/usr/bin/time --output ${store} echo x`,
       `command time -o ${store} echo x`,
@@ -80,6 +83,14 @@ describe('a file named by a program in front of a command', () => {
       `script -c 'echo x' ${store}`,
       `script -O ${store} -c 'echo x'`,
       `script --log-out=${store}`,
+      `script --log-o=${store}`,
+      `script --timin ${store} out.txt`,
+      `script -qO${store} -c 'echo x'`,
+      `script -t ${store}`,
+      `script -t${store} out.txt`,
+      // The value of `-t` or of a long name cut short is not taken for the file of the session, which would leave this word as a command.
+      `script -t 0 ${store}`,
+      `script --log-o out.log ${store}`,
       `bwrap --bind ${state} /s cp x /s/config.json`,
       `proot -b ${state}:/s cp x /s/config.json`,
     ])
@@ -93,6 +104,18 @@ describe('a file named by a program in front of a command', () => {
       `/usr/bin/time -ao out.txt sed -i s/a/b/ ${store}`,
       `script -q out.txt sed -i s/a/b/ ${store}`,
       `script -qc 'rm ${store}' out.txt`,
+      `script -qc'rm ${store}' out.txt`,
+      `script --comm 'rm ${store}' out.txt`,
+      `script -Ologc/x -qc 'rm ${store}' out.txt`,
+      `script -Bsrc/x.log -qec 'rm ${store}'`,
+      `script -tc.x -qc 'rm ${store}' out.txt`,
+      `script -c 'echo x' -qc 'rm ${store}' out.txt`,
+      `script -qc 'echo x' -qc'rm ${store}' out.txt`,
+      `script --comm='echo x' --comm='rm ${store}' out.txt`,
+      `su -lc 'echo x' -c 'rm ${store}' someone`,
+      `script --comm='rm ${store}' out.txt`,
+      `script -t 0 out.txt rm ${store}`,
+      `/usr/bin/time -lo out.txt rm ${store}`,
     ])
   })
 
@@ -103,6 +126,9 @@ describe('a file named by a program in front of a command', () => {
       '/usr/bin/time -p echo x',
       'time npm test',
       'script -q out.txt echo x',
+      'script -q -t 0 out.txt echo x',
+      `script -qefc 'npm test' out.txt`,
+      `script -Ologc/x -qc 'cat ${store}' out.txt`,
       `script -q out.txt cat ${store}`,
       `/usr/bin/time -o out.txt cat ${store}`,
       'xargs -a files.txt wc -l',
@@ -117,5 +143,9 @@ describe('a file named by a program in front of a command', () => {
       'env FOO=/tmp/x node a.ts',
       'sudo -u alice ls',
     ]) assert.ok(!ask.refused(line), line)
+  })
+
+  it('takes the rest of a word for the value of a letter that takes one, not for a command', () => {
+    assert.deepEqual(commandStrings(['-Ologc/x', '-qc', 'npm test', 'out.txt']), ['npm test'])
   })
 })
