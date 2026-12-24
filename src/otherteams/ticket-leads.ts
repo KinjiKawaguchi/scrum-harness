@@ -40,11 +40,13 @@ function recordOfRunningLead(read: ReturnType<typeof readScopes>, dir: string, t
   if (read.status !== 'ok') return null
   const own = read.records.get(dir)
   if (own === undefined || own.key === null) return null
-  for (const [other, one] of read.records) {
+  const running = [...read.records].filter(([other, one]) => {
     const isFresh = now.getTime() - Date.parse(one.at) <= 24 * 3_600_000
-    if (other !== dir && one.key === own.key && one.value === team && isFresh && one.lead !== undefined && one.unit !== undefined && isLeadSeen(other, one.lead, now)) return { dir: other, record: one }
-  }
-  return null
+    return other !== dir && one.key === own.key && isFresh && one.lead !== undefined && one.unit !== undefined && isLeadSeen(other, one.lead, now)
+  })
+  // A team that carries an Epic by its name has no value on the board: it is found by its unit.
+  const found = running.find(([, one]) => one.value === team) ?? running.find(([, one]) => one.unit?.toLowerCase() === team.toLowerCase())
+  return found === undefined ? null : { dir: found[0], record: found[1] }
 }
 
 /** Whether the lead the record names is the lead above this team, which is told of all the findings of this team already (`tellLeadOfFindings`). */

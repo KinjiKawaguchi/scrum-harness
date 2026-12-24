@@ -70,7 +70,7 @@ import type { UnsignedRecord } from '../agency-runtime/node-proof.ts'
 import { lintUserClipboard } from '../members/clipboard-check.ts'
 import { lintTalkWithoutMcp } from '../members/mcp-check.ts'
 import { lintOrgOperations } from '../members/org-operations.ts'
-import { lintOrg, lintUnitSplit, readOrg, type OrgReading } from '../members/org-check.ts'
+import { lintOrg, lintUnitSplit, orgUnitOf, readOrg, type OrgReading } from '../members/org-check.ts'
 import { readGrantFile, type MadeKey } from '../tickets/grant-file.ts'
 import { readMainRecord, type MainRecord } from '../mainwatch/record.ts'
 import { readReaderRecord, type ReaderRecord } from '../readergate/record.ts'
@@ -81,6 +81,7 @@ import { lintLeadTold, type LeadToldRecord } from '../otherteams/tell.ts'
 import { lintTicketLeadsTold, readTicketTold, type TicketToldRecord } from '../otherteams/ticket-leads.ts'
 import { readOtherTeams } from '../otherteams/read.ts'
 import { epicTeamNames } from '../tickets/epics.ts'
+import { epicUnitOf } from '../tickets/epic-unit.ts'
 import { lintTicketTeams } from '../tickets/ticket-teams.ts'
 import { lintOrgLead } from '../members/org-lead.ts'
 import { lintRemovedAgents } from '../requests/removed-agents.ts'
@@ -264,8 +265,8 @@ export function lintAll(ctx: LintContext): LintResult {
     ...lintLeadAbove(ctx.members, ctx.config, ctx.now),
     ...lintNoticeAccount(ctx.noticeAccount ?? null, ctx.config),
     ...lintScopes(ctx.scopes ?? null, ctx.stateDir ?? '', ctx.now),
-    ...lintEpicTeams((ctx.wholeBoard ?? ctx.snapshot)?.items ?? null, ctx.config, ctx.org ?? null, ctx.scopes ?? null),
-    ...lintTicketTeams((ctx.wholeBoard ?? ctx.snapshot)?.items ?? null, ctx.config),
+    ...lintEpicTeams((ctx.wholeBoard ?? ctx.snapshot)?.items ?? null, ctx.config, ctx.org ?? null, ctx.scopes ?? null, epicUnitOf(ctx.config, ctx.org ?? null)),
+    ...lintTicketTeams((ctx.wholeBoard ?? ctx.snapshot)?.items ?? null, ctx.config, epicUnitOf(ctx.config, ctx.org ?? null)),
     ...lintReaderWaits(ctx.readerGate ?? null, ctx.config, ctx.now),
     ...lintMergeStuck(ctx.readerGate ?? null, ctx.config, ctx.now, ctx.mainChecks),
     ...lintMergeOrder(ctx.readerGate ?? null, ctx.config),
@@ -313,7 +314,7 @@ export function lintAll(ctx: LintContext): LintResult {
     ...lintTicketLeadsTold(ctx.ticketTold ?? null, ctx.config),
   ]
   // A finding about a ticket that is for another team says so, and carries that team: its lead is told (the finding stays with the team that started the session and holds its records).
-  const findings = addressTickets(unaddressed, ctx.ticketSessions ?? [], ctx.wholeBoard ?? ctx.snapshot ?? null, ctx.config.team?.value ?? null)
+  const findings = addressTickets(unaddressed, ctx.ticketSessions ?? [], ctx.wholeBoard ?? ctx.snapshot ?? null, ctx.config.team?.value ?? null, orgUnitOf(ctx.config), epicUnitOf(ctx.config, ctx.org ?? null))
   // While the weekly budget is used the harness holds back new work on purpose, so an idle member is no finding.
   // The lead's freeze of new work holds work back in the same way: members that are idle under it are idle on purpose.
   const isHeld = ctx.budget?.team.state === 'over' || activeFreeze(ctx.freeze, ctx.now) !== null
