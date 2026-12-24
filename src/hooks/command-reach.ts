@@ -1,5 +1,6 @@
 import { basename } from 'node:path'
 import { nameOf } from './disk-names.ts'
+import { asNamedProgram, takesNextByForm } from './front-forms.ts'
 import { gitCommandLines } from './git-commands.ts'
 import { optionCommandLines } from './option-programs.ts'
 import { isOver, OutOfTime } from './judging-time.ts'
@@ -50,17 +51,23 @@ export const WRAPPERS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
   // One program that holds many: the word behind it names which one runs.
   ['busybox', new Set()],
   ['toybox', new Set()],
+  ['coreutils', new Set()],
+  // The names under which `chpst` does one of its jobs, each with the syntax of the program of that name.
+  ['setuidgid', new Set()],
+  ['envuidgid', new Set()],
+  ['envdir', new Set()],
+  ['pgrphack', new Set()],
+  ['setlock', new Set()],
+  ['softlimit', new Set(['-a', '-c', '-d', '-f', '-l', '-m', '-o', '-p', '-r', '-s', '-t'])],
   ['proot', new Set(['-r', '-R', '-b', '-B', '-w', '-q', '-k', '-i', '-v'])],
   ['bwrap', new Set(['--tmpfs', '--proc', '--dev', '--dir', '--chdir', '--uid', '--gid', '--hostname', '--remount-ro', '--lock-file', '--sync-fd', '--userns', '--userns2', '--pidns', '--block-fd', '--info-fd', '--json-status-fd', '--seccomp', '--exec-label', '--file-label', '--cap-add', '--cap-drop', '--perms', '--argv0', '--unsetenv'])],
 ])
-/** An option of `time` that takes the next word, with its flags written in front of it (`-ao file`) or its long name cut short. */
-const TIME_VALUED = /^(?:-[ahlpqvV]*[of]|--(?:o(?:u(?:t(?:p(?:ut?)?)?)?)?|f(?:o(?:r(?:m(?:at?)?)?)?)?))$/
 /** The options of a program put in front of a command that take two values (`bwrap --bind from to`), which are not the command either. */
 const PAIR_OPTIONS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
   ['bwrap', new Set(['--bind', '--bind-try', '--dev-bind', '--dev-bind-try', '--ro-bind', '--ro-bind-try', '--symlink', '--setenv', '--file', '--bind-data', '--ro-bind-data', '--chmod'])],
 ])
 /** The words that come right after the options of a program that is put in front of a command and are its own: the lock file, the priority, the mask of processors. */
-const OWN_WORDS: ReadonlyMap<string, number> = new Map([['flock', 1], ['chrt', 1], ['taskset', 1], ['chroot', 1], ['runcon', 1]])
+const OWN_WORDS: ReadonlyMap<string, number> = new Map([['flock', 1], ['chrt', 1], ['taskset', 1], ['chroot', 1], ['runcon', 1], ['setuidgid', 1], ['envuidgid', 1], ['envdir', 1], ['setlock', 1]])
 /** Options that stand where the own word would (`taskset -c list command`, `runcon -t type command`): with one of them the program has no such word. */
 const OWN_WORD_REPLACED_BY: ReadonlyMap<string, ReadonlySet<string>> = new Map([
   ['taskset', new Set(['-c', '--cpu-list'])],
@@ -146,7 +153,7 @@ export function unwrap(words: readonly string[]): { readonly rest: readonly stri
         }
         if (isOfXargs && word === '-') break
         if (word.startsWith('-') && isOfXargs) start += xargsOption(word, words[from + start + 1]).length
-        else if (word.startsWith('-')) start += PAIR_OPTIONS.get(wrapper)?.has(word) === true ? 3 : valued.has(word) || (wrapper === 'time' && TIME_VALUED.test(word)) ? 2 : 1
+        else if (word.startsWith('-')) start += PAIR_OPTIONS.get(wrapper)?.has(word) === true ? 3 : valued.has(word) || takesNextByForm(wrapper, word) ? 2 : 1
         else if (isAssignment(word) || (wrapper === 'timeout' && /^\d+[smhd]?$/.test(word))) start += 1
         else break
       }
@@ -514,7 +521,7 @@ function behindQuotedAssignments(commands: readonly SimpleCommand[]): readonly S
 
 /** The commands a line runs, with the ones it hands on to read too. */
 export function allCommands(source: string, depth = 0): readonly SimpleCommand[] {
-  const written = simpleCommands(source, depth)
+  const written = simpleCommands(source, depth).map(asNamedProgram)
   const typed = typedInTurn(written.map(({ words }) => effective(words)))
   const commands = [...written, ...written.flatMap(namedOtherwise), ...behindQuotedAssignments(written), ...(typed === null || depth >= MOST_SHELL_DEPTH ? [] : allCommands(typed, depth + 1))]
   return [...commands, ...commands.flatMap((command) => (depth === 0 && isLookup(command.words) ? onlyNamed(handedOn(command, depth)) : handedOn(command, depth)))]

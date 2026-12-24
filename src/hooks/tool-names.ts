@@ -72,6 +72,7 @@ export const OTHER_NAMES: Readonly<Record<string, readonly string[]>> = {
   unbuffer: ['expect_unbuffer'],
   bwrap: ['flatpak-bwrap'],
   busybox: ['busybox.static'],
+  coreutils: ['gcoreutils', 'gnucoreutils', 'ucoreutils', 'uutils', 'uutils-coreutils'],
 }
 
 /** The other names that are also ordinary words among the arguments of a program: behind a program the guard does not know, they are not taken for the tool. */

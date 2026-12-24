@@ -102,6 +102,7 @@ describe('a tool under the other names it is installed by', () => {
       bwrap: 'flatpak-bwrap',
       busybox: 'busybox.static',
       xargs: 'gxargs',
+      coreutils: 'gcoreutils gnucoreutils ucoreutils uutils uutils-coreutils',
     }
     for (const [usual, others] of Object.entries(installed)) {
       for (const other of others.split(' ')) assert.equal(usualName(other), usual, other)
