@@ -2,7 +2,7 @@ import { basename } from 'node:path'
 import { nameOf } from './disk-names.ts'
 import { asNamedProgram, takesNextByForm } from './front-forms.ts'
 import { gitCommandLines } from './git-commands.ts'
-import { optionCommandLines } from './option-programs.ts'
+import { handsOverItsWords, optionCommandLines } from './option-programs.ts'
 import { isOver, OutOfTime } from './judging-time.ts'
 import { linesOfParallel, PARALLELS, readBy, templateOf, UNTOLD } from './parallel-lines.ts'
 import { commandStrings, scriptWords } from './script-words.ts'
@@ -211,6 +211,25 @@ function isLookup(words: readonly string[]): boolean {
   return own[0] === 'command' && /^-p?[vV]$/.test(own[own[1] === '-p' ? 2 : 1] ?? '')
 }
 
+/** A path that stands as a word of its own at the end of a text of several words. */
+const ENDS_WITH_A_PATH_OF_ITS_OWN = /\s(?:~[\w.-]*|\.{1,2})?\/\S*$/
+
+/**
+ * Whether a word is a text that only mentions the shell it ends with: read as a command line, it runs no shell, itself or behind what stands in front of a command.
+ * A path with a space in the name of a folder is still one path, and is not such a text.
+ */
+function onlyMentionsAShell(word: string): boolean {
+  if (!ENDS_WITH_A_PATH_OF_ITS_OWN.test(word)) return false
+  return !simpleCommands(word).some(({ words }) => {
+    const rest = effective(words)
+    const program = rest.find((one) => !mayStandInFront(one))
+    return words.includes(TOO_DEEP) || program === undefined || SHELLS.has(toolAmongArguments(programWord(program)))
+  })
+}
+
+/** The same commands, where what cannot be read among them counts only if the line can give a name another meaning. */
+const unreadIfRenamed = (commands: readonly SimpleCommand[]): readonly SimpleCommand[] => commands.map((one) => (one.words.includes(TOO_DEEP) ? { ...one, isOnlyNamed: true } : one))
+
 /**
  * The commands that follow, in a line of a program that is not known (a modifier of a shell such as `noglob`, `repeat 2`): from the first word that is a program that runs another
  * or a guarded program, and from the first that is an interpreter, each judged as if it were the command itself. An interpreter reads all its words as code, so what stands
@@ -223,7 +242,13 @@ function behindUnknown(command: SimpleCommand, words: readonly string[]): readon
   if (TEXT_TOOLS.has(name) || WRITES_ANY.has(name) || WRITES_LAST.has(name)) return []
   // The words of a command that runs none are read all the same, since its name may have been given another meaning out of sight (`. ./file; cd sh`), and marked, for a guard that asks what the line runs.
   const isOnlyNamed = runsNoWord(words)
-  const atHidden = words.findIndex((word, index) => index > 0 && HIDDEN_BEHIND.has(toolAmongArguments(programWord(word))))
+  // What a value or an output puts into a text can be a command of its own, so a text the shell fills in is not taken for one that only mentions a shell.
+  const isFilled = (index: number): boolean => command.filled?.includes(index + command.words.length - words.length) === true
+  const atHidden = words.findIndex((word, index) => {
+    if (index === 0) return false
+    const one = toolAmongArguments(programWord(word))
+    return HIDDEN_BEHIND.has(one) && !(SHELLS.has(one) && !isFilled(index) && onlyMentionsAShell(word))
+  })
   const atInterpreter = isInterpreter(name) ? -1 : words.findIndex((word, index) => {
     if (index === 0) return false
     const one = nameOf(word)
@@ -462,7 +487,10 @@ function handedOn(command: SimpleCommand, depth: number): readonly SimpleCommand
   const lines = [...optionCommandLines(name, arguments_, GUARDED_PROGRAMS), ...linesTypedBy(words)].flatMap(inner)
   const behind = behindUnknown(command, words)
   const read = again(behind)
-  return [...viaEnv, ...lines, ...(depth === 0 && behind.some(({ isOnlyNamed }) => isOnlyNamed === true) ? onlyNamed(read) : read)]
+  const isOnlyNamed = behind.some((one) => one.isOnlyNamed === true)
+  if (depth === 0 && isOnlyNamed) return [...viaEnv, ...lines, ...onlyNamed(read)]
+  // What `ssh` runs is the line it hands over, which is read above: the words here add nothing to what cannot be read in it.
+  return [...viaEnv, ...lines, ...(isOnlyNamed || (name === 'ssh' && handsOverItsWords(arguments_)) ? unreadIfRenamed(read) : read)]
 }
 
 /**
@@ -524,7 +552,12 @@ export function allCommands(source: string, depth = 0): readonly SimpleCommand[]
   const written = simpleCommands(source, depth).map(asNamedProgram)
   const typed = typedInTurn(written.map(({ words }) => effective(words)))
   const commands = [...written, ...written.flatMap(namedOtherwise), ...behindQuotedAssignments(written), ...(typed === null || depth >= MOST_SHELL_DEPTH ? [] : allCommands(typed, depth + 1))]
-  return [...commands, ...commands.flatMap((command) => (depth === 0 && isLookup(command.words) ? onlyNamed(handedOn(command, depth)) : handedOn(command, depth)))]
+  const handed = (command: SimpleCommand): readonly SimpleCommand[] => {
+    const found = handedOn(command, depth)
+    if (!isLookup(command.words)) return found
+    return depth === 0 ? onlyNamed(found) : unreadIfRenamed(found)
+  }
+  return [...commands, ...commands.flatMap(handed)]
 }
 
 /** The commands a command may be besides what its program's word says (an empty expansion in the word, a default, braces): the same command with each of the other words in the program's place. */
