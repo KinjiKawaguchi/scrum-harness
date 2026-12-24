@@ -31,6 +31,7 @@ import { isSubstituted, type SimpleCommand } from './shell-words.ts'
 import { withoutOwnSigns, wordsFilled } from './own-signs.ts'
 import { changesOrRuns, isMerelyRead } from './code-reads.ts'
 import { writesByItsArguments } from './opens-otherwise.ts'
+import { namedByOption } from './option-targets.ts'
 import { namedForOutput } from './output-options.ts'
 import { foldersToldApart } from './option-folders.ts'
 import { EDITORS, toolOf } from './tool-names.ts'
@@ -469,7 +470,7 @@ function writesTo(command: SimpleCommand, words: readonly string[], target: Targ
   const protectedWord = target.isWord
   if (command.redirects.some(target.isRedirect ?? protectedWord)) return true
   // Where a variable can be any file, only an option that says that it writes is judged.
-  if (namedForOutput(words, command.words).some(({ place, isPlain }) => (isPlain || target.isOfUnknownFiles !== true) && protectedWord(place))) return true
+  if ([...namedForOutput(words, command.words), ...namedByOption(words)].some(({ place, isPlain }) => (isPlain || target.isOfUnknownFiles !== true) && protectedWord(place))) return true
   // What a program in front writes by an option of its own (`time -o file`) is written as by a redirection.
   if (writtenInFront(command.words).some(protectedWord)) return true
   const name = toolOf(words[0] ?? '')
