@@ -7,6 +7,7 @@ import { linesOfParallel, PARALLELS, readBy, templateOf, UNTOLD } from './parall
 import { inEitherReading } from './shell-escapes.ts'
 import { simpleCommands, TOO_DEEP, type SimpleCommand } from './shell-words.ts'
 import { isUnclearName, otherSpellings } from './spelled-names.ts'
+import { ORDINARY_WORDS, toolAmongArguments, toolOf, usualName } from './tool-names.ts'
 
 /**
  * The commands a line of shell runs, as far as they can be told from the text: the ones it names, and the ones it hands on to (a shell's string, `eval`, `find -exec`,
@@ -44,6 +45,9 @@ export const WRAPPERS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
   ['chpst', new Set(['-u', '-U', '-b', '-e', '-/', '-C', '-n', '-l', '-L', '-m', '-d', '-o', '-p', '-f', '-c'])],
   ['eatmydata', new Set()],
   ['catchsegv', new Set()],
+  // One program that holds many: the word behind it names which one runs.
+  ['busybox', new Set()],
+  ['toybox', new Set()],
   ['proot', new Set(['-r', '-R', '-b', '-B', '-w', '-q', '-k', '-i', '-v'])],
   ['bwrap', new Set(['--tmpfs', '--proc', '--dev', '--dir', '--chdir', '--uid', '--gid', '--hostname', '--remount-ro', '--lock-file', '--sync-fd', '--userns', '--userns2', '--pidns', '--block-fd', '--info-fd', '--json-status-fd', '--seccomp', '--exec-label', '--file-label', '--cap-add', '--cap-drop', '--perms', '--argv0', '--unsetenv'])],
 ])
@@ -58,7 +62,9 @@ const OWN_WORD_REPLACED_BY: ReadonlyMap<string, ReadonlySet<string>> = new Map([
   ['taskset', new Set(['-c', '--cpu-list'])],
   ['runcon', new Set(['-t', '--type', '-u', '--user', '-r', '--role', '-l', '--range', '-c', '--compute'])],
 ])
-export const SHELLS = new Set(['bash', 'sh', 'zsh', 'dash', 'ksh', 'csh', 'tcsh', 'rbash', 'ash', 'mksh', 'fish', 'bash-5.3', 'zsh-5.9'])
+export const SHELLS = new Set(['bash', 'sh', 'zsh', 'dash', 'ksh', 'csh', 'tcsh', 'rbash', 'ash', 'mksh', 'fish', 'bash-5.3', 'zsh-5.9', 'bash5', 'zsh5', 'rzsh', 'static-sh'])
+/** The names of shells that are known since another name is judged as the tool. */
+const ADDED_SHELLS = new Set(['bash5', 'zsh5', 'rzsh', 'static-sh'])
 /** Commands that change every file they are given. */
 export const WRITES_ANY = new Set(['mv', 'ln', 'tar', 'touch', 'chmod', 'chown', 'truncate', 'tee', 'rm', 'rmdir', 'unlink', 'shred', 'patch', 'gzip', 'gunzip', 'bzip2', 'bunzip2', 'xz', 'unxz', 'zstd', 'mkfifo'])
 /** Commands that write their last argument (the destination); their sources are only read. */
@@ -79,7 +85,7 @@ const UNREAD: SimpleCommand = { words: [TOO_DEEP], redirects: [] }
 const COMMAND_KEYWORDS = new Set(['if', 'then', 'else', 'elif', 'do', 'while', 'until', '!', '{'])
 
 /** Whether a word in front of a command sets a variable (`a=1`, `a+=1`, `a[0]=1`): the program stands behind it. */
-const isAssignment = (word: string): boolean => /^[A-Za-z_][A-Za-z0-9_]*(?:\[[^\]]*\])?\+?=/.test(word)
+export const isAssignment = (word: string): boolean => /^[A-Za-z_][A-Za-z0-9_]*(?:\[[^\]]*\])?\+?=/.test(word)
 
 /** Whether a command is named by an expansion (`$X`, `${X}`, `$(...)`, a backtick), so that what it runs is not in the text. */
 const isNamedByExpansion = (command: SimpleCommand): boolean => (unwrap(command.words).rest[0] ?? '').startsWith('$')
@@ -120,14 +126,15 @@ export function unwrap(words: readonly string[]): { readonly rest: readonly stri
     // `function name {` and `coproc name {` put a name, and a brace, in front of the commands of the body; `coproc` alone is followed by the command.
     else if (first === 'function') at += words[at + 2] === '{' ? 3 : 2
     else if (first === 'coproc') at += words[at + 2] === '{' ? 3 : 1
-    else if (WRAPPERS.has(nameOf(first))) {
-      wrappers.add(nameOf(first))
-      const valued = WRAPPERS.get(nameOf(first)) as ReadonlySet<string>
+    else if (WRAPPERS.has(toolOf(first))) {
+      const wrapper = toolOf(first)
+      wrappers.add(wrapper)
+      const valued = WRAPPERS.get(wrapper) as ReadonlySet<string>
       const from = at + 1
       let start = 0
       while (from + start < words.length) {
         const word = words[from + start] as string
-        const isOfXargs = nameOf(first) === 'xargs'
+        const isOfXargs = wrapper === 'xargs'
         // The options of `xargs` end at `--`, and a minus sign alone is its command.
         if (isOfXargs && word === '--') {
           start += 1
@@ -135,12 +142,12 @@ export function unwrap(words: readonly string[]): { readonly rest: readonly stri
         }
         if (isOfXargs && word === '-') break
         if (word.startsWith('-') && isOfXargs) start += xargsOption(word, words[from + start + 1]).length
-        else if (word.startsWith('-')) start += PAIR_OPTIONS.get(nameOf(first))?.has(word) === true ? 3 : valued.has(word) ? 2 : 1
-        else if (isAssignment(word) || (nameOf(first) === 'timeout' && /^\d+[smhd]?$/.test(word))) start += 1
+        else if (word.startsWith('-')) start += PAIR_OPTIONS.get(wrapper)?.has(word) === true ? 3 : valued.has(word) ? 2 : 1
+        else if (isAssignment(word) || (wrapper === 'timeout' && /^\d+[smhd]?$/.test(word))) start += 1
         else break
       }
-      const replaced = OWN_WORD_REPLACED_BY.get(nameOf(first))
-      const own = replaced !== undefined && words.slice(from, from + start).some((word) => replaced.has(word)) ? 0 : (OWN_WORDS.get(nameOf(first)) ?? 0)
+      const replaced = OWN_WORD_REPLACED_BY.get(wrapper)
+      const own = replaced !== undefined && words.slice(from, from + start).some((word) => replaced.has(word)) ? 0 : (OWN_WORDS.get(wrapper) ?? 0)
       at = Math.min(from + start + own, words.length)
     } else break
   }
@@ -175,7 +182,7 @@ function optionValue(words: readonly string[], names: readonly string[]): string
 }
 
 /** A program that runs the code it is given: by its name or by a version of it (`python3.12`, `nodejs`), and in zsh by `=name`, which is the path of the program. */
-export const isInterpreter = (name: string): boolean => /^=?(?:python[\d.]*|node(?:js)?|ruby[\d.]*|perl[\d.]*|php[\d.]*|deno|bun|osascript|lua[\d.]*|[Rr]script)$/.test(name)
+export const isInterpreter = (name: string): boolean => /^(?:python[\d.]*|node(?:js)?|ruby[\d.]*|perl[\d.]*|php[\d.]*|deno|bun|osascript|lua[\d.]*|[Rr]script)$/.test(usualName(name.replace(/^=/, '')))
 
 /** What a command that is not read by name may run among its words, for a program that puts another in front of a command and is not in the list of those: a shell, a guarded program, or a program that writes. */
 const HIDDEN_BEHIND = new Set([...SHELLS, 'eval', 'trap', 'xargs', ...GUARDED_PROGRAMS, ...WRITES_ANY, ...WRITES_LAST, 'dd'])
@@ -205,8 +212,12 @@ function behindUnknown(command: SimpleCommand, words: readonly string[]): readon
   if (TEXT_TOOLS.has(name) || WRITES_ANY.has(name) || WRITES_LAST.has(name)) return []
   // The words of a command that runs none are read all the same, since its name may have been given another meaning out of sight (`. ./file; cd sh`), and marked, for a guard that asks what the line runs.
   const isOnlyNamed = runsNoWord(words)
-  const atHidden = words.findIndex((word, index) => index > 0 && HIDDEN_BEHIND.has(nameOf(programWord(word))))
-  const atInterpreter = isInterpreter(name) ? -1 : words.findIndex((word, index) => index > 0 && isInterpreter(nameOf(word)))
+  const atHidden = words.findIndex((word, index) => index > 0 && HIDDEN_BEHIND.has(toolAmongArguments(programWord(word))))
+  const atInterpreter = isInterpreter(name) ? -1 : words.findIndex((word, index) => {
+    if (index === 0) return false
+    const one = nameOf(word)
+    return !ORDINARY_WORDS.has(one) && isInterpreter(one)
+  })
   return [atHidden, atInterpreter]
     .filter((at) => at !== -1)
     .map((at) => ({ words: words.slice(at), redirects: command.redirects, ...(command.inputs === undefined ? {} : { inputs: command.inputs }), ...(isOnlyNamed ? { isOnlyNamed } : {}) }))
@@ -230,7 +241,7 @@ function callbackOf(arguments_: readonly string[]): string | null {
 
 /** The string `env -S` splits into a command, wherever `env` stands in the words. */
 function envString(words: readonly string[]): string | null {
-  const at = words.findIndex((word) => nameOf(word) === 'env')
+  const at = words.findIndex((word) => toolOf(word) === 'env')
   if (at === -1) return null
   const rest = words.slice(at + 1)
   const found = rest.findIndex((word) => word === '--split-string' || /^-[0a-zA-Z]*S/.test(word) || word.startsWith('--split-string='))
@@ -246,7 +257,7 @@ function envString(words: readonly string[]): string | null {
 
 /** What `xargs` puts each line in place of, in the options that stand between it and its command. */
 export function xargsMarks(words: readonly string[]): readonly string[] {
-  const from = words.findIndex((word) => nameOf(programWord(word)) === 'xargs') + 1
+  const from = words.findIndex((word) => toolOf(programWord(word)) === 'xargs') + 1
   const marks: string[] = []
   for (let at = from; from > 0 && at < words.length; ) {
     const option = xargsOption(words[at] as string, words[at + 1])
@@ -258,7 +269,7 @@ export function xargsMarks(words: readonly string[]): readonly string[] {
 
 /** Whether anything stands behind the options of `xargs`: a command, whatever it is called (`!` and `a=b` are names there, not the shell's syntax). */
 function hasCommandOfXargs(words: readonly string[]): boolean {
-  let at = words.findIndex((word) => nameOf(programWord(word)) === 'xargs') + 1
+  let at = words.findIndex((word) => toolOf(programWord(word)) === 'xargs') + 1
   while (at < words.length && (words[at] as string).startsWith('-') && words[at] !== '-') {
     if (words[at] === '--') return at + 1 < words.length
     at += xargsOption(words[at] as string, words[at + 1]).length
@@ -343,7 +354,7 @@ export function shellStrings(arguments_: readonly string[]): readonly number[] {
 /** What one command hands on, read from its words (`depth` counts the shells and evals it stands in). */
 function handedOn(command: SimpleCommand, depth: number): readonly SimpleCommand[] {
   const { rest: words, wrappers } = unwrap(command.words)
-  const name = nameOf(words[0] ?? '')
+  const name = toolOf(words[0] ?? '')
   const arguments_ = words.slice(1)
   const isTooDeep = depth >= MOST_SHELL_DEPTH
   const inner = (text: string): readonly SimpleCommand[] => (isTooDeep ? [UNREAD] : allCommands(text, depth + 1))
@@ -353,6 +364,8 @@ function handedOn(command: SimpleCommand, depth: number): readonly SimpleCommand
   const flockAt = command.words.findIndex((word) => nameOf(word) === 'flock')
   const flockString = wrappers.has('flock') && flockAt !== -1 ? optionValue(command.words.slice(flockAt + 1), ['-c', '--command']) : null
   // A string whose commands include one that an expansion names (`sh -c "$X"`, `eval "$(...)"`) holds a command that the text does not show: it is unreadable, like a shell that reads its input.
+  // A name that is not the tool's own may be another program here, so what stands among its words is read as well.
+  const ofAnotherName = (): readonly SimpleCommand[] => (nameOf(words[0] ?? '') === name && !ADDED_SHELLS.has(name) ? [] : again(behindUnknown(command, words)))
   const unlessDynamic = (found: readonly SimpleCommand[]): readonly SimpleCommand[] => (found.some(isNamedByExpansion) ? [...found, UNREAD] : found)
   // The same holds for a string that the shell fills in before it hands it on: what a value or an output adds to it (`bash -c "true $X"`) can be a command of its own.
   const behind_ = command.words.length - words.length
@@ -364,7 +377,7 @@ function handedOn(command: SimpleCommand, depth: number): readonly SimpleCommand
   // `xargs` puts each line it reads in place of its mark, wherever the mark stands in a string that a shell is told to run: what it reads is then part of a command line.
   // `find` puts the name of each file in place of `{}` in the same way.
   const ofXargs = wrappers.has('xargs') ? xargsMarks(command.words.slice(0, behind_)) : []
-  const marks = ['find', 'gfind'].includes(name) ? [...ofXargs, '{}'] : ofXargs
+  const marks = name === 'find' ? [...ofXargs, '{}'] : ofXargs
   // A mark that an expansion holds, options of `xargs` that one holds, and a program that is left to come from the input (`xargs env`).
   const isHeld = wrappers.has('xargs') && (marks.some((mark) => /[$`]/.test(mark)) || /^[$`]/.test(words[0] ?? ''))
   // Any word may be the mark then: what stands where the program does is taken for one when it is not written as a name.
@@ -386,17 +399,17 @@ function handedOn(command: SimpleCommand, depth: number): readonly SimpleCommand
     const asStrings = strings.flatMap((at) => unlessDynamic(inner(arguments_[at] as string)))
     // Whether the string is there for certain: not where the letters behind an `o` may be the name of an option (`-onoclobber`), nor with an `s`, which dash puts before the `c`, nor with a `+c`, which takes the `c` away in ksh, nor where it is left to come (from `xargs`). The shell may read its input then.
     const isCertain = !arguments_.slice(0, strings.at(-1)).some((word) => /^(?:-[A-Za-z]*(?:s|[oO][A-Za-z])|\+[A-Za-z]*c)/.test(word)) && !shellStrings([...arguments_, 'next']).includes(arguments_.length)
-    if (strings.length > 0 && isCertain && !arguments_.slice(0, strings[0]).some(isSubstitutedFile)) return [...viaEnv, ...asStrings]
+    if (strings.length > 0 && isCertain && !arguments_.slice(0, strings[0]).some(isSubstitutedFile)) return [...viaEnv, ...asStrings, ...ofAnotherName()]
     // An option that an expansion holds may be `-c`: a word behind it is then the string. And ksh runs a word that is no file it finds as a command line.
     const behindOption = (arguments_[0] ?? '').startsWith('$') || hasMark(arguments_[0] ?? '') ? arguments_.slice(1, 4).flatMap(inner) : []
     const asLines = /^ksh/.test(name) ? namedFiles(arguments_).filter((word) => /\s|\$/.test(word)).flatMap(inner) : []
     const isLineFilled = /^ksh/.test(name) && isFilled(arguments_.indexOf(namedFiles(arguments_)[0] ?? '') + 1)
-    return [...viaEnv, ...asStrings, ...behindOption, ...asLines, ...(isLineFilled || readsItsInput(arguments_) || runsInputFile(arguments_) || command.inputs !== undefined || arguments_.some(isSubstitutedFile) ? [UNREAD] : [])]
+    return [...viaEnv, ...asStrings, ...behindOption, ...asLines, ...(isLineFilled || readsItsInput(arguments_) || runsInputFile(arguments_) || command.inputs !== undefined || arguments_.some(isSubstitutedFile) ? [UNREAD] : []), ...ofAnotherName()]
   }
   if (name === 'find') {
     const executed = executedByFind(words)
     // The file that `find` names, as the program that runs: it can be any.
-    return [...viaEnv, ...(executed.some((one) => (unwrap(one.words).rest[0] ?? '').includes('{}')) ? [UNREAD] : []), ...again(executed)]
+    return [...viaEnv, ...(executed.some((one) => (unwrap(one.words).rest[0] ?? '').includes('{}')) ? [UNREAD] : []), ...again(executed), ...ofAnotherName()]
   }
   if (name === 'eval') return [...viaEnv, ...unlessDynamic(inner(arguments_.join(' '))), ...(arguments_.some((_, index) => isFilled(index + 1)) ? [UNREAD] : [])]
   if (name === 'trap') {
@@ -421,7 +434,7 @@ function handedOn(command: SimpleCommand, depth: number): readonly SimpleCommand
   if (programOptions !== undefined) {
     const program = optionValue(arguments_, programOptions)
     const first = nameOf((program ?? '').trim().split(/\s+/)[0] ?? '')
-    return [...viaEnv, ...(GUARDED_PROGRAMS.has(first) || SHELLS.has(first) ? [UNREAD] : [])]
+    return [...viaEnv, ...(GUARDED_PROGRAMS.has(first) || SHELLS.has(first) ? [UNREAD] : []), ...ofAnotherName()]
   }
   if (name === 'watch') {
     const text = watchString(arguments_)
@@ -551,7 +564,7 @@ const LOADING_COMMANDS = new Set(['enable', 'disable', 'zmodload'])
 
 /** Whether a word may stand in front of a command that the shell itself runs: a modifier of zsh (`noglob`, `repeat 2`), what `unwrap` takes off, an option of those, and a word that may turn out empty. */
 const mayStandInFront = (word: string): boolean =>
-  /^(?:noglob|nocorrect|repeat|\d+|[-$].*|)$/s.test(word) || isAssignment(word) || COMMAND_KEYWORDS.has(word) || WRAPPERS.has(nameOf(word))
+  /^(?:noglob|nocorrect|repeat|\d+|[-$].*|)$/s.test(word) || isAssignment(word) || COMMAND_KEYWORDS.has(word) || WRAPPERS.has(toolOf(word))
 
 /** Whether the line has anything that can give the name of a command that runs none of its words another meaning, so that a word of it may be run. */
 function canRenameAny(source: string, commands: readonly SimpleCommand[]): boolean {

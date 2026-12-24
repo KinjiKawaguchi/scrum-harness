@@ -6,6 +6,7 @@ import { bracketReadings, patternMatches } from './pattern-reach.ts'
 import { literalAssignments, withKnownVariables } from './renamed-programs.ts'
 import { isSubstituted, type SimpleCommand } from './shell-words.ts'
 import { bracesExpanded, MOST_WORDS, otherSpellings } from './spelled-names.ts'
+import { usualName } from './tool-names.ts'
 
 /**
  * What a call of a program the guard keeps an agent from is: the runtime's commands and the signing calls of the `agency` CLI, read from the words of one command; and what a line may
@@ -211,7 +212,7 @@ function callsWhatIsNotShown(words: readonly string[], set: SetInLine): boolean 
 export function mayCallBehindAName(words: readonly string[], set: SetInLine): boolean {
   const rest = words.slice(1)
   if (callsWhatIsNotShown(rest, set)) return true
-  const name = basename(words[0] ?? '')
+  const name = usualName(basename(words[0] ?? ''))
   // The strings behind any other program are read as commands where the line is taken apart.
   if (![TEXT_TOOLS, WRITES_ANY, WRITES_LAST, READ_BY_NAME].some((names) => names.has(name))) return false
   if (mayRunAKeptProgram(rest)) return true

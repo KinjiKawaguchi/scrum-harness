@@ -19,7 +19,7 @@ import { inEachReading, type PlacedCommand } from './folder-shorthands.ts'
 import { foldersAbove, movesUnseen, withMovesShown } from './hidden-moves.ts'
 import { foldersOfOptions, hasGroupBeforeDots, hasPatternBeforeDots, isLaterPattern, ledByOptions, readingsOf, resolved } from './folder-paths.ts'
 import { agencySubcommand, isTextTool, mayCallBehindAName, runsRuntime, setIn, signingReason } from './guarded-calls.ts'
-import { asUnknownProgram, linkedProgramNamed, redefinesTrustedTool, renamesGuardedProgram } from './renamed-programs.ts'
+import { asUnknownProgram, givenNames, linkedProgramNamed, redefinesTrustedTool, renamesGuardedProgram } from './renamed-programs.ts'
 import { withInputGiven } from './given-by-input.ts'
 import { inShownReading, type ShownCommand } from './shown-values.ts'
 import { linkScan, makesAndRunsUnclear, REASON_MAKES_AND_RUNS, unclearLinkReason } from './link-unclear.ts'
@@ -29,6 +29,7 @@ import { isSubstituted, type SimpleCommand } from './shell-words.ts'
 import { withoutOwnSigns, wordsFilled } from './own-signs.ts'
 import { changesOrRuns, isMerelyRead } from './code-reads.ts'
 import { writesByItsArguments } from './opens-otherwise.ts'
+import { EDITORS, toolOf } from './tool-names.ts'
 import { FILE_TOOLS, filesOf, foldersPrintedFrom, isUnreadPatch, READ_TOOLS } from './tool-paths.ts'
 
 /**
@@ -337,7 +338,7 @@ function runsGitItself(source: string, commands: readonly SimpleCommand[]): bool
 }
 
 /** What a write is judged against: whether a word of a command names it, and the spellings by which an interpreter's code would. */
-type Target = { readonly isWord: (word: string) => boolean; readonly spellings: readonly string[]; readonly codePatterns?: readonly RegExp[]; readonly refusesUnlessRead?: boolean; readonly isOfUnknownFiles?: boolean }
+type Target = { readonly isWord: (word: string) => boolean; readonly isRedirect?: (word: string) => boolean; readonly spellings: readonly string[]; readonly codePatterns?: readonly RegExp[]; readonly refusesUnlessRead?: boolean; readonly isOfUnknownFiles?: boolean }
 
 /**
  * The names of the files only the harness has (`config.json` as a whole name, so not `tsconfig.json`; the settings the org's definition gave it; what was found of who holds a
@@ -356,7 +357,7 @@ const AWK_MAY_OPEN_A_FILE = /[>|]|\bsystem\s*\(/
 
 /** Whether awk is given its program on its input (`-f -`, `-f /dev/stdin`). */
 const readsAwkCodeFromInput = (words: readonly string[]): boolean =>
-  /^[gmn]?awk$/.test(nameOf(words[0] ?? '')) && words.some((word, index) => (word === '-f' && (['-', '/dev/stdin', '/dev/fd/0'].includes(words[index + 1] ?? '') || ['()', '<()'].includes(words[index + 1] ?? '') || (words[index + 1] ?? '').startsWith('<('))) || ['-f-', '--file=-', '--file=/dev/stdin', '--file=/dev/fd/0'].includes(word))
+  toolOf(words[0] ?? '') === 'awk' && words.some((word, index) => (word === '-f' && (['-', '/dev/stdin', '/dev/fd/0'].includes(words[index + 1] ?? '') || ['()', '<()'].includes(words[index + 1] ?? '') || (words[index + 1] ?? '').startsWith('<('))) || ['-f-', '--file=-', '--file=/dev/stdin', '--file=/dev/fd/0'].includes(word))
 
 /** The options of an interpreter that carry code in the command's own words, and the file a script is run from. */
 const CODE_OPTION = /^-[A-Za-z]*[ceEpr]$|^--(?:eval|command|print)$/
@@ -388,7 +389,7 @@ const storeSpellings = (p: Paths): readonly string[] => [...STORE_NAMES, configP
 
 /** Whether a command writes the configuration or the message store. */
 const writesStore = (command: SimpleCommand, words: readonly string[], p: Paths, cwd: string | null, refusesUnknownTargets: boolean, reassigned: ReadonlySet<string>, filled: ReadonlySet<string> = NONE): boolean =>
-  writesTo(command, words, { isWord: (word) => isProtectedWord(refusesUnknownTargets ? withoutOwnSigns(word, words[0] ?? '', filled) : word, p, cwd, refusesUnknownTargets, reassigned), spellings: storeSpellings(p), codePatterns: CODE_PATTERNS, refusesUnlessRead: true, isOfUnknownFiles: refusesUnknownTargets })
+  writesTo(command, words, { isWord: (word) => isProtectedWord(refusesUnknownTargets ? withoutOwnSigns(word, words[0] ?? '', filled) : word, p, cwd, refusesUnknownTargets, reassigned), ...(nameOf(words[0] ?? '') === 'sed' ? {} : { isRedirect: (word: string) => isProtectedWord(refusesUnknownTargets && toolOf(words[0] ?? '') !== 'sed' ? withoutOwnSigns(word, words[0] ?? '', filled) : word, p, cwd, refusesUnknownTargets, reassigned) }), spellings: storeSpellings(p), codePatterns: CODE_PATTERNS, refusesUnlessRead: true, isOfUnknownFiles: refusesUnknownTargets })
 
 /** What a ticket session's worktree has that runs code at its next start (`projectHookFilesOf`), and the worktree: a relative word is the worktree's until a `cd`. */
 export type ProjectFiles = { readonly root: string; readonly files: readonly string[] }
@@ -418,7 +419,7 @@ function unpackedInto(rest: readonly string[], cwd: string | null, root: string)
  * and `git stash pop` or `apply` (what they write is in a patch or a stash that the line does not show), and `tar -x` or `unzip` into the worktree.
  */
 function writesProjectByTool(words: readonly string[], project: ProjectFiles, target: Target, cwd: string | null): boolean {
-  const name = nameOf(words[0] ?? '')
+  const name = toolOf(words[0] ?? '')
   const rest = words.slice(1)
   if (name === 'git') {
     const sub = gitSubcommand(rest)
@@ -439,17 +440,18 @@ const writesProject = (command: SimpleCommand, words: readonly string[], project
 /** Whether a command writes what a command or file tool would: a redirect whose target is one, a command that changes a file it is given, an interpreter with a write call. */
 function writesTo(command: SimpleCommand, words: readonly string[], target: Target): boolean {
   const protectedWord = target.isWord
-  if (command.redirects.some(protectedWord)) return true
-  const name = nameOf(words[0] ?? '')
+  if (command.redirects.some(target.isRedirect ?? protectedWord)) return true
+  const name = toolOf(words[0] ?? '')
   const rest = words.slice(1)
   const files = nonOptions(rest)
-  if (WRITES_ANY.has(name)) return rest.some((word) => protectedWord(word))
+  if (WRITES_ANY.has(name) || EDITORS.has(name)) return rest.some((word) => protectedWord(word))
   if (WRITES_LAST.has(name)) return protectedWord(files.at(-1) ?? '')
   if (name === 'find') {
     // `find <store> -delete`, and `find <store> -exec rm {} \\;`: what it is run on is the store, and `{}` is each file it finds.
     const stop = rest.findIndex((word) => word.startsWith('-') || word === '(')
     const roots = stop === -1 ? rest : rest.slice(0, stop)
-    const changes = rest.includes('-delete') || executedByFind(words).some((one) => WRITES_ANY.has(nameOf(one.words[0] ?? '')) || WRITES_LAST.has(nameOf(one.words[0] ?? '')))
+    const run = executedByFind(words).map((one) => toolOf(one.words[0] ?? ''))
+    const changes = rest.includes('-delete') || run.some((one) => WRITES_ANY.has(one) || WRITES_LAST.has(one) || EDITORS.has(one))
     return changes && roots.some(protectedWord)
   }
   if (name === 'dd') return rest.some((word) => word.startsWith('of=') && protectedWord(word))
@@ -463,7 +465,7 @@ function writesTo(command: SimpleCommand, words: readonly string[], target: Targ
   // A word of its code is looked at for the names a file has, not for a variable of its own (`$1`), which is a field.
   // A file can also be handed to its code as a variable (`-v name=file`, `name=file` among the operands, or in front of the command).
   const isNamedByAwk = (word: string): boolean => (isCodeWord(word) ? target.spellings.some((spelling) => includesOnDisk(word, spelling)) || (target.codePatterns ?? []).some((pattern) => pattern.test(onDisk(word))) : protectedWord(word) || protectedWord(word.replace(/^(?:-v)?[A-Za-z_]\w*=/, '')))
-  if (/^[gmn]?awk$/.test(name)) return command.words.some(isNamedByAwk) && (rest.includes('inplace') || rest.filter(isCodeWord).some((word) => (target.isOfUnknownFiles === true ? AWK_OPENS_A_FILE : AWK_MAY_OPEN_A_FILE).test(word)))
+  if (name === 'awk') return command.words.some(isNamedByAwk) && (rest.includes('inplace') || rest.filter(isCodeWord).some((word) => (target.isOfUnknownFiles === true ? AWK_OPENS_A_FILE : AWK_MAY_OPEN_A_FILE).test(word)))
   if (isInterpreter(name)) {
     const code = rest.filter(isCodeWord)
     if (code.some((word) => word.length > MOST_INTERPRETER_CODE)) return true
@@ -509,7 +511,7 @@ function isCodeOnInputBeyondReading(code: ReturnType<typeof codeOnInput>): boole
  * Code can also reach it from a variable, a group, another program, so every code word of every command is looked at for what changes or runs, too.
  */
 function codeOnInput(commands: readonly SimpleCommand[]): { readonly mustOnlyRead: readonly { readonly code: string; readonly programs: readonly string[] }[]; readonly mustNotChange: readonly string[] } {
-  const feeders = commands.filter((command) => ['echo', 'printf', 'cat'].includes(nameOf(command.words[0] ?? ''))).flatMap((command) => command.words.slice(1).filter(isCodeWord))
+  const feeders = commands.filter((command) => ['echo', 'printf', 'cat'].includes(toolOf(command.words[0] ?? ''))).flatMap((command) => command.words.slice(1).filter(isCodeWord))
   const all = commands.flatMap(({ words }) => words.filter((word) => isInterpreter(nameOf(word))))
   // What stands on the input of an interpreter is its own code; what another command is given may reach any of them.
   const own = ({ words }: SimpleCommand): readonly string[] => (isInterpreter(nameOf(words[0] ?? '')) ? words.slice(0, 1) : all)
@@ -602,6 +604,7 @@ function bashReason(source: string, commands: readonly (PlacedCommand & ShownCom
   const isGuardedSession = judgesNames && (isRuntimeGuarded || scope.isStoreGuarded)
   const isRenaming = isGuardedSession && canRenameTools(source, commands)
   const setInLine = isRenaming ? setIn(commands) : null
+  const defined = new Set(givenNames(source, commands))
   if (isGuardedSession && redefinesTrustedTool(source, commands)) return 'it gives the name of a tool the guard trusts to a function, an alias or a path, so that the name runs something else, in a line that names a program the guard keeps from agents'
   if (isGuardedSession && makesAndRunsUnclear(commands, effective)) return REASON_MAKES_AND_RUNS
   const scan = linkScan(canonical, commands)
@@ -677,14 +680,16 @@ function bashReason(source: string, commands: readonly (PlacedCommand & ShownCom
     const runs = judged.map((reading) => programWords(reading, isGitItself))
     if (setInLine !== null && readings.some((reading) => mayCallBehindAName(reading, setInLine))) return 'the line may give a name another meaning, and what stands behind this one may then be run: a program the guard keeps from agents, named there or in a way that does not show it'
     if (isRuntimeGuarded && runs.some((reading) => runsRuntime(reading, isExpanding))) return "it calls the harness's runtime command, which the node alone uses"
-    if (isRuntimeGuarded && !isTextTool(words) && words.some((word) => SOCKET_TOOLS.has(nameOf(word))) && words.some((word) => includesOnDisk(word, '.runtime.so'))) return "it talks to the harness's runtime socket, which the node alone uses"
+    if (isRuntimeGuarded && !isTextTool(words) && words.some((word) => SOCKET_TOOLS.has(toolOf(word))) && words.some((word) => includesOnDisk(word, '.runtime.so'))) return "it talks to the harness's runtime socket, which the node alone uses"
     if (!scope.isStoreGuarded) continue
     const signing = !judgesNames ? null : runs.map((reading) => signingReason(reading, isExpanding)).find((reason) => reason !== null) ?? null
     if (signing !== null) return signing
     if (readsCodeFromInput(words) && inputNamesFile()) return CODE_REASON
     if (readsAwkCodeFromInput(words) && (PROTECTED_NAMES.test(onDisk(source)) || storeSpellings(p).some((spelling) => includesOnDisk(source, spelling))) && codeOnInput(commands).mustOnlyRead.some(({ code }) => AWK_MAY_OPEN_A_FILE.test(code))) return CODE_REASON
     if (readFrom.some((folder) => writesStore(command, words, p, folder, false, reassigned))) return namesFileInCode(words) ? CODE_REASON : "it writes the harness's configuration or its message store"
-    if (scope.refusesUnknownTargets === true && command.isGiven !== true && judgedIn.some((folder) => writesStore(command, words, p, folder, true, reassigned, filled))) return 'it writes to a path that a variable or a substitution decides, which can be any file: write the path out'
+    // A line may give a function of its own the name of an editor (`ed() { …; }`): what stands behind such a call is no file of an editor unless the guard can read it as one, so where the target is not written out only its redirections count.
+    const written = EDITORS.has(toolOf(words[0] ?? '')) && defined.has(words[0] ?? '') ? ['shell-function', ...words.slice(1)] : words
+    if (scope.refusesUnknownTargets === true && command.isGiven !== true && judgedIn.some((folder) => writesStore(command, written, p, folder, true, reassigned, filled))) return 'it writes to a path that a variable or a substitution decides, which can be any file: write the path out'
   }
   return null
 }

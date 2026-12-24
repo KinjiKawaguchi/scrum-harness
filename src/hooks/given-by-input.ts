@@ -6,6 +6,7 @@ import { linesOfParallel, PARALLELS, readBy } from './parallel-lines.ts'
 import { textsPrinted } from './shell-escapes.ts'
 import type { SimpleCommand } from './shell-words.ts'
 import { printedBy } from './shown-values.ts'
+import { toolOf } from './tool-names.ts'
 
 /**
  * The words that `xargs` gives to a command: it makes them from its input by rules of its own, which are not those of a shell. The line shows them where it shows what is printed into the
@@ -20,13 +21,13 @@ const LISTS_ITS_FILES = /^-[A-Za-z]*[lL]|^--files-with(?:out)?-match/
 
 /** The names of files that a command prints because they stand among its words: the folders of `find`, the files of `grep -l`. */
 function namesPrinted(words: readonly string[]): readonly string[] {
-  const name = nameOf(words[0] ?? '')
+  const name = toolOf(words[0] ?? '')
   const rest = words.slice(1)
-  if (name === 'find' || name === 'gfind') {
+  if (name === 'find') {
     const end = rest.findIndex((word) => /^-(?![HLPEXdsx]+$)/.test(word))
     return nonOptions(end === -1 ? rest : rest.slice(0, end))
   }
-  return /^(?:[ef]?grep|ggrep|rg|ag)$/.test(name) && rest.some((word) => LISTS_ITS_FILES.test(word)) ? nonOptions(rest).slice(rest.some((word) => /^-[A-Za-z]*e/.test(word)) ? 0 : 1) : []
+  return /^(?:[ef]?grep|rg|ag)$/.test(name) && rest.some((word) => LISTS_ITS_FILES.test(word)) ? nonOptions(rest).slice(rest.some((word) => /^-[A-Za-z]*e/.test(word)) ? 0 : 1) : []
 }
 
 /** What a command puts into its output, as far as the line shows it. */
@@ -44,7 +45,7 @@ const isBeside = (one: SimpleCommand, other: SimpleCommand): boolean => (one.sco
 
 function mayReadOn(command: SimpleCommand): boolean {
   const words = effective(command.words)
-  const own = HANDS_ON.get(nameOf(words[0] ?? ''))
+  const own = HANDS_ON.get(toolOf(words[0] ?? ''))
   return own !== undefined && command.inputs === undefined && command.heredocs === undefined && nonOptions(words.slice(1)).length <= own
 }
 
@@ -96,7 +97,7 @@ function givenTo<T extends SimpleCommand>(command: T, texts: readonly string[]):
   const marks = xargsMarks(options)
   const isMarked = rest.some((word) => marks.some((mark) => word.includes(mark)))
   // What is written last, and what stands behind an option, is told by the place of the word.
-  const isOneByOne = WRITES_LAST.has(nameOf(rest[0] ?? '')) || (rest.at(-1) ?? '').startsWith('-') || options.some((word) => /^-[A-Za-z0]*[nLls]|^--max/.test(word))
+  const isOneByOne = WRITES_LAST.has(toolOf(rest[0] ?? '')) || (rest.at(-1) ?? '').startsWith('-') || options.some((word) => /^-[A-Za-z0]*[nLls]|^--max/.test(word))
   const each = !isMarked && !isOneByOne ? [] : words.flatMap((one) => {
     checkTime()
     return [...(isOneByOne ? [[...command.words, one]] : []), ...(isMarked ? [[...options, ...rest.map((word) => marks.reduce((all, mark) => all.replaceAll(mark, () => one), word))]] : [])]
