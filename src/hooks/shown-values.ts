@@ -108,8 +108,8 @@ function optionsOf(match: RegExpExecArray, values: Values): readonly string[] | 
 
 /** What stands behind the pattern of `${x/pattern/text}`, from behind the first slash on. */
 const REPLACEMENT = /^\/?(?:\\.|[^/])*\/([\s\S]*)$/
-/** What the line does not show of a word, with more of a path behind it. */
-const NOT_SHOWN = /\$(?:\(\)|\{(?:\([^)]*\))?(\w*)[^{}]*\}|(\w+|[@*]))(?=.*\w)/gs
+/** What the line does not show of a word, with more of a path behind it. A name is taken whole, since the end of one is no path. Of more digits than one, bash takes the first for the name and zsh takes all: both are asked for. */
+const NOT_SHOWN = [/\$(?:\(\)|\{(?:\([^)]*\))?(\w*)[^{}]*\}|([A-Za-z_]\w*(?!\w)|[0-9@*!]))(?=.*\w)/gs, /\$(?:\(\)|\{(?:\([^)]*\))?(\w*)[^{}]*\}|([A-Za-z_]\w*(?!\w)|[0-9]+|[@*!]))(?=.*\w)/gs]
 /** The variables that the guard knows the value of. */
 const KNOWN = new Set(['HOME', 'TMPDIR', 'PWD', 'OLDPWD', 'DIRSTACK', 'dirstack', 'SCRUM_STATE_DIR'])
 
@@ -123,8 +123,7 @@ function shownIn(word: string, values: Values): readonly string[] {
 
 /** The reading of a word as it is, and with nothing in the place of what the line does not show: a variable that is not set leaves the path behind it whole. */
 function withNothing(word: string): readonly string[] {
-  const left = word.replace(NOT_SHOWN, (written, braced: string | undefined, plain: string | undefined) => (KNOWN.has(braced ?? plain ?? '') ? written : ''))
-  return left === word ? [word] : [word, left]
+  return unique([word, ...NOT_SHOWN.map((places) => word.replace(places, (written, braced: string | undefined, plain: string | undefined) => (KNOWN.has(braced ?? plain ?? '') ? written : '')))])
 }
 
 /** `isKept`: what the guard knows of itself (`$HOME`, `$PWD`) and what is put in a value that the line does not show stay as they are written. */
