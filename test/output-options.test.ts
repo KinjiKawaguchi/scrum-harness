@@ -86,7 +86,7 @@ describe('a file that an interpreter is told to write by something other than it
   })
 
   it('is not one that is only read, or that a script is given', () => {
-    assert.equal(judged(at('acme --note=a,@', join(TOP, 'agent-keys'), 'one.key')), null, 'a program that is no interpreter')
+    assert.equal(judged(at('echo --note=a,@', join(TOP, 'agent-keys'), 'one.key')), null, 'a program that runs none of its words')
     for (const line of READS) assert.equal(judged(at(line, join(TOP, 'scrum'), 'config.json')), null, line)
   })
 
