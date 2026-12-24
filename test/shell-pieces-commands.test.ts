@@ -72,7 +72,7 @@ describe('what follows a piece of shell that has its own syntax', () => {
 
   it('reads the commands of a line the way the shell splits it', () => {
     const words = (source: string): readonly string[] => simpleCommands(source).map((command) => command.words.join(' '))
-    assert.deepEqual(words(`echo $'a\\'b'; ls`), ["echo $a\\'b", 'ls'])
+    assert.deepEqual(words(`echo $'a\\'b'; ls`), ["echo a'b", 'ls'])
     assert.deepEqual(words('echo ${x:-a #b}; ls'), ['echo ${x:-a #b}', 'ls'])
     assert.equal(words('echo $((1<<2)); ls').at(-1), 'ls')
     assert.equal(words('((1<<2)); ls').at(-1), 'ls')

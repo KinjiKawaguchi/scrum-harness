@@ -3,6 +3,7 @@ import { effective, SHELLS } from './command-reach.ts'
 import { homeWritten } from './folder-shorthands.ts'
 import { checkTime, OutOfTime } from './judging-time.ts'
 import { withoutEnd, withoutStart, withReplaced } from './shell-patterns.ts'
+import { textsPrinted } from './shell-escapes.ts'
 import type { SimpleCommand } from './shell-words.ts'
 
 /**
@@ -182,7 +183,7 @@ function printedBy({ words: written, inputs, heredocs }: SimpleCommand): readonl
   const words = effective(written)
   const name = basename(words[0] ?? '')
   const rest = words[1] === '-v' ? words.slice(3) : withoutOptions(words.slice(1))
-  if (PRINTS_ITS_WORDS.has(name)) return [rest.join(' ')]
+  if (PRINTS_ITS_WORDS.has(name)) return textsPrinted(rest.join(' '))
   if (PRINTS_A_PATH.has(name)) return rest
   if (name === 'dirname') return rest.map(folderOf)
   if (name === 'basename') return rest.map((path) => basename(path))
@@ -190,11 +191,11 @@ function printedBy({ words: written, inputs, heredocs }: SimpleCommand): readonl
   if (name !== 'printf') return []
   const [format = '', ...texts] = rest
   const holes = Math.max(1, format.split(/%[sbq]/).length - 1)
-  return Array.from({ length: Math.min(MOST_READINGS, Math.max(1, Math.ceil(texts.length / holes))) }, (_, turn) => {
+  return unique(Array.from({ length: Math.min(MOST_READINGS, Math.max(1, Math.ceil(texts.length / holes))) }, (_, turn) => {
     let at = turn * holes
     checkTime()
-    return withoutNewlines(format.replace(/%[sbq]/g, () => texts[at++] ?? ''))
-  })
+    return textsPrinted(withoutNewlines(format.replace(/%[sbq]/g, () => texts[at++] ?? ''))).map(withoutNewlines)
+  }).flat())
 }
 
 const scopeOf = (command: SimpleCommand | undefined): readonly string[] => command?.scope ?? []
@@ -254,7 +255,8 @@ function valuesSet(commands: readonly (readonly SimpleCommand[])[]): Values {
   const isShifted = commands.flat().some(({ words }) => words.includes('shift'))
   // After a `shift` a word is found under a lower number.
   const setsPlaces = (texts: readonly string[], first: number): void => texts.forEach((word, index) => [...(isShifted ? Array.from({ length: Math.min(index, MOST_EARLIER) }, (_, lower) => `${lower + first}`) : []), `${index + first}`, '@', '*'].forEach((one) => add(one, [word])))
-  const texts = unique(commands.flat().flatMap(({ inputs, heredocs }) => [...(inputs ?? []), ...(heredocs ?? [])]))
+  // Without `-r`, `read` takes a backslash out and keeps what stands behind it.
+  const texts = unique(commands.flat().flatMap(({ inputs, heredocs }) => [...(inputs ?? []), ...(heredocs ?? [])]).flatMap((text) => [text, text.replace(/\\([\s\S])/g, '$1')]))
   for (const [at, readings] of commands.entries()) for (const command of readings) {
     checkTime()
     const { words } = command

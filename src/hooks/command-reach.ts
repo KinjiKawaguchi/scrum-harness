@@ -2,7 +2,9 @@ import { basename } from 'node:path'
 import { nameOf } from './disk-names.ts'
 import { gitCommandLines } from './git-commands.ts'
 import { optionCommandLines } from './option-programs.ts'
-import { inEitherReading, simpleCommands, TOO_DEEP, type SimpleCommand } from './shell-words.ts'
+import { OutOfTime } from './judging-time.ts'
+import { inEitherReading } from './shell-escapes.ts'
+import { simpleCommands, TOO_DEEP, type SimpleCommand } from './shell-words.ts'
 import { isUnclearName, otherSpellings } from './spelled-names.ts'
 
 /**
@@ -496,7 +498,7 @@ function behindQuotedAssignments(commands: readonly SimpleCommand[]): readonly S
 
 /** The commands a line runs, with the ones it hands on to read too. */
 export function allCommands(source: string, depth = 0): readonly SimpleCommand[] {
-  const written = simpleCommands(source)
+  const written = simpleCommands(source, depth)
   const commands = [...written, ...written.flatMap(namedOtherwise), ...behindQuotedAssignments(written)]
   return [...commands, ...commands.flatMap((command) => (depth === 0 && isLookup(command.words) ? onlyNamed(handedOn(command, depth)) : handedOn(command, depth)))]
 }
@@ -569,7 +571,14 @@ function canRenameAny(source: string, commands: readonly SimpleCommand[]): boole
  * Whether a command line holds something the guards cannot read: a line nested too deeply for the reader of words, or a shell or eval in one another too many times, or a hand-on that the text does not show.
  * An argument with the name of a shell of a command that runs none of its words (`cd scripts/sh`, `stat /bin/sh`) is not run, unless the line has something that can give that command another meaning.
  */
-export const isUnreadable = (source: string): boolean => inEitherReading(() => holdsUnread(source), (isFound) => isFound)
+export function isUnreadable(source: string): boolean {
+  try {
+    return inEitherReading(() => holdsUnread(source), (isFound) => isFound)
+  } catch (error) {
+    if (error instanceof OutOfTime) return true
+    throw error
+  }
+}
 
 function holdsUnread(source: string): boolean {
   const commands = allCommands(source)
