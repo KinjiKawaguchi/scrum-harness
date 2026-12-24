@@ -13,6 +13,7 @@ import { includesOnDisk, isInsideOnDisk, isSameOnDisk, nameOf, onDisk } from './
 import { gitPathsFrom, gitSubcommand } from './git-commands.ts'
 import { mayLeadTo } from './name-chain.ts'
 import { foldersMatching } from './pattern-folders.ts'
+import { canonical, forgetRealPaths, targetsOf } from './real-paths.ts'
 import { checkTime, OutOfTime, startJudging, stopJudging } from './judging-time.ts'
 import { comesBack } from './loops-back.ts'
 import { inEachReading, type PlacedCommand } from './folder-shorthands.ts'
@@ -61,55 +62,6 @@ const WRITE_CALLS = /(?:writeFile|writeSync|appendFile|copyFile|rename|symlink|u
 
 /** The names under the state directory that only the message store has, which are written relative to it after a `cd`. */
 const STORE_NAMES = ['cache/shell-patterns', 'talk/messages', 'talk/inbox', 'talk/agent-messages', 'talk/agent-inbox', 'talk/definitions', 'talk/awaiting', 'talk/feed', 'talk/queued', 'talk/definition-version', 'cache/ticket-sessions.json', 'cache/node-proof', 'cache/kpi-figures']
-
-/** The path with every symlink of the parts that exist resolved, so a link into the store or over the configuration is the file it points at. */
-const known = new Map<string, string>()
-function canonical(path: string): string {
-  const seen = known.get(path)
-  if (seen !== undefined) return seen
-  const real = canonicalNow(path)
-  known.set(path, real)
-  return real
-}
-/** Where a link leads when what it leads to is not there yet: a write to it makes that file. The path itself where it is not a link, or where its target is there (a real path is found from that). */
-function followedWhereDangling(path: string): string {
-  let at = path
-  for (let hops = 0; hops < 40; hops += 1) {
-    let target: string
-    try {
-      target = readlinkSync(at)
-    } catch {
-      return at
-    }
-    if (existsSync(at)) return at
-    const folder = dirname(at)
-    let real = folder
-    try {
-      real = realpathSync(folder)
-    } catch {
-      // A folder that is not there is read as text.
-    }
-    at = resolved(real, target)
-  }
-  return at
-}
-
-function canonicalNow(path: string): string {
-  let existing = followedWhereDangling(resolved(process.cwd(), path))
-  const rest: string[] = []
-  while (!existsSync(existing) && dirname(existing) !== existing) {
-    rest.unshift(basename(existing))
-    existing = dirname(existing)
-  }
-  try {
-    return join(realpathSync(existing), ...rest)
-  } catch {
-    return resolved(process.cwd(), path)
-  }
-}
-
-/** Every file a path may be: each reading of it, as it is and with its links followed. */
-const targetsOf = (path: string): readonly string[] => readingsOf(process.cwd(), path).flatMap((reading) => [reading, canonical(reading)])
 
 /**
  * Whether a path is the configuration file, inside the message store or the mailboxes of the notices, or the ticket session records (whose members the org chart
@@ -746,7 +698,7 @@ function keysFileReason(input: Record<string, unknown>, scope: GuardScope): stri
 
 /** The reason a tool call is refused, or null when it is not. */
 export function selfGuardReason(input: Record<string, unknown>, p: Paths, scope: GuardScope = { isStoreGuarded: true, keys: null }): string | null {
-  known.clear()
+  forgetRealPaths()
   startJudging()
   try {
     return judged(input, p, scope)
