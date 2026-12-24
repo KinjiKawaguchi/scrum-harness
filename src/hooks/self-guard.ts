@@ -34,7 +34,7 @@ import { changesOrRuns, isMerelyRead } from './code-reads.ts'
 import { writesByItsArguments } from './opens-otherwise.ts'
 import { namedByOption } from './option-targets.ts'
 import { namedForOutput } from './output-options.ts'
-import { foldersToldApart } from './option-folders.ts'
+import { cutWhereAlike, foldersToldApart } from './option-folders.ts'
 import { EDITORS, toolOf } from './tool-names.ts'
 import { writtenInFront } from './front-files.ts'
 import { scriptWords } from './script-words.ts'
@@ -706,10 +706,13 @@ function bashReason(source: string, commands: readonly (PlacedCommand & ShownCom
     possible.set(inside.join('/'), isOther(command) ? [...new Set([...possibleIn(inside), ...every, ...ledOnFrom(others, command, asWritten)])] : every)
     // A folder that an option gives (`env -C`, `git -C`, `tar -C`) is a folder the relative paths of the command may be read from, too.
     const optionFolders = foldersOfOptions(command.words)
-    const givenByOptions = optionFolders.length === 0 ? [] : [...new Set([cwd, ...every])].flatMap((folder) =>
-      ledByOptions(folder === UNTRACED ? null : folder, optionFolders.map((one) => spelledOut(one, folder)).filter((one) => !one.includes('$'))))
+    const wordsAndFiles = [...command.words, ...command.redirects, ...(command.inputs ?? [])]
+    const givenByOptions = optionFolders.length === 0 ? [] : [...new Set([cwd, ...every])].flatMap((folder) => {
+      const given = optionFolders.map((one) => spelledOut(one, folder)).filter((one) => !one.includes('$'))
+      return ledByOptions(folder === UNTRACED ? null : folder, given, cutWhereAlike(given, wordsAndFiles, allGuarded()))
+    })
     const mayStartIn = (given: readonly string[]): readonly (string | null)[] => [...new Set([cwd, ...every, ...given, ...(command.mayBeElsewhere === true ? [UNTRACED] : [])])]
-    const judgedIn = mayStartIn(foldersToldApart([...new Set(givenByOptions)], [...command.words, ...command.redirects, ...(command.inputs ?? [])], allGuarded()))
+    const judgedIn = mayStartIn(foldersToldApart([...new Set(givenByOptions)], wordsAndFiles, allGuarded()))
     // The key check, the worktree check and the copy check are made in every folder the store check is: where the folder is lost they are made with none, and in the last one known.
     judgements += judgedIn.length * (command.words.length + command.redirects.length)
     if (judgedIn.length > 1 && judgements > MOST_JUDGEMENTS) return TOO_LONG

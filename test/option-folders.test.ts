@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from 'node:
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, it } from 'node:test'
-import { foldersToldApart } from '../src/hooks/option-folders.ts'
+import { cutWhereAlike, foldersToldApart } from '../src/hooks/option-folders.ts'
 import { selfGuardReason } from '../src/hooks/self-guard.ts'
 import { paths } from '../src/store.ts'
 
@@ -46,6 +46,32 @@ describe('the folders that the options of a command give', () => {
 
   it('are all kept where a word may be more than it says', () => {
     for (const word of ['*', '?', '[a]', '{a,b}', '(a)', '^a', 'a#', 'file:%2E%2E/x', '%2e%2e/x']) assert.deepEqual(kept(['a', 'b'], [word]), ['a', 'b'], word)
+  })
+})
+
+describe('a folder that options one after another lead to is cut where more names would not tell it apart', () => {
+  const cut = (name: string, given: readonly string[], words: readonly string[], guarded: readonly string[] = [HARNESS]): string => cutWhereAlike(given, words, guarded)(join(WORK, name)).slice(WORK.length + 1)
+
+  it('keeps as many names below the folder that is there as the words and the options can climb, and one more', () => {
+    assert.equal(cut('a/b/c', [], ['x']), 'a')
+    assert.equal(cut('a/b/c', [], ['../x']), 'a/b')
+    assert.equal(cut('a/b/c/d', ['../..'], ['x']), 'a/b/c')
+    assert.equal(cut('a/b/c/d/e', ['..'], ['../x', '../y']), 'a/b/c/d')
+    assert.equal(cut('src/a/b', [], ['x']), 'src/a')
+    assert.equal(cut('src', [], ['x']), 'src')
+  })
+
+  it('cuts nothing on the way to a guarded place, where a word may be more than it says, or where the disk cannot tell', () => {
+    assert.equal(cut('new/keys/x', [], ['x'], [join(WORK, 'new/keys')]), 'new/keys/x')
+    assert.equal(cut('a/b/c', [], ['*']), 'a/b/c')
+    assert.equal(cut('a/b/c', ['{d,e}'], ['x']), 'a/b/c')
+    assert.equal(cut(`${'x'.repeat(300)}/b`, [], ['y']), `${'x'.repeat(300)}/b`)
+  })
+
+  it('leaves what a later option climbs to, also where only a variable of the line says how far', () => {
+    const name = ['config', 'json'].join('.')
+    assert.notEqual(judged(`U=../../../..; env -C a -C b -C c -C d -C $U rm ../top/scrum/${name}`), null)
+    assert.equal(judged(`U=../../../..; env -C a -C b -C c -C d -C $U rm ${name}`), null)
   })
 })
 
