@@ -1,0 +1,279 @@
+import { basename } from 'node:path'
+import { effective, SHELLS } from './command-reach.ts'
+import { homeWritten } from './folder-shorthands.ts'
+import { checkTime, OutOfTime } from './judging-time.ts'
+import { withoutEnd, withoutStart, withReplaced } from './shell-patterns.ts'
+import type { SimpleCommand } from './shell-words.ts'
+
+/**
+ * What the line itself shows of its variables and of its substitutions: the text a variable is set to (an assignment, a list, a loop, `set --`, `read`, `printf -v`, a default in
+ * `${x:-…}`) and the text that `$(echo …)` prints. Each is written in the place where it is used, so that the path it makes is judged as one that is written out. A variable may be
+ * set to several texts: the command is then read once with each. What the line does not show (a file, the environment, another program's output) stays as it is.
+ */
+
+type Values = ReadonlyMap<string, readonly string[]>
+
+/** The most readings of one word or one command, and the most characters of one: a line past them is refused, since it cannot be judged in the time a hook has. */
+const MOST_READINGS = 2000
+const MOST_CHARACTERS = 20_000
+/** The most variables that are put in one word, one after the other: past it the rest stays as it is written. */
+const MOST_STEPS = 256
+/** The most earlier texts of a variable that a new one is made of: the newest ones. */
+const MOST_EARLIER = 64
+
+const MARK = '$()'
+/** A variable, plain or in braces, with an element of a list or a default behind its name; and in zsh the name of one behind a tilde. */
+const VARIABLE = /\$(?:([A-Za-z_]\w*|[0-9@*])|\{(?:\(([^)]{0,64})\)|(!))?([A-Za-z_]\w*|\d+|[@*])(?:\[[^\]]{0,64}\])?(?:(:?[-=+]|[%#/:^,])([^{}]*))?\})|^~([A-Za-z_]\w*)(?=\/|$)/g
+const DEFAULT = /\$\{([A-Za-z_]\w*):?=([^{}]*)\}/g
+const ASSIGNMENT = /^([A-Za-z_]\w*)(?:\[[^\]]*\])?(\+?)=(.*)$/s
+
+const unique = (all: readonly string[]): readonly string[] => [...new Set(all)]
+const within = <T>(all: readonly T[]): readonly T[] => {
+  if (all.length > MOST_READINGS) throw new OutOfTime()
+  return all
+}
+
+const mayStandForMore = (word: string): boolean => word.includes('$') || /^~\w/.test(word)
+
+/** The readings of a word: `stepOf` gives the word with one of its parts replaced, in each way there is, or null when none is left. */
+function readingsOf(word: string, stepOf: (word: string) => readonly string[] | null): readonly string[] {
+  if (!mayStandForMore(word)) return [word]
+  const done = new Set<string>()
+  let open: readonly string[] = [word]
+  for (let step = 0; step < MOST_STEPS && open.length > 0; step += 1) {
+    checkTime()
+    open = unique(open.flatMap((one) => {
+      const next = one.length > MOST_CHARACTERS ? null : stepOf(one)
+      if (next === null) done.add(one)
+      return next ?? []
+    }))
+    within([...done, ...open])
+  }
+  return [...done, ...open]
+}
+
+/** A home folder that a value starts with is written out: in the middle of a word no shorthand would be read any more. */
+const put = (word: string, at: number, length: number, options: readonly string[]): readonly string[] => options.map((option) => `${word.slice(0, at)}${at === 0 ? option : homeWritten(option)}${word.slice(at + length)}`)
+
+const withoutEndOf = (text: string, isCut: (sign: string) => boolean): string => {
+  let end = text.length
+  while (end > 0 && isCut(text[end - 1] as string)) end -= 1
+  return text.slice(0, end)
+}
+const withoutSlashes = (path: string): string => withoutEndOf(path, (sign) => sign === '/')
+const folderOf = (path: string): string => (path.includes('/') ? withoutSlashes(withoutEndOf(withoutSlashes(path), (sign) => sign !== '/')) : path)
+
+/** What `:2:5` leaves of a value (a part by its place), and in zsh `:h` and `:t` (the folder, the last name). */
+function partOf(value: string, operation: string): string {
+  if (/^(?::[ht])+$/.test(operation)) return operation.slice(1).split(':').reduce((path, letter) => (letter === 'h' ? folderOf(path) : basename(path)), value)
+  const [, from, length] = /^:\s*(-?\d+)(?::\s*(-?\d+))?$/.exec(operation) ?? []
+  if (from === undefined) return value
+  const rest = value.slice(Number(from))
+  return length === undefined ? rest : rest.slice(0, Number(length))
+}
+
+/**
+ * What an operation in the braces leaves of a value: without an end (`%x`), without a start (`#x`), with a part put in the place of another (`/x/y`; `/#x/y` at the start alone, `/%x/y` at the
+ * end), a part by its place (`:1`), or, for any other, the whole value. With `:1` a list keeps some of its texts whole, so the whole one is there too.
+ */
+function leftOf(value: string, operation: string): readonly string[] {
+  if (operation.startsWith(':')) return [value, partOf(value, operation)]
+  const [, signs = '', pattern = ''] = /^(%%?|##?)([\s\S]*)$/.exec(operation) ?? []
+  if (signs !== '') return [(signs.startsWith('#') ? withoutStart : withoutEnd)(value, pattern, signs.length === 2)]
+  const [, isEach, from = '', to = ''] = /^\/(\/?)((?:\\.|[^/])*)\/?([\s\S]*)$/.exec(operation) ?? []
+  const searched = from.replace(/\\(.)/g, '$1')
+  const place = isEach === '' ? /^[#%]/.exec(from)?.[0] : undefined
+  if (searched === '') return [value]
+  if (place === undefined) return [withReplaced(value, searched, to, isEach !== '')]
+  const left = (place === '#' ? withoutStart : withoutEnd)(value, searched.slice(1), true)
+  return [left === value && searched.length > 1 ? value : place === '#' ? `${to}${left}` : `${left}${to}`]
+}
+
+const holds = (value: string, name: string): boolean => [...value.matchAll(/\$\{?([A-Za-z_]\w*|[0-9@*])/g)].some(([, held]) => held === name)
+
+/** What one variable stands for as far as the line shows it, or null. A text that holds the variable itself (`PATH=a:$PATH`) says nothing new. */
+function optionsOf(match: RegExpExecArray, values: Values): readonly string[] | null {
+  const [, bare, flags, points, braced, operation, behind, tilde] = match
+  const name = (bare ?? braced ?? tilde) as string
+  // `${!x}`, and in zsh `${(P)x}`, stands for the variable whose name is in `x`.
+  const held = points === undefined && flags?.includes('P') !== true ? [name] : (values.get(name) ?? [])
+  const known = held.flatMap((one) => values.get(one) ?? []).filter((value) => !holds(value, name) && (tilde === undefined || value.startsWith('/') || value.startsWith('~')))
+  const isDefault = operation !== undefined && /[-=+]$/.test(operation)
+  const all = operation === undefined ? known : !isDefault ? known.flatMap((value) => leftOf(value, `${operation}${behind}`)) : operation.endsWith('+') ? [behind as string] : [...known, behind as string]
+  return all.length === 0 ? null : all
+}
+
+function withOneVariable(word: string, values: Values): readonly string[] | null {
+  for (const match of word.matchAll(VARIABLE)) {
+    const options = optionsOf(match, values)
+    if (options === null) continue
+    // One variable holds one text at a time: every place of the word that is written the same way gets the same one.
+    const [written] = match
+    const isWhole = written.startsWith('${') || /^\$[0-9@*]$/.test(written)
+    return options.flatMap((option) => put(word, match.index, written.length, [option]).map((one) => (isWhole ? one.replaceAll(written, () => homeWritten(option)) : one.replace(new RegExp(`${written.replace(/^[$~]/, '\\$&')}(?!\\w)`, 'g'), () => homeWritten(option)))))
+  }
+  return null
+}
+
+/** The command with each place read in every way it has: as many commands as the place with the most, each place taking its own in turn. A reading that the shell splits is several words. */
+function commandsOf(command: SimpleCommand, read: (word: string) => readonly string[], isSplit: boolean): readonly SimpleCommand[] {
+  const isExpanding = (at: number): boolean => command.expanding?.includes(at) === true
+  const splitOf = (word: string, at: number): readonly (readonly string[])[] => {
+    const readings = read(word)
+    if (!isSplit || !isExpanding(at) || (readings.length === 1 && readings[0] === word)) return readings.map((one) => [one])
+    return readings.flatMap((one) => (/\s/.test(one) ? [one.trim().split(/\s+/), [one]] : [[one]]))
+  }
+  const words = command.words.map(splitOf)
+  const redirects = command.redirects.map(read)
+  const inputs = (command.inputs ?? []).map(read)
+  const count = within(Array.from({ length: Math.max(1, ...[...words, ...redirects, ...inputs].map((all) => all.length)) })).length
+  if (count === 1 && [...words.map((all) => all[0]?.length === 1 ? all[0][0] : null), ...redirects.map((all) => all[0]), ...inputs.map((all) => all[0])].every((one, at) => one === [...command.words, ...command.redirects, ...(command.inputs ?? [])][at])) return [command]
+  return Array.from({ length: count }, (_, turn) => {
+    const chosen = words.map((all) => all[turn % all.length] as readonly string[])
+    const places = chosen.flatMap((some, at) => some.map(() => at))
+    return {
+      ...command,
+      words: chosen.flat(),
+      redirects: redirects.map((all) => all[turn % all.length] as string),
+      ...(command.inputs === undefined ? {} : { inputs: inputs.map((all) => all[turn % all.length] as string) }),
+      ...(command.expanding === undefined ? {} : { expanding: places.flatMap((at, index) => (isExpanding(at) ? [index] : [])) }),
+    }
+  })
+}
+
+const PRINTS_ITS_WORDS = new Set(['echo', 'print'])
+const PRINTS_A_PATH = new Set(['realpath', 'grealpath', 'readlink', 'greadlink', 'ls'])
+const withoutOptions = (words: readonly string[]): readonly string[] => words.slice(Math.max(0, words.findIndex((word) => !/^-[A-Za-z-]/.test(word))))
+
+/** A substitution leaves out the newlines at the end, written as `\n` in a format or not. */
+function withoutNewlines(text: string): string {
+  let left = text.trimEnd()
+  while (left.endsWith('\\n')) left = left.slice(0, -2).trimEnd()
+  return left
+}
+
+/** What a command prints, as far as its words show it. */
+function printedBy({ words: written, inputs, heredocs }: SimpleCommand): readonly string[] {
+  const words = effective(written)
+  const name = basename(words[0] ?? '')
+  const rest = words[1] === '-v' ? words.slice(3) : withoutOptions(words.slice(1))
+  if (PRINTS_ITS_WORDS.has(name)) return [rest.join(' ')]
+  if (PRINTS_A_PATH.has(name)) return rest
+  if (name === 'dirname') return rest.map(folderOf)
+  if (name === 'basename') return rest.map((path) => basename(path))
+  if (name === 'cat') return [...(inputs ?? []), ...(heredocs ?? []).map((text) => text.trim())]
+  if (name !== 'printf') return []
+  const [format = '', ...texts] = rest
+  const holes = Math.max(1, format.split(/%[sbq]/).length - 1)
+  return Array.from({ length: Math.min(MOST_READINGS, Math.max(1, Math.ceil(texts.length / holes))) }, (_, turn) => {
+    let at = turn * holes
+    checkTime()
+    return withoutNewlines(format.replace(/%[sbq]/g, () => texts[at++] ?? ''))
+  })
+}
+
+const scopeOf = (command: SimpleCommand | undefined): readonly string[] => command?.scope ?? []
+const isBelow = (inner: readonly string[], outer: readonly string[]): boolean => inner.length > outer.length && outer.every((one, at) => inner[at] === one)
+
+/** The option of `xargs` that names the text it puts its input in the place of. */
+const PLACE_OF_INPUT = /^-[IJ]/
+
+/** `xargs -I name` with what the command in front of it prints in the place of the name. */
+function withInputPut(command: SimpleCommand, before: readonly SimpleCommand[]): readonly SimpleCommand[] {
+  const at = command.words.findIndex((word) => PLACE_OF_INPUT.test(word))
+  if (at === -1 || !command.words.slice(0, at).some((word) => basename(word) === 'xargs')) return [command]
+  const written = command.words[at] as string
+  const name = written.length > 2 ? written.slice(2) : (command.words[at + 1] ?? '')
+  const printed = name === '' ? [] : before.flatMap(printedBy).flatMap((text) => text.split('\n'))
+  return printed.length === 0 ? [command] : printed.map((text) => ({ ...command, words: command.words.map((word, index) => (index > at + 1 ? word.replaceAll(name, () => text) : word)) }))
+}
+
+/** The commands with what the substitutions in their words print in place of the mark: the commands of a substitution stand in front of the one it is in. */
+function withPrintedText(commands: readonly SimpleCommand[]): readonly (readonly SimpleCommand[])[] {
+  const shown: (readonly SimpleCommand[])[] = []
+  for (const [at, command] of commands.entries()) {
+    const printed: string[] = []
+    if ([...command.words, ...command.redirects, ...(command.inputs ?? [])].some((word) => word.includes(MARK))) {
+      const inside: SimpleCommand[] = []
+      for (let before = at - 1; before >= 0 && isBelow(scopeOf(commands[before]), scopeOf(command)); before -= 1) inside.push(...(shown[before] as readonly SimpleCommand[]))
+      printed.push(...inside.flatMap(printedBy))
+      // `$(cd dir && pwd)` prints the folder it goes to.
+      if (inside.some(({ words }) => words.includes('pwd'))) printed.push(...inside.filter(({ words }) => words.includes('cd')).flatMap(({ words }) => withoutOptions(words.slice(words.indexOf('cd') + 1))))
+    }
+    const options = within(unique(printed))
+    const stepOf = (word: string): readonly string[] | null => (options.length === 0 || !word.includes(MARK) ? null : put(word, word.indexOf(MARK), MARK.length, options.map((one) => one.replaceAll(MARK, ''))))
+    shown.push(commandsOf(command, (word) => readingsOf(word, stepOf), false).flatMap((one) => withInputPut(one, shown[at - 1] ?? [])))
+  }
+  return shown
+}
+
+/** The texts that an assignment gives a variable: with `+=`, or where the text holds the variable itself (`x=$x/b`), one with each text it had before. */
+function textsSet(name: string, isAdded: boolean, text: string, values: Values): readonly string[] {
+  const earlier = (values.get(name) ?? []).filter((one) => !holds(one, name) && one.length * text.length <= MOST_CHARACTERS).slice(-MOST_EARLIER)
+  if (isAdded) return [text, ...earlier.map((one) => `${one}${text}`)]
+  if (earlier.length === 0 || !holds(text, name)) return [text]
+  return earlier.flatMap((one) => readingsOf(text, (word) => withOneVariable(word, new Map([[name, [one]]]))))
+}
+
+const LOOPS = new Set(['for', 'foreach', 'select'])
+/** What `read` may take for the end of a field: spaces, and the signs that lines set `IFS` to. */
+const BETWEEN_FIELDS = /[\s:,;|=]+/
+const READS = new Set(['read', 'mapfile', 'readarray'])
+
+/** The texts the line sets each variable to, in any order: a loop, a function or a trap may use one in front of where it is set. */
+function valuesSet(commands: readonly (readonly SimpleCommand[])[]): Values {
+  const values = new Map<string, readonly string[]>()
+  const add = (name: string, texts: readonly string[]): void => void values.set(name, within(unique([...(values.get(name) ?? []), ...texts])))
+  const setsNamed = (names: readonly string[], texts: readonly string[]): void => names.forEach((name) => add(name, texts.flatMap((text) => [...text.split('\n'), ...text.split(BETWEEN_FIELDS)]).filter((text) => text !== '')))
+  // A loop is given its input behind its end (`done <<< …`), so what any command of the line is given is what a `read` may take.
+  const isShifted = commands.flat().some(({ words }) => words.includes('shift'))
+  // After a `shift` a word is found under a lower number.
+  const setsPlaces = (texts: readonly string[], first: number): void => texts.forEach((word, index) => [...(isShifted ? Array.from({ length: Math.min(index, MOST_EARLIER) }, (_, lower) => `${lower + first}`) : []), `${index + first}`, '@', '*'].forEach((one) => add(one, [word])))
+  const texts = unique(commands.flat().flatMap(({ inputs, heredocs }) => [...(inputs ?? []), ...(heredocs ?? [])]))
+  for (const [at, readings] of commands.entries()) for (const command of readings) {
+    checkTime()
+    const { words } = command
+    for (const word of words) {
+      const [, name, appends, text] = ASSIGNMENT.exec(word) ?? []
+      if (name !== undefined) add(name, textsSet(name, appends === '+', text as string, values))
+      for (const [, defaulted, text] of word.matchAll(DEFAULT)) add(defaulted as string, [text as string])
+    }
+    const loop = words.findIndex((word) => LOOPS.has(word))
+    if (loop !== -1 && words[loop + 2] === 'in') add(words[loop + 1] as string, words.slice(loop + 3))
+    // The words of a list (`x=(…)`, and in zsh `for x (…)`) are a group of their own behind the command.
+    const listed = /^([A-Za-z_]\w*)\+?=$/.exec(words.at(-1) ?? '')?.[1] ?? (loop !== -1 && words.length === loop + 2 ? words[loop + 1] : undefined)
+    if (listed !== undefined && scopeOf(commands[at + 1]?.[0]).at(-1)?.endsWith('g') === true) add(listed, (commands[at + 1] as readonly SimpleCommand[]).flatMap((one) => one.words.map((word) => word.replace(/^\[[^\]]*\]=/, ''))))
+    const run = effective(words)
+    const name = basename(run[0] ?? '')
+    if (name === 'set') setsPlaces(withoutOptions(run.slice(1)), 1)
+    // What stands behind the string of a shell is `$0`, `$1` and so on in it.
+    const string = SHELLS.has(name) ? run.findIndex((word) => /^-[A-Za-z]*c[A-Za-z]*$/.test(word)) + 1 : 0
+    if (string > 0) setsPlaces(run.slice(string + 1), 0)
+    if ((name === 'printf' || name === 'print') && run[1] === '-v') add(run[2] ?? '', printedBy(command))
+    if (READS.has(name) || words.includes('read')) {
+      const named = words.slice(words.findIndex((word) => READS.has(basename(word))) + 1).filter((word) => /^[A-Za-z_]\w*$/.test(word))
+      setsNamed(named.length === 0 ? ['REPLY'] : named, [...texts, ...(commands[at - 1] ?? []).flatMap(printedBy)])
+    }
+  }
+  return values
+}
+
+/** A command of a line with the shown texts in it; and where it has more readings than one, which of them it is: the readings do not run one after the other. */
+export type ShownCommand = SimpleCommand & { readonly reading?: number }
+
+/** The commands with what the line shows of its variables and its substitutions written out, or null when it shows nothing of them. */
+function withValuesShown(commands: readonly SimpleCommand[]): readonly ShownCommand[] | null {
+  if (!commands.some(({ words, redirects, inputs }) => [...words, ...redirects, ...(inputs ?? [])].some((word) => mayStandForMore(word) || PLACE_OF_INPUT.test(word)))) return null
+  const printed = withPrintedText(commands)
+  const values = valuesSet(printed)
+  const shown = printed.map((readings) => readings.flatMap((command) => commandsOf(command, (word) => readingsOf(word, (one) => withOneVariable(one, values)), true)))
+  if (shown.every((readings, at) => readings.length === 1 && readings[0] === commands[at])) return null
+  return shown.flatMap((readings) => (readings.length === 1 ? readings : readings.map((command, reading): ShownCommand => ({ ...command, reading }))))
+}
+
+/** The first reason that a reading of the line gives: the line as it is written, and with what it shows of its variables and substitutions written out. Either of them can refuse it; the second is asked for the paths alone, since the rules on what a name runs know the variables of the line themselves. */
+export function inShownReading(commands: readonly SimpleCommand[], reasonOf: (commands: readonly ShownCommand[], isShown: boolean) => string | null): string | null {
+  const reason = reasonOf(commands, false)
+  const shown = reason === null ? withValuesShown(commands) : null
+  return shown === null ? reason : reasonOf(shown, true)
+}
