@@ -1,5 +1,5 @@
 import type { BoardItem } from '../board/types.ts'
-import { shortRepo, type Config } from '../config.ts'
+import type { Config } from '../config.ts'
 import type { OrgReading } from '../members/org-check.ts'
 
 /** The unit of the org definition that carries an Epic by its name (`epicTeamName`), or null where there is none. */
@@ -17,7 +17,7 @@ export function epicUnitOf(config: Config, org: OrgReading | null): UnitOfEpic {
   const { epicTeamName } = config
   const { units } = org.definition
   return (epic) => {
-    if (epic.kind !== 'issue' || epic.number === null || shortRepo(epic.repo) !== shortRepo(config.defaultRepo)) return null
+    if (epic.kind !== 'issue' || epic.number === null || epic.repo !== config.defaultRepo) return null
     const wanted = epicTeamName.replace('{number}', String(epic.number)).toLowerCase()
     return units.find((unit) => unit.hasTeam && unit.id.toLowerCase() === wanted)?.id ?? null
   }
