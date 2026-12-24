@@ -244,7 +244,7 @@ function envString(words: readonly string[]): string | null {
 }
 
 /** What `xargs` puts each line in place of, in the options that stand between it and its command. */
-function xargsMarks(words: readonly string[]): readonly string[] {
+export function xargsMarks(words: readonly string[]): readonly string[] {
   const from = words.findIndex((word) => nameOf(programWord(word)) === 'xargs') + 1
   const marks: string[] = []
   for (let at = from; from > 0 && at < words.length; ) {

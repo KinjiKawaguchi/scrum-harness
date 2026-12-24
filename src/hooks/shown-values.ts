@@ -179,7 +179,7 @@ function withoutNewlines(text: string): string {
 }
 
 /** What a command prints, as far as its words show it. */
-function printedBy({ words: written, inputs, heredocs }: SimpleCommand): readonly string[] {
+export function printedBy({ words: written, inputs, heredocs }: SimpleCommand): readonly string[] {
   const words = effective(written)
   const name = basename(words[0] ?? '')
   const rest = words[1] === '-v' ? words.slice(3) : withoutOptions(words.slice(1))

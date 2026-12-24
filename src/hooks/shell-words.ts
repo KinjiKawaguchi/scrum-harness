@@ -6,7 +6,7 @@ import { isArithmetic, isLongArithmetic, isUnclearIndex, runsCommands, isUnclear
  * `$(`, but not inside quotes, a here-document's body is not read as commands, and a command substitution is a command of its own and leaves `$()` in the word it
  * stood in. It is not a shell: it reads enough to tell what a command starts with, which is all the guard needs, and it never runs anything.
  */
-export type SimpleCommand = { readonly words: readonly string[]; readonly redirects: readonly string[]; /** The places of the words the shell puts the value of a variable or the output of a command into, in quotes or not */ readonly filled?: readonly number[]; /** The files its input is read from (`< file`) */ readonly inputs?: readonly string[]; /** The bodies of the here-documents it opens, in order, each up to the line that is its delimiter word as the shell reads it */ readonly heredocs?: readonly string[]; /** The places in `words` of the words the shell goes on to expand into other words when it runs the command: a substitution, a glob or a brace that is not in quotes, or all of an array in quotes (what such a word is, is not in the text) */ readonly expanding?: readonly number[]; /** Which subshells, command substitutions and backticks it runs in, outermost first (the ids are unique in the line); none when it runs at the top. What it changes in its shell, such as the working folder, does not reach the shell around it */ readonly scope?: readonly string[]; /** Whether it is only an argument of a command that runs none of its words (the folder a `cd` names, a file that `stat` is given), read as a command in case the name of that command has another meaning */ readonly isOnlyNamed?: true; /** Whether it is the name in front of a `()`, which makes a function of what follows */ readonly definesFunction?: true }
+export type SimpleCommand = { readonly words: readonly string[]; readonly redirects: readonly string[]; /** The places of the words the shell puts the value of a variable or the output of a command into, in quotes or not */ readonly filled?: readonly number[]; /** Whether its output goes into the next command (`|`) */ readonly isPiped?: true; /** Whether it is one that `xargs` runs with words of its input: what the line does not show of them is not held against it */ readonly isGiven?: true; /** The files its input is read from (`< file`) */ readonly inputs?: readonly string[]; /** The bodies of the here-documents it opens, in order, each up to the line that is its delimiter word as the shell reads it */ readonly heredocs?: readonly string[]; /** The places in `words` of the words the shell goes on to expand into other words when it runs the command: a substitution, a glob or a brace that is not in quotes, or all of an array in quotes (what such a word is, is not in the text) */ readonly expanding?: readonly number[]; /** Which subshells, command substitutions and backticks it runs in, outermost first (the ids are unique in the line); none when it runs at the top. What it changes in its shell, such as the working folder, does not reach the shell around it */ readonly scope?: readonly string[]; /** Whether it is only an argument of a command that runs none of its words (the folder a `cd` names, a file that `stat` is given), read as a command in case the name of that command has another meaning */ readonly isOnlyNamed?: true; /** Whether it is the name in front of a `()`, which makes a function of what follows */ readonly definesFunction?: true }
 
 type Out = SimpleCommand[]
 const SUBSTITUTION = '$()'
@@ -115,14 +115,17 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
     words.some((one, index) => one === 'case' && !quoted.has(index) && (words[index + 2] === 'in' || words[index + 2]?.startsWith('{') === true || (words.length <= index + 2 && (source[reader.index] === '(' || startsList(source, reader.index)))))
   /** Whether a word that starts here would be the program of the command: nothing but keywords (and `for`) and assignments stands before it, and no file is waited for. Only there is `((` an arithmetic command. */
   const isAtCommand = (): boolean => target === 'word' && words.every((one) => BEFORE_A_COMMAND.has(one) || one === 'for' || /^[A-Za-z_]\w*(?:\[.*\])?\+?=/s.test(one))
-  const endCommand = (): void => {
+  const endCommand = (isPiped = false): void => {
     endWord()
     if (nested && hasCase()) {
       reader.isTooDeep = true
       reader.index = source.length
     }
     if (words.length > 0 || redirects.length > 0 || inputs.length > 0 || opened !== null || isDefinition) {
-      reader.out.push({ words, redirects, ...(isDefinition ? { definesFunction: true as const } : {}), ...(inputs.length === 0 ? {} : { inputs }), ...(opened === null ? {} : { heredocs: opened }), ...(expanding.size === 0 ? {} : { expanding: [...expanding] }), ...(filled.size === 0 ? {} : { filled: [...filled] }), ...(reader.scope.length === 0 ? {} : { scope: reader.scope }) })
+      reader.out.push({ words, redirects, ...(isDefinition ? { definesFunction: true as const } : {}), ...(isPiped ? { isPiped } : {}), ...(inputs.length === 0 ? {} : { inputs }), ...(opened === null ? {} : { heredocs: opened }), ...(expanding.size === 0 ? {} : { expanding: [...expanding] }), ...(filled.size === 0 ? {} : { filled: [...filled] }), ...(reader.scope.length === 0 ? {} : { scope: reader.scope }) })
+    } else if (isPiped && reader.out.length > 0) {
+      // The pipe stands behind the end of a group: the last command in it prints into the pipe, too.
+      reader.out.push({ ...(reader.out.pop() as SimpleCommand), isPiped })
     }
     opened = null
     isDefinition = false
@@ -578,7 +581,7 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
       }
       // `a=()` is an empty list, not a function.
       if (c === '(' && (isWordQuoted || !/^[A-Za-z_]\w*\+?=$/.test(word)) && closesAtOnce(source, reader.index + 1)) isDefinition = true
-      endCommand()
+      endCommand(c === '|' && next !== '|' && source[reader.index - 1] !== '|')
       if (c === '(') {
         open += 1
         reader.scope = [...reader.scope, `${(reader.count += 1)}g`]

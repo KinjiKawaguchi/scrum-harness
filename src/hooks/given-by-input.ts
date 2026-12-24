@@ -1,0 +1,111 @@
+import { nameOf } from './disk-names.ts'
+import { effective, nonOptions, unwrap, WRITES_LAST, xargsMarks } from './command-reach.ts'
+import { checkTime } from './judging-time.ts'
+import { textsPrinted } from './shell-escapes.ts'
+import type { SimpleCommand } from './shell-words.ts'
+import { printedBy } from './shown-values.ts'
+
+/**
+ * The words that `xargs` gives to a command: it makes them from its input by rules of its own, which are not those of a shell. The line shows them where it shows what is printed into the
+ * pipe, a here-string or a here-document. The command is then judged with them, as if they stood in the line.
+ */
+
+/** The commands that hand on what they read, and how many words they take in front of the files they read: with no file they read their input. */
+const HANDS_ON: ReadonlyMap<string, number> = new Map([['cat', 0], ['tac', 0], ['sort', 0], ['uniq', 0], ['head', 0], ['tail', 0], ['cut', 0], ['tee', 9], ['tr', 9], ['sed', 1], ['grep', 1], ['awk', 1]])
+/** The words that end a part of a line whose commands all print into the same pipe, and no word at all (a redirection behind such a part). */
+const ENDS_A_PART = new Set(['}', 'done', 'fi', 'esac', 'end', ''])
+const LISTS_ITS_FILES = /^-[A-Za-z]*[lL]|^--files-with(?:out)?-match/
+
+/** The names of files that a command prints because they stand among its words: the folders of `find`, the files of `grep -l`. */
+function namesPrinted(words: readonly string[]): readonly string[] {
+  const name = nameOf(words[0] ?? '')
+  const rest = words.slice(1)
+  if (name === 'find' || name === 'gfind') {
+    const end = rest.findIndex((word) => /^-(?![HLPEXdsx]+$)/.test(word))
+    return nonOptions(end === -1 ? rest : rest.slice(0, end))
+  }
+  return /^(?:[ef]?grep|ggrep|rg|ag)$/.test(name) && rest.some((word) => LISTS_ITS_FILES.test(word)) ? nonOptions(rest).slice(rest.some((word) => /^-[A-Za-z]*e/.test(word)) ? 0 : 1) : []
+}
+
+/** What a command puts into its output, as far as the line shows it. */
+function textsOf(command: SimpleCommand): readonly string[] {
+  checkTime()
+  const words = effective(command.words)
+  // `echo` prints a word that looks like an option as well.
+  const whole = nameOf(words[0] ?? '') === 'echo' ? textsPrinted(words.slice(1).join(' ')) : []
+  return [...whole, ...printedBy(command), ...(command.inputs ?? []), ...(command.heredocs ?? []), ...namesPrinted(words)]
+}
+
+/** Whether a command stands in a substitution of another one: it does not print into the pipe of that one. */
+const isInside = (inner: SimpleCommand, outer: SimpleCommand): boolean => /[sb]$/.test(inner.scope?.[outer.scope?.length ?? 0] ?? '')
+const isBeside = (one: SimpleCommand, other: SimpleCommand): boolean => (one.scope ?? []).join('/') === (other.scope ?? []).join('/')
+
+function mayReadOn(command: SimpleCommand): boolean {
+  const words = effective(command.words)
+  const own = HANDS_ON.get(nameOf(words[0] ?? ''))
+  return own !== undefined && command.inputs === undefined && command.heredocs === undefined && nonOptions(words.slice(1)).length <= own
+}
+
+/** The texts that may stand on the input of the command at a place: of its own pipe, and of the whole line where the pipe is not told from the text (a group, a loop, a function, a shell in it, a file). */
+function inputOf(commands: readonly SimpleCommand[], at: number, textsOfLine: () => readonly string[]): readonly string[] {
+  const command = commands[at] as SimpleCommand
+  const pipe: SimpleCommand[] = []
+  let before = at - 1
+  for (; before >= 0; before -= 1) {
+    const one = commands[before] as SimpleCommand
+    if (isInside(one, command)) continue
+    if (one.isPiped !== true || !isBeside(one, command) || ENDS_A_PART.has(one.words[0] ?? '')) break
+    pipe.push(one)
+  }
+  const isCut = commands.some((one) => one.definesFunction === true) || commands[before]?.isPiped === true || pipe.length === 0 || mayReadOn(pipe.at(-1) as SimpleCommand)
+  return isCut ? textsOfLine() : [command, ...pipe].flatMap(textsOf)
+}
+
+/** The words that `xargs` makes of a text: between blanks, with quotes taken off and each backslash taken out in front of any sign. */
+export function wordsOfInput(text: string): readonly string[] {
+  const words: string[] = []
+  for (const [written] of text.matchAll(/(?:\\[\s\S]|"[^"]*"?|'[^']*'?|[^\s"'\\])+/g)) words.push(written.replace(/\\([\s\S])|"([^"]*)"?|'([^']*)'?/g, (_, one?: string, double?: string, single?: string) => one ?? double ?? single ?? ''))
+  return words
+}
+
+/** The sign that an option of `xargs` names to stand between its words, or null. */
+function delimiterOf(options: readonly string[]): string | null {
+  for (const [at, word] of options.entries()) {
+    const found = /^(?:-[A-Za-z0]*d|--delimiter=?)([\s\S]*)$/.exec(word)
+    if (found !== null) return textsPrinted(found[1] === '' ? (options[at + 1] ?? '') : (found[1] as string)).find((one) => one.length === 1) ?? null
+  }
+  return null
+}
+
+/** Every way in which `xargs` may read a text: by its own rules, by blanks or lines alone (`-0`), and by the sign that it is told. */
+function readingsOf(text: string, delimiter: string | null): readonly string[] {
+  const lines = text.split(/\n|\\0+|\\x00/)
+  return [...wordsOfInput(text), ...lines.map((line) => wordsOfInput(line).join(' ')), ...lines.map((line) => line.trim()), ...(delimiter === null ? [] : text.split(delimiter).map((one) => one.trim()))]
+}
+
+/** The command that `xargs` runs, once with all the words of its input, and once with each where it may be given them one by one. */
+function givenTo<T extends SimpleCommand>(command: T, texts: readonly string[]): readonly T[] {
+  const { rest } = unwrap(command.words)
+  const options = command.words.slice(0, command.words.length - rest.length)
+  const delimiter = delimiterOf(options)
+  checkTime()
+  const words = [...new Set(texts.flatMap((text) => readingsOf(text, delimiter)))]
+  if (words.length === 0 || rest.length === 0) return []
+  const marks = xargsMarks(options)
+  const isMarked = rest.some((word) => marks.some((mark) => word.includes(mark)))
+  // What is written last, and what stands behind an option, is told by the place of the word.
+  const isOneByOne = WRITES_LAST.has(nameOf(rest[0] ?? '')) || (rest.at(-1) ?? '').startsWith('-') || options.some((word) => /^-[A-Za-z0]*[nLls]|^--max/.test(word))
+  const each = !isMarked && !isOneByOne ? [] : words.flatMap((one) => {
+    checkTime()
+    return [...(isOneByOne ? [[...command.words, one]] : []), ...(isMarked ? [[...options, ...rest.map((word) => marks.reduce((all, mark) => all.replaceAll(mark, () => one), word))]] : [])]
+  })
+  return [[...command.words, ...words], ...each].map((all) => ({ ...command, words: all, isGiven: true }))
+}
+
+/** The commands of a line, with each that `xargs` runs once more with the words that the line shows on its input. */
+export function withInputGiven<T extends SimpleCommand>(commands: readonly T[]): readonly T[] {
+  if (!commands.some(({ words }) => words.some((word) => nameOf(word).endsWith('xargs')))) return commands
+  let texts: readonly string[] | null = null
+  const textsOfLine = (): readonly string[] => (texts ??= [...new Set(commands.flatMap(textsOf))])
+  return commands.flatMap((command, at) => (command.isGiven !== true && unwrap(command.words).wrappers.has('xargs') ? [command, ...givenTo(command, inputOf(commands, at, textsOfLine))] : [command]))
+}
