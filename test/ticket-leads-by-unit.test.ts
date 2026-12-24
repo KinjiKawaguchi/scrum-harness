@@ -79,6 +79,12 @@ describe('the lead that is told of tickets for a Team value', () => {
     assert.deepEqual(told(records, 'web'), ['web OtherLead'])
   })
 
+  it('is found by the unit whatever the case of its letters is', () => {
+    seen(other, 'OtherLead')
+    const records = { [own.dir]: record({ lead: 'Lead', unit: 'app' }), [other.dir]: record({ lead: 'OtherLead', unit: 'Web' }) }
+    assert.deepEqual(told(records, 'web'), ['Web OtherLead'])
+  })
+
   it('is not found by the value of a team on another board, which does not make the value known to this one', () => {
     seen(other, 'OtherLead')
     const records = { [own.dir]: record({ lead: 'Lead', unit: 'app' }), [web.dir]: record({ key: 'elsewhere', field: 'Team', value: 'web', lead: 'WebLead', unit: 'web-unit' }), [other.dir]: record({ lead: 'OtherLead', unit: 'web' }) }
