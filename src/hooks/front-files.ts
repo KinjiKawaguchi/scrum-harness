@@ -25,8 +25,8 @@ export function pathsIn(word: string): readonly string[] {
 }
 
 /** The option of `time` that names the file it writes its figures to, alone and with the file written on to it. */
-const TIME_OUTPUT = /^(?:-[apqvV]*o|--o(?:u(?:t(?:p(?:ut?)?)?)?)?)$/
-const TIME_OUTPUT_JOINED = /^(?:-[apqvV]*o|--o(?:u(?:t(?:p(?:ut?)?)?)?)?=)(.+)$/s
+const TIME_OUTPUT = /^(?:-[ahlpqvV]*o|--o(?:u(?:t(?:p(?:ut?)?)?)?)?)$/
+const TIME_OUTPUT_JOINED = /^(?:-[ahlpqvV]*o|--o(?:u(?:t(?:p(?:ut?)?)?)?)?=)(.+)$/s
 /** The options of `bwrap` that bind a folder so that the command may write in it. */
 const WRITABLE_BINDS = new Set(['--bind', '--bind-try', '--dev-bind', '--dev-bind-try'])
 /** The option of `proot` that binds a folder, which the command may write in, alone and with the folder written on to it. */
