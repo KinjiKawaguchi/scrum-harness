@@ -304,7 +304,7 @@ const isInputFile = (word: string): boolean => /^(?:(?:\.{0,2}\/+)*(?:dev|proc)\
 const runsInputFile = (arguments_: readonly string[]): boolean => arguments_.some(isInputFile) || /^(?:\.{1,2}\/+)*\d+$/.test(namedFiles(arguments_)[0] ?? '')
 
 /** Whether a shell takes its commands from its input: no string, no script file (or `-s`), so what it runs is in a pipe, a here-document or a here-string. */
-function readsItsInput(arguments_: readonly string[]): boolean {
+export function readsItsInput(arguments_: readonly string[]): boolean {
   if (arguments_.some((word) => word === '--version' || word === '--help' || word === '-V')) return false
   if (arguments_.some((word) => /^-[a-zA-Z]*s[a-zA-Z]*$/.test(word))) return true
   // A word behind `-o` or `--rcfile` is the value of the option, not a file to run.

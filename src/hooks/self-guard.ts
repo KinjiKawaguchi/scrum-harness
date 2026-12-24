@@ -20,7 +20,7 @@ import { foldersAbove, movesUnseen, withMovesShown } from './hidden-moves.ts'
 import { foldersOfOptions, hasGroupBeforeDots, hasPatternBeforeDots, isLaterPattern, ledByOptions, readingsOf, resolved } from './folder-paths.ts'
 import { agencySubcommand, isTextTool, mayCallBehindAName, runsRuntime, setIn, signingReason } from './guarded-calls.ts'
 import { asUnknownProgram, givenNames, linkedProgramNamed, redefinesTrustedTool, renamesGuardedProgram } from './renamed-programs.ts'
-import { withInputGiven } from './given-by-input.ts'
+import { hasUntoldShellInput, withInputGiven } from './given-by-input.ts'
 import { inShownReading, type ShownCommand } from './shown-values.ts'
 import { linkScan, makesAndRunsUnclear, REASON_MAKES_AND_RUNS, unclearLinkReason } from './link-unclear.ts'
 import { setsCodeLoading } from './loading-variables.ts'
@@ -391,6 +391,13 @@ const namesFileInCode = (words: readonly string[]): boolean => isInterpreter(nam
 /** The spellings by which code names the harness's store: the names under the state directory, its configuration, its `talk` folder, and the variable that holds the folder. */
 const storeSpellings = (p: Paths): readonly string[] => [...STORE_NAMES, configPath(p.dir), join(p.dir, 'talk'), '$SCRUM_STATE_DIR']
 
+/** What is said when a shell is given commands on its input that the line does not show, in a line that names a file of the guard. */
+const SHELL_INPUT_REASON = "a shell is given its commands on its input, which the line does not show, in a line that names a file of the guard (the harness's own files or a key): write the commands in the line, or put them in a script file"
+
+/** Whether a line names a file of the guard: the harness's configuration or store, or a key folder. */
+const namesGuardedFile = (source: string, p: Paths, scope: GuardScope): boolean =>
+  PROTECTED_NAMES.test(onDisk(source)) || storeSpellings(p).some((spelling) => includesOnDisk(source, spelling)) || (scope.keys?.dirs ?? []).some((dir) => [dir, canonical(dir)].some((one) => includesOnDisk(source, one)))
+
 /** Whether a command writes the configuration or the message store. */
 const writesStore = (command: SimpleCommand, words: readonly string[], p: Paths, cwd: string | null, refusesUnknownTargets: boolean, reassigned: ReadonlySet<string>, filled: ReadonlySet<string> = NONE): boolean =>
   writesTo(command, words, { isWord: (word) => isProtectedWord(refusesUnknownTargets ? withoutOwnSigns(word, words[0] ?? '', filled) : word, p, cwd, refusesUnknownTargets, reassigned), ...(nameOf(words[0] ?? '') === 'sed' ? {} : { isRedirect: (word: string) => isProtectedWord(refusesUnknownTargets && toolOf(words[0] ?? '') !== 'sed' ? withoutOwnSigns(word, words[0] ?? '', filled) : word, p, cwd, refusesUnknownTargets, reassigned) }), spellings: storeSpellings(p), codePatterns: CODE_PATTERNS, refusesUnlessRead: true, isOfUnknownFiles: refusesUnknownTargets })
@@ -738,6 +745,8 @@ function judged(input: Record<string, unknown>, p: Paths, scope: GuardScope): st
   return inEitherReading(() => {
     const commands = allCommands(command)
     isBack = comesBack(command, commands, hookCwd)
-    return inShownReading(withInputGiven(commands), reasonOf)
+    const given = withInputGiven(commands)
+    if ((scope.isStoreGuarded || scope.keys != null) && hasUntoldShellInput(given) && namesGuardedFile(command, p, scope)) return SHELL_INPUT_REASON
+    return inShownReading(given, reasonOf)
   }, (reason) => reason !== null)
 }
