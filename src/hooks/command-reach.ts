@@ -1,6 +1,6 @@
 import { basename } from 'node:path'
 import { nameOf } from './disk-names.ts'
-import { asNamedProgram, takesNextByForm } from './front-forms.ts'
+import { asNamedProgram, SPLITS_LONG, takesNextByForm } from './front-forms.ts'
 import { foldersItStartsIn } from './folder-paths.ts'
 import { gitCommandLines } from './git-commands.ts'
 import { handsOverItsWords, optionCommandLines } from './option-programs.ts'
@@ -281,15 +281,17 @@ function envString(words: readonly string[], behind: (word: string) => string = 
   const at = words.findIndex((word) => toolOf(word) === 'env')
   if (at === -1) return null
   const rest = words.slice(at + 1)
-  const found = rest.findIndex((word) => word === '--split-string' || /^-[0a-zA-Z]*S/.test(word) || word.startsWith('--split-string='))
+  const found = rest.findIndex((word) => /^-[0a-zA-Z]*S/.test(word) || SPLITS_LONG.test(word))
   if (found === -1) return null
   const word = rest[found] as string
   // The letter stands alone, behind others (`-vS`), or with the string stuck to it.
   // The words behind the string are the arguments of its command.
-  const isAlone = word === '--split-string' || /^-[0a-zA-Z]*S$/.test(word)
+  const isLong = SPLITS_LONG.test(word)
+  const isAlone = isLong ? !word.includes('=') : /^-[0a-zA-Z]*S$/.test(word)
   if (isAlone && rest[found + 1] === undefined) return null
-  const string = isAlone ? (rest[found + 1] as string) : word.startsWith('--split-string=') ? word.slice('--split-string='.length) : word.slice(word.indexOf('S') + 1)
-  return [string, ...rest.slice(found + (isAlone ? 2 : 1)).map(behind)].join(' ')
+  const string = isAlone ? (rest[found + 1] as string) : word.slice(word.indexOf(isLong ? '=' : 'S') + 1)
+  // The string may start with options, which are for `env` too.
+  return ['env', string, ...rest.slice(found + (isAlone ? 2 : 1)).map(behind)].join(' ')
 }
 const asOneWord = (word: string): string => `'${word.replaceAll("'", `'\\''`)}'`
 
