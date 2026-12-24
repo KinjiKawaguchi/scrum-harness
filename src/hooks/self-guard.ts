@@ -1,4 +1,3 @@
-import { existsSync, readlinkSync, realpathSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, join, resolve, sep } from 'node:path'
 import { commandOfCall } from '../command-tools.ts'

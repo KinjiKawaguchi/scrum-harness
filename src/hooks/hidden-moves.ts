@@ -2,6 +2,7 @@ import { allCommands, effective, isInterpreter } from './command-reach.ts'
 import { nameOf } from './disk-names.ts'
 import { checkTime } from './judging-time.ts'
 import type { SimpleCommand } from './shell-words.ts'
+import { bracesExpanded } from './spelled-names.ts'
 
 /**
  * The places of a line where a shell changes its folder and the reader of commands shows no command for it: by the other name that zsh has for `cd`, behind the words of a short form, right
@@ -14,7 +15,7 @@ const MOVERS = new Set(['cd', 'chdir', 'pushd'])
 /** The commands that run a file in this shell, or load a function from one. */
 const RUNS_A_FILE = new Set(['source', '.', 'autoload'])
 /** The words that may stand in front of a command that the shell itself runs, where the reader takes them and the command for one. */
-const IN_FRONT = new Set(['for', 'while', 'until', 'repeat', 'if', 'function', 'nocorrect', 'noglob'])
+const IN_FRONT = new Set(['-', 'for', 'while', 'until', 'repeat', 'if', 'function', 'nocorrect', 'noglob'])
 /** A change of folder in a text, with what it is given. */
 const MOVES_IN_TEXT = /(?<![\w./-])(cd|chdir|pushd|popd)(?![\w./-])([^;&|\n\\:"'`)]*)/g
 /** A file that a text runs in this shell. */
@@ -32,6 +33,8 @@ const commandName = (words: readonly string[]): string => nameOf(withoutOpening(
 const isSubstituted = ({ scope }: SimpleCommand): boolean => scope?.some((one) => /[sb]$/.test(one)) === true
 const isInGroup = ({ scope }: SimpleCommand): boolean => scope?.at(-1)?.endsWith('g') === true
 
+/** A folder that the line does not show: what the last command was given. */
+const NOT_SHOWN = '$_'
 const isMover = (word: string): boolean => MOVERS.has(nameOf(withoutOpening(word)))
 
 /** The change of folder that starts at a word: the words up to the end of its group, or to the next one. No word is in two of them, so that a line of many takes no longer than its length. */
@@ -45,12 +48,26 @@ function moveFrom(given: readonly string[], from = 0): readonly string[] {
   return [name === 'chdir' ? 'cd' : name, ...all.slice(1)]
 }
 
+/** The longest word whose braces are opened as the shell does it: a longer one is only cut at them. */
+const LONGEST_WORD = 1000
+/** The words of a command as they are once the shell has opened their braces, where that gives a change of folder: the same words otherwise. */
+function withBracesOpen(words: readonly string[]): readonly string[] {
+  if (!words.some((word) => word.includes('{'))) return words
+  const opened = words.flatMap((word) => {
+    checkTime()
+    return word.length > LONGEST_WORD ? word.split(/[{},]/) : bracesExpanded(word)
+  }).map((word) => (isEnding(word) ? word.replace(/\}+$/, '') : word)).filter((word) => word !== '')
+  return opened.some(isMover) ? opened : words
+}
+
 /** The places of the words of one command where the shell may start a command. */
 function startsIn(words: readonly string[]): readonly number[] {
   const first = words.length - effective(words).length
-  const isBehind = IN_FRONT.has(words[0] ?? '') || /^[{($]/.test(words[0] ?? '')
+  // The word may stand behind others that the reader takes: `then noglob cd ..`, `! repeat 2 cd ..`.
+  const inFront = words.slice(0, first + 1).map(withoutOpening).find((word) => IN_FRONT.has(word))
+  const isBehind = inFront !== undefined || words.slice(0, first + 1).some((word) => /^[{($]/.test(word))
   // What follows `in` is a list of words up to the `do`.
-  const from = words[0] === 'for' && words.includes('in') ? words.indexOf('do') : 0
+  const from = inFront === 'for' && words.includes('in') ? words.indexOf('do') : 0
   return words.flatMap((_, index) => (index === first || (isBehind && from !== -1 && index >= from) ? [index] : []))
 }
 
@@ -67,6 +84,17 @@ function movesIn(words: readonly string[], isCalled: boolean): readonly (readonl
 const SHOWS_A_TEXT = new Set(['echo', 'gh', 'git', 'printf'])
 /** Whether a line may run the text of a variable: something other than those is given one. */
 const mayRunAValue = (commands: readonly SimpleCommand[]): boolean => commands.some(({ words }) => !SHOWS_A_TEXT.has(commandName(words)) && words.some((word) => word.includes('$')))
+
+/** A word that a command follows, where the reader has the words of a short form in one command. */
+const BEFORE_A_COMMAND = /^(?:\{?(?:!|-|always|builtin|command|do|else|eval|if|nocorrect|noglob|then|time|until|while|\w+(?:\[[^\]]*\])?\+?=.*)|\{+|\}|\]\])$/s
+/** Whether a line runs the value of a variable as a command: whatever text it holds may have become that value. What a command is given (`if [ -n "$x" ]`) is not run. */
+const runsAValue = (commands: readonly SimpleCommand[]): boolean => commands.some(({ words }) => {
+  const first = words.length - effective(words).length
+  return startsIn(words).some((index) => words[index]?.includes('$') === true && (index === first || BEFORE_A_COMMAND.test(words[index - 1] ?? '') || withoutOpening(words[index - 2] ?? '') === 'repeat'))
+})
+
+/** The texts that an `eval` runs in a place where the reader has it among the words of another command. */
+const textsRun = (words: readonly string[]): readonly string[] => startsIn(words).filter((index) => withoutOpening(words[index] as string) === 'eval' && !(words[index] === 'eval' && index === words.length - effective(words).length)).map((index) => words.slice(index + 1).join(' '))
 
 /** The texts that a command keeps for the shell to run. */
 function textsKept(command: SimpleCommand, isValueRun: boolean): readonly string[] {
@@ -93,15 +121,21 @@ const commandsOfAlias = ({ words }: SimpleCommand): readonly SimpleCommand[] =>
 export function withMovesShown<T extends SimpleCommand>(commands: readonly T[]): readonly T[] {
   const isValueRun = mayRunAValue(commands)
   const hasFunction = commands.some((command) => command.definesFunction === true)
+  const isRun = runsAValue(commands)
   const shown = commands.flatMap((command, at): readonly T[] => {
     // The reader gives the words of a list a scope of their own, and they are kept for the shell around it.
     const isList = isInGroup(command) && (commands[at - 1]?.words.at(-1) ?? '').endsWith('=')
+    const words = withBracesOpen(command.words)
+    // Any command but a change of folder itself may keep its words, or what stands on its input, for later, or print them.
+    const texts = isRun && !isMover(commandName(words)) ? [...words, ...(command.inputs ?? []), ...(command.heredocs ?? [])] : [...textsKept(command, isValueRun), ...textsRun(words)]
     // `set` keeps its words as a list as well, for `$@` or for an array of zsh.
-    const inList = isList || commandName(command.words) === 'set' ? command.words.flatMap((word, index) => (isMover(word) ? [moveFrom(command.words, index)] : [])) : []
-    const kept = [...textsKept(command, isValueRun).flatMap(movesInText), ...inList]
+    const inList = isList || commandName(words) === 'set' ? words.flatMap((word, index) => (isMover(word) ? [moveFrom(words, index)] : [])) : []
+    const kept = [...texts.flatMap(movesInText), ...inList]
+    // What is kept may be run with another folder behind it than the one it was kept with.
+    const later = isRun && kept.length > 0 ? [['cd', NOT_SHOWN]] : []
     const alone = (words: readonly string[]): T => ({ ...command, words, redirects: [], inputs: [], expanding: undefined, filled: undefined, heredocs: undefined })
     const own = kept.length > 0 ? { ...command, definesFunction: true as const } : command
-    return [own, ...[...movesIn(command.words, hasFunction && !isList), ...kept].map(alone)]
+    return [own, ...[...(words === command.words ? [] : [words]), ...movesIn(words, hasFunction && !isList), ...kept, ...later].map(alone)]
   })
   return [...shown, ...commands.flatMap((command) => commandsOfAlias(command).map((one): T => ({ ...command, ...one, scope: [] })))]
 }
