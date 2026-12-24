@@ -104,6 +104,61 @@ describe('the owner line of a member\'s pull request', () => {
     assert.match(run(`gh pr create --body "${LINE}" && gh pr edit 6 --body "Why"`) ?? '', /must start with the line/)
   })
 
+  it('does not hold a call that only asks for its help text, alone or with other commands', () => {
+    const help = [
+      'gh pr create --help',
+      'gh pr create --help | grep -i attach',
+      'git status; gh pr create --help; gh pr edit --help; gh --version',
+      'gh pr create --repo o/r --help',
+      'gh pr create --title t --help',
+      'gh pr create --title=t --help',
+      'gh pr create --help --title t',
+      'gh pr edit 5 --body Why --help',
+      'gh pr create -b=x --help',
+      'gh pr create --help -t --help',
+    ]
+    for (const command of help) assert.equal(run(command), null, command)
+  })
+
+  it('holds a call where `--help` may be the value of another option, or no option at all', () => {
+    const made = [
+      'gh pr create --title --help',
+      'gh pr create -t --help',
+      'gh pr create -dt --help',
+      'gh pr create --body Why -t --help',
+      'gh pr create --body --help',
+      'gh pr create --draft --help',
+      'gh pr create -- --help',
+      'gh pr create -t t -- x --help',
+      'gh pr create --help --help=false',
+      'gh pr create -t --help --help',
+      'gh pr create --title "--help"',
+      'gh pr create --title t --body Why-help',
+      'gh pr create --title "a --help"',
+      'gh pr create --body="see --help"',
+      'gh pr edit 5 --body --help',
+      'gh pr edit 5 -b --help',
+    ]
+    for (const command of made) assert.notEqual(run(command), null, command)
+  })
+
+  it('holds a call with a word the shell fills in, which may be an option that takes `--help` as its value', () => {
+    const filled = [
+      'gh pr create "$A" --help',
+      'gh pr create $A x --help',
+      'gh pr create "$(next-option)" --help',
+      'gh pr create {--title,} --help',
+      'gh pr create --repo "$R" --help',
+      'gh pr create --help $A',
+    ]
+    for (const command of filled) assert.notEqual(run(command), null, command)
+  })
+
+  it('judges the other calls of a line that also asks for help', () => {
+    assert.match(run('gh pr create --help && gh pr create --title t --body Why') ?? '', /must start with the line/)
+    assert.match(run('gh pr edit --help; gh pr edit 5 --body Why') ?? '', /must start with the line/)
+  })
+
   it('holds only a member of a team that has a mergeNotice section, whatever the name of the tool that carries the command', () => {
     const bad = 'gh pr create --title t --body Why'
     assert.notEqual(run(bad), null)

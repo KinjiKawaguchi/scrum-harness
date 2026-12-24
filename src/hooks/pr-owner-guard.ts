@@ -64,14 +64,30 @@ function bodyOf(args: readonly string[], command: string, cwd: string | null, is
 
 type Verb = 'create' | 'edit'
 
-/** The `gh pr create` or `gh pr edit` among the simple commands of a command, with its arguments, and whether a `cd` came before it. */
-function prCalls(commands: readonly SimpleCommand[]): readonly { readonly verb: Verb; readonly args: readonly string[]; readonly isMoved: boolean }[] {
+/** One `gh pr create` or `gh pr edit`: its arguments, whether the shell hands them on as they are written, and whether a `cd` came before it. */
+type PrCall = { readonly verb: Verb; readonly args: readonly string[]; readonly isAsWritten: boolean; readonly isMoved: boolean }
+
+/** The `gh pr create` and `gh pr edit` among the simple commands of a command. */
+function prCalls(commands: readonly SimpleCommand[]): readonly PrCall[] {
   let isMoved = false
-  return commands.flatMap(({ words }) => {
+  return commands.flatMap(({ words, filled, expanding }) => {
     if (words[0] === 'cd' || words[0] === 'pushd') isMoved = true
     const [program, noun, verb, ...args] = words
-    return nameOf(program ?? '') === 'gh' && noun === 'pr' && (verb === 'create' || verb === 'edit') ? [{ verb, args, isMoved }] : []
+    const isAsWritten = (filled?.length ?? 0) === 0 && (expanding?.length ?? 0) === 0
+    return nameOf(program ?? '') === 'gh' && noun === 'pr' && (verb === 'create' || verb === 'edit') ? [{ verb, args, isAsWritten, isMoved }] : []
   })
+}
+
+/**
+ * Whether a call only asks for its help text, which makes and changes nothing. `--help` counts only where no word in front of it can take it as its value: at the start, behind a word
+ * that is not an option, or behind an option that holds its value (with a `=`). So the rule keeps no list of the options of `gh`, and one that `gh` gets later changes nothing.
+ * Behind `--` it is no option, a later `--help=false` takes it back, and a word the shell fills in may be any of these.
+ */
+function asksOnlyForHelp({ args, isAsWritten }: PrCall): boolean {
+  const at = args.indexOf('--help')
+  if (at === -1 || !isAsWritten || args.includes('--') || args.some((word) => word.startsWith('--help='))) return false
+  const before = args[at - 1]
+  return before === undefined || !before.startsWith('-') || before.includes('=')
 }
 
 const firstLineIs = (text: string, name: string): boolean => ownerOf(text) === name
@@ -88,7 +104,7 @@ export function prOwnerReason(input: Record<string, unknown>, config: Config, na
   const command = commandOfCall(input)
   if (command === null || !onDisk(command).includes('gh')) return null
   const cwd = typeof input.cwd === 'string' ? input.cwd : null
-  for (const call of prCalls(simpleCommands(command))) {
+  for (const call of prCalls(simpleCommands(command)).filter((one) => !asksOnlyForHelp(one))) {
     const body = bodyOf(call.args, command, cwd, call.isMoved)
     if (body === null && call.verb === 'edit') continue
     if (body === null) return `a pull request of ${name} must say who owns it, and this one has no body to say it in: ${fix(name)}`
