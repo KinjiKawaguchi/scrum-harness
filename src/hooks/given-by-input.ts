@@ -6,6 +6,7 @@ import { checkTime, OutOfTime } from './judging-time.ts'
 import { linesOfParallel, PARALLELS, readBy } from './parallel-lines.ts'
 import { textsPrinted } from './shell-escapes.ts'
 import type { SimpleCommand } from './shell-words.ts'
+import { startsShellOnFedInput, startsShellOnInput } from './shell-starters.ts'
 import { printedBy } from './shown-values.ts'
 import { toolOf } from './tool-names.ts'
 
@@ -138,10 +139,11 @@ function madeByParallel<T extends SimpleCommand>(commands: readonly T[], at: num
 /** The most text that a shell is given on its input and that is read as commands: more is not judged in the time a hook has. */
 const MOST_SHELL_TEXT = 100_000
 
-/** Whether a command is a shell that takes its commands from its input: no string to run and no script file. */
-function readsCommandsFromInput(command: SimpleCommand): boolean {
-  const words = effective(command.words)
-  return SHELLS.has(toolOf(words[0] ?? '')) && readsItsInput(words.slice(1))
+/** Whether the command at a place is a shell, or a program that starts one, that takes its commands from its input: no string to run and no script file. */
+function readsCommandsFromInput(commands: readonly SimpleCommand[], at: number): boolean {
+  const { rest, wrappers } = unwrap((commands[at] as SimpleCommand).words)
+  if (SHELLS.has(toolOf(rest[0] ?? '')) && readsItsInput(rest.slice(1))) return true
+  return startsShellOnFedInput(commands, at, rest, wrappers)
 }
 
 /**
@@ -165,7 +167,7 @@ function shellInput(commands: readonly SimpleCommand[], at: number, textsOfLine:
 /** The commands of the text that a shell is given on its input, as the commands of `sh -c` with that text are. */
 function runByShell<T extends SimpleCommand>(commands: readonly T[], at: number, textsOfLine: () => readonly string[]): readonly T[] {
   const command = commands[at] as T
-  if (command.isGiven === true || !readsCommandsFromInput(command)) return []
+  if (command.isGiven === true || !readsCommandsFromInput(commands, at)) return []
   const { texts } = shellInput(commands, at, textsOfLine)
   checkTime()
   if (texts.reduce((sum, text) => sum + text.length, 0) > MOST_SHELL_TEXT) throw new OutOfTime()
@@ -177,12 +179,13 @@ function runByShell<T extends SimpleCommand>(commands: readonly T[], at: number,
 export function hasUntoldShellInput(commands: readonly SimpleCommand[]): boolean {
   let texts: readonly string[] | null = null
   const textsOfLine = (): readonly string[] => (texts ??= [...new Set(commands.flatMap(textsOf))])
-  return commands.some((command, at) => command.isGiven !== true && readsCommandsFromInput(command) && shellInput(commands, at, textsOfLine).isUntold)
+  return commands.some((command, at) => command.isGiven !== true && readsCommandsFromInput(commands, at) && shellInput(commands, at, textsOfLine).isUntold)
 }
 
 /** The commands of a line, with each that `xargs` or `parallel` runs once more with the words that the line shows on its input. */
 export function withInputGiven<T extends SimpleCommand>(commands: readonly T[], isShown = false): readonly T[] {
-  if (!commands.some(({ words }) => words.some((word) => nameOf(word).endsWith('xargs') || PARALLELS.has(nameOf(word)) || SHELLS.has(toolOf(word))))) return commands
+  const isOfInterest = ({ words }: SimpleCommand): boolean => words.some((word) => nameOf(word).endsWith('xargs') || PARALLELS.has(nameOf(word)) || SHELLS.has(toolOf(word))) || startsShellOnInput(words, unwrap(words).rest, unwrap(words).wrappers)
+  if (!commands.some(isOfInterest)) return commands
   let texts: readonly string[] | null = null
   const textsOfLine = (): readonly string[] => (texts ??= [...new Set(commands.flatMap(textsOf))])
   return commands.flatMap((command, at) => [command, ...(command.isGiven !== true && unwrap(command.words).wrappers.has('xargs') ? givenTo(command, inputOf(commands, at, textsOfLine)) : []), ...madeByParallel(commands, at, textsOfLine, isShown), ...runByShell(commands, at, textsOfLine)])
