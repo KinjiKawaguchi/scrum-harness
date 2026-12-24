@@ -65,11 +65,8 @@ export function hasPatternBeforeDots(word: string): boolean {
   })
 }
 
-/** Whether a word is a text in quotes (a message, the code of sed or jq): it has a space in it, and the shell expands nothing in it. */
-export const isQuotedText = (command: SimpleCommand, word: string): boolean => /\s/.test(word) && isQuoted(command, word)
-
-/** Whether the shell expands nothing in a word of a command as the line is read: it stands in quotes, or it has nothing to expand. */
-export const isQuoted = (command: SimpleCommand, word: string): boolean => !command.words.some((one, at) => one === word && command.expanding?.includes(at) === true)
+/** The words of a command in which the shell expands something as the line is read. Any other stands in quotes, or has nothing to expand. */
+export const wordsExpanded = (command: SimpleCommand): ReadonlySet<string> => new Set((command.expanding ?? []).map((at) => command.words[at] ?? ''))
 
 /**
  * Whether a word in quotes has a pattern in front of a `..`, and what follows leads on to one of the folders by its text: the line may hand it to a shell later (a variable is set to it and used).

@@ -1,10 +1,12 @@
 import { basename, dirname, join, sep } from 'node:path'
 import type { KeyScope } from '../tickets/key-scope.ts'
-import { fileOfAddress, isQuoted, isQuotedText, readingsOf } from './folder-paths.ts'
+import { fileOfAddress, readingsOf, wordsExpanded } from './folder-paths.ts'
 import { bracketReadings, patternReaches } from './pattern-reach.ts'
 import { bracesExpanded, MOST_WORDS } from './spelled-names.ts'
 import { isInsideOnDisk, isSameOnDisk, nameOf, onDisk } from './disk-names.ts'
 import { throughLinks } from './link-patterns.ts'
+import { isInterpreter } from './command-reach.ts'
+import { homeWritten } from './folder-shorthands.ts'
 import { mayLeadTo } from './name-chain.ts'
 import { foldersSearched, searchProgram } from './search-operands.ts'
 import { isSubstituted, type SimpleCommand } from './shell-words.ts'
@@ -92,6 +94,22 @@ function placeWritten(name: string, rest: readonly string[]): string | null {
   return ['cp', 'rsync', 'ditto', 'mv', 'ln'].includes(name) && operands.length > 1 && !isPlaceAnOption ? (operands.at(-1) as string) : null
 }
 
+/** The programs that take code as a word and can open a file by a name in it. */
+const runsCode = (word: string): boolean => isInterpreter(nameOf(word)) || /^(?:[gmn]?awk|tclsh|expect|swift|sqlite3|duckdb|gnuplot|vim?|ex|ed|emacs)$/.test(nameOf(word))
+/** What stands around a path in code: quotes, and the signs of the code itself. A path with a space in it is one between quotes. */
+const AROUND_A_STRING = /["'`]/
+const AROUND_A_PATH = /["'`(){}<>,;|\s]+/
+
+/** Whether the code that an interpreter is given names a file in a key folder: by its whole path, by the home folder, or by the names on the way down to it (`join(home, '…/x.key')`). */
+function namesKeyInCode(command: SimpleCommand, words: readonly string[], scope: KeyScope, tools: KeyTools): boolean {
+  if (!words.some(runsCode)) return false
+  const written = [...words.filter((word) => AROUND_A_PATH.test(word)), ...(command.heredocs ?? [])]
+  // Texts that the code puts together one after the other (`"a/" + "b"`), and as the names of a path (`home / "a" / "b"`, `join("a", "b")`).
+  const code = written.flatMap((text) => [text, text.replace(/["'`]\s*(?:[+.]\s*)?["'`]/g, ''), text.replace(/["'`]\s*[/,]\s*["'`]/g, '/')])
+  const paths = new Set(code.flatMap((text) => [...text.split(AROUND_A_STRING), ...text.split(AROUND_A_PATH)]).map((path) => fileOfAddress(path.replace(/^[<>+\s]+/, ''))).filter((path) => path.includes('/')))
+  return [...paths].some((path) => mayLeadTo(path.replace(/^\/+/, ''), scope.dirs, 'inside') || (!isRelativeName(path) && reaches(homeWritten(path), scope, tools, false, 'text')))
+}
+
 /** The part of a word after its first `=`, where an option gives its value (`--key=/path`, `of=/path`). */
 const valueOf = (word: string): string => fileOfAddress(word.startsWith('-') || /^[a-z]+=/.test(word) ? word.slice(word.indexOf('=') + 1) : word)
 
@@ -114,6 +132,7 @@ export function keysReason(command: SimpleCommand, words: readonly string[], sco
   const rest = words.slice(1)
   if (scope.isPathsOnly !== true && isWorkerKeyCommand(name, words, rest, scope, tools)) return KEY_REASON
   if (cwd !== null && basename(words[0] ?? '') !== 'cd' && basename(words[0] ?? '') !== 'pushd' && scope.dirs.some((dir) => [dir, tools.canonical(dir)].some((one) => isInside(cwd, one)))) return KEY_REASON
+  if (namesKeyInCode(command, words, scope, tools)) return KEY_REASON
   const isRecursive = RECURSIVE.has(searchProgram(name))
   // A search that names no folder looks in the working folder: it is judged as one that names it.
   const searched = foldersSearched(name, rest)
@@ -133,8 +152,9 @@ export function keysReason(command: SimpleCommand, words: readonly string[], sco
   // Only the operand in the last place is not read: the same folder may also be a source (`rsync a b a`).
   const place = placeWritten(name, rest)
   const at = place === null ? -1 : rest.lastIndexOf(place)
-  // By place, not by spelling: an input may be spelled like a text of the command.
-  const readingAt = written.map((word, index): Reading => (index >= rest.length || !isQuoted(command, word) ? 'pattern' : isQuotedText(command, word) ? 'text' : 'quoted'))
+  const expanded = wordsExpanded(command)
+  // A word in quotes with a space in it is a text (a message, the code of sed or jq). By place, not by spelling: an input may be spelled like a text of the command.
+  const readingAt = written.map((word, index): Reading => (index >= rest.length || expanded.has(word) ? 'pattern' : /\s/.test(word) ? 'text' : 'quoted'))
   const isReadAs = (reading: Reading): boolean => isReached(written.filter((_word, index) => index !== at && readingAt[index] === reading), true, reading)
   return isReadAs('pattern') || isReadAs('quoted') || isReadAs('text') || (place !== null && isReached([place], false, 'pattern')) ? KEY_REASON : null
 }

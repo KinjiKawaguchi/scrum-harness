@@ -44,6 +44,10 @@ function folderLeft(given: string): string | null {
   return parts === null ? null : Array.from({ length: (parts[1] ?? parts[2] ?? '').length / 2 }, () => '..').join('/')
 }
 
+/** A path with the home folder in front of it written out, by the shell's short form or by the user's name. */
+export const homeWritten = (path: string): string =>
+  self === null ? path : path.replace(/^~([\w.@-]*)(?=\/|$)/, (written, name: string) => (name === '' || isSameOnDisk(name, self.username) ? self.homedir : written))
+
 type Written = { readonly word: string; readonly mayBeElsewhere: boolean }
 
 function writtenOut(word: string): Written {

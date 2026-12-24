@@ -18,6 +18,7 @@ import { inEachReading, type PlacedCommand } from './folder-shorthands.ts'
 import { foldersOfOptions, hasGroupBeforeDots, hasPatternBeforeDots, isLaterPattern, ledByOptions, readingsOf, resolved } from './folder-paths.ts'
 import { agencySubcommand, isTextTool, mayCallBehindAName, runsRuntime, setIn, signingReason } from './guarded-calls.ts'
 import { asUnknownProgram, linkedProgramNamed, redefinesTrustedTool, renamesGuardedProgram } from './renamed-programs.ts'
+import { inShownReading, type ShownCommand } from './shown-values.ts'
 import { linkScan, makesAndRunsUnclear, REASON_MAKES_AND_RUNS, unclearLinkReason } from './link-unclear.ts'
 import { setsCodeLoading } from './loading-variables.ts'
 import { inEitherReading, isSubstituted, type SimpleCommand } from './shell-words.ts'
@@ -171,6 +172,8 @@ const UNTRACED = '\u0000untraced'
 /** The most folders a line may move among, and the most judgements (a part in a folder) made of one line: a line past either is refused, since it cannot be judged in the time a hook has. */
 const MOST_JUDGEMENTS = 10_000
 const MOST_FOLDERS = 64
+/** The most where the texts that variables stand for are written out: a loop over many folders is one `cd` in the line, and one for each folder there. */
+const MOST_SHOWN_FOLDERS = 256
 const REASON_PATTERN_BEFORE_DOTS = 'it has a pattern, braces or a group in front of `..`, and where the disk goes up from cannot be told: write the folder out'
 const TOO_LONG = 'it has more words, folders or links than can be judged in the time a hook has (the guard ran out of it): split the line, or write the path out'
 /** The words of a line whose parts run again, or where they are called, not in the order the text has them: a loop, a function, a trap. */
@@ -532,6 +535,8 @@ export type GuardScope = {
   readonly isRuntimeGuarded?: boolean
   /** Whether a write whose target a variable or a substitution decides is refused, since it can be any file: while the owner's messages are on */
   readonly refusesUnknownTargets?: boolean
+  /** Whether only the paths a line reaches are judged, and not what its names run */
+  readonly isPathsOnly?: boolean
   /** The files of a ticket session's worktree that it may not write */
   readonly project?: ProjectFiles
 }
@@ -553,8 +558,9 @@ function codeOnInput(commands: readonly SimpleCommand[]): { readonly mustOnlyRea
   }
 }
 
-function bashReason(source: string, commands: readonly PlacedCommand[], p: Paths, scope: GuardScope, startCwd: string | null): string | null {
-  const isRuntimeGuarded = scope.isRuntimeGuarded ?? scope.isStoreGuarded
+function bashReason(source: string, commands: readonly (PlacedCommand & ShownCommand)[], p: Paths, scope: GuardScope, startCwd: string | null): string | null {
+  const judgesNames = scope.isPathsOnly !== true
+  const isRuntimeGuarded = judgesNames && (scope.isRuntimeGuarded ?? scope.isStoreGuarded)
   const reassigned = reassignedIn(commands)
   const isGitItself = runsGitItself(source, commands)
   // A word that can move the working folder where the reading does not follow (a file run in this shell, a function, an `eval`) leaves it unknown for the whole line.
@@ -574,6 +580,12 @@ function bashReason(source: string, commands: readonly PlacedCommand[], p: Paths
   // there), so a command is judged in the folders before it as well as in the one it moved to. A line that moves among more folders than the guard can follow, or that takes more
   // time to judge than a hook has, is refused.
   const possible = new Map<string, readonly string[]>([['', startCwd === null ? [] : [startCwd]]])
+  // A loop may go from one of its folders to the next: of the many ways there are, the ones on the way to a guarded folder, or in it, are followed.
+  const guardedFolders = [...(scope.keys?.dirs ?? []), p.dir]
+  const isOnTheWay = (folder: string): boolean => guardedFolders.some((one) => isInsideOnDisk(one, folder) || isInsideOnDisk(folder, one))
+  const isOther = (command: ShownCommand): boolean => (command.reading ?? 0) > 0
+  const ledOnFrom = (folders: readonly string[], command: ShownCommand, words: readonly string[]): readonly string[] =>
+    isOther(command) && MOVERS.has(nameOf(words[0] ?? '')) ? folders.flatMap((folder) => ledTo(command.words, words, p, folder, reassigned)).filter(isOnTheWay) : []
   const possibleIn = (scope: readonly string[]): readonly string[] => {
     for (let depth = scope.length; depth >= 0; depth -= 1) {
       const known = possible.get(scope.slice(0, depth).join('/'))
@@ -582,16 +594,20 @@ function bashReason(source: string, commands: readonly PlacedCommand[], p: Paths
     return startCwd === null ? [] : [startCwd]
   }
   // A loop, a function, a trap or an `eval` runs parts in another order or place than the text has: each part is then judged in every folder any part leads to.
-  if (isFolderUnknown || RUNS_OUT_OF_ORDER.test(joined)) {
+  const isOutOfOrder = isFolderUnknown || RUNS_OUT_OF_ORDER.test(joined)
+  const mostFolders = judgesNames ? MOST_FOLDERS : MOST_SHOWN_FOLDERS
+  if (isOutOfOrder) {
     let all: readonly string[] = startCwd === null ? [] : [startCwd]
     let steps = 0
+    let before = all
     for (const command of commands) {
+      if (!isOther(command)) before = all
       const words = effective(command.words)
       if (!MOVERS.has(nameOf(words[0] ?? ''))) continue
-      steps += all.length
+      steps += isOther(command) ? all.length : before.length
       if (steps > MOST_JUDGEMENTS) return TOO_LONG
-      all = [...new Set([...all, ...all.flatMap((folder) => ledTo(command.words, words, p, folder, reassigned)), movedTo(command.words, words, p, null, reassigned) ?? UNTRACED])]
-      if (all.length > MOST_FOLDERS) return 'it moves among more folders than the guard can follow: split the line'
+      all = [...new Set([...all, ...before.flatMap((folder) => ledTo(command.words, words, p, folder, reassigned)), ...ledOnFrom(all.filter((folder) => !before.includes(folder)), command, words), movedTo(command.words, words, p, null, reassigned) ?? UNTRACED])]
+      if (all.length > mostFolders) return 'it moves among more folders than the guard can follow: split the line'
     }
     possible.set('', all)
   }
@@ -606,13 +622,15 @@ function bashReason(source: string, commands: readonly PlacedCommand[], p: Paths
     const path = expanded(word, p, folder, reassigned)
     return path.includes('$') || path.startsWith('~') ? expanded(word, p, folder) : path
   }
-  const isGuardedSession = isRuntimeGuarded || scope.isStoreGuarded
+  const isGuardedSession = judgesNames && (isRuntimeGuarded || scope.isStoreGuarded)
   const isRenaming = isGuardedSession && canRenameTools(source, commands)
   const setInLine = isRenaming ? setIn(commands) : null
   if (isGuardedSession && redefinesTrustedTool(source, commands)) return 'it gives the name of a tool the guard trusts to a function, an alias or a path, so that the name runs something else, in a line that names a program the guard keeps from agents'
   if (isGuardedSession && makesAndRunsUnclear(commands, effective)) return REASON_MAKES_AND_RUNS
   const scan = linkScan(canonical, commands)
   let judgements = 0
+  // Another reading of a command starts where the first one did: it does not run after it.
+  let start: { readonly earlier: readonly string[]; readonly folder: string | null } = { earlier: [], folder: null }
   // The reader keeps a group in parentheses as a word of its own, `()`, and what follows it as a command of its own: a group and a `..` in one line cannot be told apart from a way up.
   const isGroupedWay = (scope.isStoreGuarded || scope.keys != null) && hasGroupBeforeDots(commands)
   if (isGroupedWay) return REASON_PATTERN_BEFORE_DOTS
@@ -626,7 +644,9 @@ function bashReason(source: string, commands: readonly PlacedCommand[], p: Paths
     const keyFolders = scope.keys?.dirs ?? []
     if (command.words.some((word) => isLaterPattern(word, keyFolders))) return REASON_PATTERN_BEFORE_DOTS
     const inside = command.scope ?? []
-    const earlier = possibleIn(inside)
+    if (!isOther(command)) start = { earlier: possibleIn(inside), folder: folderIn(inside) }
+    const { earlier } = start
+    const others = isOther(command) ? possibleIn(inside).filter((folder) => !earlier.includes(folder)) : []
     // A program given by a path is resolved in every folder the command may start in; where a folder is lost, nowhere.
     const startedIn = (earlier.length === 0 ? [null] : earlier).map((folder) => (folder === UNTRACED ? null : folder))
     const asWritten = effective(command.words)
@@ -644,12 +664,14 @@ function bashReason(source: string, commands: readonly PlacedCommand[], p: Paths
     // Whether the shell expands a word of `words` into other words (the words in front of them were cut off).
     const isExpanding = (index: number): boolean => command.expanding?.includes(index + command.words.length - words.length) === true
     // What a subshell or a substitution does to the working folder stays in it.
-    const cwd = isFolderUnknown || (command.mayBeElsewhere === true && MOVERS.has(nameOf(words[0] ?? ''))) ? UNTRACED : movedTo(command.words, words, p, folderIn(inside), reassigned)
+    const cwd = isFolderUnknown || (command.mayBeElsewhere === true && MOVERS.has(nameOf(words[0] ?? ''))) ? UNTRACED : movedTo(command.words, words, p, start.folder, reassigned)
     folders.set(inside.join('/'), cwd)
-    const reached = earlier.flatMap((folder) => ledTo(command.words, words, p, folder, reassigned))
+    const led = earlier.flatMap((folder) => ledTo(command.words, words, p, folder, reassigned))
+    // Where the parts run in any order, every folder that one reading leads to is among the earlier ones by now.
+    const reached = isOutOfOrder && command.reading !== undefined ? led.filter((folder) => earlier.includes(folder) || isOnTheWay(folder)) : led
     const every = [...new Set([...earlier, ...reached, ...(cwd === null ? [] : [cwd])])]
-    if (every.length > MOST_FOLDERS) return 'it moves among more folders than the guard can follow: split the line'
-    possible.set(inside.join('/'), every)
+    if (every.length > mostFolders) return 'it moves among more folders than the guard can follow: split the line'
+    possible.set(inside.join('/'), isOther(command) ? [...new Set([...possibleIn(inside), ...every, ...ledOnFrom(others, command, asWritten)])] : every)
     // A folder that an option gives (`env -C`, `git -C`, `tar -C`) is a folder the relative paths of the command may be read from, too.
     const optionFolders = foldersOfOptions(command.words)
     const givenByOptions = optionFolders.length === 0 ? [] : [...new Set([cwd, ...every])].flatMap((folder) =>
@@ -668,16 +690,16 @@ function bashReason(source: string, commands: readonly PlacedCommand[], p: Paths
     const keyReason = keys === null ? null : judgedIn.map((folder) => keysReason(command, isGivenOutput ? words.filter((word) => word !== '()') : words, keys, folder === UNTRACED ? null : folder, { ...tools, expand: (word) => { const path = spelledOut(word, folder); return path.includes('$') ? null : path } })).find((reason) => reason !== null) ?? null
     if (keyReason !== null) return keyReason
     if (project !== undefined && places.some((folder) => writesProject(command, words, project, p, folder))) return PROJECT_REASON
-    if ((isRuntimeGuarded || scope.isStoreGuarded) && retargetsCommands(command.words)) return 'it changes what a name runs or how a command line is read, which ordinary work does not'
+    if (isGuardedSession && retargetsCommands(command.words)) return 'it changes what a name runs or how a command line is read, which ordinary work does not'
     if (isGuardedSession && places.some((folder) => readings.some((reading) => renamesGuardedProgram(reading, source, folder, commands)))) return 'it links, copies or moves a program the guard refuses, which would give it a name the guard does not know'
-    if ((isRuntimeGuarded || scope.isStoreGuarded) && takesSubcommandFromInput(command.words)) return "its subcommand comes from its input, so it may be the runtime's or a signing call, which are refused"
+    if (isGuardedSession && takesSubcommandFromInput(command.words)) return "its subcommand comes from its input, so it may be the runtime's or a signing call, which are refused"
     const judged = readings.map((reading) => (isRenaming ? asUnknownProgram(reading) : reading))
     const runs = judged.map((reading) => programWords(reading, isGitItself))
     if (setInLine !== null && readings.some((reading) => mayCallBehindAName(reading, setInLine))) return 'the line may give a name another meaning, and what stands behind this one may then be run: a program the guard keeps from agents, named there or in a way that does not show it'
     if (isRuntimeGuarded && runs.some((reading) => runsRuntime(reading, isExpanding))) return "it calls the harness's runtime command, which the node alone uses"
     if (isRuntimeGuarded && !isTextTool(words) && words.some((word) => SOCKET_TOOLS.has(nameOf(word))) && words.some((word) => includesOnDisk(word, '.runtime.so'))) return "it talks to the harness's runtime socket, which the node alone uses"
     if (!scope.isStoreGuarded) continue
-    const signing = runs.map((reading) => signingReason(reading, isExpanding)).find((reason) => reason !== null) ?? null
+    const signing = !judgesNames ? null : runs.map((reading) => signingReason(reading, isExpanding)).find((reason) => reason !== null) ?? null
     if (signing !== null) return signing
     if (readsCodeFromInput(words) && inputNamesFile()) return CODE_REASON
     if (readsAwkCodeFromInput(words) && (PROTECTED_NAMES.test(onDisk(source)) || storeSpellings(p).some((spelling) => includesOnDisk(source, spelling))) && codeOnInput(commands).mustOnlyRead.some((one) => AWK_MAY_OPEN_A_FILE.test(one))) return CODE_REASON
@@ -722,5 +744,6 @@ function judged(input: Record<string, unknown>, p: Paths, scope: GuardScope): st
   const command = commandOfCall(input)
   const hookCwd = typeof input.cwd === 'string' && input.cwd.startsWith('/') ? resolve(input.cwd) : null
   if (command === null) return null
-  return inEitherReading(() => inEachReading(allCommands(command), (commands) => bashReason(command, commands, p, scope, hookCwd)), (reason) => reason !== null)
+  const reasonOf = (commands: readonly ShownCommand[], isShown: boolean): string | null => inEachReading(commands, (placed) => bashReason(command, placed, p, isShown ? { ...scope, isPathsOnly: true, refusesUnknownTargets: false } : scope, hookCwd))
+  return inEitherReading(() => inShownReading(allCommands(command), reasonOf), (reason) => reason !== null)
 }
