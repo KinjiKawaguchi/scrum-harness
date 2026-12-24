@@ -36,10 +36,16 @@ describe('the Codex launcher', () => {
     assert.equal(JSON.parse(/command=("(?:[^"\\]|\\.)*")/.exec(stop)?.[1] ?? '""'), `${SCRUM} hook Stop`)
   })
 
+  it('stops a call whose PreToolUse hook fails, and leaves the other hooks as they were', () => {
+    const blocking = settingsOf(argvOf({})).filter(([key, value]) => key.startsWith('hooks.') && value.includes('onFailure'))
+    assert.deepEqual(blocking.map(([key]) => key), ['hooks.PreToolUse'])
+    assert.match(blocking[0]?.[1] ?? '', /,timeout=10,onFailure="block"\}\]\}\]$/)
+  })
+
   it('quotes a path with a space or a quote for the shell, and escapes it for TOML', () => {
     const hooks = settingsOf(argvOf({}, 'x', "/opt/my tools/it's/scrum")).filter(([key]) => key === 'hooks.PreToolUse')
     const command = JSON.parse(/command=("(?:[^"\\]|\\.)*")/.exec(hooks[0]?.[1] ?? '')?.[1] ?? '""') as string
-    assert.equal(command, "'/opt/my tools/it'\\''s/scrum' hook PreToolUse")
+    assert.ok(command.startsWith("'/opt/my tools/it'\\''s/scrum' hook PreToolUse || "), command)
   })
 
   it('points at the harness\'s own bin/scrum by default', () => {

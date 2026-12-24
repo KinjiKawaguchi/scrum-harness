@@ -2,7 +2,7 @@ import { basename } from 'node:path'
 import { nameOf } from './disk-names.ts'
 import { gitCommandLines } from './git-commands.ts'
 import { optionCommandLines } from './option-programs.ts'
-import { OutOfTime } from './judging-time.ts'
+import { isOver, OutOfTime } from './judging-time.ts'
 import { linesOfParallel, PARALLELS, readBy, templateOf, UNTOLD } from './parallel-lines.ts'
 import { inEitherReading } from './shell-escapes.ts'
 import { simpleCommands, TOO_DEEP, type SimpleCommand } from './shell-words.ts'
@@ -572,7 +572,8 @@ export function isUnreadable(source: string): boolean {
   try {
     return inEitherReading(() => holdsUnread(source), (isFound) => isFound)
   } catch (error) {
-    if (error instanceof OutOfTime) return true
+    // The same error says that the line can be read in too many ways, which is another answer than that the time of the call has passed.
+    if (error instanceof OutOfTime && !isOver()) return true
     throw error
   }
 }

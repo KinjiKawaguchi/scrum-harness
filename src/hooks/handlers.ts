@@ -26,7 +26,8 @@ import { isAuthRefusal, noteAuthRefusal } from '../team/auth-refusal.ts'
 import { noteShellRun } from '../team/shell-wait.ts'
 import { isUnreadable } from './command-reach.ts'
 import { MOST_COMMAND_CHARACTERS } from './shell-words.ts'
-import { selfGuardReason } from './self-guard.ts'
+import { inTime } from './judging-time.ts'
+import { selfGuardReason, TOO_LONG } from './self-guard.ts'
 import { takeNotices } from '../notices/mailbox.ts'
 import { readReaderRecord } from '../readergate/record.ts'
 import { isReader } from '../readergate/rules.ts'
@@ -136,7 +137,12 @@ function isTeamSession(deps: HookDeps): boolean {
   return config.launch?.ticket !== undefined && readTicketSessions(deps.p.ticketSessions).some((one) => one.name === identity.name)
 }
 
+/** Every step of the guard shares one deadline, so that a call is answered with a reason before the time of the hook is over (see judging-time.ts). */
 function guard(input: HookInput, deps: HookDeps): HookResult {
+  return inTime(() => guardInTime(input, deps), () => deny(TOO_LONG))
+}
+
+function guardInTime(input: HookInput, deps: HookDeps): HookResult {
   const unreadable = unreadableLine(input, deps)
   if (unreadable !== null) return unreadable
   const own = selfGuard(input, deps)
