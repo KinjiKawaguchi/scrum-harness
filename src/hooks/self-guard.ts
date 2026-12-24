@@ -1,5 +1,6 @@
 import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, join, resolve, sep } from 'node:path'
+import { awkNamesByInput } from './awk-targets.ts'
 import { commandOfCall } from '../command-tools.ts'
 import { configPath } from '../config.ts'
 import type { Paths } from '../store.ts'
@@ -17,6 +18,7 @@ import { checkTime, inTime } from './judging-time.ts'
 import { comesBack } from './loops-back.ts'
 import { inEachReading, type PlacedCommand } from './folder-shorthands.ts'
 import { foldersAbove, movesUnseen, withMovesShown } from './hidden-moves.ts'
+import { runsInTurn } from './in-turn.ts'
 import { foldersOfOptions, hasGroupBeforeDots, hasPatternBeforeDots, isLaterPattern, ledByOptions, readingsOf, resolved } from './folder-paths.ts'
 import { agencySubcommand, isTextTool, mayCallBehindAName, runsRuntime, setIn, signingReason } from './guarded-calls.ts'
 import { asUnknownProgram, givenNames, linkedProgramNamed, redefinesTrustedTool, renamesGuardedProgram } from './renamed-programs.ts'
@@ -34,6 +36,7 @@ import { foldersToldApart } from './option-folders.ts'
 import { EDITORS, toolOf } from './tool-names.ts'
 import { writtenInFront } from './front-files.ts'
 import { scriptWords } from './script-words.ts'
+import { foldersUnpacked, type Unpacked } from './unpacks.ts'
 import { FILE_TOOLS, filesOf, foldersPrintedFrom, isUnreadPatch, READ_TOOLS } from './tool-paths.ts'
 
 /**
@@ -402,6 +405,18 @@ const namesGuardedFile = (source: string, p: Paths, scope: GuardScope): boolean 
 const writesStore = (command: SimpleCommand, words: readonly string[], p: Paths, cwd: string | null, refusesUnknownTargets: boolean, reassigned: ReadonlySet<string>, filled: ReadonlySet<string> = NONE): boolean =>
   writesTo(command, words, { isWord: (word) => isProtectedWord(refusesUnknownTargets ? withoutOwnSigns(word, words[0] ?? '', filled) : word, p, cwd, refusesUnknownTargets, reassigned), ...(nameOf(words[0] ?? '') === 'sed' ? {} : { isRedirect: (word: string) => isProtectedWord(refusesUnknownTargets && toolOf(words[0] ?? '') !== 'sed' ? withoutOwnSigns(word, words[0] ?? '', filled) : word, p, cwd, refusesUnknownTargets, reassigned) }), spellings: storeSpellings(p), codePatterns: CODE_PATTERNS, refusesUnlessRead: true, isOfUnknownFiles: refusesUnknownTargets })
 
+/** Whether a tool that takes the names of its files from an archive or a patch writes in a guarded folder: in the folder itself, or in one above it where the tool makes the folders below. */
+function unpacksIntoStore(unpacked: readonly Unpacked[], p: Paths, cwd: string | null, reassigned: ReadonlySet<string>): boolean {
+  if (unpacked.length === 0) return false
+  const guarded = guardedTargets(p)
+  return unpacked.some(({ place, isBelowToo }) => {
+    if (isProtectedWord(place, p, cwd, false, reassigned)) return true
+    const path = expanded(place, p, cwd, reassigned)
+    if (!isBelowToo || (!path.startsWith('/') && (cwd === null || cwd === UNTRACED))) return false
+    return readingsOf(cwd === null || cwd === UNTRACED ? '/' : cwd, path).flatMap(targetsOf).some((folder) => guarded.some((one) => folder === sep || isInsideOnDisk(one, folder)))
+  })
+}
+
 /** What a ticket session's worktree has that runs code at its next start (`projectHookFilesOf`), and the worktree: a relative word is the worktree's until a `cd`. */
 export type ProjectFiles = { readonly root: string; readonly files: readonly string[] }
 
@@ -611,8 +626,12 @@ function bashReason(source: string, commands: readonly (PlacedCommand & ShownCom
   // What the line says when an interpreter is given its code on its input: judged once, however many interpreters the line has. The code is a here-document's body, a word that
   // feeds it (`echo "..." |`), or what it is redirected from; it is judged when the line names a file of the guard.
   let namesFileByInput: boolean | null = null
+  let isNamed: boolean | null = null
+  const lineNamesStore = (): boolean => (isNamed ??= PROTECTED_NAMES.test(onDisk(source)) || storeSpellings(p).some((spelling) => includesOnDisk(source, spelling)))
+  // A list of the folder has the names of the files in it: the end of its path tells it, however the front is spelled.
+  const namesStoreFolder = (): boolean => includesOnDisk(source, p.dir.split(sep).slice(-2).join(sep))
   const inputNamesFile = (): boolean =>
-    (namesFileByInput ??= (PROTECTED_NAMES.test(onDisk(source)) || storeSpellings(p).some((spelling) => includesOnDisk(source, spelling))) && isCodeOnInputBeyondReading(codeOnInput(commands)))
+    (namesFileByInput ??= lineNamesStore() && isCodeOnInputBeyondReading(codeOnInput(commands)))
   const tools: KeyTools = { expand: (word) => { const path = expanded(word, p); return path.includes('$') ? null : path }, canonical, subcommand: agencySubcommand }
   /** A word as a path, with what HOME and PWD are where the line does not set them; where it does, it may do so for another command only, so what they were is read. */
   const spelledOut = (word: string, folder: string | null): string => {
@@ -630,6 +649,8 @@ function bashReason(source: string, commands: readonly (PlacedCommand & ShownCom
   // Where the line can move the shell unseen, a relative path may be read from any folder above a guarded one.
   const above = isUnseen ? foldersAbove(guardedFolders) : []
   let judgements = 0
+  // Where no part runs after a `cd` that failed, the one folder that a command starts in (as text and as the disk has it).
+  let inTurn: readonly string[] | null = startCwd !== null && !isOutOfOrder && !isUnseen && commands.every(({ reading }) => reading === undefined) && runsInTurn(source, commands) ? [startCwd] : null
   // Another reading of a command starts where the first one did: it does not run after it.
   let start: { readonly earlier: readonly string[]; readonly folder: string | null } = { earlier: [], folder: null }
   // The reader keeps a group in parentheses as a word of its own, `()`, and what follows it as a command of its own: a group and a `..` in one line cannot be told apart from a way up.
@@ -671,6 +692,8 @@ function bashReason(source: string, commands: readonly (PlacedCommand & ShownCom
     // Where the parts run in any order, every folder that one reading leads to is among the earlier ones by now.
     const reached = isOutOfOrder && command.reading !== undefined ? led.filter((folder) => earlier.includes(folder) || isOnTheWay(folder)) : led
     const every = [...new Set([...earlier, ...reached, ...(cwd === null ? [] : [cwd])])]
+    const goesOnIn = inTurn?.flatMap((folder) => ledTo(command.words, words, p, folder, reassigned)) ?? [UNTRACED]
+    inTurn = goesOnIn.includes(UNTRACED) ? null : [...new Set(goesOnIn)]
     if (every.length > mostFolders) return 'it moves among more folders than the guard can follow: split the line'
     possible.set(inside.join('/'), isOther(command) ? [...new Set([...possibleIn(inside), ...every, ...ledOnFrom(others, command, asWritten)])] : every)
     // A folder that an option gives (`env -C`, `git -C`, `tar -C`) is a folder the relative paths of the command may be read from, too.
@@ -705,10 +728,16 @@ function bashReason(source: string, commands: readonly (PlacedCommand & ShownCom
     const signing = !judgesNames ? null : runs.map((reading) => signingReason(reading, isExpanding)).find((reason) => reason !== null) ?? null
     if (signing !== null) return signing
     if (readsCodeFromInput(words) && inputNamesFile()) return CODE_REASON
-    if (readsAwkCodeFromInput(words) && (PROTECTED_NAMES.test(onDisk(source)) || storeSpellings(p).some((spelling) => includesOnDisk(source, spelling))) && codeOnInput(commands).mustOnlyRead.some(({ code }) => AWK_MAY_OPEN_A_FILE.test(code))) return CODE_REASON
+    if (toolOf(words[0] ?? '') === 'awk' && (lineNamesStore() || namesStoreFolder()) && words.slice(1).some(awkNamesByInput)) return CODE_REASON
+    if (readsAwkCodeFromInput(words) && lineNamesStore() && codeOnInput(commands).mustOnlyRead.some(({ code }) => AWK_MAY_OPEN_A_FILE.test(code))) return CODE_REASON
     if (readFrom.some((folder) => writesStore(command, words, p, folder, false, reassigned))) return namesFileInCode(words) ? CODE_REASON : "it writes the harness's configuration or its message store"
     // A line may give a function of its own the name of an editor (`ed() { …; }`): what stands behind such a call is no file of an editor unless the guard can read it as one, so where the target is not written out only its redirections count.
     const written = EDITORS.has(toolOf(words[0] ?? '')) && defined.has(words[0] ?? '') ? ['shell-function', ...words.slice(1)] : words
+    // The folder that the tool's own option gives is read by the tool's rules: only one that a program in front of it gives (`env -C`) is where the tool starts.
+    const isStartedByOption = foldersOfOptions(command.words.slice(0, command.words.length - words.length)).length > 0
+    const unpacked = foldersUnpacked(words, command.words)
+    // Where the line may have moved unseen, a folder that it names is looked for from each folder above a guarded one too.
+    if ((isStartedByOption ? judgedIn : inTurn ?? [cwd, ...every]).some((folder) => unpacksIntoStore(unpacked, p, folder, reassigned)) || above.some((folder) => unpacksIntoStore(unpacked.filter(({ place }) => place !== '.'), p, folder, reassigned))) return "it writes in a folder of the harness by a tool that takes the names of the files from an archive, a patch or a commit: to write elsewhere, name that folder first with the tool's own option, or go there with `cd` and join every part of the line with `&&`"
     if (scope.refusesUnknownTargets === true && command.isGiven !== true && judgedIn.some((folder) => writesStore(command, written, p, folder, true, reassigned, filled))) return 'it writes to a path that a variable or a substitution decides, which can be any file: write the path out'
   }
   return null
