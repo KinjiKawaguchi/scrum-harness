@@ -1,9 +1,10 @@
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { unwrap } from './command-reach.ts'
+import { SHELLS, unwrap } from './command-reach.ts'
 import { toolOf } from './tool-names.ts'
 import { basename, dirname, join, resolve } from 'node:path'
 import { isRemote, withoutCwdScheme } from './compose-kinds.ts'
+import { frontWordsOf, type Setting } from './compose-line-words.ts'
 import { composeWords, filled, isUnspelled, listedFiles, optionsOf, variablesOfFile, variablesOfLine, type Options } from './compose-options.ts'
 import { givesVariablesByText, setsVariablesByBuiltin } from './compose-settings.ts'
 import { buildsReason, isSettingsFile, writesReason, REASON_WRITES } from './compose-writes.ts'
@@ -215,11 +216,53 @@ function isRunPerFolder(commands: readonly SimpleCommand[], composed: readonly S
 
 type FolderContext = { readonly commands: readonly SimpleCommand[]; readonly fromLine: ReadonlyMap<string, string>; readonly recording: Reader; readonly read: Reader; readonly lines: Set<string> }
 
+/** The settings that the programs in front of the command give it, and those that the programs in front of a shell that the line runs give (the command may be run by it): the variables they set and those of the files they name. 'refused' where a file is not spelled, cannot be read or is read as a script. */
+function frontSettings(context: FolderContext, command: SimpleCommand, folder: string): readonly Setting[] | 'refused' {
+  const settings: Setting[] = []
+  for (const source of context.commands.filter((one) => one === command || SHELLS.has(toolOf(unwrap(one.words).rest[0] ?? '')))) {
+    const front = frontWordsOf(source.words)
+    if (front.hasUnreadableFile) return 'refused'
+    settings.push(...front.settings)
+    for (const file of front.files) {
+      if (isUnspelled(file)) return 'refused'
+      const read = context.recording(absolute(file, folder))
+      if (read === 'refused') return 'refused'
+      if (read !== 'missing') settings.push(...variablesOfFile(read.text))
+    }
+  }
+  return settings
+}
+
+const MOST_VARIANTS = 40
+
+/** The variables to judge a command with: those of the line alone, and, where programs in front give settings, the line with them put in, whichever of them has the say: the line, the first or the last, or each value that one name is given. Null where there are too many. */
+function variantsOf(base: ReadonlyMap<string, string>, settings: readonly Setting[]): readonly ReadonlyMap<string, string>[] | null {
+  const all = new Map([...base, ...settings])
+  const values = new Map<string, Set<string>>()
+  for (const [name, value] of [...base, ...settings]) values.set(name, (values.get(name) ?? new Set()).add(value))
+  const each = settings.filter(([name]) => (values.get(name) as Set<string>).size > 1).map((setting) => new Map([...all, setting]))
+  const variants = [base, new Map([...base, ...[...settings].reverse()]), new Map([...settings, ...base]), ...each]
+  const unique = [...new Map(variants.map((one) => [JSON.stringify([...one].sort()), one])).values()]
+  return unique.length > MOST_VARIANTS ? null : unique
+}
+
 /** Puts the paths that the command gives when it runs in the folder among the lines to be judged; the reason to refuse where something cannot be read or is too much, or null. */
 function reasonInFolder(context: FolderContext, command: SimpleCommand, options: Options, folder: string, judging: Judging): string | null {
   const sourced = context.commands.filter((one) => ['source', '.'].includes(toolOf(unwrap(one.words).rest[0] ?? '')) && isSettingsFile(unwrap(one.words).rest[1] ?? '')).length > 0 ? context.recording(resolve(folder, '.env')) : 'missing'
   if (sourced === 'refused') return REASON_UNREAD
-  const here = sourced === 'missing' ? context.fromLine : new Map([...variablesOfFile(sourced.text), ...context.fromLine])
+  const settings = frontSettings(context, command, folder)
+  if (settings === 'refused') return REASON_UNREAD
+  const variants = variantsOf(sourced === 'missing' ? context.fromLine : new Map([...variablesOfFile(sourced.text), ...context.fromLine]), settings)
+  if (variants === null) return REASON_UNREAD
+  for (const here of variants) {
+    const reason = reasonWithVariables(context, command, options, folder, judging, here)
+    if (reason !== null) return reason
+  }
+  return null
+}
+
+/** Puts the paths that the command gives, with the variables it is given, among the lines to be judged. */
+function reasonWithVariables(context: FolderContext, command: SimpleCommand, options: Options, folder: string, judging: Judging, here: ReadonlyMap<string, string>): string | null {
   const place = placeIn(folder, options, here, context.recording, judging)
   if (place === 'refused') return REASON_UNREAD
   const w: Walk = { known: judging.withKnown ? knownValues(folder) : new Map(), read: context.recording, softRead: context.read, project: place.project, variables: place.variables, seen: new Set(), soft: new Set(), lines: context.lines }

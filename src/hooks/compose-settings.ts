@@ -62,7 +62,7 @@ export function isPlainSettingsSource(commands: readonly SimpleCommand[], comman
 const isInSearchPath = (): boolean => (process.env.PATH ?? '').split(delimiter).some((folder) => folder !== '' && existsSync(join(folder, '.env')))
 
 /** The programs that take `NAME=value` words in front of the command that they run. */
-const SETS_VARIABLES = new Set(['env', 'sudo', 'doas'])
+const SETS_VARIABLES = new Set(['env', 'sudo', 'doas', 'pkexec', 'systemd-run', 'dotenv', 'env-cmd'])
 const SETS_BY_BUILTIN = new Set(['export', 'declare', 'typeset', 'readonly', 'local'])
 const NAMED_ASSIGNMENT = /^([A-Za-z_]\w*)=/
 const MAY_BE_MADE_BY_SHELL = /[$*?[{]/

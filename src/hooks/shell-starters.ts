@@ -43,7 +43,7 @@ const hasAny = (found: Options, names: readonly string[]): boolean => names.some
 const ASKS_FOR_HELP = ['--help', '--version', '-V']
 
 /** Programs that stand in front of another program and are then given none: they start a shell. */
-export const STARTS_WHERE_ALONE = new Set(['chroot', 'unshare', 'nsenter'])
+export const STARTS_WHERE_ALONE = new Set(['chroot', 'unshare', 'nsenter', 'pkexec'])
 /** Programs that are like `ssh` in what they do with no command. */
 export const SSH_LIKE = new Set(['ssh', 'slogin', 'rsh', 'mosh', 'autossh'])
 /** Programs that put another program in front of one, and the letters of their options that take a value. */
@@ -86,11 +86,12 @@ function startsByName(name: string, arguments_: readonly string[]): boolean {
   if (name === 'at' || name === 'batch') return !hasAny(optionsOf(arguments_, 'qmtf'), ['f', 'l', 'r', 'd', 'c', 'V', '-f'])
   if (name === 'sg' || name === 'newgrp') return optionsOf(arguments_, 'c').plain.filter((word) => word !== '-').length <= 1 && commandStrings(arguments_).length === 0
   if (name === 'login') return optionsOf(arguments_, 'hrp').plain.filter((word) => word !== '-').length <= 1 && !arguments_.some((word) => /^-[A-Za-z]*f/.test(word))
-  if (name === 'pkexec') return optionsOf(arguments_, 'u').plain.length === 0
   if (name === 'crontab') {
     const found = optionsOf(arguments_, 'u')
     return !hasAny(found, ['l', 'r', 'e', 'i']) && (found.plain.length === 0 || found.plain[0] === '-')
   }
+  // Behind a program that stands in front of it (`strace pkexec`) it is no wrapper that was taken off.
+  if (name === 'pkexec') return optionsOf(arguments_, 'u').plain.length === 0
   if (name === 'poetry' || name === 'pipenv') return arguments_[0] === 'shell'
   if (name === 'nix-shell') return !arguments_.some((word) => word === '--run' || word === '--command')
   return false

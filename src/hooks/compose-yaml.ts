@@ -284,13 +284,22 @@ const LOCAL_ADDRESS = /(?:cwd|oci-layout|file):\/\/([^\s"'`,[\]{}=|;()<>]*)/gi
 const withoutSchemes = (text: string): string =>
   text.replace(LOCAL_ADDRESS, (_address, path: string) => (path.includes('@') ? `${path} ${path.slice(0, path.indexOf('@'))}` : path))
 
+/** A blank in the value of a variable is put in as this letter while the text is read, so that the value stays one piece, as it is one word of the file; it is turned back in what is found. */
+const BLANK = '\u0001'
+const withBlanks = (text: string): string => text.replace(/\u0001/g, ' ')
+
 /** The paths and the files that a file of services names, with the variables that are known replaced and the schemes of local addresses taken off. */
 export function scanCompose(text: string, env: ReadonlyMap<string, string> = new Map(), hint: BakeHint = 'none'): Scanned {
   const found: Found = { paths: new Set(), files: new Set(), softFiles: new Set() }
   const made = bakeTexts(text, env, hint)
+  const held = new Map([...env].map(([name, value]) => [name, value.replace(/[ \t]/g, BLANK)] as const))
+  // Once with the value as one piece, as the program takes it, and once with its words apart, where the value holds words that stand for several paths.
+  const variants = held.size === 0 || [...env].every(([, value]) => !/[ \t]/.test(value)) ? [env] : [held, env]
   for (const read of [text, ...made.texts]) {
-    scanText(withoutSchemes(interpolated(read, env)), found)
-    if (read.includes('\\')) scanText(withoutSchemes(interpolated(decoded(read), env)), found)
+    for (const variables of variants) {
+      scanText(withoutSchemes(interpolated(read, variables)), found)
+      if (read.includes('\\')) scanText(withoutSchemes(interpolated(decoded(read), variables)), found)
+    }
   }
-  return { paths: [...found.paths], files: [...found.files], softFiles: [...found.softFiles], isTooMany: found.paths.size > MOST_PATHS || made.isTooMany }
+  return { paths: [...found.paths].map(withBlanks), files: [...found.files].map(withBlanks), softFiles: [...found.softFiles].map(withBlanks), isTooMany: found.paths.size > MOST_PATHS || made.isTooMany }
 }
