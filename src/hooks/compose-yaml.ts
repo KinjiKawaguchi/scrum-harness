@@ -88,26 +88,110 @@ export function interpolated(text: string, env: ReadonlyMap<string, string>, dep
   return out.join('')
 }
 
-/** The pieces of the text; with `hasComments`, a comment (from a `#` that follows a space or a line break, to the end of its line) has none. */
-function tokensOf(text: string, hasComments: boolean): readonly string[] {
-  const tokens: string[] = []
-  let start = -1
-  for (let at = 0; at <= text.length; at += 1) {
-    if (at === text.length || SEPARATORS.has(text[at] as string)) {
-      if (start !== -1) tokens.push(text.slice(start, at))
-      start = -1
-    } else if (start === -1) {
-      if (hasComments && text[at] === '#' && (at === 0 || /\s/.test(text[at - 1] as string))) {
-        const end = text.slice(at).search(/[\r\n\u0085\u2028\u2029]/)
-        at = end === -1 ? text.length : at + end
-      } else start = at
-    }
+/** Where a piece stands: the indentation of its line (the column of the first character that is not a blank), whether the line is an item of a list, and how many brackets and braces of a flow collection are open at it. */
+type Place = { readonly indent: number; readonly depth: number; /** Whether the line is an item of a list (it starts with a dash and a blank) */ readonly isItem: boolean }
+type Pieces = { readonly tokens: readonly string[]; readonly places: readonly Place[] }
+
+const LINE_BREAKS = new Set(['\n', '\r', '\u0085', '\u2028', '\u2029'])
+
+/**
+ * Whether a value can start at the place: first on its line, or after `[`, `{`, `,`, `:`, `-` or `?` with only blanks, a tag or an anchor between. A quote elsewhere is a letter of a plain text.
+ */
+function startsValue(text: string, at: number): boolean {
+  // A quote right behind another letter is a letter of the same word.
+  if (at > 0 && !/[\s[{,:]/.test(text[at - 1] as string)) return false
+  let back = at
+  for (;;) {
+    while (back > 0 && (text[back - 1] === ' ' || text[back - 1] === '\t')) back -= 1
+    if (back === 0 || LINE_BREAKS.has(text[back - 1] as string) || '[{,:-?'.includes(text[back - 1] as string)) return true
+    let word = back
+    while (word > 0 && !/\s/.test(text[word - 1] as string)) word -= 1
+    if (word === back || !/^[!&]/.test(text.slice(word, back))) return false
+    back = word
   }
-  return tokens
 }
 
-/** The keys that end a map of paths (`additional_contexts`): the names of the other keys of a service and of a build. */
-const COMPOSE_KEYS = new Set(['image', 'volumes', 'ports', 'environment', 'command', 'entrypoint', 'depends_on', 'networks', 'secrets', 'configs', 'services', 'build', 'context', 'dockerfile', 'args', 'target', 'labels', 'restart', 'profiles', 'container_name', 'env_file', 'healthcheck', 'deploy', 'platforms', 'tags', 'cache_from', 'cache_to', 'extra_hosts', 'working_dir', 'user', 'privileged', 'ulimits', 'network', 'pull_policy', 'ssh', 'hostname', 'expose', 'links', 'logging', 'tmpfs', 'devices'])
+/**
+ * Which characters of the text stand inside a quoted string (the quote that opens it is not one of them, the one that closes it is). A quote opens a string only where a value can
+ * start, and one that stands in a comment opens none; a double quoted string ends at the first quote that no backslash escapes, a single quoted one at the first
+ * quote that is not doubled.
+ */
+function quotedAt(text: string): Uint8Array {
+  const inside = new Uint8Array(text.length)
+  let quote = ''
+  for (let at = 0; at < text.length; at += 1) {
+    const character = text[at] as string
+    if (quote === '') {
+      if (character === '#' && (at === 0 || /\s/.test(text[at - 1] as string))) {
+        // A quote in a comment opens nothing.
+        while (at + 1 < text.length && !LINE_BREAKS.has(text[at + 1] as string)) at += 1
+        continue
+      }
+      if ((character === '"' || character === "'") && startsValue(text, at)) quote = character
+      continue
+    }
+    inside[at] = 1
+    if (quote === '"' && character === '\\') {
+      inside[at + 1] = 1
+      at += 1
+    } else if (character === quote) {
+      if (quote === "'" && text[at + 1] === "'") {
+        inside[at + 1] = 1
+        at += 1
+      } else quote = ''
+    }
+  }
+  return inside
+}
+
+/**
+ * The pieces of the text, each with its place; with `hasComments`, a comment (from a `#` that follows a space or a line break, to the end of its line) has none. Brackets and braces that stand inside a quoted string, and its line breaks, are not counted; a place is compared with another only by how much deeper it is.
+ */
+function tokensOf(text: string, hasComments: boolean, knowsQuotes = true): Pieces {
+  const tokens: string[] = []
+  const places: Place[] = []
+  const quoted = knowsQuotes ? quotedAt(text) : new Uint8Array(text.length)
+  let start = -1
+  let lineStart = 0
+  let indent = -1
+  let depth = 0
+  let isItem = false
+  let startPlace: Place = { indent: 0, depth: 0, isItem: false }
+  for (let at = 0; at <= text.length; at += 1) {
+    const character = text[at]
+    const isQuoted = quoted[at] === 1
+    if (!isQuoted && character !== undefined && LINE_BREAKS.has(character)) {
+      lineStart = at + 1
+      indent = -1
+    } else if (character !== undefined && character !== ' ' && character !== '\t' && indent === -1) {
+      indent = at - lineStart
+      isItem = character === '-' && /\s/.test(text[at + 1] as string)
+    }
+    if (!isQuoted && (character === '{' || character === '[')) depth += 1
+    else if (!isQuoted && (character === '}' || character === ']')) depth -= 1
+    if (at === text.length || SEPARATORS.has(character as string)) {
+      if (start !== -1) {
+        tokens.push(text.slice(start, at))
+        places.push(startPlace)
+      }
+      start = -1
+    } else if (start === -1) {
+      if (hasComments && !isQuoted && character === '#' && (at === 0 || /\s/.test(text[at - 1] as string))) {
+        const end = text.slice(at).search(/[\r\n\u0085\u2028\u2029]/)
+        at = end === -1 ? text.length : at + end
+        if (end !== -1) {
+          lineStart = at + 1
+          indent = -1
+        }
+      } else {
+        start = at
+        startPlace = { indent, depth, isItem }
+      }
+    }
+  }
+  return { tokens, places }
+}
+
 /** The keys whose value is a map of names to paths. */
 const MAP_KEYS = new Set(['additional_contexts'])
 
@@ -116,10 +200,13 @@ const startsAPath = (piece: string): boolean => /^[/~.$]/.test(piece) && piece !
 type Found = { readonly paths: Set<string>; readonly files: Set<string>; readonly softFiles: Set<string> }
 type Next = 'path' | 'soft-file' | 'hard-file' | null
 
-function scanTokens(tokens: readonly string[], found: Found, isPlain: boolean): void {
+function scanTokens({ tokens, places }: Pieces, found: Found, isPlain: boolean): void {
   let next: Next = null
   let scope: Next = null
   let isMap = false
+  let mapPlace: Place = { indent: 0, depth: 0, isItem: false }
+  /** Whether the piece stands inside the value of the map: on a line indented deeper than the line of its key, on an item of a list level with it, or inside brackets or braces that the key's value opened. */
+  const isInMap = (place: Place): boolean => place.indent > mapPlace.indent || place.depth > mapPlace.depth || (place.isItem && place.indent === mapPlace.indent)
   let isInInclude = false
   let isInExtends = false
   const addPieces = (pieces: readonly string[]): void =>
@@ -133,8 +220,12 @@ function scanTokens(tokens: readonly string[], found: Found, isPlain: boolean): 
     const isKey = token.endsWith(':') || (!isPlain && tokens[at + 1] === ':')
     const name = (token.endsWith(':') ? token.slice(0, -1) : token).toLowerCase()
     const isNamed = PATH_KEYS.has(name) || FILE_KEYS.has(name) || name === 'extends' || name === 'project_directory'
-    if (isKey && isMap && !isNamed && !COMPOSE_KEYS.has(name)) return
-    if (isKey || (isNamed && !token.includes(':'))) {
+    // A key inside the map of paths is the name of an entry, whatever it is spelled like and whatever key of a service it shares its spelling with; the first key outside it ends the map.
+    if (isKey && isMap) {
+      if (isInMap(places[at] as Place)) return
+    }
+    // A word inside the map that is spelled like a key of a path (an item `extends=holder` of the list form) is a piece of an entry, not a key.
+    if (isKey || (isNamed && !token.includes(':') && !(isMap && isInMap(places[at] as Place)))) {
       // A key says that the next piece is a path or a file; a key that no such piece belongs to ends the block of `include` or `extends` that it stands in.
       if (!['path', 'file', 'project_directory', 'env_file', 'service', 'required'].includes(name)) {
         isInInclude = name === 'include'
@@ -144,6 +235,7 @@ function scanTokens(tokens: readonly string[], found: Found, isPlain: boolean): 
       // The pieces after a key of a path are paths up to the next key, as are those of a map of paths (`additional_contexts`) up to a key of a service.
       scope = !isPlain && next === 'path' ? 'path' : null
       isMap = scope === 'path' && MAP_KEYS.has(name)
+      if (isMap) mapPlace = places[at] as Place
       return
     }
     const pieces = token.split(':')
@@ -163,6 +255,8 @@ function scanTokens(tokens: readonly string[], found: Found, isPlain: boolean): 
 function scanText(text: string, found: Found): void {
   scanTokens(tokensOf(text, false), found, true)
   scanTokens(tokensOf(text, true), found, false)
+  // Once more with no quote known: one that stands alone in a plain text or in a block of text would make the rest of the file a quoted string.
+  scanTokens(tokensOf(text, true, false), found, false)
 }
 
 /** The paths and the files that a file of services names, with the variables that are known replaced. */
