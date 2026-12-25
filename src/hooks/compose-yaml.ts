@@ -22,7 +22,7 @@ export const MOST_PATHS = 4000
 const PATH_KEYS = new Set(['source', 'src', 'file', 'context', 'device', 'path', 'env_file', 'build', 'dockerfile', 'label_file', 'ssh', 'cache_from', 'cache_to', 'additional_contexts'])
 /** The keys whose value is another file of services, or a file that may be one. */
 const FILE_KEYS = new Set(['file', 'path', 'include'])
-const SEPARATORS = new Set([' ', '\t', '\n', '\r', '"', "'", '`', ',', '[', ']', '{', '}', '=', '|', ';', '(', ')', '<', '>'])
+const SEPARATORS = new Set([' ', '\t', '\n', '\r', '\u0085', '\u2028', '\u2029', '"', "'", '`', ',', '[', ']', '{', '}', '=', '|', ';', '(', ')', '<', '>'])
 const isYaml = (piece: string): boolean => /\.ya?ml$/i.test(piece)
 
 const ESCAPES: Readonly<Record<string, string>> = { n: '\n', t: '\t', r: '\r', '0': '\u0000', '/': '/', '\\': '\\', '"': '"', "'": "'", ' ': ' ' }
@@ -88,33 +88,52 @@ export function interpolated(text: string, env: ReadonlyMap<string, string>, dep
   return out.join('')
 }
 
-function tokensOf(text: string): readonly string[] {
+/** The pieces of the text; with `hasComments`, a comment (from a `#` that follows a space or a line break, to the end of its line) has none. */
+function tokensOf(text: string, hasComments: boolean): readonly string[] {
   const tokens: string[] = []
   let start = -1
   for (let at = 0; at <= text.length; at += 1) {
     if (at === text.length || SEPARATORS.has(text[at] as string)) {
       if (start !== -1) tokens.push(text.slice(start, at))
       start = -1
-    } else if (start === -1) start = at
+    } else if (start === -1) {
+      if (hasComments && text[at] === '#' && (at === 0 || /\s/.test(text[at - 1] as string))) {
+        const end = text.slice(at).search(/[\r\n\u0085\u2028\u2029]/)
+        at = end === -1 ? text.length : at + end
+      } else start = at
+    }
   }
   return tokens
 }
+
+/** The keys that end a map of paths (`additional_contexts`): the names of the other keys of a service and of a build. */
+const COMPOSE_KEYS = new Set(['image', 'volumes', 'ports', 'environment', 'command', 'entrypoint', 'depends_on', 'networks', 'secrets', 'configs', 'services', 'build', 'context', 'dockerfile', 'args', 'target', 'labels', 'restart', 'profiles', 'container_name', 'env_file', 'healthcheck', 'deploy', 'platforms', 'tags', 'cache_from', 'cache_to', 'extra_hosts', 'working_dir', 'user', 'privileged', 'ulimits', 'network', 'pull_policy', 'ssh', 'hostname', 'expose', 'links', 'logging', 'tmpfs', 'devices'])
+/** The keys whose value is a map of names to paths. */
+const MAP_KEYS = new Set(['additional_contexts'])
 
 const startsAPath = (piece: string): boolean => /^[/~.$]/.test(piece) && piece !== '$' && !/^\.{3,}$/.test(piece)
 
 type Found = { readonly paths: Set<string>; readonly files: Set<string>; readonly softFiles: Set<string> }
 type Next = 'path' | 'soft-file' | 'hard-file' | null
 
-function scanTokens(tokens: readonly string[], found: Found): void {
+function scanTokens(tokens: readonly string[], found: Found, isPlain: boolean): void {
   let next: Next = null
+  let scope: Next = null
+  let isMap = false
   let isInInclude = false
   let isInExtends = false
+  const addPieces = (pieces: readonly string[]): void =>
+    pieces.forEach((piece, place) => {
+      if (startsAPath(piece) && (piece !== '/' || (place === 0 && pieces.length > 1))) found.paths.add(piece)
+      if (isYaml(piece) && !found.files.has(piece)) found.softFiles.add(piece)
+    })
   tokens.forEach((token, at) => {
     if (at % 2048 === 0) checkTime()
     if (token === ':' || token === '-' || token.includes('://')) return
-    const isKey = token.endsWith(':')
-    const name = (isKey ? token.slice(0, -1) : token).toLowerCase()
+    const isKey = token.endsWith(':') || (!isPlain && tokens[at + 1] === ':')
+    const name = (token.endsWith(':') ? token.slice(0, -1) : token).toLowerCase()
     const isNamed = PATH_KEYS.has(name) || FILE_KEYS.has(name) || name === 'extends' || name === 'project_directory'
+    if (isKey && isMap && !isNamed && !COMPOSE_KEYS.has(name)) return
     if (isKey || (isNamed && !token.includes(':'))) {
       // A key says that the next piece is a path or a file; a key that no such piece belongs to ends the block of `include` or `extends` that it stands in.
       if (!['path', 'file', 'project_directory', 'env_file', 'service', 'required'].includes(name)) {
@@ -122,28 +141,34 @@ function scanTokens(tokens: readonly string[], found: Found): void {
         isInExtends = name === 'extends'
       }
       next = name === 'include' || (name === 'file' && isInExtends) || (name === 'path' && isInInclude) ? 'hard-file' : name === 'file' || name === 'path' ? 'soft-file' : PATH_KEYS.has(name) || name === 'project_directory' ? 'path' : null
+      // The pieces after a key of a path are paths up to the next key, as are those of a map of paths (`additional_contexts`) up to a key of a service.
+      scope = !isPlain && next === 'path' ? 'path' : null
+      isMap = scope === 'path' && MAP_KEYS.has(name)
       return
     }
     const pieces = token.split(':')
     const host = pieces[0] as string
-    const kind: Next = next ?? (isInInclude ? 'hard-file' : null)
+    const kind: Next = next ?? scope ?? (isInInclude ? 'hard-file' : null)
     if (host !== '' && kind !== null) {
       found.paths.add(host)
       if (kind === 'hard-file') found.files.add(host)
       else if (kind === 'soft-file') found.softFiles.add(host)
     }
     next = null
-    pieces.forEach((piece, place) => {
-      if (startsAPath(piece) && (piece !== '/' || (place === 0 && pieces.length > 1))) found.paths.add(piece)
-      if (isYaml(piece) && !found.files.has(piece)) found.softFiles.add(piece)
-    })
+    addPieces(pieces)
   })
+}
+
+/** Reads the text twice: first with every word taken as it stands, as a hash mark in a quoted text starts no comment, then without its comments, which stand between a key and its value without being it, so that the words after them are told. */
+function scanText(text: string, found: Found): void {
+  scanTokens(tokensOf(text, false), found, true)
+  scanTokens(tokensOf(text, true), found, false)
 }
 
 /** The paths and the files that a file of services names, with the variables that are known replaced. */
 export function scanCompose(text: string, env: ReadonlyMap<string, string> = new Map()): Scanned {
   const found: Found = { paths: new Set(), files: new Set(), softFiles: new Set() }
-  scanTokens(tokensOf(interpolated(text, env)), found)
-  if (text.includes('\\')) scanTokens(tokensOf(interpolated(decoded(text), env)), found)
+  scanText(interpolated(text, env), found)
+  if (text.includes('\\')) scanText(interpolated(decoded(text), env), found)
   return { paths: [...found.paths], files: [...found.files], softFiles: [...found.softFiles], isTooMany: found.paths.size > MOST_PATHS }
 }
