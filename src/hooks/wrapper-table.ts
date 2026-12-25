@@ -16,6 +16,10 @@ export const WRAPPERS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
   ['stdbuf', new Set(['-i', '-o', '-e'])],
   ['setsid', new Set()],
   ['doas', new Set(['-u', '-C'])],
+  ['pkexec', new Set(['-u', '--user'])],
+  // Programs that read a file of settings and run the command behind them.
+  ['dotenv', new Set(['-e', '-v', '-p'])],
+  ['env-cmd', new Set(['-f', '--file', '-r', '--rc-file', '-e', '--environments'])],
   ['flock', new Set(['-w', '--timeout', '--wait', '-E', '--conflict-exit-code'])],
   ['chrt', new Set()],
   ['taskset', new Set(['-c', '--cpu-list'])],

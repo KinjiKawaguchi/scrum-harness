@@ -100,6 +100,9 @@ function xargsOption(word: string, next: string | undefined): { readonly length:
 /** Whether a program in front of a command runs one here: `cmake` does for one of its jobs, and does the others itself. */
 const startsACommand = (words: readonly string[], at: number): boolean => toolOf(words[at] as string) !== 'cmake' || (words[at + 1] === '-E' && words[at + 2] === 'chdir')
 
+/** Whether the option takes the word behind it unless that word starts with a dash (`dotenv -c production`). */
+const hasOptionalValue = (wrapper: string, words: readonly string[], at: number): boolean => wrapper === 'dotenv' && words[at] === '-c' && !(words[at + 1] ?? '-').startsWith('-')
+
 /** What a command is, once what runs it is taken off: the assignments in front of it, the words of the shell's syntax (`if`, `then`, `{`), `sudo`, `env`, `nohup` and the like; and which of those stood in front. */
 export function unwrap(words: readonly string[]): { readonly rest: readonly string[]; readonly wrappers: ReadonlySet<string> } {
   // The position moves along `words`, and the rest is cut out once at the end: cutting it again for each wrapper or assignment takes time that grows with the square of their number.
@@ -127,7 +130,7 @@ export function unwrap(words: readonly string[]): { readonly rest: readonly stri
         }
         if (isOfXargs && word === '-') break
         if (word.startsWith('-') && isOfXargs) start += xargsOption(word, words[from + start + 1]).length
-        else if (word.startsWith('-')) start += PAIR_OPTIONS.get(wrapper)?.has(word) === true ? 3 : valued.has(word) || takesNextByForm(wrapper, word) ? 2 : 1
+        else if (word.startsWith('-')) start += PAIR_OPTIONS.get(wrapper)?.has(word) === true ? 3 : valued.has(word) || takesNextByForm(wrapper, word) || hasOptionalValue(wrapper, words, from + start) ? 2 : 1
         else if (isAssignment(word) || (wrapper === 'timeout' && /^\d+[smhd]?$/.test(word))) start += 1
         else break
       }
