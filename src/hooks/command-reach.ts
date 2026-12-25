@@ -7,6 +7,7 @@ import { foldersItStartsIn } from './folder-paths.ts'
 import { gitCommandLines } from './git-commands.ts'
 import { transferLines, transferTexts } from './transfer-lines.ts'
 import { handsOverItsWords, optionCommandLines } from './option-programs.ts'
+import { opensPackageShell, packageLines } from './package-runners.ts'
 import { fedAt, setsInput } from './fed-input.ts'
 import { isOver, OutOfTime } from './judging-time.ts'
 import { type Aliases, aliasesOf, behindAlias, NO_ALIASES } from './line-aliases.ts'
@@ -460,7 +461,7 @@ function handedOn(command: SimpleCommand, depth: number, aliases: Aliases = NO_A
   if (!TEXT_TOOLS.has(basename(words[0] ?? '')) && words.some((word, index) => index > 0 && (word === 'source' || word === '.') && isInputFile(words[index + 1] ?? ''))) return [...viaEnv, UNREAD]
   const opened = commandOpened(words)
   const inputs = [...(command.inputs ?? []), ...(command.heredocs ?? [])]
-  const lines = [...[...optionCommandLines(name, arguments_, GUARDED_PROGRAMS), ...transferLines(name, [...transferTexts(name, arguments_), ...inputs]), ...linesTypedBy(words, inputs), ...linesOfTerminal(words), ...linesOfEditor(words, inputs)].flatMap(inner), ...(opened === null ? [] : again([{ words: opened, redirects: [] }]))]
+  const lines = [...[...optionCommandLines(name, arguments_, GUARDED_PROGRAMS), ...transferLines(name, [...transferTexts(name, arguments_), ...inputs]), ...linesTypedBy(words, inputs), ...linesOfTerminal(words), ...linesOfEditor(words, inputs)].flatMap(inner), ...packageLines(name, arguments_).flatMap(innerOf), ...(opensPackageShell(name, arguments_) ? [UNREAD] : []), ...(opened === null ? [] : again([{ words: opened, redirects: [] }]))]
   const behind = behindUnknown(command, words)
   const read = again(behind)
   const isOnlyNamed = behind.some((one) => one.isOnlyNamed === true)
