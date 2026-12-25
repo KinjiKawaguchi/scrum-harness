@@ -152,6 +152,7 @@ export function ledByOptions(folder: string | null, given: readonly string[], cu
 
 /** The file that an address names (`file:/path`, `file:///path`, `file://localhost/path`, with `%2e` for a letter), or the word as it is. */
 export function fileOfAddress(word: string): string {
-  const path = /^file:(?:\/\/[^/$]*)?([/$].*)$/si.exec(word)?.[1]
+  // `fileb://` is the form that some command lines give for a file of bytes; a home folder may stand behind the slashes.
+  const path = /^fileb?:\/\/(~(?:\/.*)?)$/si.exec(word)?.[1] ?? /^file:(?:\/\/[^/$]*)?([/$].*)$/si.exec(word)?.[1]
   return path?.replace(/%([0-9a-f]{2})/gi, (_, code: string) => String.fromCharCode(Number.parseInt(code, 16))) ?? word
 }

@@ -1,4 +1,5 @@
 import { onDisk } from './disk-names.ts'
+import { handedPathLines, parameterLines } from './handed-paths.ts'
 import { toolOf } from './tool-names.ts'
 
 /**
@@ -42,6 +43,10 @@ const LINE_OPTIONS: ReadonlyMap<string, readonly string[]> = new Map([
   ['scp', ['-S']],
   ['sftp', ['-S']],
   ['fc', ['-e']],
+  // The command that runs on the other machine, which the guard reads as it reads one that runs here.
+  ['vagrant', ['-c', '--command']],
+  ['gcloud', ['--command']],
+  ['az', ['--scripts']],
 ])
 
 /** The programs that read `-o setting`, where the settings that hold a command line are the ones that matter. */
@@ -144,5 +149,5 @@ export function optionCommandLines(name: string, arguments_: readonly string[], 
   const fromAssignments = program === 'make' ? arguments_.filter((word) => word.startsWith('SHELL=')).flatMap((word) => guardedWordsIn(word.slice('SHELL='.length), guarded)) : []
   const fromAlias = program === 'gh' ? ghAliasLines(arguments_) : []
   const fromCode = CODE_PROGRAMS.has(program) ? arguments_.flatMap((word) => guardedWordsIn(word, guarded)) : []
-  return [...fromOptions, ...fromSettings, ...fromRemote, ...fromAssignments, ...fromAlias, ...fromCode]
+  return [...fromOptions, ...fromSettings, ...fromRemote, ...fromAssignments, ...fromAlias, ...fromCode, ...handedPathLines(name, arguments_), ...parameterLines(name, arguments_)]
 }
