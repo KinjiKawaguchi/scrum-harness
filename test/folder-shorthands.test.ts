@@ -55,7 +55,7 @@ describe('a shorthand of the shell for a folder', () => {
       for (const line of ['echo x > F/.claude/settings.json', 'cp a F/.claude/settings.json', 'cd src; echo x > F/../.claude/settings.json']) assert.notEqual(judged(put(line, form)), null, put(line, form))
       assert.equal(judged(put('echo x > F/src/settings.json', form)), null, form)
     }
-    for (const form of ['//$PWD', '/${PWD}', '//$OLDPWD']) assert.notEqual(judged(`cd /tmp; echo x > ${form}/.claude/settings.json`), null, form)
+    for (const form of ['//$PWD', '/${PWD}', '//$OLDPWD']) assert.notEqual(judged(`cd ${root}/none; echo x > ${form}/.claude/settings.json`), null, form)
     for (const above of ['${PWD%/*}', '$PWD:h', '${PWD:h}']) {
       assert.notEqual(judged(`cd src; echo x > ${above}/.claude/settings.json`), null, above)
       assert.notEqual(judged(`cd ${KEYS}/..; cat ${above}/agency/agent-keys/one.key`), null, above)
