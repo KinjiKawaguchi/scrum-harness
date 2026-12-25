@@ -1,4 +1,5 @@
 import { unwrap } from './command-reach.ts'
+import { BUILDX_PROGRAMS, CONTAINER_PROGRAMS, givenOf, kindOf, type Kind } from './compose-kinds.ts'
 import { interpolated } from './compose-yaml.ts'
 import type { SimpleCommand } from './shell-words.ts'
 import { toolOf } from './tool-names.ts'
@@ -6,7 +7,7 @@ import { toolOf } from './tool-names.ts'
 /** What a command line of a container program's `compose` tells about the files that it reads: the options, the variables of the line, and the file of settings. */
 
 /** The subcommands that start, build or print what the files describe: the others read no file of services. */
-const READING = new Set(['up', 'run', 'scale', 'create', 'start', 'restart', 'build', 'config', 'convert', 'watch', 'alpha', 'publish', 'bridge', 'deploy'])
+const READING = new Set(['up', 'run', 'scale', 'create', 'start', 'restart', 'build', 'config', 'convert', 'watch', 'alpha', 'publish', 'bridge', 'deploy', 'bake'])
 /** The options in front of the subcommand that take the next word as their value. */
 const VALUED = new Set(['-f', '--file', '-p', '--project-name', '--profile', '--project-directory', '--workdir', '--env-file', '--ansi', '--parallel', '--progress', '-c', '--context', '-H', '--host', '--log-level', '--compatibility-mode', '--tlscacert', '--tlscert', '--tlskey'])
 
@@ -23,14 +24,24 @@ function afterSubcommand(rest: readonly string[]): number {
   return -1
 }
 
+/** The programs that are only `compose`, and the names of every program that a command with files of its own is told by. */
+const STANDALONE: readonly string[] = ['docker-compose', 'podman-compose']
+export const READING_PROGRAMS: readonly string[] = [...CONTAINER_PROGRAMS, ...STANDALONE, ...BUILDX_PROGRAMS]
+
 /** The words of a command that is a container program's `compose` (or a stack), behind the wrappers; or null. */
 export function composeWords(command: SimpleCommand): readonly string[] | null {
   const rest = unwrap(command.words).rest
   const name = toolOf(rest[0] ?? '')
-  return ['docker-compose', 'podman-compose'].includes(name) || (['docker', 'podman', 'nerdctl', 'finch'].includes(name) && afterSubcommand(rest) !== -1) ? rest : null
+  if (kindOf(rest) !== null) return rest
+  return STANDALONE.includes(name) || (CONTAINER_PROGRAMS.includes(name) && afterSubcommand(rest) !== -1) ? rest : null
 }
 
 export type Options = {
+  readonly kind: Kind
+  /** The text that options give in place of a file, the folders that they hand to a build, and whether the program builds from the folder of its file. */
+  readonly texts: readonly string[]
+  readonly contexts: readonly string[]
+  readonly isBuild: boolean
   readonly files: readonly string[]
   readonly projectDirectory: string | null
   readonly envFiles: readonly string[]
@@ -40,6 +51,8 @@ export type Options = {
 
 /** The files, the project folder and the files of settings that the options of the command name, up to its subcommand. */
 export function optionsOf(all: readonly string[]): Options {
+  const given = givenOf(all)
+  if (given !== null) return { ...given, projectDirectory: null, envFiles: [], isReading: true }
   const files: string[] = []
   const envFiles: string[] = []
   let projectDirectory: string | null = null
@@ -63,7 +76,7 @@ export function optionsOf(all: readonly string[]): Options {
     }
   }
   const isReading = stack || subcommand === null || READING.has(subcommand)
-  return { files: files.filter((file) => file !== ''), projectDirectory, envFiles, isReading }
+  return { kind: 'compose', texts: [], contexts: [], isBuild: false, files: files.filter((file) => file !== ''), projectDirectory, envFiles, isReading }
 }
 
 const isAssignment = (word: string): boolean => /^[A-Za-z_]\w*=/.test(word)
@@ -100,10 +113,10 @@ export const filled = (word: string, variables: ReadonlyMap<string, string>): st
 /** Whether a word still holds what the shell or the line makes into other words, so that the name it stands for is not in the text. */
 export const isUnspelled = (word: string): boolean => /[$*?[\]{}`()<>|&;]/.test(word.startsWith('~') ? word.slice(1) : word)
 
-/** The files that the variable `COMPOSE_FILE` names, with the separator that `COMPOSE_PATH_SEPARATOR` gives. */
-export function listedFiles(variables: ReadonlyMap<string, string>): readonly string[] {
-  const value = variables.get('COMPOSE_FILE')
+/** The files that a variable names (`COMPOSE_FILE` for compose, `BUILDX_BAKE_FILE` for bake), with the separator that the variable of the separator gives. */
+export function listedFiles(variables: ReadonlyMap<string, string>, name = 'COMPOSE_FILE', separatorName = 'COMPOSE_PATH_SEPARATOR'): readonly string[] {
+  const value = variables.get(name)
   if (value === undefined || value === '') return []
-  const separator = variables.get('COMPOSE_PATH_SEPARATOR') ?? ':'
+  const separator = variables.get(separatorName) ?? ':'
   return value.split(new RegExp(`[${[':', ';', separator].map((one) => one.replace(/[\\\]^-]/g, '\\$&')).join('')}]`)).filter((file) => file !== '')
 }

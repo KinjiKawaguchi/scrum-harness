@@ -3,6 +3,7 @@ import { homedir } from 'node:os'
 import { unwrap } from './command-reach.ts'
 import { toolOf } from './tool-names.ts'
 import { basename, dirname, join, resolve } from 'node:path'
+import { isRemote } from './compose-kinds.ts'
 import { composeWords, filled, isUnspelled, listedFiles, optionsOf, variablesOfFile, variablesOfLine, type Options } from './compose-options.ts'
 import { buildsReason, isSettingsFile, writesReason, REASON_WRITES } from './compose-writes.ts'
 import { MOST_PATHS, scanCompose } from './compose-yaml.ts'
@@ -49,10 +50,13 @@ const REASON_UNREAD = 'a file of services that a command reads is too large, too
 
 const absolute = (path: string, base: string): string => (path.startsWith('~') ? resolve(homedir(), path.slice(2)) : resolve(base, path))
 
+const BAKE_NAMES = [...DEFAULT_NAMES, ...OVERRIDE_NAMES, 'docker-bake.json', 'docker-bake.override.json', 'docker-bake.hcl', 'docker-bake.override.hcl']
+
 type Place = { readonly files: readonly string[]; readonly project: string; readonly variables: ReadonlyMap<string, string> }
 
 /** The files that the command reads in a folder, the folder that is the project, and the variables that are set: from the options, the line, the files of settings, or the file that the program looks for. */
 function placeIn(folder: string, options: Options, fromLine: ReadonlyMap<string, string>, read: Reader): Place | 'refused' {
+  if (options.kind !== 'compose') return placeOfOwnFiles(folder, options, fromLine, read)
   const named = options.files.map((file) => filled(file, fromLine))
   const given = [...named.filter((file) => file !== '-'), ...options.envFiles.map((file) => filled(file, fromLine)), ...(options.projectDirectory === null ? [] : [filled(options.projectDirectory, fromLine)])]
   if (given.some(isUnspelled)) return 'refused'
@@ -80,6 +84,22 @@ function placeIn(folder: string, options: Options, fromLine: ReadonlyMap<string,
     }
     if (dirname(dir) === dir) return { files: [], project, variables }
   }
+}
+
+/** The files that a `kube play` or `bake` command reads: the ones it names, or for `bake` those that it looks for in the folder (all of them, as it reads each that is there). */
+function placeOfOwnFiles(folder: string, options: Options, fromLine: ReadonlyMap<string, string>, read: Reader): Place | 'refused' {
+  const named = options.files.map((file) => filled(file, fromLine))
+  const listed = options.kind === 'bake' && named.length === 0 ? listedFiles(fromLine, 'BUILDX_BAKE_FILE', 'BUILDX_BAKE_PATH_SEPARATOR') : []
+  if ([...named, ...listed].some((file) => file !== '-' && !isRemote(file) && isUnspelled(file))) return 'refused'
+  const files = named.length > 0 || options.kind === 'kube' ? named : listed.length > 0 ? listed : BAKE_NAMES.filter((name) => read(resolve(folder, name)) !== 'missing')
+  return { files: files.filter((file) => !isRemote(file)).map((file) => (file === '-' ? file : absolute(file, folder))), project: folder, variables: fromLine }
+}
+
+/** The folders that the options of a command hand to a build: the one named, and for a pod built from the folder of its file, that folder. Null where one is not spelled. */
+function handedFolders(options: Options, place: Place, folder: string, fromLine: ReadonlyMap<string, string>): readonly string[] | null {
+  const named = options.contexts.map((context) => filled(context, fromLine))
+  if (named.some(isUnspelled)) return null
+  return [...named.map((context) => absolute(context, folder)), ...(options.isBuild ? place.files.filter((file) => file !== '-').map((file) => dirname(file)) : [])]
 }
 
 type Walk = { readonly read: Reader; readonly softRead: Reader; readonly project: string; readonly variables: ReadonlyMap<string, string>; readonly seen: Set<string>; readonly soft: Set<string>; readonly lines: Set<string> }
@@ -193,6 +213,10 @@ export function composeReason(commands: readonly SimpleCommand[], foldersOf: Rea
         if (source === 'refused') return REASON_UNREAD
         if (source !== 'missing' && walk(source.text, dirname(file), 0, w) === 'refused') return REASON_UNREAD
       }
+      const handed = handedFolders(options, place, folder, here)
+      if (handed === null) return REASON_UNREAD
+      for (const one of handed) lines.add(asCopy(one))
+      if (options.texts.some((text) => walk(text, folder, 0, w) === 'refused')) return REASON_UNREAD
       if (place.files.includes('-')) {
         const own = [...(command.heredocs ?? [])]
         if (own.length === 0 && (command.inputs ?? []).length === 0) return REASON_PIPE
