@@ -415,6 +415,8 @@ describe('the calls of the owner rule, in a team that has it', () => {
     `echo one\ngh\tpr\tcreate -t t -b "${body}"`,
     `/usr/bin/gh pr create -t t -b "${body}"`,
   ]
+  // `GH` is `gh` only where the disk takes a name in any case; elsewhere it is another program, which the rule does not hold.
+  const isHeld = (command: string): boolean => !command.startsWith('GH ') || ['darwin', 'win32'].includes(process.platform)
   const judged = (command: string, config: Config): string | undefined => {
     const home = mkdtempSync(join(tmpdir(), 'scrum-entry-owner-'))
     const deps: HookDeps = {
@@ -430,7 +432,7 @@ describe('the calls of the owner rule, in a team that has it', () => {
       const { ran } = entry(patternsOf(config))
       for (const command of [...calls('Owner of this change: SWE1'), ...calls('Why')]) assert.equal(ran(command), true, command)
       for (const command of calls('Owner of this change: SWE1')) assert.equal(judged(command, config), undefined, command)
-      for (const command of calls('Why')) assert.equal(judged(command, config), 'deny', command)
+      for (const command of calls('Why')) assert.equal(judged(command, config), isHeld(command) ? 'deny' : undefined, command)
     })
   }
 
