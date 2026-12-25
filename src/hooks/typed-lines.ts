@@ -9,9 +9,9 @@ import type { SimpleCommand } from './shell-words.ts'
  */
 
 /** Programs of one kind: a multiplexer with commands and names for keys, and those that take a text behind a word of their own. */
-const MULTIPLEXERS = new Set(['tmux', 'tmate', 'byobu', 'psmux'])
+export const MULTIPLEXERS = new Set(['tmux', 'tmate', 'byobu', 'psmux'])
 /** The word behind which each of the others takes the text that it types. */
-const TYPES_BEHIND: ReadonlyMap<string, RegExp> = new Map([
+export const TYPES_BEHIND: ReadonlyMap<string, RegExp> = new Map([
   ['screen', /^(?:stuff|register)$/],
   ['zellij', /^write(?:-chars)?$/],
   ['wezterm', /^send-text$/],
@@ -26,7 +26,7 @@ const TYPES_BEHIND: ReadonlyMap<string, RegExp> = new Map([
 /** Those that put a blank between the words that they type; the others type them one behind the other. */
 const TYPES_BLANKS = new Set(['kitty', 'kitten', 'ttyecho'])
 /** Those that type what stands on their input or in a file: the line does not show that text. */
-const TYPES_ITS_INPUT = new Set(['dtach', 'dotool'])
+export const TYPES_ITS_INPUT = new Set(['dtach', 'dotool'])
 
 /** Whether a word is the name of such a program. */
 export const typesInto = (word: string): boolean => { const name = nameOf(word); return MULTIPLEXERS.has(name) || TYPES_BEHIND.has(name) || TYPES_ITS_INPUT.has(name) }

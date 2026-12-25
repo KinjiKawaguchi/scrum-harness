@@ -131,7 +131,7 @@ function identityOf(p: Paths, input: Record<string, unknown>, now: Date, config:
 /** The words the hook script of `bin/scrum` asks node about are kept up to date; a file that cannot be written is recorded, and does not change what the hook decides. */
 function keepShellPatterns(p: Paths, config: Config, ports: Ports): void {
   try {
-    writeShellPatterns(p, config, ports.actions)
+    writeShellPatterns(p, config, ports)
   } catch (error) {
     logError(p, 'shell patterns', error)
   }
@@ -314,7 +314,7 @@ async function main(argv: readonly string[]): Promise<number> {
   if ('error' in built) return reportPortsError(p, command, built.error)
   const { ports } = built
   if (command === 'runtime') return runRuntimeCommand(p, config, ports)
-  if (config !== null && ports !== null) writeShellPatterns(p, config, ports.actions)
+  if (config !== null && ports !== null) writeShellPatterns(p, config, ports)
   const needConfig = (run: (config: Config, ports: Ports) => string) =>
     print(config === null || ports === null ? `There is no configuration, or a value is missing: ${configPath()} (copy config.example.json and edit it)` : run(config, ports))
   switch (command) {

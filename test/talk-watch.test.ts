@@ -115,10 +115,10 @@ describe('how long a watch lives while messages are on', () => {
   it('starts a member\'s watch from the shell when messages are on, even with dispatch off', () => {
     const p = paths(mkdtempSync(join(tmpdir(), 'scrum-patterns-')))
     const off = { ...baseConfig, dispatch: undefined } as Config
-    writeShellPatterns(p, off, bashActionReader(off))
+    writeShellPatterns(p, off, { actions: bashActionReader(off) })
     assert.equal(readFileSync(p.shellPatterns, 'utf8').split('\n')[2], '0')
     const messages = { ...off, runtime: on.runtime } as Config
-    writeShellPatterns(p, messages, bashActionReader(messages))
+    writeShellPatterns(p, messages, { actions: bashActionReader(messages) })
     assert.equal(readFileSync(p.shellPatterns, 'utf8').split('\n')[2], '1')
   })
 })

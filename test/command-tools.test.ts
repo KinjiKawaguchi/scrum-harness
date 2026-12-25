@@ -103,7 +103,7 @@ describe('the tools that take a command line', () => {
       mkdirSync(state, { recursive: true })
       const team = { ...base, mergeNotice: raw.mergeNotice }
       writeFileSync(join(state, 'config.json'), JSON.stringify(team))
-      writeShellPatterns(paths(state), parseConfig(team) as Config, bashActionReader(base))
+      writeShellPatterns(paths(state), parseConfig(team) as Config, { actions: bashActionReader(base) })
       const answer = (command: string): string => {
         const env = { PATH: `${dirname(process.execPath)}:/usr/bin:/bin`, HOME: home, SCRUM_STATE_DIR: state, SCRUM_NAME: 'SWE1' }
         const input = JSON.stringify({ session_id: 'sid-1', cwd: home, tool_name: tool, tool_input: { command }, tool_use_id: 't' })
@@ -139,6 +139,12 @@ describe('the tools that take a command line', () => {
   it('are told from a tool whose `command` is the text of a patch: what a line of the patch says is not judged as a command', () => {
     const patch = (line: string): string => ['*** Begin Patch', '*** Update File: src/notes.ts', '@@', '-const old = 1', '+const text = `a ${name.map((one) => `${one}`)} b', ` ${line}`, '*** End Patch'].join('\n')
     for (const [guard, name, command] of REFUSED) assert.equal(refusal(name, 'apply_patch', { command: patch(command) }), null, guard)
+  })
+
+  it('are refused when their command is not a string, and are let through in a session outside the team', () => {
+    for (const tool of TOOLS) for (const command of [['ls'], [], { line: 'ls' }, 5, true, null]) assert.match(refusal('SWE1', tool, { command }) ?? '', /its command is not a string/, `${tool} ${JSON.stringify(command)}`)
+    assert.equal(refusal('SWE1', UNLISTED, { command: ['ls'] }), null, 'a tool that is not known to run a line')
+    assert.equal(handleHook('PreToolUse', { session_id: 's', cwd: ROOT, tool_name: 'Bash', tool_input: { command: ['ls'] } }, { ...deps('SWE1'), identity: null }).stdout, undefined)
   })
 
   it('carry a command only when it is a string', () => {

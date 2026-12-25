@@ -92,7 +92,7 @@ describe('optional values of parseConfig', () => {
 describe('writeShellPatterns', async () => {
   const { writeShellPatterns } = await import('../src/cli-commands.ts')
   const { bashActionReader } = await import('../src/adapters/github/action-reader.ts')
-  const write = (p: ReturnType<typeof paths>, candidate: typeof config) => writeShellPatterns(p, candidate, bashActionReader(candidate))
+  const write = (p: ReturnType<typeof paths>, candidate: typeof config) => writeShellPatterns(p, candidate, { actions: bashActionReader(candidate) })
 
   it('writes the patterns that bin/scrum reads, post on line 1 and pre on line 2', () => {
     const p = paths(mkdtempSync(join(tmpdir(), 'scrum-patterns-')))

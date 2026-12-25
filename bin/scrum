@@ -151,12 +151,17 @@ talk_queued() { [ -e "$STATE/talk/queued" ] && [ -n "$(find "$STATE/talk/queued"
 # an agent from while the owner's messages are on: the runtime command and socket, a command of the agency CLI that signs, the harness's configuration, and its
 # message store. Node decides; this only keeps it from starting for the calls that have nothing to do with them.
 # The pattern is loose on purpose (a tab, a quote or a `$(...)` in a command all reach node, which reads the command as it is meant) and is only used while the
-# owner's messages are on (line 7 of shell-patterns).
+# team keeps its agents from them (line 7 of shell-patterns). In any case, since the folders of a Mac are found by a name in any case.
 SELF_GUARD_PATTERN='shell-patterns|\.claude|scrum|runtime|\.so|decide|device-(add|remove)|root-(rotate|recover)|config\.json|/talk|talk/(messages|inbox|agent-messages|agent-inbox|definitions|awaiting|feed|queued)|SCRUM_STATE_DIR|(^|[^a-zA-Z])(g?ln|link)([^a-zA-Z]|$)'
 # What can write a word of a command so that the patterns above do not see it, and node reads as it is meant: a variable or a substitution (`$`, a backtick), a quote or a
 # backslash inside a word, a glob or a brace. The command is not read here: a text cannot be out-read against the shell, so a command with any of them is asked, whatever
 # its words are. The quote and backslash are looked at in the JSON the hook is given, where a real backslash is `\\` and a real double quote is `\"`; `\n` and the like are not.
 HIDING_QUOTE='(^|[^\\])[A-Za-z0-9_./=:@%+,-](['\'']|\\")([A-Za-z0-9_./=:@%+,-]|['\'']|\\"|\\\\)|(['\'']['\'']|\\"\\")[A-Za-z0-9_./=:@%+,-]'
+# What can run a line that it is handed, or a file: a shell, `source` and `.`, a program that is put in front of another or starts a shell, one that types into a window, an editor, an
+# interpreter, a variable set for a program, an option that names a program, and what makes a shell read words otherwise. The guard refuses a line of these that it cannot read to every session of
+# the team, so node is asked about them whether or not the owner's messages are on. Only the names are looked for, in any case and in any place; node tells what they are.
+# (test/hook-entry-lines.test.ts holds this to the lists of the guard.)
+RUNS_LINES='(^|[^A-Za-z0-9_]|\\[nrt])((ba|z|da|k|c|tc|fi|rba|a|mk|rz)?sh|source|eval|exec(dir)?|ok(dir)?|command|builtin|coproc|alias|autoload|trap|env|g?xargs|sudo|doas|pkexec|su|runuser|newgrp|sg|login|nice|timeout|nohup|time|stdbuf|setsid|flock|chrt|taskset|ionice|unbuffer|(g|gnu|u)?chroot|nsenter|unshare|setpriv|setarch|runcon|cpulimit|chpst|eatmydata|catchsegv|busybox|toybox|coreutils|setuidgid|envuidgid|envdir|pgrphack|setlock|softlimit|proot|bwrap|ssh|slogin|rsh|mosh|autossh|sshpass|caffeinate|arch|strace|fakeroot|systemd-run|watch|entr|expect|gdb|lldb|(env_)?parallel|parset|sem|at|batch|crontab|script|screen|tmux|tmate|byobu|psmux|zellij|wezterm|kitty|kitten|xdotool|ydotool|wtype|cliclick|ttyecho|dtach|dotool|emacs|n?vim?|ex|mvim|neovide|kak|subl|sublime_text|osascript|python|node(js)?|ruby|perl|php|deno|bun|lua|rscript|[gmn]?awk|docker|podman|kubectl|nix|poetry|pipenv|npx|pnpx|uvx|dlx)[0-9.]*([^A-Za-z0-9_]|$)|(^|[^A-Za-z0-9_./~-]|\\[nrt])\.(( |\\t)+([^ |;)\\]|\\[^nrt])|[^A-Za-z0-9_./ |;)\\-]|\\[^nrt])|(^|[^A-Za-z0-9_.-]|\\[nrt])[A-Za-z_][A-Za-z0-9_]*[+]?=|--(pre|template|exec-path|compress-program|use-compress-program|to-command|checkpoint-action|rsh)([^a-z]|$)|git +-c|(^|[^A-Za-z0-9_./-]|\\[nrt])=[A-Za-z.]|[<>=][(]|[()|&>][0-9 ]*#|\\r|>[>&]*[!|]|>>&|<&[!|]|[A-Za-z0-9_./~-][(][^ )]*(e[^ )A-Za-z0-9]|[+.])'
 # Whether a PreToolUse call is asked of node. Node is asked when the call can have something to do with a guard (the patterns), or when what the call says could be
 # hiding it, about every call when the team keeps its agents from a folder of keys (line 8 of shell-patterns is anything but 0: a line can reach a folder without a word
 # that says so), and whenever what this decides by cannot be trusted: a file of patterns that is missing, unreadable, a link, not this user's, not whole, or one of the
@@ -180,14 +185,19 @@ pre_asks_node() {
   case $selfline in 1 | 0) ;; *) return 0 ;; esac
   [ "$keysline" = 0 ] || return 0
   printf '%s' "$input" | grep -Eq "$pre" && return 0
-  [ "$selfline" = 1 ] && printf '%s' "$input" | grep -Eq "$SELF_GUARD_PATTERN" && return 0
+  [ "$selfline" = 1 ] && printf '%s' "$input" | grep -Eiq "$SELF_GUARD_PATTERN" && return 0
   case $input in *'\u'[0-9a-fA-F]*) return 0 ;; esac
   case $input in
+    # Which of two is the command of the call is not told here.
+    *'"command"'*'"command"'*) return 0 ;;
     *'"command"'*)
       command=$(printf '%s' "$input" | sed -nE 's/.*"command" *: *"(([^"\\]|\\.)*)".*/\1/p' | head -n 1)
       [ -n "$command" ] || return 0
       case $command in *'$'* | *'`'* | *'\\'* | *'*'* | *'?'* | *'['* | *'{'*) return 0 ;; esac
       printf '%s' "$command" | grep -Eq "$HIDING_QUOTE" && return 0
+      # A grep that fails is no answer.
+      printf '%s' "$command" | grep -Eiq "$RUNS_LINES"
+      [ "$?" = 1 ] || return 0
       ;;
   esac
   return 1
