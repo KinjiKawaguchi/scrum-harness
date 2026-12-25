@@ -1,3 +1,4 @@
+import { fedAt } from './fed-input.ts'
 import { commandStrings, scriptWords } from './script-words.ts'
 import { toolOf } from './tool-names.ts'
 import type { SimpleCommand } from './shell-words.ts'
@@ -128,59 +129,17 @@ export function startsShellOnInput(words: readonly string[], rest: readonly stri
   return name === 'tmux' || name === 'screen' ? startsMultiplexer(name, arguments_) : startsByName(name, arguments_)
 }
 
-/** The commands that open a group, and the words of those that close one. */
-const OPENS = new Set(['{', 'if', 'while', 'until', 'for', 'select', 'case'])
-const CLOSES = new Set(['}', 'fi', 'done', 'esac'])
-const hasInput = (command: SimpleCommand): boolean => command.heredocs !== undefined || (command.inputs ?? []).some((input) => input !== '/dev/null')
-
-/** The groups that hold the command at a place, as the places of the command that opens each and of the one that closes it: a redirection on the closing command is the input of the group. */
-function groupsAround(commands: readonly SimpleCommand[], at: number): readonly { readonly open: number; readonly close: number }[] {
-  const opened: number[] = []
-  const around: { open: number; close: number }[] = []
-  commands.forEach((command, index) => {
-    const word = command.words[0] ?? ''
-    if (OPENS.has(word)) opened.push(index)
-    else if (CLOSES.has(word)) {
-      const open = opened.pop()
-      if (open !== undefined && open <= at && at <= index) around.push({ open, close: index })
-    }
-  })
-  return around
-}
-
-/** Whether a pipe stands in front of the command at a place, or of a subshell around it. Behind a subshell the pipe is that of its last command. What a substitution in its own words runs stands between the two and is passed over. */
-function isBehindPipe(commands: readonly SimpleCommand[], at: number): boolean {
-  const scope = commands[at]?.scope ?? []
-  return [...scope, ''].some((_, depth) => {
-    const around = scope.slice(0, depth)
-    const isInside = (one: SimpleCommand): boolean => around.every((name, level) => one.scope?.[level] === name)
-    const from = depth === scope.length ? at : commands.findIndex((one) => isInside(one) && one.scope?.[depth] === scope[depth])
-    return commands.slice(0, from).findLast((one) => isInside(one) && (one.scope?.[depth] ?? 'g').endsWith('g'))?.isPiped === true
-  })
-}
-
-/** Whether a subshell around the command at a place has a redirection of its input: it stands behind the subshell, as a command without words. */
-function isInFedSubshell(commands: readonly SimpleCommand[], at: number): boolean {
-  return (commands[at]?.scope ?? []).some((name, depth) => {
-    const behind = commands.slice(at + 1).find((one) => one.scope?.[depth] !== name)
-    return behind !== undefined && behind.words.length === 0 && hasInput(behind)
-  })
-}
-
-/** Whether the command at a place is given text on its input where the line says so of it: its own redirection, the pipe in front of it or of a group around it, or an `exec` that redirects the shell. */
-function isFedByTheLine(commands: readonly SimpleCommand[], at: number): boolean {
-  const command = commands[at] as SimpleCommand
-  return hasInput(command) || command.words[0] === 'coproc' || isBehindPipe(commands, at) || isInFedSubshell(commands, at) || commands.slice(0, at).some((one) => one.words[0] === 'exec' && hasInput(one)) ||
-    groupsAround(commands, at).some(({ open, close }) => commands[open - 1]?.isPiped === true || hasInput(commands[close] as SimpleCommand))
-}
+/** A parameter that holds the user's shell, or the one that runs. */
+const HOLDS_A_SHELL = /^\$(?:SHELL|BASH|0|\{(?:SHELL|BASH|0)\})$/
 
 /**
- * Whether the command at a place is a program that starts a shell and may be given text on its input. A program that a parameter names is only one where the line says of it that it is fed: it may be any
- * program, and a redirection elsewhere in the line is not its input. For the others, the redirection of a command that has the program's name among its words counts (`bash -c su <<< …`), since the program stands in a string that the shell reads.
+ * Whether the command at a place is a program that starts a shell and is given text on its input. One that a parameter names may be any program (`run() { "$@"; }`), so it is one only where
+ * it is given the text where it stands. A word that the reader takes for a command in case it names one (a path that a command is given) is no program that the line runs.
  */
 export function startsShellOnFedInput(commands: readonly SimpleCommand[], at: number, rest: readonly string[], wrappers: ReadonlySet<string>): boolean {
-  // A word that the reader takes for a command in case it names one (a path that a command is given) is no program that the line runs.
-  if ((commands[at] as SimpleCommand).isOnlyNamed === true || !startsShellOnInput((commands[at] as SimpleCommand).words, rest, wrappers)) return false
+  const command = commands[at] as SimpleCommand
+  if (command.isOnlyNamed === true || !startsShellOnInput(command.words, rest, wrappers)) return false
   const name = nameWord(rest[0] ?? '')
-  return isFedByTheLine(commands, at) || (!isNamedByVariable(name) && commands.some((one, index) => index !== at && hasInput(one) && one.words.some((word) => word.includes(name))))
+  const { inPlace, atAll } = fedAt(commands, at)
+  return isNamedByVariable(name) && !HOLDS_A_SHELL.test(name) ? inPlace : atAll
 }

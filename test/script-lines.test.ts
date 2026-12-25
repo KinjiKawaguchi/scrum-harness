@@ -101,6 +101,7 @@ describe('the parts of it', () => {
     assert.ok(lines('x = /"/\nx.doScript("a " + "b") // don\'t').includes('a b'))
     assert.ok(lines('x = /"/; x.doScript("a " + "b") // don\'t').includes('a b'))
     assert.ok(lines('x = /"/; x.doScript(`a b`)').includes('a b'))
+    assert.ok(lines('x = /"/; x.doScript("a " + "b") // "c"').includes('a b'))
     assert.ok(lines('x = /"/; y = "b"\nx.doScript("a " + "c")').includes('a c'))
     assert.ok(lines('x = /"/\ny = "a b"; x.doScript(y)').includes('a b'))
   })
