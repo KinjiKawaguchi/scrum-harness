@@ -20,7 +20,7 @@ import { inEachReading, type PlacedCommand } from './folder-shorthands.ts'
 import { temporaryFolder } from './home-values.ts'
 import { foldersAbove, movesUnseen, withMovesShown } from './hidden-moves.ts'
 import { runsInTurn } from './in-turn.ts'
-import { foldersOfOptions, hasGroupBeforeDots, hasPatternBeforeDots, isLaterPattern, ledByOptions, readingsOf, resolved } from './folder-paths.ts'
+import { foldersOfOptions, hasGroupBeforeDots, hasPatternBeforeDots, isLaterPattern, readingsOf, resolved } from './folder-paths.ts'
 import { agencySubcommand, isTextTool, mayCallBehindAName, runsRuntime, setIn, signingReason } from './guarded-calls.ts'
 import { asUnknownProgram, givenNames, linkedProgramNamed, redefinesTrustedTool, renamesGuardedProgram } from './renamed-programs.ts'
 import { hasUntoldShellInput, withInputGiven } from './given-by-input.ts'
@@ -34,7 +34,7 @@ import { changesOrRuns, isMerelyRead } from './code-reads.ts'
 import { writesByItsArguments } from './opens-otherwise.ts'
 import { namedByOption } from './option-targets.ts'
 import { namedForOutput } from './output-options.ts'
-import { cutWhereAlike, foldersToldApart } from './option-folders.ts'
+import { foldersFromStarts } from './option-folders.ts'
 import { EDITORS, toolOf } from './tool-names.ts'
 import { writtenInFront } from './front-files.ts'
 import { scriptWords } from './script-words.ts'
@@ -707,21 +707,20 @@ function bashReason(source: string, commands: readonly (PlacedCommand & ShownCom
     // A folder that an option gives (`env -C`, `git -C`, `tar -C`) is a folder the relative paths of the command may be read from, too.
     const optionFolders = foldersOfOptions(command.words)
     const wordsAndFiles = [...command.words, ...command.redirects, ...(command.inputs ?? [])]
-    const givenByOptions = optionFolders.length === 0 ? [] : [...new Set([cwd, ...every])].flatMap((folder) => {
-      // A login or a new root need not move the command (`sudo -D dir -i`, `chroot --skip-chdir /`): the options lead on from one another without it as well.
-      return [optionFolders, foldersOfOptions(command.words, false)].flatMap((folders) => {
-        const given = folders.map((one) => spelledOut(one, folder)).filter((one) => !one.includes('$'))
-        return ledByOptions(folder === UNTRACED ? null : folder, given, cutWhereAlike(given, wordsAndFiles, allGuarded()))
-      })
-    })
+    // A login or a new root need not move the command (`sudo -D dir -i`, `chroot --skip-chdir /`): the options lead on from one another without it as well.
+    const chains = optionFolders.length === 0 ? [] : [optionFolders, foldersOfOptions(command.words, false)]
+    const starts = [...new Set([cwd, ...every])].flatMap((folder) => chains.map((chain) => ({ from: folder === UNTRACED ? null : folder, given: chain.map((one) => spelledOut(one, folder)).filter((one) => !one.includes('$')) })))
+    // One folder more than can be judged says as much as all of them.
+    const most = Math.max(1, Math.floor((MOST_JUDGEMENTS - judgements) / (command.words.length + command.redirects.length)))
+    const { given, apart } = foldersFromStarts(starts, wordsAndFiles, allGuarded(), most)
     const mayStartIn = (given: readonly string[]): readonly (string | null)[] => [...new Set([cwd, ...every, ...given, ...(command.mayBeElsewhere === true ? [UNTRACED] : [])])]
-    const judgedIn = mayStartIn(foldersToldApart([...new Set(givenByOptions)], wordsAndFiles, allGuarded()))
+    const judgedIn = mayStartIn(apart)
     // The key check, the worktree check and the copy check are made in every folder the store check is: where the folder is lost they are made with none, and in the last one known.
     judgements += judgedIn.length * (command.words.length + command.redirects.length)
     if (judgedIn.length > 1 && judgements > MOST_JUDGEMENTS) return TOO_LONG
     const readFrom = [...new Set([...judgedIn, ...above])]
     const places = judgedIn.map((folder) => (folder === UNTRACED ? null : folder))
-    const unclear = isGuardedSession ? unclearLinkReason({ command, words: asWritten, places: mayStartIn(givenByOptions).map((folder) => (folder === UNTRACED ? null : folder)), scan }) : null
+    const unclear = isGuardedSession ? unclearLinkReason({ command, words: asWritten, places: mayStartIn(given).map((folder) => (folder === UNTRACED ? null : folder)), scan }) : null
     if (unclear !== null) return unclear
     const name = nameOf(words[0] ?? '')
     const { keys, project } = scope
