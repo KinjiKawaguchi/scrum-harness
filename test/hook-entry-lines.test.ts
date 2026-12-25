@@ -4,6 +4,7 @@ import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { isUnreadable, SHELLS, WRAPPERS } from '../src/hooks/command-reach.ts'
 import { LINE_EDITORS } from '../src/hooks/editor-lines.ts'
+import { TAKERS } from '../src/hooks/folders-taken.ts'
 import { UNPACKS } from '../src/hooks/output-options.ts'
 import { IN_FRONT, SSH_LIKE, STARTS_WHERE_ALONE } from '../src/hooks/shell-starters.ts'
 import { MULTIPLEXERS, TYPES_BEHIND, TYPES_ITS_INPUT } from '../src/hooks/typed-lines.ts'
@@ -13,6 +14,7 @@ const BIN = readFileSync(new URL('../bin/scrum', import.meta.url), 'utf8')
 const patternOf = (name: string): string => (new RegExp(`^${name}='(.*)'$`, 'm').exec(BIN) as RegExpExecArray)[1] as string
 const PATTERN = patternOf('RUNS_LINES')
 const WRITES_UNNAMED = patternOf('WRITES_UNNAMED')
+const TAKES_FOLDERS = patternOf('TAKES_FOLDERS')
 
 /** The commands that a pattern of bin/scrum does not find, as the hook is given them: one grep for all of them. */
 function notFound(commands: readonly string[], pattern = PATTERN): readonly string[] {
@@ -40,8 +42,9 @@ describe('the names that bin/scrum asks node about', () => {
   })
 })
 
+const inEachPlace = (name: string): readonly string[] => [name, `ls; ${name} x`, `ls\n${name}\tx`, `ls|${name}`, `(${name})`, `/usr/bin/${name} x`, `./${name} x`, `"${name}" x`, `'${name}' x`, `x ${name.toUpperCase()} y`]
+
 describe('the names that bin/scrum asks node about because they write files that a line does not name', () => {
-  const inEachPlace = (name: string): readonly string[] => [name, `ls; ${name} x`, `ls\n${name}\tx`, `ls|${name}`, `(${name})`, `/usr/bin/${name} x`, `./${name} x`, `"${name}" x`, `'${name}' x`, `x ${name.toUpperCase()} y`]
   const ofGit = [...GIT_WRITES]
 
   it('hold every tool of the guard\'s lists, wherever it stands in a line, by its path, and in capital letters', () => {
@@ -58,5 +61,21 @@ describe('the names that bin/scrum asks node about because they write files that
   it('leave ordinary lines alone', () => {
     const lines = ['ls -la', 'pnpm test', 'git status', 'git push origin main', 'git add .', 'git commit -m "fix: a thing"', 'git log --oneline', 'git diff --stat', 'git fetch', 'git log --cherry-pick a', 'ls a.tar b.zip', 'cat fix.patch', 'ls out/a.jar', 'gh pr checkout 5', 'cat .gitignore', 'grep -rn dispatch src', 'mkdir -p a/b', 'ls clean']
     assert.deepEqual(notFound(lines, WRITES_UNNAMED), lines.map((line) => JSON.stringify(line).slice(1, -1)))
+  })
+})
+
+describe('the names that bin/scrum asks node about because they take a folder away', () => {
+  it('hold every tool of the guard\'s list, wherever it stands in a line, by its path, and in capital letters', () => {
+    assert.ok(TAKERS.length > 15)
+    // `tar` takes files away too, and is asked about for what it writes.
+    assert.deepEqual(notFound([...TAKERS].filter((name) => !/tar$|^star$|^7z|^git$|install$/.test(name)).flatMap(inEachPlace), TAKES_FOLDERS), [])
+    assert.deepEqual(notFound(TAKERS.filter((name) => !/^git$|install$/.test(name)).flatMap(inEachPlace), `${TAKES_FOLDERS}|${WRITES_UNNAMED}`), [])
+    assert.deepEqual(notFound(['install -d -m 0 a', 'ginstall -m 0 -d a', 'install --directory a', 'install -m 0 -vd a', 'ls\ninstall\t-d\ta', 'git worktree remove a', 'git -C a worktree\tremove a', 'git rm -r a', 'git mv a b'], TAKES_FOLDERS), [])
+    assert.deepEqual(notFound(['find a -delete', 'find -delete;ls'], TAKES_FOLDERS), [])
+  })
+
+  it('leave ordinary lines alone', () => {
+    const lines = ['ls -la', 'pnpm test', 'npm run format', 'npm install --save-dev a', 'pnpm install', 'brew install a-d', 'git worktree add a', 'git worktree list', 'git push origin main', 'mkdir -p a/b', 'cp a b', 'cat perm.txt', 'ls a.zip', 'find . -name a', 'docker run --rm a', 'gh pr view 12']
+    assert.deepEqual(notFound(lines, TAKES_FOLDERS), lines)
   })
 })
