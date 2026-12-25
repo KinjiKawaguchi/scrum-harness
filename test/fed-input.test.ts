@@ -46,8 +46,14 @@ describe('a program that starts a shell, and the input of what runs it', () => {
     for (const line of FED_ELSEWHERE) { assert.equal(isUnreadable(line), false, line); assert.equal(isRefusedByGuard(line), false, line) }
   })
   it('is read behind an alias as any program is', () => {
-    for (const line of [`alias z=rm\nz -rf ${TOP}/scrum`, `alias z='rm -rf'\nz ${TOP}/scrum`, `alias y=rm z=y\nz -rf ${TOP}/scrum`, `alias z='ls; rm'\nz -rf ${TOP}/scrum`, `alias z='(cd ${TOP}; rm -rf scrum)'\n(cd /work; z)`, `alias z='rm -rf scrum'\n(cd ${TOP}; z)`, `alias z=echo\nz a > ${TOP}/scrum/config.json`]) assert.ok(isRefusedByGuard(line), line)
+    for (const line of [`alias z=rm\nz -rf ${TOP}/scrum`, `alias z='rm -rf'\nz ${TOP}/scrum`, `alias y=rm z=y\nz -rf ${TOP}/scrum`, `alias z='ls; rm'\nz -rf ${TOP}/scrum`, `alias z='(cd ${TOP}; rm -rf scrum)'\n(cd /work; z)`, `alias z='rm -rf scrum'\n(cd ${TOP}; z)`, `alias z=ls\nalias z=rm\nz -rf ${TOP}/scrum`, `alias z=rm\nalias z=ls\nz -rf ${TOP}/scrum`, `alias z=echo\nz a > ${TOP}/scrum/config.json`]) assert.ok(isRefusedByGuard(line), line)
     for (const line of [`alias z=rm\nz -rf /work/app/out`, `alias z=ls\necho z ${TOP}`, `alias y=rm z=ls\nz ${TOP}/scrum`, "alias ls='ls -l'\nls a", 'alias a=b b=a\na', "alias z=''\nz"]) { assert.ok(!isRefusedByGuard(line), line); assert.equal(isUnreadable(line), false, line) }
+  })
+  it('is followed from one alias to the next, and refused where that goes on', () => {
+    const chain = (count: number, last: string): string => `${Array.from({ length: count }, (_, at) => `alias a${at}=a${at + 1}`).join('\n')}\nalias a${count}='${last}'\na0`
+    assert.ok(isRefusedByGuard(chain(40, `rm -rf ${TOP}/scrum`)))
+    assert.equal(isUnreadable(chain(40, 'ls')), false)
+    for (const count of [60, 5000]) assert.ok(isUnreadable(chain(count, 'ls')), `${count}`)
   })
   it('is refused, and in time, where aliases stand for one another without end in sight', () => {
     const line = `${Array.from({ length: 25 }, (_, at) => `alias a${at}='a${at + 1}; a${at + 1}'`).join('\n')}\na0`
@@ -69,7 +75,7 @@ describe('which commands of a line are given an input', () => {
   })
   it('is told in time for a long line', () => {
     const before = process.cpuUsage()
-    for (const line of ['{ su; '.repeat(1500) + '} ; '.repeat(1500), `${Array.from({ length: 1000 }, (_, at) => `f${at}() { f${at + 1}; su; }`).join('; ')}; f0`, "(bash -c 'su'); ".repeat(1800), 'echo $(su) '.repeat(2700)]) isUnreadable(line)
+    for (const line of [`alias ${Array.from({ length: 20_000 }, (_, at) => `a${at}=ls`).join(' ')}; a1`, `alias ${Array.from({ length: 3000 }, (_, at) => `a${at}=ls`).join(' ')}; ${'a1 a; '.repeat(3000)}`, '{ su; '.repeat(1500) + '} ; '.repeat(1500), `${Array.from({ length: 1000 }, (_, at) => `f${at}() { f${at + 1}; su; }`).join('; ')}; f0`, "(bash -c 'su'); ".repeat(1800), 'echo $(su) '.repeat(2700)]) isUnreadable(line)
     const { user, system } = process.cpuUsage(before)
     assert.ok((user + system) / 1e6 < 10, `${(user + system) / 1e6} s`)
   })

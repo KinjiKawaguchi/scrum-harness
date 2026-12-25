@@ -614,20 +614,22 @@ export function allCommands(source: string, depth = 0): readonly SimpleCommand[]
 /** The names that a line gives with `alias`, each with the texts they may stand for. */
 function aliasesOf(commands: readonly SimpleCommand[]): ReadonlyMap<string, readonly string[]> {
   const given = commands.map(({ words }) => effective(words)).filter(([name]) => name === 'alias').flatMap((words) => words.slice(1)).map((word) => /^([^=]+)=(.*)$/s.exec(word)).filter((found) => found !== null)
-  return new Map(given.map(([, name = '']) => [name, given.filter((one) => one[1] === name).map((one) => one[2] ?? '')]))
+  return new Map([...Map.groupBy(given, ([, name = '']) => name)].map(([name, texts]) => [name, [...new Set(texts.map((one) => one[2] ?? ''))]]))
 }
 
-/** What a command runs where its name is an alias of the line: the commands of the alias, the last of them with the words of the command. As in a shell, an alias is not looked up in its own text. */
-function behindAlias(command: SimpleCommand, aliases: ReadonlyMap<string, readonly string[]>): readonly SimpleCommand[] {
+/** The most aliases that are followed from one to the next: a line that goes on is not read. */
+const MOST_ALIASES = 50
+/** What a command runs where its name is an alias of the line: the commands of the alias, the last of them with the words of the command. As in a shell, an alias is not looked up in its own text (`within`). */
+function behindAlias(command: SimpleCommand, aliases: ReadonlyMap<string, readonly string[]>, within: readonly string[] = []): readonly SimpleCommand[] {
   const at = placeOfName(command.words)
   const name = command.words[at] ?? ''
-  if (!aliases.has(name)) return []
+  if (!aliases.has(name) || within.includes(name)) return []
+  if (within.length === MOST_ALIASES) return [UNREAD]
   checkTime()
-  const others = new Map([...aliases].filter(([one]) => one !== name))
   return (aliases.get(name) ?? []).flatMap((text) => {
     const read = simpleCommands(text)
     const found = read.map((one, index): SimpleCommand => ({ ...command, ...one, scope: [...(command.scope ?? []), ...(one.scope ?? []).map((id) => `alias/${id}`)], words: index === read.length - 1 ? [...one.words, ...command.words.slice(at + 1)] : one.words, isPiped: one.isPiped, filled: undefined, expanding: undefined }))
-    return found.flatMap((one) => [one, ...behindAlias(one, others)])
+    return found.flatMap((one) => [one, ...behindAlias(one, aliases, [...within, name])])
   })
 }
 
