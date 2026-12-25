@@ -81,6 +81,7 @@ describe('a command that chroot starts in the root it is given', () => {
     for (const root of [HOME, `${HOME}/`]) for (const text of GUARDED) for (const options of ['', '--userspec alice:staff ', '--groups a,b ', '--userspec=alice ', '-u alice ', '-g staff ', '-G a,b ', '--user alice ']) assert.ok(isRefused(`chroot ${options}${root} ${text}`), `${options}${root} ${text}`)
   })
   it('is let through where the root is another folder', () => {
-    for (const root of ['/', '/made-up/other', `${HOME}/work`]) for (const text of [...GUARDED, ...PLAIN]) assert.equal(isRefused(`chroot ${root} ${text}`), false, `${root} ${text}`)
+    // A search that starts at the root folder reads the whole disk, the folder of the keys with it.
+    for (const root of ['/', '/made-up/other', `${HOME}/work`]) for (const text of [...GUARDED, ...PLAIN]) assert.equal(isRefused(`chroot ${root} ${text}`), root === '/' && text === 'grep -r x .', `${root} ${text}`)
   })
 })

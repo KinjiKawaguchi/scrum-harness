@@ -1,15 +1,18 @@
 /**
  * The programs that hand files of this machine to another environment, each with its commands and the options that name a path. A folder that is handed over goes with all that is in it.
  */
+import { valuesOf } from './option-values.ts'
 
-/** How a value names the path of this machine: by itself or behind a name (`path`, `name=path`), in front of the place in the container (`path:/in`), or as one of its fields (`type=bind,source=path`). */
-export type Value = 'path' | 'volume' | 'fields' | 'behind'
+/** How a value names the path of this machine: by itself or behind a name (`path`, `name=path`), in front of the place in the container (`path:/in`), or as one of its fields (`type=bind,source=path`). Several volumes may stand in one value, with commas between them. */
+export type Value = 'path' | 'volume' | 'volumes' | 'fields' | 'behind'
 export type HandOver = {
   /** The words of the command, one behind the other; none where the program itself hands over */
   readonly command: readonly string[]
   /** What the words that are no options are: paths that are handed over; paths and behind them the place where they go, which may be one of this machine; or two folders that are made the same, each as a whole */
   readonly operands?: 'sent' | 'copied' | 'synced'
   readonly options?: Readonly<Record<string, Value>>
+  /** The paths of a program that names them in a way that no option or operand above says */
+  readonly finds?: (words: readonly string[]) => readonly string[]
   /** Whether the program only reads what it hands over. What a container mounts may be written there, and a move takes the files away. */
   readonly onlyReads?: true
   /** What is handed over where the line names no path */
@@ -49,12 +52,37 @@ const READS = (...names: readonly string[]): readonly HandOver[] => rules([''], 
 /** The words that a program takes in front of its command without a change of what the command does. */
 export const GROUPS = new Set(['container', 'image', 'builder', 'buildx', 'compose', 'alpha', 'beta'])
 
+/** The options by which a sandbox puts a folder of the machine in it: the folder, then the place in the sandbox. */
+const BINDS = new Set(['--bind', '--bind-try', '--dev-bind', '--dev-bind-try', '--ro-bind', '--ro-bind-try'])
+/** A folder that is bound at its own path keeps its names, so what the command in the sandbox does there is judged by them. */
+const ofSandbox = (words: readonly string[]): readonly string[] => words.flatMap((word, at) => (BINDS.has(word) && words[at + 1] !== undefined && words[at + 1] !== words[at + 2] ? [words[at + 1] as string] : []))
+
+const everyOperand = (words: readonly string[]): readonly string[] => words.filter((word) => !word.startsWith('-'))
+
+/** `mount` hands a folder over only where it binds it: otherwise it is given a device. */
+function ofMount(words: readonly string[]): readonly string[] {
+  const isBind = words.some((word) => ['--bind', '--rbind', '-B', '-R'].includes(word)) || ['-o', '--options'].flatMap((name) => valuesOf(words, name)).some((value) => value.split(',').some((option) => option === 'bind' || option === 'rbind'))
+  return isBind ? everyOperand(words) : []
+}
+
+/** A disk device of a system container is given its folder as `source=…`. */
+const ofSystemContainer = (words: readonly string[]): readonly string[] => words.flatMap((word) => (word.startsWith('source=') ? [word.slice('source='.length)] : []))
+
+/** `diff` reads whole folders only where it is told to go into them. */
+const ofComparison = (words: readonly string[]): readonly string[] => (words.some((word) => word === '--recursive' || /^-[A-Za-z]*r/.test(word)) ? everyOperand(words) : [])
+
 /** The table, by the names of the programs. */
 const TABLE: readonly (readonly [string, readonly HandOver[]])[] = [
   ['docker docker-compose podman podman-compose nerdctl nerdctl.lima buildah finch container lima', CONTAINER],
   ['kubectl oc', CLUSTER],
   ['limactl colima multipass orb orbctl vagrant', VIRTUAL_MACHINE],
-  ['singularity apptainer', rules([''], { options: { '-B': 'volume', '--bind': 'volume' } })],
+  ['singularity apptainer', rules([''], { options: { '-B': 'volumes', '--bind': 'volumes', '--mount': 'fields' } })],
+  ['bwrap', rules([''], { finds: ofSandbox })],
+  ['mount', rules([''], { finds: ofMount })],
+  ['lxc', rules([''], { finds: ofSystemContainer })],
+  ['diff', rules([''], { finds: ofComparison, onlyReads: true })],
+  ['pax xar mksquashfs xorriso', rules([''], { finds: everyOperand, onlyReads: true })],
+  ['hdiutil', READS('-srcfolder', '-srcdir')],
   ['act', rules([''], { options: { '-C': 'path', '--directory': 'path' } })],
   ['devcontainer', rules([''], { options: { '--workspace-folder': 'path', '--mount': 'fields' } })],
   ['tart', rules([''], { options: { '--dir': 'behind' } })],

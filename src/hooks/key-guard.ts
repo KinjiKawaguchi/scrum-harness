@@ -12,7 +12,7 @@ import { homeWritten } from './folder-shorthands.ts'
 import { mayLeadTo } from './name-chain.ts'
 import { namedByOption } from './option-targets.ts'
 import { namedForOutput } from './output-options.ts'
-import { foldersSearched, searchProgram } from './search-operands.ts'
+import { foldersSearched, noFolderPlaces, searchProgram } from './search-operands.ts'
 import { isSubstituted, type SimpleCommand } from './shell-words.ts'
 import { foldersUnpacked } from './unpacks.ts'
 import { isSetting, isSetToPath, runsItsEnvironment, runsNoText } from './text-only.ts'
@@ -36,7 +36,11 @@ const RECURSIVE = new Set(['grep', 'rg', 'find', 'cp', 'tar', 'rsync', 'scp', 'd
 const COPIES = new Set(['cp', 'tar', 'rsync', 'ditto', 'zip', 'mv', 'ln'])
 const GLOBS = /[*?[{]|(?<=[^$])\(\)/
 
-const isInside = isInsideOnDisk
+/** Whether a path is a folder or inside it. The root folder holds every path: its name ends in the separator already, so the comparison of names does not find it. */
+const isInside = (path: string, folder: string): boolean => folder === sep || isInsideOnDisk(path, folder)
+
+/** A relative word that names the folder it is judged in (`.`, `./`). */
+const THAT_FOLDER = /^\.(?:\/\.?)*$/
 
 /** Whether a path starts with a text, the names compared as the disk compares them. */
 const startsOnDisk = (path: string, start: string): boolean => onDisk(path).startsWith(onDisk(start))
@@ -56,7 +60,11 @@ const mayFollowLink = (rest: readonly string[], scope: KeyScope): boolean => res
 /** What a word is to the shell: `pattern` is expanded as the line is read, `quoted` may be expanded later, and `text` is a message or code. */
 type Reading = 'pattern' | 'quoted' | 'text'
 
-function reaches(word: string, scope: KeyScope, tools: KeyTools, isRecursive: boolean, reading: Reading): boolean {
+/**
+ * Whether a word reaches a key folder. `isSought` is for a word that names no folder that is read (what a search looks for, a filter): the root folder is not taken to hold
+ * the keys, and a pattern is not matched against the folders above them, though `//` or a comment's `/*` is spelled like a way there.
+ */
+function reaches(word: string, scope: KeyScope, tools: KeyTools, isRecursive: boolean, reading: Reading, isSought: boolean): boolean {
   const path = tools.expand(word)
   if (path === null || !path.startsWith('/')) return false
   const glob = path.search(GLOBS)
@@ -73,7 +81,7 @@ function reaches(word: string, scope: KeyScope, tools: KeyTools, isRecursive: bo
     if (glob !== -1) {
       // A pattern may stand for a link (`l*`), which leads where its name does not say: each link it matches is put in its place, and the path that makes is read as it is. Where more would have to be looked at than the limits allow, the path counts as reaching.
       const viaLinks = throughLinks(path, tools.canonical, (rest) => mayFollowLink(rest, scope))
-      if (viaLinks === null || viaLinks.some((one) => reaches(one, scope, tools, isRecursive, reading))) return true
+      if (viaLinks === null || viaLinks.some((one) => reaches(one, scope, tools, isRecursive, reading, isSought))) return true
       return patternedPaths(path, tools).some((one) => {
         const parts = one.split('/')
         const deep = parts.findIndex((part) => /^\*{2,}$/.test(part))
@@ -81,10 +89,10 @@ function reaches(word: string, scope: KeyScope, tools: KeyTools, isRecursive: bo
         if (dirs.some((kept) => startsOnDisk(one, `${dirname(kept)}${sep}`) && startsOnDisk(kept, front))) return true
         // The code of sed has brackets with a `/` in them (`s/[^/]*//`), which do not stand for anything: in quotes they are read as the shells read them. Out of quotes, a bracket that is not closed may stand for anything, too.
         const spelled = reading === 'quoted' ? bracketReadings(one) : [one, ...bracketReadings(one)]
-        return (deep > 0 && patternReaches(parts.slice(0, deep).join('/') || '/', dirs, [])) || spelled.some((path) => patternReaches(path, one.includes('()') ? dirs : [], dirs))
+        return (deep > 0 && patternReaches(parts.slice(0, deep).join('/') || '/', dirs, [])) || spelled.some((path) => patternReaches(path, (isRecursive && !isSought) || one.includes('()') ? dirs : [], dirs))
       })
     }
-    return isRecursive && targets.some((reading) => dirs.some((one) => isInside(one, reading)))
+    return isRecursive && targets.some((reading) => !(isSought && reading === sep) && dirs.some((one) => isInside(one, reading)))
   })
 }
 
@@ -110,7 +118,7 @@ function namesKeyInCode(command: SimpleCommand, words: readonly string[], scope:
   const front = command.words.slice(0, Math.max(command.words.length - words.length, 0)).filter((word) => !isNoText(word))
   const given = isRun ? [...front, ...(isSetting(words) ? words.filter((word) => !isNoText(word)) : words)] : isValueRead ? command.words.filter((word) => SETS_A_VALUE.test(word)) : front
   const written = [...given.filter((word) => AROUND_A_VALUE.test(word)), ...(isRun ? [...(command.heredocs ?? []), ...(command.inputs ?? [])] : [])]
-  return [...pathsInCode(written)].some((path) => mayLeadTo(path.replace(/^\/+/, ''), scope.dirs, 'inside') || (!isRelativeName(path) && reaches(homeWritten(path), scope, tools, false, 'text')))
+  return [...pathsInCode(written)].some((path) => mayLeadTo(path.replace(/^\/+/, ''), scope.dirs, 'inside') || (!isRelativeName(path) && reaches(homeWritten(path), scope, tools, false, 'text', false)))
 }
 
 /** The part of a word after its first `=`, where an option gives its value (`--key=/path`, `of=/path`). */
@@ -149,16 +157,18 @@ export function keysReason(command: SimpleCommand, words: readonly string[], sco
   const implied = searched !== null && searched.length === 0 && cwd !== null ? ['.'] : []
   // What stands in front of the command and is taken off names files too (`xargs -a file`, `xargs -afile`, `bwrap --ro-bind dir dir`), and behind an option that is not known the file may stand where the command would.
   const taken = wordsInFront(command.words)
-  const front = taken.length === 0 ? [] : [...taken.flatMap(pathsIn), ...words.slice(0, 1)]
+  // A root folder in front (`chroot /`) is where the command starts, and no folder that it reads: what is handed to a sandbox is judged by the line that stands for it.
+  const front = taken.length === 0 ? [] : [...taken.flatMap(pathsIn).filter((path) => join(path) !== sep), ...words.slice(0, 1)]
   const written = [...rest, ...command.redirects, ...(command.inputs ?? []), ...implied, ...front, ...[...namedForOutput(words, command.words), ...namedByOption(words)].map(({ place }) => place), ...foldersUnpacked(words, command.words).map(({ place }) => place).filter((place) => place !== '.')]
   // The braces come first, as in the shell: each word they make is a path of its own, and braces that make more words than are read leave the line unjudged.
   if (written.some((word) => bracesExpanded(word).length >= MOST_WORDS)) return KEY_REASON
-  const isReached = (some: readonly string[], isRead: boolean, reading: Reading): boolean => {
+  const isReached = (some: readonly string[], isRead: boolean, reading: Reading, isSought: boolean): boolean => {
     const spelled = some.flatMap(bracesExpanded)
     const given = spelled.flatMap(filesGiven)
-    const inFolder = (words: readonly string[]): readonly string[] => (cwd === null ? [] : words.filter((word) => !word.startsWith('/') && !word.startsWith('-') && !word.startsWith('~') && !word.includes('$')).flatMap((word) => readingsOf(cwd, word)))
+    // A way up may be read from a folder that the line moved to already (`tar -C .. -xf a.tar` is judged in `..` too), so the root folder that it ends in is not judged.
+    const inFolder = (words: readonly string[]): readonly string[] => (cwd === null ? [] : words.filter((word) => !word.startsWith('/') && !word.startsWith('-') && !word.startsWith('~') && !word.includes('$')).flatMap((word) => readingsOf(cwd, word).filter((path) => path !== sep || THAT_FOLDER.test(word))))
     const whole = [...spelled, ...spelled.map(valueOf)]
-    return [...whole, ...inFolder(whole)].some((word) => reaches(word, scope, tools, isRecursive && isRead, reading)) || [...given, ...inFolder(given)].some((word) => reaches(word, scope, tools, false, reading))
+    return [...whole, ...inFolder(whole)].some((word) => reaches(word, scope, tools, isRecursive && isRead, reading, isSought)) || [...given, ...inFolder(given)].some((word) => reaches(word, scope, tools, false, reading, isSought))
   }
   // Where the folder is not known, a relative path that has the name of the key folder in it may be the key folder.
   if (cwd === null && written.flatMap(bracesExpanded).some((word) => !word.startsWith('/') && !word.startsWith('~') && word.split('/').length > 1 && word.split('/').some((part) => scope.dirs.some((dir) => isSameOnDisk(part, basename(dir)))))) return KEY_REASON
@@ -170,6 +180,7 @@ export function keysReason(command: SimpleCommand, words: readonly string[], sco
   const expanded = wordsExpanded(command)
   // A word in quotes with a space in it is a text (a message, the code of sed or jq). By place, not by spelling: an input may be spelled like a text of the command.
   const readingAt = written.map((word, index): Reading => (index >= rest.length || expanded.has(word) ? 'pattern' : /\s/.test(word) ? 'text' : 'quoted'))
-  const isReadAs = (reading: Reading): boolean => isReached(written.filter((_word, index) => index !== at && readingAt[index] === reading), true, reading)
-  return isReadAs('pattern') || isReadAs('quoted') || isReadAs('text') || (place !== null && isReached([place], false, 'pattern')) ? KEY_REASON : null
+  const sought = new Set(noFolderPlaces(name, rest))
+  const isReadAs = (reading: Reading): boolean => [false, true].some((isSought) => isReached(written.filter((_word, index) => index !== at && sought.has(index) === isSought && readingAt[index] === reading), true, reading, isSought))
+  return isReadAs('pattern') || isReadAs('quoted') || isReadAs('text') || (place !== null && isReached([place], false, 'pattern', false)) ? KEY_REASON : null
 }

@@ -84,7 +84,11 @@ describe('the names that bin/scrum asks node about because they take a folder aw
 })
 
 describe('the names that bin/scrum asks node about because they hand files to another machine', () => {
-  const names = [...TABLE.keys(), ...TRANSFER_PROGRAMS.keys()]
+  // `diff` is not asked about by its name: `git diff` is ordinary work, and `diff` only reads what it is given, which is judged where a folder of keys is guarded,
+  // and there node is asked about every command.
+  const names = [...TABLE.keys(), ...TRANSFER_PROGRAMS.keys()].filter((name) => name !== 'diff')
+
+  it('leave out only a program that does no more than read', () => assert.ok(TABLE.get('diff')?.every((rule) => rule.onlyReads === true)))
 
   it('hold every program of the table, wherever it stands in a line, by its path, and in capital letters', () => {
     assert.ok(names.length > 50)
@@ -94,7 +98,7 @@ describe('the names that bin/scrum asks node about because they hand files to an
   it('are asked about while the team keeps its agents from the files of the harness', () => assert.match(BIN, /\[ "\$selfline" = 1 \] && lines="[^"]*\$HANDS_OVER/))
 
   it('leave ordinary lines alone', () => {
-    const lines = ['ls -la', 'pnpm test', 'git status', 'grep -rn action src', 'cat src/server.ts', 'ls packs', 'mkdir -p a/b', 'gh pr view 12', 'node a.js', 'cat .serverless', 'ls my-container', 'echo observed']
+    const lines = ['ls -la', 'pnpm test', 'git status', 'grep -rn action src', 'cat src/server.ts', 'ls packs', 'mkdir -p a/b', 'gh pr view 12', 'node a.js', 'cat .serverless', 'ls my-container', 'echo observed', 'git diff --stat']
     assert.deepEqual(notFound(lines, HANDS_OVER), lines)
   })
 })

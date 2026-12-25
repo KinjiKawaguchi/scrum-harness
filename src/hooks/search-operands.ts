@@ -13,41 +13,47 @@ const GREPS = new Set(['grep', 'egrep', 'fgrep', 'rgrep', 'zgrep', 'zegrep', 'zf
 /** The name whose options a search program takes. */
 export const searchProgram = (name: string): string => (GREPS.has(name) ? 'grep' : name)
 
-type Words = { readonly operands: readonly string[]; /** Each option with its value: a letter, or a long option, by its whole name where it takes a value */ readonly options: readonly (readonly [string, string | null])[] }
+/** An option (a letter, or a long option, by its whole name where it takes a value), its value, and the place of the word that holds them. */
+type Given = readonly [string, string | null, number]
+type Words = { readonly operands: readonly string[]; /** The place of the first operand, or -1 */ readonly firstAt: number; readonly options: readonly Given[] }
 
 /** The options of a word of joined letters (`-rne`): the first letter that takes a value has the rest of the word for it, or the next word. */
-function lettersOf(word: string, next: string | null, short: string): { readonly found: readonly (readonly [string, string | null])[]; readonly hasTakenNext: boolean } {
+function lettersOf(word: string, next: string | null, short: string, place: number): { readonly found: readonly Given[]; readonly hasTakenNext: boolean } {
   const letters = [...word.slice(1)]
   const at = letters.findIndex((letter) => short.includes(letter))
-  const flags = (at === -1 ? letters : letters.slice(0, at)).map((letter) => [letter, null] as const)
+  const flags = (at === -1 ? letters : letters.slice(0, at)).map((letter) => [letter, null, place] as const)
   if (at === -1) return { found: flags, hasTakenNext: false }
   const joined = letters.slice(at + 1).join('')
-  return { found: [...flags, [letters[at] as string, joined === '' ? next : joined]], hasTakenNext: joined === '' }
+  return { found: [...flags, [letters[at] as string, joined === '' ? next : joined, joined === '' ? place + 1 : place]], hasTakenNext: joined === '' }
 }
 
 /** The words of a search, told apart: its options with their values, and what is no option. An option may be cut short (`--recurs`), as the programs let it be. */
 function wordsOf(rest: readonly string[], { short, long, commands }: Options): Words {
   const operands: string[] = []
-  const options: (readonly [string, string | null])[] = []
+  const options: Given[] = []
+  let firstAt = -1
   for (let at = 0; at < rest.length; at += 1) {
     const word = rest[at] as string
     const next = rest[at + 1] ?? null
-    if (word === '--') return { operands: [...operands, ...rest.slice(at + 1)], options }
+    if (word === '--') return { operands: [...operands, ...rest.slice(at + 1)], firstAt: firstAt === -1 && at + 1 < rest.length ? at + 1 : firstAt, options }
     if (word.startsWith('--')) {
       const equals = word.indexOf('=')
       const written = equals === -1 ? word : word.slice(0, equals)
       const known = long.find((one) => one === written) ?? long.find((one) => written.length > 4 && one.startsWith(written))
       const isInNext = equals === -1 && known !== undefined
-      options.push([known ?? written, equals === -1 ? (isInNext ? next : null) : word.slice(equals + 1)])
+      options.push([known ?? written, equals === -1 ? (isInNext ? next : null) : word.slice(equals + 1), isInNext ? at + 1 : at])
       if (isInNext) at += 1
     } else if (word.startsWith('-') && word !== '-') {
-      const { found, hasTakenNext } = lettersOf(word, next, short)
+      const { found, hasTakenNext } = lettersOf(word, next, short, at)
       options.push(...found)
       if (hasTakenNext) at += 1
-    } else operands.push(word)
+    } else {
+      if (firstAt === -1) firstAt = at
+      operands.push(word)
+    }
     if (commands.includes(options.at(-1)?.[0] ?? '')) break
   }
-  return { operands, options }
+  return { operands, firstAt, options }
 }
 
 /** Whether `grep`, with the options it is given, looks through folders. */
@@ -65,6 +71,33 @@ function foldersOfFind(rest: readonly string[]): readonly string[] {
   const behind = rest.slice(at)
   const test = behind.findIndex((word) => word.startsWith('-') || word === '!' || word === '(' || word === ')')
   return [...named, ...(test === -1 ? behind : behind.slice(0, test))]
+}
+
+/** The programs that are told by name what to leave out of a copy or to take into it. */
+const FILTERING = new Set(['rsync', 'tar', 'gtar', 'bsdtar'])
+const FILTERS = ['--exclude', '--include']
+
+/** Where the values of `--exclude` and `--include` stand, up to a `--`, behind which every word is a file. */
+function filterPlaces(rest: readonly string[]): readonly number[] {
+  const end = rest.indexOf('--')
+  const read = end === -1 ? rest : rest.slice(0, end)
+  return read.flatMap((word, at) => (FILTERS.some((filter) => word.startsWith(`${filter}=`)) ? [at] : FILTERS.includes(read[at - 1] ?? '') ? [at] : []))
+}
+
+/** Whether an option is one that a search is known to take, with a value that names no folder to look in. */
+const isNoFolderOption = ({ short, long, folders }: Options, option: string): boolean => (option.length === 1 ? short.includes(option) : long.includes(option)) && !folders.includes(option)
+
+/**
+ * Where the words stand that name no folder that is read: what a search looks for, the value of an option of a search that is no folder (a filter, a replacement), and what
+ * `rsync` and `tar` are told to leave out or to take.
+ */
+export function noFolderPlaces(name: string, rest: readonly string[]): readonly number[] {
+  const known = OPTIONS[searchProgram(name)]
+  if (known === undefined) return FILTERING.has(name) ? filterPlaces(rest) : []
+  const words = wordsOf(rest, known)
+  const values = words.options.flatMap(([option, value, place]) => (value !== null && isNoFolderOption(known, option) ? [place] : []))
+  const isGiven = words.options.some(([option]) => known.patterns.includes(option))
+  return isGiven || words.firstAt === -1 ? values : [...values, words.firstAt]
 }
 
 /** The options that name the files a search takes in, and the pattern of a name that a value of one stands for. */
