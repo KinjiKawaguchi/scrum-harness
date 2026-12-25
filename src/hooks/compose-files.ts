@@ -12,6 +12,7 @@ import { MOST_PATHS, scanCompose } from './compose-yaml.ts'
 import { asCopy } from './handed-paths.ts'
 import { temporaryFolder } from './home-values.ts'
 import { checkTime } from './judging-time.ts'
+import { withoutWebPaths, withoutWebPathsOfInput } from './pod-web-paths.ts'
 import type { SimpleCommand } from './shell-words.ts'
 
 /**
@@ -222,24 +223,28 @@ function reasonInFolder(context: FolderContext, command: SimpleCommand, options:
   const place = placeIn(folder, options, here, context.recording, judging)
   if (place === 'refused') return REASON_UNREAD
   const w: Walk = { known: judging.withKnown ? knownValues(folder) : new Map(), read: context.recording, softRead: context.read, project: place.project, variables: place.variables, seen: new Set(), soft: new Set(), lines: context.lines }
+  const ofPods = (text: string): string => (options.kind === 'kube' ? withoutWebPaths(text) : text)
   for (const file of place.files.filter((one) => one !== '-')) {
     w.seen.add(file)
     const source = context.recording(file)
     if (source === 'refused') return REASON_UNREAD
-    if (source !== 'missing' && walk(source.text, dirname(file), 0, w, false, options.kind === 'bake' ? hintOfName(file) : 'none') === 'refused') return REASON_UNREAD
+    if (source !== 'missing' && walk(ofPods(source.text), dirname(file), 0, w, false, options.kind === 'bake' ? hintOfName(file) : 'none') === 'refused') return REASON_UNREAD
   }
   const handed = handedFolders(options, place, folder, here)
   if (handed === null) return REASON_UNREAD
   for (const one of handed) context.lines.add(asCopy(one))
   if (options.texts.some((text) => walk(text, folder, 0, w) === 'refused')) return REASON_UNREAD
   if (place.files.includes('-')) {
-    const own = [...(command.heredocs ?? [])]
+    // The shell may put other lines in the place of a variable or a command of a text in the line, so such a text is judged as it is written.
+    const ofInput = (text: string): string => (options.kind === 'kube' ? withoutWebPathsOfInput(text) : text)
+    const written = (text: string): string => (/[$`]/.test(text) ? text : ofInput(text))
+    const own = (command.heredocs ?? []).map(written)
     if (own.length === 0 && (command.inputs ?? []).length === 0) return REASON_PIPE
     for (const file of command.inputs ?? []) {
       const source = context.recording(absolute(file, folder))
       if (source === 'refused') return REASON_UNREAD
       // A here-string reaches the command as an input whose name is its text.
-      own.push(source === 'missing' ? file : source.text)
+      own.push(source === 'missing' ? written(file) : ofInput(source.text))
     }
     if (own.some((text) => walk(text, folder, 0, w, false, options.kind === 'bake' ? 'sniff' : 'none') === 'refused')) return REASON_UNREAD
   }
