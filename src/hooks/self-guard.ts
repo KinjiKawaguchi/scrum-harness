@@ -31,10 +31,13 @@ import { setsCodeLoading } from './loading-variables.ts'
 import { inEitherReading } from './shell-escapes.ts'
 import { isSubstituted, type SimpleCommand } from './shell-words.ts'
 import { withoutOwnSigns, wordsFilled } from './own-signs.ts'
-import { changesOrRuns, isMerelyRead } from './code-reads.ts'
+import { isMerelyRead } from './code-reads.ts'
+import { codeOnInput, isCodeOnInputBeyondReading, isCodeWord, MOST_INTERPRETER_CODE } from './interpreter-code.ts'
 import { writesByItsArguments } from './opens-otherwise.ts'
 import { namedByOption } from './option-targets.ts'
 import { namedForOutput } from './output-options.ts'
+import { composeReason } from './compose-files.ts'
+import { isPlainSettingsSource } from './compose-settings.ts'
 import { foldersFromStarts } from './option-folders.ts'
 import { EDITORS, toolOf } from './tool-names.ts'
 import { writtenInFront } from './front-files.ts'
@@ -362,8 +365,6 @@ type Target = { readonly isWord: (word: string) => boolean; readonly isRedirect?
 const PROTECTED_NAMES = /(?<![\w.-])config\.json|applied-settings\.json|held-delegations\.json/
 const CODE_PATTERNS: readonly RegExp[] = [PROTECTED_NAMES]
 
-/** The longest code an interpreter is given that is read: a longer one is refused without being read, since reading it takes time the hook does not have. */
-export const MOST_INTERPRETER_CODE = 32_768
 
 /** The options of an interpreter that carry code in the command's own words, and the file a script is run from. */
 const CODE_OPTION = /^-[A-Za-z]*[ceEpr]$|^--(?:eval|command|print)$/
@@ -381,8 +382,6 @@ const readsCodeFromInput = (words: readonly string[]): boolean => {
 /** What is said when interpreter code is refused for naming a file of the guard: why, and the way out for a file that is not the harness's own. */
 const CODE_REASON = "its code names a file of the guard (config.json, applied-settings.json or held-delegations.json) and does more than read it. A file that is not the harness's own, such as a project's config.json, can be written with the Write or Edit tool instead"
 
-/** Whether a word of an interpreter's command is code: it has a space, a parenthesis or a quote in it, or is an option that carries code (`-e...`, `--eval=...`). Code too long to judge counts. A file's name is not code. */
-const isCodeWord = (word: string): boolean => word.length > MOST_INTERPRETER_CODE || /[\s()'"]/.test(word) || (/^-[ceE]./.test(word) && /[^\w.\/=-]/.test(word)) || /^--(?:eval|command|print)=/.test(word)
 
 /** Whether any of the code in an interpreter's words does more than read, or is too long to judge. */
 const hasCodeBeyondReading = (words: readonly string[]): boolean => words.slice(1).filter(isCodeWord).some((word) => word.length > MOST_INTERPRETER_CODE || !isMerelyRead(word, words.slice(0, 1)))
@@ -534,25 +533,6 @@ export type GuardScope = {
   readonly project?: ProjectFiles
 }
 
-/** Whether the code an interpreter may take from its input does more than read, or changes or runs what the guard knows of, or is too long to judge. */
-function isCodeOnInputBeyondReading(code: ReturnType<typeof codeOnInput>): boolean {
-  return code.mustOnlyRead.some(({ code: one, programs }) => one.length > MOST_INTERPRETER_CODE || !isMerelyRead(one, programs)) || code.mustNotChange.some((one) => one.length > MOST_INTERPRETER_CODE || changesOrRuns(one))
-}
-
-/**
- * What an interpreter on a command line may take as its code from its input: the bodies of its here-documents, what a printing command says, and what a command is redirected from.
- * Code can also reach it from a variable, a group, another program, so every code word of every command is looked at for what changes or runs, too.
- */
-function codeOnInput(commands: readonly SimpleCommand[]): { readonly mustOnlyRead: readonly { readonly code: string; readonly programs: readonly string[] }[]; readonly mustNotChange: readonly string[] } {
-  const feeders = commands.filter((command) => ['echo', 'printf', 'cat'].includes(toolOf(command.words[0] ?? ''))).flatMap((command) => command.words.slice(1).filter(isCodeWord))
-  const all = commands.flatMap(({ words }) => words.filter((word) => isInterpreter(nameOf(word))))
-  // What stands on the input of an interpreter is its own code; what another command is given may reach any of them.
-  const own = ({ words }: SimpleCommand): readonly string[] => (isInterpreter(nameOf(words[0] ?? '')) ? words.slice(0, 1) : all)
-  return {
-    mustOnlyRead: [...commands.flatMap((command) => [...(command.heredocs ?? []), ...(command.inputs ?? [])].map((code) => ({ code, programs: own(command) }))), ...feeders.map((code) => ({ code, programs: all }))],
-    mustNotChange: commands.flatMap((command) => command.words.filter(isCodeWord)),
-  }
-}
 
 function bashReason(source: string, commands: readonly (PlacedCommand & ShownCommand)[], p: Paths, scope: GuardScope, startCwd: string | null, isBack: boolean): string | null {
   const judgesNames = scope.isPathsOnly !== true
@@ -563,7 +543,7 @@ function bashReason(source: string, commands: readonly (PlacedCommand & ShownCom
   // A word that can move the working folder where the reading does not follow (a file run in this shell, a function, an `eval`) leaves it unknown for the whole line.
   // A function is one that the reader of the commands meets, also in a string that a shell is given to run: a call such as `print()` in a quoted argument, a here-document or a comment is text.
   const isUnseen = movesUnseen(commands)
-  const isFolderUnknown = commands.some((command) => movesFolderUntraceably(command) || command.definesFunction === true)
+  const isFolderUnknown = commands.some((command) => (movesFolderUntraceably(command) && !isPlainSettingsSource(commands, command, startCwd)) || command.definesFunction === true)
   const folders = new Map<string, string | null>([['', isFolderUnknown ? UNTRACED : startCwd]])
   const folderIn = (scope: readonly string[]): string | null => {
     for (let depth = scope.length; depth >= 0; depth -= 1) {
@@ -660,6 +640,7 @@ function bashReason(source: string, commands: readonly (PlacedCommand & ShownCom
   // The reader keeps a group in parentheses as a word of its own, `()`, and what follows it as a command of its own: a group and a `..` in one line cannot be told apart from a way up.
   const isGroupedWay = (scope.isStoreGuarded || scope.keys != null) && hasGroupBeforeDots(commands)
   if (isGroupedWay) return REASON_PATTERN_BEFORE_DOTS
+  const composeFolders = new Map<SimpleCommand, readonly (string | null)[]>()
   for (const [at, command] of commands.entries()) {
     // Each command after the first looks at the time, so that a line of many commands that each take a little is stopped, not only a word that takes long.
     if (at > 0) checkTime()
@@ -716,6 +697,7 @@ function bashReason(source: string, commands: readonly (PlacedCommand & ShownCom
     if (judgedIn.length > 1 && judgements > MOST_JUDGEMENTS) return TOO_LONG
     const readFrom = [...new Set([...judgedIn, ...above])]
     const places = judgedIn.map((folder) => (folder === UNTRACED ? null : folder))
+    composeFolders.set(command, places)
     const unclear = isGuardedSession ? unclearLinkReason({ command, words: asWritten, places: mayStartIn(given).map((folder) => (folder === UNTRACED ? null : folder)), scan }) : null
     if (unclear !== null) return unclear
     const name = nameOf(words[0] ?? '')
@@ -753,7 +735,7 @@ function bashReason(source: string, commands: readonly (PlacedCommand & ShownCom
     if ((isStartedByOption ? judgedIn : inTurn ?? [cwd, ...every]).some((folder) => unpacksIntoStore(unpacked, p, folder, reassigned)) || above.some((folder) => unpacksIntoStore(unpacked.filter(({ place }) => place !== '.'), p, folder, reassigned))) return "it writes in a folder of the harness by a tool that takes the names of the files from an archive, a patch or a commit: to write elsewhere, name that folder first with the tool's own option, or go there with `cd` and join every part of the line with `&&`"
     if (scope.refusesUnknownTargets === true && command.isGiven !== true && judgedIn.some((folder) => writesStore(command, written, p, folder, true, reassigned, filled))) return 'it writes to a path that a variable or a substitution decides, which can be any file: write the path out'
   }
-  return null
+  return composeReason(commands, composeFolders, (line) => judged({ tool_name: 'Bash', cwd: '/', tool_input: { command: line } }, p, scope))
 }
 
 /** Why a file tool is refused on account of a key folder, or null: a path in one, as written and as the file it really is, or a search that prints what is in the files below a folder that holds one. */

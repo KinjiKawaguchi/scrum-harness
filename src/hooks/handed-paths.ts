@@ -67,7 +67,7 @@ const quoted = (word: string): string => `'${word.replaceAll("'", `'\\''`)}'`
 /** Whether a variable or a substitution decides the path, other than the two folders that the guard knows. */
 const isDecidedLater = (path: string): boolean => /[$`]/.test(path.replace(/^\$(?:(?:HOME|PWD)(?!\w)|\{(?:HOME|PWD)\})/, ''))
 /** The line of shell that stands for a path being handed over: a copy of the folder to itself, or to another machine where the line does not show the path (`$(pwd)`), which is then only read. */
-const asCopy = (path: string): string => `rsync -a ${quoted(path)} ${isDecidedLater(path) ? 'handed:over' : quoted(path)}`
+export const asCopy = (path: string): string => `rsync -a ${quoted(path)} ${isDecidedLater(path) ? 'handed:over' : quoted(path)}`
 
 /** The lines of shell that stand for what a program hands over. */
 export function handedPathLines(name: string, words: readonly string[]): readonly string[] {

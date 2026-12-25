@@ -1,0 +1,109 @@
+import { unwrap } from './command-reach.ts'
+import { interpolated } from './compose-yaml.ts'
+import type { SimpleCommand } from './shell-words.ts'
+import { toolOf } from './tool-names.ts'
+
+/** What a command line of a container program's `compose` tells about the files that it reads: the options, the variables of the line, and the file of settings. */
+
+/** The subcommands that start, build or print what the files describe: the others read no file of services. */
+const READING = new Set(['up', 'run', 'scale', 'create', 'start', 'restart', 'build', 'config', 'convert', 'watch', 'alpha', 'publish', 'bridge', 'deploy'])
+/** The options in front of the subcommand that take the next word as their value. */
+const VALUED = new Set(['-f', '--file', '-p', '--project-name', '--profile', '--project-directory', '--workdir', '--env-file', '--ansi', '--parallel', '--progress', '-c', '--context', '-H', '--host', '--log-level', '--compatibility-mode', '--tlscacert', '--tlscert', '--tlskey'])
+
+/** The options in front of the subcommand of `docker` that take the next word as their value. */
+const DOCKER_VALUED = new Set(['--config', '-H', '--host', '-c', '--context', '-l', '--log-level', '--tlscacert', '--tlscert', '--tlskey'])
+
+/** The place of the word after the subcommand `compose` or `stack` of a container program, or -1 where the words are no such command. */
+function afterSubcommand(rest: readonly string[]): number {
+  for (let at = 1; at < rest.length; at += 1) {
+    const word = rest[at] as string
+    if (DOCKER_VALUED.has(word)) at += 1
+    else if (!word.startsWith('-')) return word === 'compose' || word === 'stack' ? at + 1 : -1
+  }
+  return -1
+}
+
+/** The words of a command that is a container program's `compose` (or a stack), behind the wrappers; or null. */
+export function composeWords(command: SimpleCommand): readonly string[] | null {
+  const rest = unwrap(command.words).rest
+  const name = toolOf(rest[0] ?? '')
+  return ['docker-compose', 'podman-compose'].includes(name) || (['docker', 'podman', 'nerdctl', 'finch'].includes(name) && afterSubcommand(rest) !== -1) ? rest : null
+}
+
+export type Options = {
+  readonly files: readonly string[]
+  readonly projectDirectory: string | null
+  readonly envFiles: readonly string[]
+  /** Whether the subcommand is one that reads the files of services. */
+  readonly isReading: boolean
+}
+
+/** The files, the project folder and the files of settings that the options of the command name, up to its subcommand. */
+export function optionsOf(all: readonly string[]): Options {
+  const files: string[] = []
+  const envFiles: string[] = []
+  let projectDirectory: string | null = null
+  const stack = all.includes('stack')
+  const start = Math.max(afterSubcommand(all), 1)
+  let subcommand: string | null = null
+  for (let at = start; at < all.length; at += 1) {
+    const word = all[at] as string
+    const joined = /^(--[\w-]+|-[a-zA-Z])=(.*)$/s.exec(word)
+    const name = joined?.[1] ?? word
+    const value = joined === null ? all[at + 1] ?? '' : joined[2] as string
+    if (stack && (name === '-c' || name === '--compose-file')) files.push(value)
+    if (name === '-f' || name === '--file') files.push(value)
+    else if (/^-f[^-=]/.test(word)) files.push(word.slice(2))
+    else if (name === '--project-directory' || name === '--workdir') projectDirectory = value
+    else if (name === '--env-file') envFiles.push(value)
+    if (VALUED.has(name) && joined === null) at += 1
+    else if (!word.startsWith('-') && !stack) {
+      subcommand = word
+      break
+    }
+  }
+  const isReading = stack || subcommand === null || READING.has(subcommand)
+  return { files: files.filter((file) => file !== ''), projectDirectory, envFiles, isReading }
+}
+
+const isAssignment = (word: string): boolean => /^[A-Za-z_]\w*=/.test(word)
+
+/** The variables that the commands of the line set in front of their program or with `export`: the one that comes last has the say. */
+export function variablesOfLine(commands: readonly SimpleCommand[]): ReadonlyMap<string, string> {
+  const set = new Map<string, string>()
+  for (const { words } of commands) {
+    for (let at = 0; at < words.length; at += 1) {
+      const word = words[at] as string
+      if (isAssignment(word)) set.set(word.slice(0, word.indexOf('=')), word.slice(word.indexOf('=') + 1).replace(/^(['"])(.*)\1$/s, '$2'))
+      else if (word === '-u' || word === '--unset') at += 1
+      else if (!['export', 'env', 'declare', 'typeset', 'readonly', 'local', 'command', '--'].includes(word) && !word.startsWith('-')) break
+    }
+  }
+  return set
+}
+
+/** The variables of a file of settings (`NAME=value` or `NAME: value` a line), a value that names an earlier one having it put in. */
+export function variablesOfFile(text: string): ReadonlyMap<string, string> {
+  const set = new Map<string, string>()
+  for (const raw of text.split(/\r\n|\r|\n/)) {
+    const line = raw.trim().replace(/^export\s+/, '')
+    const at = line.search(/[=:]/)
+    if (at < 1 || line.startsWith('#') || !/^[A-Za-z_]\w*$/.test(line.slice(0, at).trim())) continue
+    set.set(line.slice(0, at).trim(), interpolated(line.slice(at + 1).trim().replace(/^(['"])(.*)\1(?:\s.*)?$/s, '$2'), set))
+  }
+  return set
+}
+
+/** The word with the variables of the line put in. */
+export const filled = (word: string, variables: ReadonlyMap<string, string>): string => interpolated(word, variables)
+
+/** Whether a word still holds what the shell or the line makes into other words, so that the name it stands for is not in the text. */
+export const isUnspelled = (word: string): boolean => /[$*?[\]{}`()<>|&;]/.test(word.startsWith('~') ? word.slice(1) : word)
+
+/** The files that the variable `COMPOSE_FILE` names, with the separator that `COMPOSE_PATH_SEPARATOR` gives. */
+export function listedFiles(variables: ReadonlyMap<string, string>): readonly string[] {
+  const value = variables.get('COMPOSE_FILE')
+  if (value === undefined || value === '') return []
+  const separator = variables.get('COMPOSE_PATH_SEPARATOR') ?? ':'
+  return value.split(new RegExp(`[${[':', ';', separator].map((one) => one.replace(/[\\\]^-]/g, '\\$&')).join('')}]`)).filter((file) => file !== '')
+}
