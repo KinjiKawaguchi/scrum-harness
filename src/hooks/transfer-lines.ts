@@ -1,0 +1,90 @@
+import { basename } from 'node:path'
+import { asCopy, asFetched, isDecidedLater, quoted } from './handed-paths.ts'
+import { checkTime } from './judging-time.ts'
+import { toolOf } from './tool-names.ts'
+
+/**
+ * What a transfer program is told, in its words or on its input: the files that it sends or fetches, the folder of this machine that it goes to, and the lines that it hands to a shell here.
+ * Each is given as a line of shell that does the same to this machine.
+ */
+
+/** The programs with commands of this kind, and the options that hold some of them. */
+export const TRANSFER_PROGRAMS: ReadonlyMap<string, readonly string[]> = new Map([['sftp', []], ['ftp', []], ['tnftp', []], ['lftp', ['-c', '-e']], ['smbclient', ['-c', '--command']]])
+/** Whether a program takes commands of this kind on its input. */
+export const isTransferProgram = (word: string): boolean => TRANSFER_PROGRAMS.has(toolOf(word))
+
+/** The commands, also by the short names that some of the programs take. */
+const SENDS = /^(?:pu|put|mp|mput|rep|reput|se|send|app|append)$/
+const FETCHES = /^(?:ge|get|mg|mget|reg|reget|rec|recv|newer|pget)$/
+const GOES_TO = /^lcd?$/
+/** The options of the commands of `lftp` whose value is the next word. The commands of the other programs have none: a `-P` of `sftp` stands alone. */
+const VALUED = new Set(['-O', '-o', '-P', '-x', '-X', '-i', '-I', '-N', '--exclude', '--include', '--exclude-glob', '--include-glob', '--parallel', '--newer-than', '--older-than', '--size-range', '--target-directory'])
+/** Those of them that name the place where the files go. */
+const NAMES_THE_PLACE = new Set(['-O', '-o', '--target-directory'])
+
+/** The words of each command in a line. A quote or a backslash holds a word together, and a `;` may end a command, as `&&` does to `lftp`. */
+function commandsOf(program: string, text: string): readonly (readonly string[])[] {
+  const commands: string[][] = [[]]
+  for (const [found] of text.matchAll(/(?:\\[^\n]|"(?:\\[^\n]|[^"\\\n])*"?|'[^'\n]*'?|[^\s;"'\\])+|;/g)) {
+    if (found === ';' || (found === '&&' && program === 'lftp')) commands.push([])
+    else commands.at(-1)?.push(found.replace(/\\(.)|"((?:\\.|[^"\\])*)"?|'([^']*)'?/g, (_, one?: string, double?: string, single?: string) => one ?? double?.replace(/\\(.)/g, '$1') ?? single ?? ''))
+  }
+  return commands.filter((words) => words.length > 0)
+}
+
+/** The place of a file that is fetched without a name: its own name, in the folder that the program is in. What a pattern fetches is named by the other machine. */
+const ownPlace = (path: string): string => (/[*?[{]/.test(basename(path)) ? '.' : basename(path))
+
+/** What one command does to this machine. */
+function linesOfCommand(program: string, words: readonly string[]): readonly string[] {
+  const [verb = '', ...behind] = words
+  const command = verb.toLowerCase()
+  const isBehind = (at: number, options: ReadonlySet<string>): boolean => program === 'lftp' && options.has(behind[at - 1] ?? '')
+  const files = behind.filter((word, at) => !word.startsWith('-') && !isBehind(at, VALUED))
+  // Also read as if no option had a value, as the value of some may be left out.
+  const plain = behind.filter((word) => !word.startsWith('-'))
+  const places = behind.filter((_, at) => isBehind(at, NAMES_THE_PLACE))
+  // To `sftp` the names with an `m` are the same commands; the other programs take each of the words.
+  const takesMany = command.startsWith('m') && program !== 'sftp'
+  const written = (paths: readonly string[]): readonly string[] => paths.filter((path) => !isDecidedLater(path)).map(asFetched)
+  // `mirror -R` sends the first folder to the second, and `mirror` fetches it.
+  if (command === 'mirror') return behind.some((word) => /^-[A-Za-z]*R|^--reverse$/.test(word)) ? [files[0] ?? '.', ...plain.slice(0, 1)].map(asCopy) : written([files[1] ?? '.', ...places, ...plain.slice(1, 2)])
+  // The second word of `put` is a name on the other side, but for a program that sends each of them.
+  if (SENDS.test(command)) return (takesMany || program === 'lftp' ? plain : plain.slice(0, 1)).map(asCopy)
+  if (!FETCHES.test(command)) return []
+  // What is fetched without a name goes by its own.
+  return written([...(takesMany || files.length < 2 ? files.map(ownPlace) : files.slice(1, 2)), ...places, ...plain.slice(1, 2)])
+}
+
+/** A line for the shell of this machine: all that stands behind a `!` at the start of a command. In a batch a `-` or a `@` may stand in front. */
+const FOR_THE_SHELL = /(?:^|;)[\s@-]*!(.*)$/
+
+/** The lines of shell that do what a text tells the program. Where it goes to a folder, they are one text in its order, as each command starts from the folder that the last one went to. */
+function linesOfText(program: string, text: string): readonly string[] {
+  let goes = false
+  const does = text.split(/\r?\n/).flatMap((line) => {
+    checkTime()
+    const shell = FOR_THE_SHELL.exec(line)
+    const told = commandsOf(program, shell === null ? line : line.slice(0, shell.index)).flatMap(([first = '', ...rest]) => {
+      const verb = first.replace(/^[-@]+/, '')
+      if (!GOES_TO.test(verb.toLowerCase()) || rest[0] === undefined) return linesOfCommand(program, [verb, ...rest])
+      goes = true
+      return [`cd ${quoted(rest[0])}`]
+    })
+    return shell === null ? told : [...told, { shell: shell[1] as string }]
+  })
+  if (!goes) return does.map((one) => (typeof one === 'string' ? one : one.shell))
+  // A line for the shell does not move the program to another folder. Where the program cannot go to one, it stays, so each command is read from where the line stands too.
+  return [...does.filter((one) => typeof one !== 'string' || !one.startsWith('cd ')).map((one) => (typeof one === 'string' ? one : one.shell)), does.map((one) => (typeof one === 'string' ? one : `bash -c ${quoted(one.shell)}`)).join('\n')]
+}
+
+/** The commands in the words of a transfer program (`lftp -c 'put a'`). */
+export function transferTexts(name: string, words: readonly string[]): readonly string[] {
+  const options = TRANSFER_PROGRAMS.get(toolOf(name)) ?? []
+  return words.flatMap((word, at) => (options.includes(words[at - 1] ?? '') ? [word] : options.flatMap((option) => (option.startsWith('--') && word.startsWith(`${option}=`) ? [word.slice(option.length + 1)] : []))))
+}
+
+/** What a transfer program is told: `put local [remote]` sends a path of this machine, `get remote [local]` writes one, `lcd` goes to a folder, and `!line` runs a line of shell here. */
+export function transferLines(name: string, texts: readonly string[]): readonly string[] {
+  return isTransferProgram(name) ? [...new Set(texts.flatMap((text) => linesOfText(toolOf(name), text)))] : []
+}

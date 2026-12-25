@@ -169,6 +169,9 @@ WRITES_UNNAMED='(^|[^A-Za-z0-9_.-]|\\[nrt])((bsd|g|gnu|gpg|p|s)?tar|(bsd)?unzip|
 # What takes a folder away with all that is in it, by a name that need not have a word of the harness: a tool that removes, moves, empties or closes folders. Node is asked about it like about what
 # writes files that the line does not name. (test/hook-entry-lines.test.ts holds this to the list of the guard.)
 TAKES_FOLDERS='(^|[^A-Za-z0-9_.-]|\\[nrt])(g?(rm|mv|chmod|chown|chgrp)|srm|trash(-put)?|rmtrash|gio|chflags|setfacl|(r|open)?rsync|zip|chattr|rclone|g?ln|link|(p|perl-)?rename)([^A-Za-z0-9_]|$)|-delete|install([^A-Za-z0-9_].*)?([^A-Za-z0-9_-]|\\[nrt])-([A-Za-z]*d|-dir)|worktree([^A-Za-z0-9_].*)?([^A-Za-z0-9_-]|\\[nrt])remove'
+# What hands files of this machine to another one or to a container, or fetches them from there: a line of these can take or write a whole folder by a name that has no word of the harness, so node is
+# asked about them like about what writes files that a line does not name. (test/hook-entry-lines.test.ts holds this to the table of the guard.)
+HANDS_OVER='(^|[^A-Za-z0-9_.-]|\\[nrt])(docker-compose|podman-compose|nerdctl|nerdctl\.lima|buildah|finch|container|lima|oc|limactl|colima|multipass|orb|orbctl|vagrant|singularity|apptainer|act|devcontainer|tart|buildctl|pack|nixpacks|aws|gsutil|gcloud|az|azcopy|rclone|s3cmd|s5cmd|mc|helm|fly|flyctl|railway|vercel|netlify|wrangler|surge|serve|http-server|croc|wormhole|mutagen|restic|borg|adb|sftp|ftp|tnftp|lftp|smbclient)([^A-Za-z0-9_]|$)'
 # Whether a PreToolUse call is asked of node. Node is asked when the call can have something to do with a guard (the patterns), or when what the call says could be
 # hiding it, about every call when the team keeps its agents from a folder of keys (line 8 of shell-patterns is anything but 0: a line can reach a folder without a word
 # that says so), and whenever what this decides by cannot be trusted: a file of patterns that is missing, unreadable, a link, not this user's, not whole, or one of the
@@ -203,7 +206,7 @@ pre_asks_node() {
       case $command in *'$'* | *'`'* | *'\\'* | *'*'* | *'?'* | *'['* | *'{'*) return 0 ;; esac
       printf '%s' "$command" | grep -Eq "$HIDING_QUOTE" && return 0
       lines=$RUNS_LINES
-      [ "$selfline" = 1 ] && lines="$lines|$WRITES_UNNAMED|$TAKES_FOLDERS"
+      [ "$selfline" = 1 ] && lines="$lines|$WRITES_UNNAMED|$TAKES_FOLDERS|$HANDS_OVER"
       # A grep that fails is no answer.
       printf '%s' "$command" | grep -Eiq "$lines"
       [ "$?" = 1 ] || return 0

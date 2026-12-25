@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { fileOfAddress } from '../src/hooks/folder-paths.ts'
-import { handedPathLines, parameterLines, transferLines } from '../src/hooks/handed-paths.ts'
+import { handedPathLines, parameterLines } from '../src/hooks/handed-paths.ts'
 import { selfGuardReason } from '../src/hooks/self-guard.ts'
 import { paths } from '../src/store.ts'
+import { transferLines } from '../src/hooks/transfer-lines.ts'
 
 /** The folders below are only names: nothing is made or read in them. */
 const TOP = '/made-up/top'
@@ -144,7 +145,7 @@ describe('what a transfer program is told in its input', () => {
     assert.deepEqual(transferLines('sftp', ['-PUT a\n@get b c\n!ls d\n -!ls e']), ["rsync -a 'a' 'a'", "rsync -a handed:over 'c'", 'ls d', 'ls e'])
     for (const verb of ['get', 'mget', 'reget']) assert.deepEqual(transferLines('sftp', [`${verb} a b`]), ["rsync -a handed:over 'b'"], verb)
     assert.deepEqual(transferLines('sftp', ['get b $C\nget b $HOME/c']), ["rsync -a handed:over '$HOME/c'"])
-    assert.deepEqual(transferLines('ftp', ['mput -r a;get x']), ["rsync -a 'a' 'a'"])
+    assert.deepEqual(transferLines('ftp', ['mput -r a;get b/x']), ["rsync -a 'a' 'a'", "rsync -a handed:over 'x'"])
     assert.deepEqual(transferLines('cat', ['put a b']), [])
   })
 })

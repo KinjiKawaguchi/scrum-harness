@@ -3,11 +3,13 @@ import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { isUnreadable, SHELLS, WRAPPERS } from '../src/hooks/command-reach.ts'
+import { HANDS_OVER as TABLE } from '../src/hooks/hand-over-table.ts'
 import { LINE_EDITORS } from '../src/hooks/editor-lines.ts'
 import { TAKERS } from '../src/hooks/folders-taken.ts'
 import { UNPACKS } from '../src/hooks/output-options.ts'
 import { IN_FRONT, SSH_LIKE, STARTS_WHERE_ALONE } from '../src/hooks/shell-starters.ts'
 import { MULTIPLEXERS, TYPES_BEHIND, TYPES_ITS_INPUT } from '../src/hooks/typed-lines.ts'
+import { TRANSFER_PROGRAMS } from '../src/hooks/transfer-lines.ts'
 import { GIT_WRITES, UNPACKERS } from '../src/hooks/unpacks.ts'
 
 const BIN = readFileSync(new URL('../bin/scrum', import.meta.url), 'utf8')
@@ -15,6 +17,7 @@ const patternOf = (name: string): string => (new RegExp(`^${name}='(.*)'$`, 'm')
 const PATTERN = patternOf('RUNS_LINES')
 const WRITES_UNNAMED = patternOf('WRITES_UNNAMED')
 const TAKES_FOLDERS = patternOf('TAKES_FOLDERS')
+const HANDS_OVER = patternOf('HANDS_OVER')
 
 /** The commands that a pattern of bin/scrum does not find, as the hook is given them: one grep for all of them. */
 function notFound(commands: readonly string[], pattern = PATTERN): readonly string[] {
@@ -77,5 +80,21 @@ describe('the names that bin/scrum asks node about because they take a folder aw
   it('leave ordinary lines alone', () => {
     const lines = ['ls -la', 'pnpm test', 'npm run format', 'npm install --save-dev a', 'pnpm install', 'brew install a-d', 'git worktree add a', 'git worktree list', 'git push origin main', 'mkdir -p a/b', 'cp a b', 'cat perm.txt', 'ls a.zip', 'find . -name a', 'docker run --rm a', 'gh pr view 12']
     assert.deepEqual(notFound(lines, TAKES_FOLDERS), lines)
+  })
+})
+
+describe('the names that bin/scrum asks node about because they hand files to another machine', () => {
+  const names = [...TABLE.keys(), ...TRANSFER_PROGRAMS.keys()]
+
+  it('hold every program of the table, wherever it stands in a line, by its path, and in capital letters', () => {
+    assert.ok(names.length > 50)
+    assert.deepEqual(notFound(names.flatMap((name) => [name, `ls; ${name} x`, `ls\n${name}\tx`, `ls|${name}`, `(${name})`, `/usr/bin/${name} x`, `"${name}" x`, `'${name}' x`, `x ${name.toUpperCase()} y`]), `${PATTERN}|${HANDS_OVER}`), [])
+  })
+
+  it('are asked about while the team keeps its agents from the files of the harness', () => assert.match(BIN, /\[ "\$selfline" = 1 \] && lines="[^"]*\$HANDS_OVER/))
+
+  it('leave ordinary lines alone', () => {
+    const lines = ['ls -la', 'pnpm test', 'git status', 'grep -rn action src', 'cat src/server.ts', 'ls packs', 'mkdir -p a/b', 'gh pr view 12', 'node a.js', 'cat .serverless', 'ls my-container', 'echo observed']
+    assert.deepEqual(notFound(lines, HANDS_OVER), lines)
   })
 })
