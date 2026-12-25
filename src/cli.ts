@@ -28,6 +28,7 @@ import { scheduleOfTeam, type TeamSchedule } from './schedule/team.ts'
 import { tellLeadOfFindings } from './otherteams/tell.ts'
 import { tellTicketLeads } from './otherteams/ticket-leads.ts'
 import { passCheckCommand, passCommand } from './readergate/pass-command.ts'
+import { passReadyCommand } from './readergate/ready-command.ts'
 import { configPath, dispatchOf, loadConfig, stateDir, teamNamesOf, type Config } from './config.ts'
 import { dispatchOnce, formatOnce } from './dispatch/once.ts'
 import { guarded } from './hooks/fail-closed.ts'
@@ -424,6 +425,15 @@ async function main(argv: readonly string[]): Promise<number> {
         const checked = passCheckCommand(config, ports, positional, flags)
         print(checked.line)
         return checked.code
+      }
+      if (positional[0] === 'ready') {
+        if (config === null || ports === null) {
+          print(`There is no configuration, or a value is missing: ${configPath()} (copy config.example.json and edit it)`)
+          return 2
+        }
+        const listed = passReadyCommand(config, ports, flags)
+        if (listed.line !== '') print(listed.line)
+        return listed.code
       }
       return needConfig((c, prt) => passCommand(p, c, prt, positional, flags, new Date()))
     }

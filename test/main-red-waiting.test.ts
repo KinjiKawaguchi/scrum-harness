@@ -114,7 +114,7 @@ describe('the reader gate keeps who opened a pull request and the fix on its way
   })
 
   it('reads the author of a pull request from the code host', () => {
-    const run = (): string => JSON.stringify([{ number: 7, title: 't', html_url: 'u', head: { sha: HEAD }, labels: [], user: { login: 'alice' } }, { number: 8, title: 't', html_url: 'u', head: { sha: HEAD }, labels: [], user: null }])
+    const run = (): string => [{ number: 7, title: 't', html_url: 'u', head: { sha: HEAD }, labels: [], user: { login: 'alice' } }, { number: 8, title: 't', html_url: 'u', head: { sha: HEAD }, labels: [], user: null }].map((one) => JSON.stringify(one)).join('\n')
     assert.deepEqual(githubReaderGate(run).openPulls('acme/app')?.map((one) => one.author), ['alice', undefined])
   })
 })

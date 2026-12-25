@@ -2,7 +2,7 @@ import type { Config } from '../config.ts'
 import type { PassCheckSource, PullComment, PullCommit, PullEvent } from '../ports/pass-check.ts'
 
 /** What `scrum pass check` answers: 0 the pull request may go on a lead train, 1 it may not (and why), 2 something could not be read (and what). */
-export type PassCheck = { readonly code: 0 | 1 | 2; readonly line: string; /** Why the go does not hold, when the pull request carries the label and the go is what is wrong: the go came after the label, or the head moved after the go */ readonly goOrder?: GoOrder }
+export type PassCheck = { readonly code: 0 | 1 | 2; readonly line: string; /** The whole head that a ready answer was given for: the one the check read, which a push since the list of open pull requests may have changed */ readonly head?: string; /** Why the go does not hold, when the pull request carries the label and the go is what is wrong: the go came after the label, or the head moved after the go */ readonly goOrder?: GoOrder }
 
 /** What is wrong with the order of the go, the label and the head: `after-label` the go that names the head was written after the label was put on; `moved` the go names another commit, or the branch was force-pushed after the label. */
 export type GoOrder = { readonly kind: 'after-label' | 'moved'; /** When the label was last put on (ISO 8601) */ readonly labelAt: string; /** When the go was written; null when the branch was force-pushed */ readonly goAt: string | null }
@@ -13,7 +13,7 @@ const HAS_HEX = /[0-9a-f]{8}/
 const VERDICT = /^\s*(PASS|FAIL) \(([^)]*)\) at ([0-9a-f]{8,40})/
 const PASS_WORD = /(^|[^A-Za-z0-9_])PASS([^A-Za-z0-9_]|$)/
 
-const ok = (line: string): PassCheck => ({ code: 0, line })
+const ok = (line: string, head: string): PassCheck => ({ code: 0, line, head })
 const no = (line: string, goOrder?: GoOrder): PassCheck => ({ code: 1, line, ...(goOrder === undefined ? {} : { goOrder }) })
 const unknown = (what: string): PassCheck => ({ code: 2, line: `not known: ${what} cannot be read` })
 
@@ -83,7 +83,7 @@ const asksReader = (body: string, readers: readonly string[]): boolean =>
   body.split('\n').some((line) => PASS_WORD.test(line) && readers.some((reader) => line.toLowerCase().includes(reader.toLowerCase())))
 
 /** Whether a pull request carries a label: the code host takes `Hold` and `hold` for one label, so does the check. */
-const carries = (labels: readonly string[], label: string): boolean => labels.some((one) => one.toLowerCase() === label.toLowerCase())
+export const carries = (labels: readonly string[], label: string): boolean => labels.some((one) => one.toLowerCase() === label.toLowerCase())
 
 /**
  * Whether a pull request may go on a lead train, from the code host's state alone: it is open, not a draft, from a branch of the repository, carries the handoff label and not the hold label, a go that
@@ -118,5 +118,5 @@ export function checkPass(config: Config, source: PassCheckSource, target: { rea
   if (asks.length > 0 && !readerPassed(comments, gate.readers, [pull.headSha, real])) {
     return no(`not ready: ${name}: the issue ${asks.map((issue) => `#${issue}`).join(' ')} asks for the PASS of ${gate.readers.join(' or ')}, and no newest verdict of theirs naming ${pull.headSha.slice(0, 8)} is a PASS`)
   }
-  return ok(`ready: ${name} at ${pull.headSha.slice(0, 8)} carries ${label}, a go names ${real.slice(0, 8)}${asks.length === 0 ? '' : `, and the PASS of the reader stands`}`)
+  return ok(`ready: ${name} at ${pull.headSha.slice(0, 8)} carries ${label}, a go names ${real.slice(0, 8)}${asks.length === 0 ? '' : `, and the PASS of the reader stands`}`, pull.headSha)
 }

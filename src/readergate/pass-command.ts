@@ -6,7 +6,7 @@ import type { Paths } from '../store.ts'
 import { checkPass, DEFAULT_HANDOFF_LABEL, type PassCheck } from './check.ts'
 import { postPass } from './post.ts'
 
-const USAGE = 'usage: scrum pass post <repo>#<number> --file <verdict file>\n       scrum pass check <repo>#<number> [--label <handoff label>]   (exit 0 ready, 1 not ready, 2 not known)'
+const USAGE = 'usage: scrum pass post <repo>#<number> --file <verdict file>\n       scrum pass check <repo>#<number> [--label <handoff label>]   (exit 0 ready, 1 not ready, 2 not known)\n       scrum pass ready [--label <handoff label>] [--json]   (the pull requests that pass the check; exit 0, or 2 when a read failed)'
 
 /** `scrum pass post <repo#N> --file <verdict>`: returns the text to print. */
 export function passCommand(p: Paths, config: Config, ports: Ports, positional: readonly string[], flags: Flags, now: Date): string {
