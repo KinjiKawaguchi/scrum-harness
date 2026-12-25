@@ -31,7 +31,7 @@ export type KeyTools = {
 export const KEY_REASON = 'it reaches a key the harness keeps from the session (a Worker\'s, or the one the merge train comments with), which the session\'s tools do not touch'
 
 /** The commands that read a whole folder: a word that names a folder above the key folder is read through them. */
-const RECURSIVE = new Set(['grep', 'rg', 'find', 'cp', 'tar', 'rsync', 'ditto', 'zip', 'ag', 'fd', 'mv', 'ln'])
+const RECURSIVE = new Set(['grep', 'rg', 'find', 'cp', 'tar', 'rsync', 'scp', 'ditto', 'zip', 'ag', 'fd', 'mv', 'ln'])
 /** The commands that copy or move whole folders: a folder that holds a key folder is read by them. */
 const COPIES = new Set(['cp', 'tar', 'rsync', 'ditto', 'zip', 'mv', 'ln'])
 const GLOBS = /[*?[{]|(?<=[^$])\(\)/
@@ -94,11 +94,11 @@ const isRelativeName = (word: string): boolean => !word.startsWith('/') && !word
 /** The words of a command that are paths: the folders of a search, or else its words that are not options. */
 const folderWords = (searched: readonly string[] | null, rest: readonly string[]): readonly string[] => (searched ?? rest.filter((word) => !word.startsWith('-')))
 
-/** Where `cp`, `rsync` and `ditto` write, which they do not read: the last of two or more operands, unless an option gives the place. */
+/** Where `cp`, `rsync`, `scp` and `ditto` write, which they do not read: the last of two or more operands, unless an option gives the place. */
 function placeWritten(name: string, rest: readonly string[]): string | null {
   const operands = rest.filter((word) => !word.startsWith('-'))
   const isPlaceAnOption = ['cp', 'mv', 'ln'].includes(name) && rest.some((word) => /^-[A-Za-z]*t|^--target-directory/.test(word))
-  return ['cp', 'rsync', 'ditto', 'mv', 'ln'].includes(name) && operands.length > 1 && !isPlaceAnOption ? (operands.at(-1) as string) : null
+  return ['cp', 'rsync', 'scp', 'ditto', 'mv', 'ln'].includes(name) && operands.length > 1 && !isPlaceAnOption ? (operands.at(-1) as string) : null
 }
 
 /** The programs beside the interpreters that take code, as a word or on their input, and can open a file by a name in it: editors and databases, debuggers and `make`, the prompts of languages, other shells. Written as `nameOf` gives a name, which is in small letters only where the disk does not tell case apart: a program that is installed with a capital stands in both ways. */

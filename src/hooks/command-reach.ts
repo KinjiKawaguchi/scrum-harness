@@ -5,6 +5,7 @@ import { asNamedProgram, CHROOT_VALUED, SPLITS_LONG, takesNextByForm } from './f
 import { TEXT_TOOLS } from './program-kinds.ts'
 import { foldersItStartsIn } from './folder-paths.ts'
 import { gitCommandLines } from './git-commands.ts'
+import { transferLines } from './handed-paths.ts'
 import { handsOverItsWords, optionCommandLines } from './option-programs.ts'
 import { fedAt, placeOfName } from './fed-input.ts'
 import { checkTime, isOver, OutOfTime } from './judging-time.ts'
@@ -87,7 +88,7 @@ const ADDED_SHELLS = new Set(['bash5', 'zsh5', 'rzsh', 'static-sh'])
 /** Commands that change every file they are given. */
 export const WRITES_ANY = new Set(['mv', 'ln', 'tar', 'touch', 'chmod', 'chown', 'truncate', 'tee', 'rm', 'rmdir', 'unlink', 'shred', 'patch', 'gzip', 'gunzip', 'bzip2', 'bunzip2', 'xz', 'unxz', 'zstd', 'mkfifo'])
 /** Commands that write their last argument (the destination); their sources are only read. */
-export const WRITES_LAST = new Set(['cp', 'install', 'rsync', 'ditto', 'scp', 'split', 'csplit'])
+export const WRITES_LAST = new Set(['cp', 'install', 'rsync', 'ditto', 'scp', 'sftp', 'split', 'csplit'])
 /** Commands that run none of the words they are given and have no option that names a program to run: a word of theirs that is spelled like a shell is a file, a folder or a name. */
 export const RUNS_NO_WORD = new Set(['mkdir', 'du', 'df', 'stat', 'file', 'basename', 'dirname', 'realpath', 'readlink', 'test', 'type', 'whence', 'whereis', 'pgrep', 'cmp', 'comm', 'cut', 'uniq', 'nl', 'tac', 'rev', 'shasum', 'sha256sum', 'md5', 'md5sum', 'cksum', 'strings', 'xxd', 'od', 'hexdump', 'tree', 'jq', 'ps', 'lsof'])
 /** Programs a guard keeps an agent from, which a program that takes its arguments from its input can be made to run with the word that is refused. */
@@ -494,7 +495,7 @@ function handedOn(command: SimpleCommand, depth: number): readonly SimpleCommand
   if (!TEXT_TOOLS.has(basename(words[0] ?? '')) && words.some((word, index) => index > 0 && (word === 'source' || word === '.') && isInputFile(words[index + 1] ?? ''))) return [...viaEnv, UNREAD]
   const opened = commandOpened(words)
   const inputs = [...(command.inputs ?? []), ...(command.heredocs ?? [])]
-  const lines = [...[...optionCommandLines(name, arguments_, GUARDED_PROGRAMS), ...linesTypedBy(words, inputs), ...linesOfTerminal(words), ...linesOfEditor(words, inputs)].flatMap(inner), ...(opened === null ? [] : again([{ words: opened, redirects: [] }]))]
+  const lines = [...[...optionCommandLines(name, arguments_, GUARDED_PROGRAMS), ...transferLines(name, inputs), ...linesTypedBy(words, inputs), ...linesOfTerminal(words), ...linesOfEditor(words, inputs)].flatMap(inner), ...(opened === null ? [] : again([{ words: opened, redirects: [] }]))]
   const behind = behindUnknown(command, words)
   const read = again(behind)
   const isOnlyNamed = behind.some((one) => one.isOnlyNamed === true)
