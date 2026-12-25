@@ -1,8 +1,8 @@
 import { talkOf } from '../agency-runtime/config.ts'
-import { offersWorkOps } from '../agency-runtime/work-ops.ts'
+import { keepsAgentsOut } from '../agency-runtime/work-ops.ts'
 import { checkGuard } from '../board/commands.ts'
 import { loadSnapshot } from '../board/snapshot.ts'
-import { commandOfCall, isCommandTool } from '../command-tools.ts'
+import { commandOfCall, hasUnreadCommand, isCommandTool } from '../command-tools.ts'
 import type { Config } from '../config.ts'
 import type { Ports, ToolCall } from '../ports/index.ts'
 import { logError, type Paths } from '../store.ts'
@@ -103,7 +103,7 @@ function selfGuard(input: HookInput, deps: HookDeps): HookResult | null {
   // A ticket session is kept from the harness's store whether or not the owner's messages are on: the store holds the records the harness starts sessions by.
   const isStoreGuarded = ((talkOf(config) !== null || config.mergeNotice !== undefined) && isTeamAgent) || isTicketSession
   // The runtime's ops that change the team's work trust their caller as the node, so no agent of the team calls the runtime by hand while one is offered, messages or not.
-  const isRuntimeGuarded = isStoreGuarded || (isTeamAgent && offersWorkOps(config, deps.ports))
+  const isRuntimeGuarded = isStoreGuarded || (isTeamAgent && keepsAgentsOut(config, deps.ports))
   if (!isRuntimeGuarded && !isTicketSession) return null
   const keys = isTicketSession ? keyScopeOf(config) : isStoreGuarded ? noticeKeyScopeOf(config) : null
   const project = ticketSession === undefined ? undefined : { root: ticketSession.worktree, files: projectHookFilesOf(ticketSession.worktree) }
@@ -143,6 +143,7 @@ function guard(input: HookInput, deps: HookDeps): HookResult {
 }
 
 function guardInTime(input: HookInput, deps: HookDeps): HookResult {
+  if (deps.identity !== null && hasUnreadCommand(input)) return deny('its command is not a string, so the guard cannot read it: give the command as one string')
   const unreadable = unreadableLine(input, deps)
   if (unreadable !== null) return unreadable
   const own = selfGuard(input, deps)

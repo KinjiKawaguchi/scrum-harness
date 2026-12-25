@@ -30,3 +30,9 @@ export const PATCH_TOOL = 'apply_patch'
 
 /** The command line of a tool call as the hook is given it, or null when the call has none. */
 export const commandOfCall = (input: Readonly<Record<string, unknown>>): string | null => (input.tool_name === PATCH_TOOL ? null : commandOf(input.tool_input))
+
+/** Whether a tool that runs a command line is given a command that is no string, which no guard can judge. One with no command at all runs none (a Monitor that watches a WebSocket). */
+export function hasUnreadCommand(input: Readonly<Record<string, unknown>>): boolean {
+  const command = (input.tool_input as { command?: unknown } | null | undefined)?.command
+  return isCommandTool(input.tool_name) && command !== undefined && typeof command !== 'string'
+}

@@ -9,7 +9,7 @@ import { behindFolders, signsWritten, withoutOpenedShells } from './typed-lines.
  */
 
 /** The editors with commands of a line, which run a program behind `!`. */
-const LINE_EDITORS = new Set(['vim', 'mvim', 'nvim-qt', 'neovide', 'kak', 'subl', 'sublime_text'])
+export const LINE_EDITORS = new Set(['vim', 'mvim', 'nvim-qt', 'neovide', 'kak', 'subl', 'sublime_text'])
 
 /** A key as `--remote-send` and `execute-keys` name it, as the sign it types; one that types none ends what was typed. */
 const keysWritten = (text: string): string =>

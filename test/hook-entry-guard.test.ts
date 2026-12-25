@@ -7,6 +7,7 @@ import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { bashActionReader } from '../src/adapters/github/action-reader.ts'
 import { parseRuntime } from '../src/agency-runtime/config.ts'
+import type { WorkPorts } from '../src/agency-runtime/work-ops.ts'
 import { writeShellPatterns } from '../src/cli-commands.ts'
 import { parseConfig, type Config } from '../src/config.ts'
 import { handleHook, type HookDeps } from '../src/hooks/handlers.ts'
@@ -22,9 +23,9 @@ const BIN = fileURLToPath(new URL('../bin/scrum', import.meta.url))
 const WHOLE = '\nset-status\n0\n0\nLead\nSWE1\n1\n0\n'
 
 /** The file of patterns that the harness writes for a team. */
-function patternsOf(config: Config): string {
+function patternsOf(config: Config, ports: WorkPorts = {}): string {
   const p = paths(mkdtempSync(join(tmpdir(), 'scrum-entry-patterns-')))
-  writeShellPatterns(p, config, bashActionReader(config))
+  writeShellPatterns(p, config, { ...ports, actions: bashActionReader(config) })
   return readFileSync(p.shellPatterns, 'utf8')
 }
 
@@ -62,6 +63,30 @@ describe('what bin/scrum asks of node for a PreToolUse call', () => {
     for (const command of ['echo $HOME', 'x=ls; $x', 'echo `date`', 'echo a\\ b', 'ls *.ts', 'ls ?', 'ls [ab]', 'echo {a,b}', 'echo a""b', "echo a'b'", 'echo ""a', 'echo a"b"c'])
       assert.equal(ran(command), true, command)
     assert.equal(ask('{"session_id":"s","tool_name":"Bash","tool_input":{"command":["not","a","string"]}}'), true, 'a command that is not read')
+  })
+
+  it('asks node for a line that can run another, a file, or its input, for each setting of the lines of the guard', () => {
+    for (const guard of ['0', '1']) {
+      const { ran, ask } = entry(`\nset-status\n0\n0\nLead\nSWE1\n${guard}\n0\n`)
+      for (const command of ['bash', 'cat x | sh', 'ls; /bin/zsh -s < x', 'BASH x', 'ls\nsh x', 'source x', '. ./x', 'ls && . x', 'ls\n. x', 'eval ls', 'env sh', 'ls | xargs ls', 'su', 'A=b ls', 'python3 x.py', 'cat <(ls)']) assert.equal(ran(command), true, `${guard} ${command}`)
+      for (const command of ['ls -la', 'git push', 'git add .', 'tar cf a.tar .; ls', 'cat x.txt', 'ls ./a ../b', 'git stash', 'pnpm test']) assert.equal(ran(command), false, `${guard} ${command}`)
+      for (const input of ['{"command":["ls"]}', '{"command":5}', '{"command":null}', '{"command":{"command":"ls"}}', '{"command":["sh"],"more":{"command":"ls"}}', '{"command":\n["ls"]}']) assert.equal(ask(`{"session_id":"s","tool_name":"Bash","tool_input":${input}}`), true, `${guard} ${input}`)
+    }
+  })
+
+  it('asks node for a path of the harness in any case, while the line for the guard is 1', () => {
+    for (const command of ['ls /made-up/.CLAUDE', 'ls /made-up/Scrum/a', 'ls Config.JSON']) {
+      assert.equal(entry('\nset-status\n0\n0\nLead\nSWE1\n1\n0\n').ran(command), true, command)
+      assert.equal(entry('\nset-status\n0\n0\nLead\nSWE1\n0\n0\n').ran(command), false, command)
+    }
+  })
+
+  it('has the line for the guard at 1 whenever the guard keeps the team\'s agents from the harness\'s own files', () => {
+    const lineOf = (config: Config, ports: WorkPorts = {}): string => patternsOf(config, ports).split('\n')[6] as string
+    assert.equal(lineOf(baseConfig), '0')
+    assert.equal(lineOf({ ...baseConfig, mergeNotice: { logins: ['merge-bot'], ids: [], label: 'merge-ready', keyDirs: [] } }), '1', 'the merge notices')
+    assert.equal(lineOf({ ...baseConfig, runtime: parseRuntime({ talk: { enabled: true, rootKey: ed25519Signer().publicKey, owner: 'owner', org: 'acme', team: 'app' } }) } as Config), '1', 'the messages of the owner')
+    assert.equal(lineOf(baseConfig, { writer: { ...fakePorts().writer, canSetStatus: true } as WorkPorts['writer'] }), '1', 'a runtime that moves tickets')
   })
 
   it('asks node when the words of the call are written as JSON escapes', () => {
@@ -155,7 +180,7 @@ describe('what bin/scrum asks of node for a PreToolUse call', () => {
     const keys = join(home, 'merge', 'app')
     for (const folder of [state, keys]) mkdirSync(folder, { recursive: true })
     writeFileSync(join(state, 'config.json'), JSON.stringify({ ...baseConfig, mergeNotice: { logins: ['merge-bot'], label: 'merge-ready', keyDirs: [keys] } }))
-    writeShellPatterns(paths(state), parseConfig(JSON.parse(readFileSync(join(state, 'config.json'), 'utf8'))) as Config, bashActionReader(baseConfig))
+    writeShellPatterns(paths(state), parseConfig(JSON.parse(readFileSync(join(state, 'config.json'), 'utf8'))) as Config, { actions: bashActionReader(baseConfig) })
     const answer = (tool_input: object, tool = 'Bash'): string => {
       const env = { PATH: `${dirname(process.execPath)}:/usr/bin:/bin`, HOME: home, SCRUM_STATE_DIR: state, SCRUM_NAME: baseConfig.members[0] as string }
       const done = spawnSync('/bin/sh', [BIN, 'hook', 'PreToolUse'], { input: JSON.stringify({ session_id: 'sid-1', cwd: home, tool_name: tool, tool_input, tool_use_id: 't' }), env, encoding: 'utf8', timeout: 30_000 })

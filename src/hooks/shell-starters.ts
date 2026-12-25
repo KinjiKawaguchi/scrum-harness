@@ -42,11 +42,11 @@ const hasAny = (found: Options, names: readonly string[]): boolean => names.some
 const ASKS_FOR_HELP = ['--help', '--version', '-V']
 
 /** Programs that stand in front of another program and are then given none: they start a shell. */
-const STARTS_WHERE_ALONE = new Set(['chroot', 'unshare', 'nsenter'])
+export const STARTS_WHERE_ALONE = new Set(['chroot', 'unshare', 'nsenter'])
 /** Programs that are like `ssh` in what they do with no command. */
-const SSH_LIKE = new Set(['ssh', 'slogin', 'rsh', 'mosh', 'autossh'])
+export const SSH_LIKE = new Set(['ssh', 'slogin', 'rsh', 'mosh', 'autossh'])
 /** Programs that put another program in front of one, and the letters of their options that take a value. */
-const IN_FRONT: ReadonlyMap<string, string> = new Map([['sshpass', 'pfdP'], ['caffeinate', 'tw'], ['arch', ''], ['strace', 'eEopsSuPOabIxXR'], ['fakeroot', 'lisb']])
+export const IN_FRONT: ReadonlyMap<string, string> = new Map([['sshpass', 'pfdP'], ['caffeinate', 'tw'], ['arch', ''], ['strace', 'eEopsSuPOabIxXR'], ['fakeroot', 'lisb']])
 /** The subcommands of `tmux` that start a shell when they are given no command. */
 const TMUX_STARTS = new Set(['new', 'new-session', 'new-window', 'neww', 'split-window', 'splitw', 'respawn-pane', 'respawnp', 'respawn-window', 'respawnw'])
 /** The words that name the input of a shell instead of a file to run. */

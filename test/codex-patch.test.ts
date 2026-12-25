@@ -102,7 +102,7 @@ describe('the files of a Codex patch', () => {
     mkdirSync(state, { recursive: true })
     const team = { ...base, mergeNotice: { logins: ['merge-bot'], label: 'merge-ready', keyDirs: [KEYS] } }
     writeFileSync(join(state, 'config.json'), JSON.stringify(team))
-    writeShellPatterns(paths(state), parseConfig(team) as Config, bashActionReader(base))
+    writeShellPatterns(paths(state), parseConfig(team) as Config, { actions: bashActionReader(base) })
     const answer = (command: string): string => {
       const env = { PATH: `${dirname(process.execPath)}:/usr/bin:/bin`, HOME: home, SCRUM_STATE_DIR: state, SCRUM_NAME: 'SWE1' }
       const input = JSON.stringify({ session_id: 'sid-1', cwd: WORK, tool_name: 'apply_patch', tool_input: { command }, tool_use_id: 't' })
