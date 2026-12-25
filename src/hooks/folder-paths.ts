@@ -1,7 +1,7 @@
 import { realpathSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { onDisk } from './disk-names.ts'
-import { foldersGivenInFront } from './front-forms.ts'
+import { foldersGivenInFront, foldersOfFound } from './front-forms.ts'
 import { checkTime } from './judging-time.ts'
 import { patternMatches } from './pattern-reach.ts'
 import type { SimpleCommand } from './shell-words.ts'
@@ -108,14 +108,14 @@ export function hasGroupBeforeDots(commands: readonly Pieces[]): boolean {
 }
 
 /** The options that give a command the folder to run in or to work on, with the form that has the value in the same word (`--chdir=dir`, `-Cdir`). */
-const FOLDER_OPTIONS = new Set(['-C', '-D', '--chdir', '--directory', '--work-tree'])
+const FOLDER_OPTIONS = new Set(['-C', '-D', '--chdir', '--cwd', '--dir', '--directory', '--work-tree'])
 
 /** The folders a command is given by options (`env -C dir`, `git -C dir`, `tar -C dir`, `make -C dir`): the relative paths among its words may be read from them. */
 export function foldersOfOptions(words: readonly string[], withLogins = true): readonly string[] {
   const inFront = foldersGivenInFront(words, withLogins)
   const given = words.flatMap((word, at) => {
     if (FOLDER_OPTIONS.has(word)) return words[at + 1] === undefined ? [] : [words[at + 1] as string]
-    const joined = /^(--chdir|--directory|--work-tree)=(.+)$/s.exec(word) ?? /^(-[CD])(.+)$/s.exec(word)
+    const joined = /^(--chdir|--cwd|--dir|--directory|--work-tree)=(.+)$/s.exec(word) ?? /^(-[CD])(.+)$/s.exec(word)
     const folder = joined?.[2] ?? inFront[at] ?? null
     return folder === null ? [] : [folder]
   })
@@ -134,7 +134,7 @@ export function foldersItStartsIn(words: readonly string[]): readonly string[] {
     const folder = ofOption ?? inFront[at] ?? null
     return folder === null ? [] : [folder]
   })
-  return [...given, ...foldersOfWindows(words)]
+  return [...given, ...foldersOfFound(words), ...foldersOfWindows(words)]
 }
 
 /**

@@ -62,6 +62,15 @@ describe('a command that a login starts in the home of the user', () => {
   it('is read behind a program that runs it, where find has a command to run', () => {
     for (const line of ['nice sudo -i cat agent-keys/one.key', 'find . -name x -exec sudo -i cat agent-keys/one.key \\;']) assert.ok(isRefused(line), line)
   })
+  it('is read where a name that only looks like a reader is the value of an option in front of it', () => {
+    for (const line of ['env -C tar sudo -i cat agent-keys/one.key', 'sudo -u tar -i cat agent-keys/one.key', 'nice -n 5 sudo -i cat agent-keys/one.key', 'env -u grep sudo -i cat agent-keys/one.key', 'flock -w ls x sudo -i cat agent-keys/one.key', 'env A=/bin/ls sudo -i cat agent-keys/one.key', 'env -u env sudo -i cat agent-keys/one.key', 'env --chdir tar sudo -i cat agent-keys/one.key', 'nice -n ls env -C tar sudo -i cat agent-keys/one.key']) assert.ok(isRefused(line), line)
+  })
+  it('is not read behind a reader that stands where the program stands, whatever stands in front of it', () => {
+    for (const line of ['env grep sudo -i .', 'nice -n 5 grep su -l .', 'sudo grep sudo -i .', 'env A=b rg runuser -l .', 'timeout 5 grep sudo -i .', 'flock x grep su -l .', 'taskset 1 rg su -l .', 'if ls; then grep sudo -i .; fi', '! grep -q sudo -i .', '{ grep su -l .; }', 'find . -name a -exec grep su -l {} +']) assert.equal(isRefused(line), false, line)
+    assert.deepEqual(foldersGivenInFront(['env', '-C', 'tar', 'sudo', '-i', 'ls']), [null, 'tar', null, null, '~', null])
+    assert.deepEqual(foldersGivenInFront(['sudo', '-u', 'stdbuf', '-i', 'grep', 'su', '-l', '.']).slice(4), [null, null, null, null])
+    assert.deepEqual(foldersGivenInFront(['env', 'grep', 'sudo', '-i', '.']), [null, null, null, null, null])
+  })
   it('is not read from a word of the command that looks like the option', () => {
     for (const line of ['sudo ls -i agent-keys/one.key', 'sudo cat -- -i agent-keys/one.key', 'sudo grep -i x a.txt']) assert.equal(isRefused(line), line.includes('agent-keys') ? isRefused(line.replace('sudo ', '')) : false, line)
   })
