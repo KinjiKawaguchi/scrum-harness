@@ -79,6 +79,8 @@ const XARGS_LONG_VALUED = new Set(['--arg-file', '--delimiter', '--max-args', '-
 
 /** One option of `xargs`, whose letters may stand together (`-0I{}`): how many words it takes, and the mark it names. */
 function xargsOption(word: string, next: string | undefined): { readonly length: number; readonly marks: readonly string[] } {
+  // A program behind `xargs` (`nice`) is no option, whatever its letters are.
+  if (!/^-|[$`{]/.test(word)) return { length: 1, marks: [] }
   if (word.startsWith('--')) {
     if (word === '--replace') return { length: 1, marks: ['{}'] }
     return { length: XARGS_LONG_VALUED.has(word) ? 2 : 1, marks: word.startsWith('--replace=') ? [word.slice('--replace='.length)] : [] }

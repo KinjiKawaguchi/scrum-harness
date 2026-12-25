@@ -2,11 +2,13 @@ import { basename, sep } from 'node:path'
 import { effective, isInterpreter, nonOptions, SHELLS, unwrap } from './command-reach.ts'
 import { isInsideOnDisk, nameOf } from './disk-names.ts'
 import { partsOfFind, reachesGuarded } from './find-tests.ts'
+import { changesByFind, changesFound, type Writes, WRITES_NOTHING } from './found-changes.ts'
 import { readingsOf } from './folder-paths.ts'
 import { gitSubcommand } from './git-commands.ts'
 import { checkTime } from './judging-time.ts'
 import { hasPattern, patternReaches } from './pattern-reach.ts'
 import { targetsOf } from './real-paths.ts'
+import { asFind } from './search-operands.ts'
 import type { SimpleCommand } from './shell-words.ts'
 import { bracesExpanded } from './spelled-names.ts'
 import { OTHER_NAMES, toolOf } from './tool-names.ts'
@@ -146,35 +148,54 @@ const runsTaker = (words: readonly string[]): boolean => {
 const clearsByFind = (tests: readonly string[], guarded: readonly string[]): boolean =>
   reachesGuarded(tests, guarded, (command) => { const { rest } = unwrap(command); return runsTaker(rest) || foldersTaken(rest, guarded).some((place) => place.includes('{}')) })
 
-/** The folders that a command takes away, as the words that name them. `guarded` are the paths of the guarded files, by which a `find` that names other ones is told. */
-export function foldersTaken(words: readonly string[], guarded: readonly string[]): readonly string[] {
+/** The folders and the tests of a search, or null for another command. */
+const searchOf = (words: readonly string[]): ReturnType<typeof asFind> => { const name = toolOf(words[0] ?? ''); return name === 'find' ? partsOfFind(words.slice(1)) : asFind(name, words.slice(1)) }
+
+/**
+ * The folders that a command takes away, as the words that name them, and those in which a search runs a program on a guarded file that `writes` to it. `guarded` are the paths of the guarded
+ * files, by which a search that names other ones is told.
+ */
+export function foldersTaken(words: readonly string[], guarded: readonly string[], writes: Writes = WRITES_NOTHING): readonly string[] {
   const name = toolOf(words[0] ?? '')
   const rest = words.slice(1)
   if (isInterpreter(words[0] ?? '')) return takenByCode(rest, name)
-  if (name !== 'find') return TAKES.get(name)?.(rest, nameOf(words[0] ?? '')) ?? []
-  const { roots, tests } = partsOfFind(rest)
-  return clearsByFind(tests, guarded) ? roots : []
+  const search = searchOf(words)
+  if (search === null) return TAKES.get(name)?.(rest, nameOf(words[0] ?? '')) ?? []
+  return clearsByFind(search.tests, guarded) || changesByFind(search.tests, guarded, writes) ? search.roots : []
 }
 
 /**
  * The folders that a command takes away that `xargs` gives its words (`isGiven`). A `find` in front of it stands there with the folders it looks in: they count for the files that it finds in
- * them, so not where its tests leave the guarded ones out, and also for a command that removes one file at a time.
+ * them, so not where its tests leave the guarded ones out, and also for a command that removes one file at a time, or that `writes` to each. Another search counts as `find` does for such a
+ * command alone.
  */
-function takenFromInput(words: readonly string[], guarded: readonly string[], commands: readonly SimpleCommand[]): readonly string[] {
-  const finds = commands.map((one) => effective(one.words)).filter((one) => toolOf(one[0] ?? '') === 'find').map((one) => partsOfFind(one.slice(1)))
-  const [some, none] = [true, false].map((isFound) => finds.filter(({ tests }) => clearsByFind(['(', ...tests, ')', '-delete'], guarded) === isFound).flatMap(({ roots }) => roots)) as [string[], string[]]
-  const taken = foldersTaken(words, guarded).filter((folder) => some.includes(folder) || !none.includes(folder))
-  return runsTaker(words) ? [...taken, ...some.filter((root) => words.includes(root))] : taken
+function takenFromInput(words: readonly string[], guarded: readonly string[], commands: readonly SimpleCommand[], writes: Writes): readonly string[] {
+  const searches = commands.flatMap((one) => { const own = effective(one.words); const search = searchOf(own); return search === null ? [] : [{ ...search, isFind: toolOf(own[0] ?? '') === 'find', isFound: clearsByFind(['(', ...search.tests, ')', '-delete'], guarded) }] })
+  const some = searches.filter(({ isFound }) => isFound).flatMap(({ roots }) => roots)
+  const none = searches.filter(({ isFind, isFound }) => isFind && !isFound).flatMap(({ roots }) => roots)
+  const taken = foldersTaken(words, guarded, writes).filter((folder) => some.includes(folder) || !none.includes(folder))
+  // All of them are asked about at once first: a line may have many.
+  const isAnyWritten = some.length > 0 && writesInPlaceOf(some, words, writes)
+  return [...taken, ...some.filter((root) => (runsTaker(words) && words.includes(root)) || (isAnyWritten && writesInPlaceOf([root], words, writes)))]
 }
 
-export const TAKEN_REASON = "it removes, moves or closes a folder that holds the harness's own files or a key: name the folders in it that are yours"
+/** Whether a command writes to the files that it is given, where one of these folders stands in its words for the files that were found in it: as a word, behind an option of it, or in the text of a shell. */
+function writesInPlaceOf(roots: readonly string[], words: readonly string[], writes: Writes): boolean {
+  checkTime()
+  const all = new Set(roots)
+  const inText = new RegExp(`(?<![\\w./~-])(?:${roots.map((root) => root.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')).join('|')})(?![\\w./~-])`, 'g')
+  const given = words.map((word) => (all.has(word) ? '{}' : /[\s=]/.test(word) ? word.replace(inText, '{}') : word))
+  return changesFound(given, writes)
+}
+
+export const TAKEN_REASON = "it removes, moves or closes a folder that holds the harness's own files or a key, or changes the files that a search finds in it: name the folders in it that are yours"
 
 /**
  * Whether a command takes away a folder that is, or holds, one of the guarded paths. It is read from the folder that the command is in (null where that is not known), and `spelled` gives a word
- * as the path that it is. `given` are the commands of the line where the words come from the input of `xargs`. A name with a pattern counts for each name that it may stand for.
+ * as the path that it is. `given` are the commands of the line where the words come from the input of `xargs`, and `writes` tells what a command does to a file that a search hands it. A name with a pattern counts for each name that it may stand for.
  */
-export function takesAway(words: readonly string[], guarded: readonly string[], from: string | null, spelled: (word: string) => string, given: readonly SimpleCommand[] | null): boolean {
-  const taken = given === null ? foldersTaken(words, guarded) : takenFromInput(words, guarded, given)
+export function takesAway(words: readonly string[], guarded: readonly string[], from: string | null, spelled: (word: string) => string, given: readonly SimpleCommand[] | null, writes: Writes): boolean {
+  const taken = given === null ? foldersTaken(words, guarded, writes) : takenFromInput(words, guarded, given, writes)
   return taken.flatMap((word) => bracesExpanded(word)).map(spelled).some((folder) => {
     checkTime()
     if (from === null && !folder.startsWith(sep)) return false

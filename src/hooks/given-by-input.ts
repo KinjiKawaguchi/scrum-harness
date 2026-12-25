@@ -3,10 +3,12 @@ import { foldersItStartsIn } from './folder-paths.ts'
 import { nameOf } from './disk-names.ts'
 import { fedAt } from './fed-input.ts'
 import { linesOfEditor, runsCode } from './editor-lines.ts'
+import { partsOfFind } from './find-tests.ts'
 import { allCommands, effective, nonOptions, readsItsInput, SHELLS, unwrap, WRITES_LAST, xargsMarks } from './command-reach.ts'
 import { checkTime, OutOfTime } from './judging-time.ts'
 import { linesOfParallel, PARALLELS, readBy } from './parallel-lines.ts'
 import { textsPrinted } from './shell-escapes.ts'
+import { asFind, foldersSearched } from './search-operands.ts'
 import type { SimpleCommand } from './shell-words.ts'
 import { startsShellOnFedInput, startsShellOnInput } from './shell-starters.ts'
 import { printedBy } from './shown-values.ts'
@@ -49,6 +51,28 @@ function textsOf(command: SimpleCommand): readonly string[] {
 export const isInside = (inner: SimpleCommand, outer: SimpleCommand): boolean => /[sb]$/.test(inner.scope?.[outer.scope?.length ?? 0] ?? '')
 const isBeside = (one: SimpleCommand, other: SimpleCommand): boolean => (one.scope ?? []).join('/') === (other.scope ?? []).join('/')
 
+/** Whether a command is sure to read a pipe, a text or a file: one of its own redirections counts before the pipe in front of it, and a device is not told. */
+function isFed(commands: readonly SimpleCommand[], command: SimpleCommand): boolean {
+  if (unwrap(command.words).wrappers.has('xargs')) return false
+  if (command.inputs !== undefined) return !command.inputs.some((input) => input.startsWith('/dev/'))
+  return command.heredocs !== undefined || commands.slice(0, commands.indexOf(command)).findLast((one) => !isInside(one, command))?.isPiped === true
+}
+
+/** Whether a search looks through its input and through no folder, as `rg` and `ag` do with an input where they name no folder and are not told to list the files of one. */
+function isFilter(commands: readonly SimpleCommand[], command: SimpleCommand, name: string, rest: readonly string[]): boolean {
+  if ((name !== 'rg' && name !== 'ag') || foldersSearched(name, rest)?.length !== 0) return false
+  return !rest.some((word) => (name === 'rg' ? word === '--files' : /^-[A-Za-z]*g/.test(word))) && isFed(commands, command)
+}
+
+/** The same with the folders of a search, whose files another program may cut out of what it prints, for a program that takes them as its words: the working folder where the search names none. */
+function textsWithFolders(commands: readonly SimpleCommand[], command: SimpleCommand): readonly string[] {
+  const words = effective(command.words)
+  const name = toolOf(words[0] ?? '')
+  const rest = words.slice(1)
+  const folders = name === 'find' ? partsOfFind(rest).roots : isFilter(commands, command, name, rest) ? [] : (asFind(name, rest)?.roots ?? [])
+  return [...textsOf(command), ...folders]
+}
+
 function mayReadOn(command: SimpleCommand): boolean {
   const words = effective(command.words)
   const own = HANDS_ON.get(toolOf(words[0] ?? ''))
@@ -70,7 +94,7 @@ function pipeBefore(commands: readonly SimpleCommand[], at: number): { readonly 
 }
 
 /** The texts that may stand on the input of the command at a place: of its own pipe, and of the whole line where the pipe is not told from the text (a group, a loop, a function, a shell in it, a file). */
-export function inputOf(commands: readonly SimpleCommand[], at: number, textsOfLine: () => readonly string[], textsIn = textsOf): readonly string[] {
+export function inputOf(commands: readonly SimpleCommand[], at: number, textsOfLine: () => readonly string[], textsIn: (command: SimpleCommand) => readonly string[] = textsOf): readonly string[] {
   const command = commands[at] as SimpleCommand
   const { pipe, before } = pipeBefore(commands, at)
   const isCut = commands.some((one) => one.definesFunction === true) || commands[before]?.isPiped === true || pipe.length === 0 || mayReadOn(pipe.at(-1) as SimpleCommand)
@@ -115,7 +139,9 @@ function givenTo<T extends SimpleCommand>(command: T, texts: readonly string[]):
     checkTime()
     return [...(isOneByOne ? [[...command.words, one]] : []), ...(isMarked ? [[...options, ...rest.map((word) => marks.reduce((all, mark) => all.replaceAll(mark, () => one), word))]] : [])]
   })
-  return [[...command.words, ...words], ...each].map((all) => ({ ...command, words: all, isGiven: true }))
+  const isInPlaces = isMarked && !options.some((word) => /^-[A-Za-z0]*[nLl]|^--max/.test(word))
+  const isBehind = (all: readonly string[]): boolean => isInPlaces && command.words.every((word, at) => all[at] === word)
+  return [[...command.words, ...words], ...each].map((all) => ({ ...command, words: all, isGiven: true, ...(isBehind(all) ? { isGivenBehind: true as const } : {}) }))
 }
 
 /** The changes of folder that the options of a command stand for, in front of what it starts. */
@@ -132,7 +158,7 @@ function madeByParallel<T extends SimpleCommand>(commands: readonly T[], at: num
   // A text or a file of its own is all that it reads.
   const own = [...(command.inputs ?? []), ...(command.heredocs ?? [])]
   const isOwn = own.length > 0 && !own.some((text) => isWritten(text) || /^&|^\/dev\/|\(\)/.test(text))
-  const texts = [...(!isInputRead ? [] : isOwn ? own : inputOf(commands, at, textsOfLine)), ...(files.some(isWritten) ? textsOfLine() : [])]
+  const texts = [...(!isInputRead ? [] : isOwn ? own : inputOf(commands, at, textsOfLine, (one) => textsWithFolders(commands, one))), ...(files.some(isWritten) ? textsOfLine() : [])]
   if (texts.length === 0 && !isShown) return []
   const alone = { ...command, filled: undefined, expanding: undefined, inputs: undefined, heredocs: undefined, isPiped: undefined, definesFunction: undefined }
   const lines = linesOfParallel(name, words.slice(1), texts)
@@ -203,5 +229,8 @@ export function withInputGiven<T extends SimpleCommand>(commands: readonly T[], 
   if (!commands.some(isOfInterest)) return commands
   let texts: readonly string[] | null = null
   const textsOfLine = (): readonly string[] => (texts ??= [...new Set(commands.flatMap(textsOf))])
-  return commands.flatMap((command, at) => [command, ...(command.isGiven !== true && unwrap(command.words).wrappers.has('xargs') ? givenTo(command, inputOf(commands, at, textsOfLine)) : []), ...madeByParallel(commands, at, textsOfLine, isShown), ...runByShell(commands, at, textsOfLine)])
+  const withFolders = (one: SimpleCommand): readonly string[] => textsWithFolders(commands, one)
+  let given: readonly string[] | null = null
+  const givenInLine = (): readonly string[] => (given ??= [...new Set(commands.flatMap(withFolders))])
+  return commands.flatMap((command, at) => [command, ...(command.isGiven !== true && unwrap(command.words).wrappers.has('xargs') ? givenTo(command, inputOf(commands, at, givenInLine, withFolders)) : []), ...madeByParallel(commands, at, givenInLine, isShown), ...runByShell(commands, at, textsOfLine)])
 }

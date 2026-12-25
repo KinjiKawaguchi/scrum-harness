@@ -53,6 +53,7 @@ export const OTHER_NAMES: Readonly<Record<string, readonly string[]>> = {
   lua: ['luajit'],
   // Programs that find files, search them, or run another command.
   find: ['gfind'],
+  fd: ['fdfind'],
   grep: ['ggrep', 'gegrep', 'gfgrep'],
   cat: ['gcat'],
   make: ['gmake'],
