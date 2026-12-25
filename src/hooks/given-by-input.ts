@@ -44,7 +44,7 @@ function textsOf(command: SimpleCommand): readonly string[] {
 }
 
 /** Whether a command stands in a substitution of another one: it does not print into the pipe of that one. */
-const isInside = (inner: SimpleCommand, outer: SimpleCommand): boolean => /[sb]$/.test(inner.scope?.[outer.scope?.length ?? 0] ?? '')
+export const isInside = (inner: SimpleCommand, outer: SimpleCommand): boolean => /[sb]$/.test(inner.scope?.[outer.scope?.length ?? 0] ?? '')
 const isBeside = (one: SimpleCommand, other: SimpleCommand): boolean => (one.scope ?? []).join('/') === (other.scope ?? []).join('/')
 
 function mayReadOn(command: SimpleCommand): boolean {
@@ -68,11 +68,11 @@ function pipeBefore(commands: readonly SimpleCommand[], at: number): { readonly 
 }
 
 /** The texts that may stand on the input of the command at a place: of its own pipe, and of the whole line where the pipe is not told from the text (a group, a loop, a function, a shell in it, a file). */
-function inputOf(commands: readonly SimpleCommand[], at: number, textsOfLine: () => readonly string[]): readonly string[] {
+export function inputOf(commands: readonly SimpleCommand[], at: number, textsOfLine: () => readonly string[], textsIn = textsOf): readonly string[] {
   const command = commands[at] as SimpleCommand
   const { pipe, before } = pipeBefore(commands, at)
   const isCut = commands.some((one) => one.definesFunction === true) || commands[before]?.isPiped === true || pipe.length === 0 || mayReadOn(pipe.at(-1) as SimpleCommand)
-  return isCut ? textsOfLine() : [command, ...pipe].flatMap(textsOf)
+  return isCut ? textsOfLine() : [command, ...pipe].flatMap(textsIn)
 }
 
 /** The words that `xargs` makes of a text: between blanks, with quotes taken off and each backslash taken out in front of any sign. */

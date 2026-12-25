@@ -1,7 +1,18 @@
+import { toolOf } from './tool-names.ts'
+
 /**
  * What awk writes to and runs by names that its code does not spell: `print > $1` writes the file that its input names. A name that the code spells as one text is judged where the
  * words of a command are.
  */
+
+/** What the code of awk does to open a file of its own: a print or printf redirected or piped, a pipe into `getline`, or a call of `system`. A comparison (`$3 > 100`) or a pattern with a bar is not. */
+export const AWK_OPENS_A_FILE = /\bprintf?\b[^;}\n]*[>|]|\|\s*getline|\bsystem\s*\(/
+/** The same where the line names a guarded file itself: its code is not told apart by what stands before the `>`, since a string or a brace in front of it hides it. */
+export const AWK_MAY_OPEN_A_FILE = /[>|]|\bsystem\s*\(/
+
+/** Whether awk is given its program on its input (`-f -`, `-f /dev/stdin`). */
+export const readsAwkCodeFromInput = (words: readonly string[]): boolean =>
+  toolOf(words[0] ?? '') === 'awk' && words.some((word, index) => (word === '-f' && (['-', '/dev/stdin', '/dev/fd/0'].includes(words[index + 1] ?? '') || ['()', '<()'].includes(words[index + 1] ?? '') || (words[index + 1] ?? '').startsWith('<('))) || ['-f-', '--file=-', '--file=/dev/stdin', '--file=/dev/fd/0'].includes(word))
 
 /** Behind these words a slash starts a pattern; behind any other name it divides. */
 const BEFORE_A_PATTERN = /(?:^|[^\w$])(?:print|printf|return|case|else|do)$/
