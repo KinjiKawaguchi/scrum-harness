@@ -8,6 +8,11 @@ import type { Role } from "./Role.js";
  */
 export type OrgMember = { id: Id, label: string, role: Role, department?: Id, 
 /**
+ * The unit they are placed in, a team's unit too, in an org written in units. Left out for one placed in no
+ * unit, and in an org written with departments and teams, where `department` says it.
+ */
+unit?: Id, 
+/**
  * Whether the root's node hosts the member (a guest): it has no node of its own.
  */
 isHosted: boolean, 

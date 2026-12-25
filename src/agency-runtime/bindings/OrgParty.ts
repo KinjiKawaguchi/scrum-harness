@@ -6,6 +6,10 @@ import type { Id } from "./Id.js";
  */
 export type OrgParty = { id: Id, label: string, department?: Id, 
 /**
+ * The unit a seat is placed in, as `OrgMember::unit`. Left out for an external party, which has no place.
+ */
+unit?: Id, 
+/**
  * What to ask them about, in the org's own words.
  */
 askAbout: Array<string>, 

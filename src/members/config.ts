@@ -85,7 +85,13 @@ export type FundingConfig = {
  * The node's MCP server, which each member is started with its own entry for (`agency mcp --org <org> --team <team> --as <member>`). `command` is the node's
  * program: a word looked up on the PATH, or an absolute path (or one under `~/`). Off when absent.
  */
-export type McpConfig = { readonly org: string; readonly team: string; readonly command: string }
+export type McpConfig = {
+  readonly org: string
+  readonly team: string
+  readonly command: string
+  /** The hooks send each agent's timeline to the node (`timeline/`). Off when absent */
+  readonly timeline?: true
+}
 
 /** The program the node's MCP server is started with, unless `launch.mcp.command` names another. */
 export const DEFAULT_MCP_COMMAND = 'agency'
@@ -196,11 +202,12 @@ function parseSpec(raw: unknown): MemberSpec | null {
 const AGENCY_ID = /^[a-z0-9][a-z0-9-]{0,39}$/
 
 function parseMcp(raw: unknown): McpConfig | null {
-  if (!isObject(raw) || Object.keys(raw).some((key) => key !== 'org' && key !== 'team' && key !== 'command')) return null
-  const { org, team, command } = raw
+  if (!isObject(raw) || Object.keys(raw).some((key) => key !== 'org' && key !== 'team' && key !== 'command' && key !== 'timeline')) return null
+  const { org, team, command, timeline } = raw
   if (typeof org !== 'string' || !AGENCY_ID.test(org) || typeof team !== 'string' || !AGENCY_ID.test(team)) return null
   if (command !== undefined && !(typeof command === 'string' && (isPath(command) || WORD.test(command)))) return null
-  return { org, team, command: command ?? DEFAULT_MCP_COMMAND }
+  if (timeline !== undefined && typeof timeline !== 'boolean') return null
+  return { org, team, command: command ?? DEFAULT_MCP_COMMAND, ...(timeline === true ? { timeline: true as const } : {}) }
 }
 
 function parseFunding(raw: unknown): FundingConfig | null {
@@ -217,7 +224,7 @@ export type LaunchProblem = { readonly text: string; readonly member?: string }
 
 export type LaunchRead = { readonly launch: LaunchConfig | undefined; readonly problems: readonly LaunchProblem[] }
 
-const MCP_WORDS = 'it takes only org and team (lowercase letters, digits and -, up to 40, starting with a letter or digit) and command (a word, or an absolute path)'
+const MCP_WORDS = 'it takes only org and team (lowercase letters, digits and -, up to 40, starting with a letter or digit), command (a word, or an absolute path) and timeline (true or false)'
 const FUNDING_WORDS = 'it takes only command (a list of words, the first an absolute path), dir (an absolute path) and autoMove (true or false)'
 const BUDGET_WORDS = 'it takes only command (a list of words, the first an absolute path), org and team (lowercase letters, digits and -), dir (an absolute path) and warningModel'
 

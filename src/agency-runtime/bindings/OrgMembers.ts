@@ -26,4 +26,9 @@ seats: Array<OrgParty>, externals: Array<OrgParty>,
  * The changes that wait for the root key's node to sign them. Present only on that node, and left out
  * when none waits.
  */
-held?: Array<RootChangeRef>, };
+held?: Array<RootChangeRef>, 
+/**
+ * `true` on the node that holds the org's root key, where the owner can make a claim link for an open seat
+ * (`POST /api/orgs/<org>/seats/<seat>/claim-link`). Left out elsewhere.
+ */
+canInvite?: boolean, };

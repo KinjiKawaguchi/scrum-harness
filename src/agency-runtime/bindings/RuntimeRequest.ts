@@ -46,7 +46,11 @@ needsMembersBelow?: Array<NeedsBelow>,
  * The tickets the live sessions of the org's other teams work on (`TicketElsewhere`), each with its team and the time of the
  * view it is read from. Left out for a runtime that does not list `TICKETS_ELSEWHERE_FEATURE`, and when there is none.
  */
-ticketsElsewhere?: Array<TicketElsewhere>, } | { "op": "decide", decision: RuntimeDecision, } | { "op": "tokenUsage", days: number, } | { "op": "activity", since: Timestamp, limit: number, } | { "op": "participantMetrics", days: number, utcOffsetMinutes?: number, } | { "op": "members" } | { "op": "tickets" } | { "op": "talkSettings" } | { "op": "applySettings" } & ApplySettings | { "op": "prioritize", target: string, priority: PriorityChoice, by: Id, byParticipant?: string, } | { "op": "moveTicket", target: string, status: WorkStatus, from: string, } | { "op": "createTicket" } & NewTicket | { "op": "message" } & RuntimeMessage | { "op": "conversation", after?: string, limit: number, waitSeconds?: number, } | { "op": "ask", from: string, 
+ticketsElsewhere?: Array<TicketElsewhere>, 
+/**
+ * How many entries `ticketsElsewhere` left out, since it lists at most `MOST_ELSEWHERE`. Left out when the list is whole.
+ */
+ticketsElsewhereLeftOut?: number, } | { "op": "decide", decision: RuntimeDecision, } | { "op": "tokenUsage", days: number, } | { "op": "activity", since: Timestamp, limit: number, } | { "op": "participantMetrics", days: number, utcOffsetMinutes?: number, } | { "op": "members" } | { "op": "tickets" } | { "op": "talkSettings" } | { "op": "applySettings" } & ApplySettings | { "op": "prioritize", target: string, priority: PriorityChoice, by: Id, byParticipant?: string, } | { "op": "moveTicket", target: string, status: WorkStatus, from: string, } | { "op": "createTicket" } & NewTicket | { "op": "message" } & RuntimeMessage | { "op": "conversation", after?: string, limit: number, waitSeconds?: number, } | { "op": "ask", from: string, 
 /**
  * The idempotency key of the write (see `is_write_id`): sent only to a runtime that lists `writeId` in `features`.
  */
