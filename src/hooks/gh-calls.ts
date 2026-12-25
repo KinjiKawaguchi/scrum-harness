@@ -66,6 +66,9 @@ export type PrVerb = 'create' | 'edit'
 /** What the words behind `gh pr` do: the names that make a pull request (`new` is another name of `create`, and `revert` makes one that takes a change back), and the one that changes one. */
 const PR_VERBS = new Map<string, PrVerb>([['create', 'create'], ['new', 'create'], ['revert', 'create'], ['edit', 'edit']])
 
+/** Every name `prCall` takes behind `gh pr`. */
+export const PR_VERB_NAMES: readonly string[] = [...PR_VERBS.keys()]
+
 /** A call that makes or changes a pull request: the name it was given under, what that does, and every word but the program and the two names. */
 export type GhPrCall = { readonly name: string; readonly verb: PrVerb; readonly args: readonly string[] }
 

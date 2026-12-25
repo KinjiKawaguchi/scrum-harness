@@ -6,7 +6,7 @@ import { commandOfCall } from '../command-tools.ts'
 import type { Config } from '../config.ts'
 import { ownerOf } from '../notices/gave-up.ts'
 import { allCommands, effective } from './command-reach.ts'
-import { asksOnlyForHelp, ghWords, prCall, type GhPrCall } from './gh-calls.ts'
+import { asksOnlyForHelp, ghWords, PR_VERB_NAMES, prCall, type GhPrCall } from './gh-calls.ts'
 import { withInputGiven } from './given-by-input.ts'
 import { inEitherReading } from './shell-escapes.ts'
 import { isSubstituted, type SimpleCommand } from './shell-words.ts'
@@ -25,6 +25,22 @@ const FILE_FLAGS = new Set(['--body-file', '-F'])
 const MAX_FILE_BYTES = 1_000_000
 /** `$(cat <<'EOF' ... EOF)`, the form an agent writes a body in. */
 const CAT_HEREDOC = /\$\(\s*cat\s+<<-?\s*(['"]?)(\w+)\1[ \t]*\n([\s\S]*?)\n[ \t]*\2[ \t]*\n?\s*\)/g
+
+/** What stands around a word in the JSON a hook is given: anything that is no part of a name, where a line break or a tab is written as two characters. */
+const APART = String.raw`(\\[nrt]|[^A-Za-z0-9_-])`
+const inOrder = ([first, second, third]: readonly string[]): string => {
+  const between = `(${APART}|${APART}.*${APART})`
+  return `${APART}${first}${between}${second}${between}${third}[^A-Za-z0-9_-]`
+}
+
+/**
+ * The lines this rule may judge, as a pattern for `grep -E` on the JSON a hook is given: `bin/scrum` starts node for them in a team that has the rule. It looks for the three words
+ * in any order and any place, so that node, which reads the line as it is meant, decides what they are. A file system that takes a name in any case runs `GH` too.
+ */
+export const OWNER_RULE_LINES: string = (() => {
+  const [gh, pr, verb] = ['[Gg][Hh]', 'pr', `(${PR_VERB_NAMES.join('|')})`]
+  return [[gh, pr, verb], [gh, verb, pr], [pr, gh, verb], [pr, verb, gh], [verb, gh, pr], [verb, pr, gh]].map(inOrder).join('|')
+})()
 
 /** The value of a flag of `gh pr`, in the forms `--flag value`, `--flag=value`, and for a short flag `-fvalue`. The last one wins, as in `gh`. */
 function flagValue(args: readonly string[], long: ReadonlySet<string>): string | null | undefined {
