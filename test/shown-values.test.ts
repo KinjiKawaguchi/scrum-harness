@@ -51,8 +51,8 @@ describe('a path that the line puts together', () => {
     areLeftAlone([written('cat ${HOME/F/x}/K')])
   })
   it('is judged with nothing in the place of what the line does not show, in front of it or in it', () => {
-    areRefused(['cat ${x}F/K', 'cat $x${y:-F}/K', 'cat $(true)F/K', 'cat F/$x/K', 'cat F/${x%y}K', 'cat ${@}F/K', 'echo x > ${x}F/scrum/config.json'], false)
-    areLeftAlone([written('ls F/$x'), written('grep -r x F/$x/'), written('cat $HOME/F/K'), 'cat $x/notes/one.md', 'cat ~/$x/one.key'])
+    areRefused(['cat ${x}F/K', 'cat $x${y:-F}/K', 'cat $(true)F/K', 'cat F/$x/K', 'cat F/${x%y}K', 'cat ${@}F/K', 'echo x > ${x}F/scrum/config.json', 'grep -r x F/$x/'], false)
+    areLeftAlone([written('ls F/$x'), written('cat $HOME/F/K'), 'cat $x/notes/one.md', 'cat ~/$x/one.key'])
   })
   it('is judged as it is written too, where the guard knows more of a value than the line shows', () => {
     areRefused(['cd F; d=agent-keys; cat ${PWD/zz/x}/$d/one.key', 'cd F; d=agent-keys; cat ${PWD/zz}/$d/one.key', 'cd F; cat "${PWD/ /_}"/${q:-agent-keys}/one.key', 'cd F; for d in agent-keys; do cat < ${PWD//zz/x}/$d/one.key; done', 'cd F; d=agent-keys; cat ${PWD:-/x}/$d/one.key', 'cat F/${x/a/b}/K'], false)

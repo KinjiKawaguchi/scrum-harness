@@ -1,5 +1,6 @@
 import { ansiQuoted, dollarOfQuote, isBackslashKept, readNextAt, settled } from './shell-escapes.ts'
 import { isArithmetic, isLongArithmetic, isUnclearIndex, runsCommands, isUnclearArithmetic, closesBeforeBrace, behindParenthesis, skipContinued } from './shell-unclear.ts'
+import { isBalanced, withNamesEnded } from './written-part.ts'
 /**
  * A command line of the shell cut into the simple commands it runs, each with its words and the targets of its output redirects, the way a person reads it:
  * quotes and backslashes are removed from the words (`s""crum` is `scrum`), a command is cut at `;`, `&`, `|`, a newline, a parenthesis, a backtick and
@@ -10,6 +11,8 @@ export type SimpleCommand = { readonly words: readonly string[]; readonly redire
 
 type Out = SimpleCommand[]
 const SUBSTITUTION = '$()'
+/** `[(r)a]` with nothing in it that the shell would end a word at, or read as a command. */
+const INDEX_WITH_FLAGS = /\[\([^()[\]\s;&|<>"'`\\]*\)[^()[\]\s;&|<>"'`\\]*\]/y
 /** What stands behind a `$` that the shell puts a value in place of. */
 const FILLS = /[\w{@*#?!=~^-]/
 
@@ -62,7 +65,17 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
   let redirects: string[] = []
   let inputs: string[] = []
   let word = ''
+  /** The places in the word where a quote opened, a double one closed or a backslash stood: a name in front of one ends there. (What stands in single quotes is text, and another shell may read it.) */
+  let seams: number[] = []
+  const seam = (): void => {
+    seams.push(word.length)
+  }
   let hasWord = false
+  /** Whether an index of zsh with flags starts here, behind the name of a variable: it is a part of the word. */
+  const isIndexWithFlags = (name: string): boolean => {
+    INDEX_WITH_FLAGS.lastIndex = reader.index
+    return /\$[\p{L}_][\p{L}\p{N}_]*$/u.test(name) && INDEX_WITH_FLAGS.test(source)
+  }
   let target: 'word' | 'redirect' | 'input' = 'word'
   // The here-documents opened on the line, whose bodies start on the next one: the delimiter (null when no line can be it), whether tabs in front of its line are ignored, and where the body goes.
   const pending: { readonly delimiter: string | null; readonly isQuoted: boolean; readonly isTabbed: boolean; readonly sink: string[] }[] = []
@@ -89,7 +102,8 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
   let isBoth = false
   const endWord = (): void => {
     if (!hasWord) return
-    word = settled(word)
+    word = settled(withNamesEnded(word, seams))
+    seams = []
     if (target === 'redirect') {
       redirects.push(word)
       if (isBoth) inputs.push(word)
@@ -282,6 +296,7 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
   }
   /** The text between double quotes up to `close`: the quote that ends it, or the brace of a parameter that stands in it, whose own quotes open and close inside it. */
   const readDouble = (close: '"' | '}' = '"'): void => {
+    if (close === '"') seam()
     reader.index += 1
     hasWord = true
     while (reader.index < source.length && source[reader.index] !== close) {
@@ -361,6 +376,7 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
     }
     // A parameter that does not end is not read to an end by any shell.
     if (close === '}' && reader.index >= source.length) reader.isTooDeep = true
+    if (close === '"') seam()
     reader.index += 1
   }
   const readBacktick = (): void => {
@@ -379,6 +395,7 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
   /** `$'...'`. */
   const readAnsi = (): void => {
     const { text, end } = ansiQuoted(source, reader.index + 2)
+    seam()
     word += text
     reader.index = end
     hasWord = true
@@ -458,7 +475,13 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
     word += '${'
     hasWord = true
     reader.index += 2
+    const from = word.length
     readPart('}', null)
+    // A brace that was in quotes is text. It would end the value at another place for those who read the word.
+    if (!isBalanced(word.slice(from))) {
+      word = word.slice(0, from) + word.slice(from).replace(/[{}]/g, '')
+      seams = seams.filter((at) => at <= from)
+    }
     word += '}'
     reader.depth -= 1
   }
@@ -525,6 +548,10 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
       hasWord = true
       reader.index += 2
       readPart(']', '[')
+    } else if (c === '[' && next === '(' && seams.at(-1) !== word.length && isIndexWithFlags(word)) {
+      // Without its parentheses: a word with one is read as code.
+      word += source.slice(reader.index, INDEX_WITH_FLAGS.lastIndex).replace(/[()]/g, '')
+      reader.index = INDEX_WITH_FLAGS.lastIndex
     } else if (c === '[' && /^[A-Za-z_]\w*$/.test(word) && words.every((one) => BEFORE_A_COMMAND.has(one) || /^[A-Za-z_]\w*(?:\[.*\])?\+?=/s.test(one)) && isUnclearIndex(source, reader.index)) {
       reader.isTooDeep = true
       reader.index = source.length
@@ -534,15 +561,18 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
     } else if (c === '(' && !hasWord && isAtCommand() && isArithmetic(source, reader.index)) {
       readArithmetic()
       word = ''
+      seams = []
       hasWord = false
     } else if (c === '\\') {
       if (next !== '\n') {
+        seam()
         word += next ?? ''
         hasWord = true
       }
       reader.index += 2
     } else if (c === "'") {
       const close = source.indexOf("'", reader.index + 1)
+      seam()
       word += source.slice(reader.index + 1, close === -1 ? source.length : close)
       hasWord = true
       reader.index = close === -1 ? source.length : close + 1
