@@ -5,7 +5,7 @@ import { toolOf } from './tool-names.ts'
 import { basename, dirname, join, resolve } from 'node:path'
 import { isRemote } from './compose-kinds.ts'
 import { composeWords, filled, isUnspelled, listedFiles, optionsOf, variablesOfFile, variablesOfLine, type Options } from './compose-options.ts'
-import { givesVariablesByText } from './compose-settings.ts'
+import { givesVariablesByText, setsVariablesByBuiltin } from './compose-settings.ts'
 import { buildsReason, isSettingsFile, writesReason, REASON_WRITES } from './compose-writes.ts'
 import { MOST_PATHS, scanCompose } from './compose-yaml.ts'
 import { asCopy } from './handed-paths.ts'
@@ -183,7 +183,7 @@ function isRunPerFolder(commands: readonly SimpleCommand[], composed: readonly S
 /** The reason a line that runs a compose command is refused for what its files of services name, or null. `judge` is the guard's judgement of a line of shell. */
 export function composeReason(commands: readonly SimpleCommand[], foldersOf: ReadonlyMap<SimpleCommand, readonly (string | null)[]>, judge: (line: string) => string | null, read: Reader = readFromDisk): string | null {
   const composed = commands.map((command, at) => ({ command, at, words: composeWords(command) })).flatMap(({ command, at, words }) => (words === null ? [] : [{ command, at, words, options: optionsOf(words) }])).filter(({ options }) => options.isReading)
-  if (commands.some(givesVariablesByText)) return REASON_VARIABLES
+  if (commands.some(givesVariablesByText) || setsVariablesByBuiltin(commands)) return REASON_VARIABLES
   if (composed.length === 0) return null
   const names = new Set<string>(['.env'])
   const readFolders = new Set<string>()
