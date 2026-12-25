@@ -1,8 +1,9 @@
 import { basename } from 'node:path'
-import { effective, isInterpreter, SHELLS, TEXT_TOOLS, WRITES_ANY, WRITES_LAST } from './command-reach.ts'
+import { effective, isInterpreter, RUNS_NO_WORD, SHELLS, TEXT_TOOLS, WRITES_ANY, WRITES_LAST } from './command-reach.ts'
 import { nameOf, onDisk } from './disk-names.ts'
 import { checkTime } from './judging-time.ts'
 import { bracketReadings, patternMatches } from './pattern-reach.ts'
+import { behindFronts } from './programs-in-front.ts'
 import { literalAssignments, withKnownVariables } from './renamed-programs.ts'
 import { isSubstituted, type SimpleCommand } from './shell-words.ts'
 import { bracesExpanded, MOST_WORDS, otherSpellings } from './spelled-names.ts'
@@ -24,13 +25,12 @@ const isFilledIn = (word: string): boolean => isSubstituted(word) || word.includ
 /** The names of the guarded programs. */
 const PROGRAM_NAMES = ['agency', 'scrum', 'scrum.sh', 'cli.ts']
 const runsAFile = (name: string): boolean => isInterpreter(name) || SHELLS.has(name)
-/** Whether the word at `index` is a pattern that the name of a guarded program matches (`[[` is the test of the shell), where a program stands: first, or behind an interpreter and its options. One with a variable in it is not shown at all, which is asked for itself. */
-const isPatternOfOne = (words: readonly string[], index: number): boolean => {
-  const word = words[index] as string
-  if (word === '[[' || !/[*?[]/.test(word) || isSubstituted(word)) return false
+/** The names of the guarded programs that the word matches as a pattern (`[[` is the test of the shell). One with a variable in it is not shown at all, which is asked for itself. */
+function programsMatched(word: string): readonly string[] {
+  if (word === '[[' || !/[*?[]/.test(word) || isSubstituted(word)) return []
   checkTime()
-  if (index !== 0 && !(runsAFile(nameOf(words[0] ?? '')) && words.findIndex((one, at) => at > 0 && !one.startsWith('-')) === index)) return false
-  return bracketReadings(nameOf(word)).some((one) => PROGRAM_NAMES.some((name) => patternMatches(one, name)))
+  const readings = bracketReadings(nameOf(word))
+  return PROGRAM_NAMES.filter((name) => readings.some((one) => patternMatches(one, name)))
 }
 
 /** Whether the shell expands the word at a place into other words. */
@@ -67,6 +67,49 @@ function withFirstExpanded(words: readonly string[], isExpanded: ExpandedInLine)
   return { words: effective([...made, ...rest]), isExpanded: (word) => made.includes(word) || isExpanded(word) }
 }
 
+/** The command behind the programs in front that run it; null where there is none, or where a variable gives its program, which is asked for itself. */
+function shownBehindFronts(words: readonly string[]): readonly string[] | null {
+  const run = behindFronts(words)
+  return run === null || isSubstituted(run[0] ?? '') ? null : run
+}
+
+/** Programs beside `TEXT_TOOLS` that read the words behind them as texts, files or subcommands of their own, and run none of them; and `noglob`, behind which the shell leaves a pattern as it is. */
+const READS_ITS_WORDS = new Set([...WRITES_ANY, ...WRITES_LAST, ...RUNS_NO_WORD, 'git', 'gh', 'sed', 'awk', 'noglob'])
+/** Where a program may stand among the words. */
+interface Places {
+  /** Where one stands for sure: at the front, or, where that is an interpreter, at the first word behind its options. */
+  readonly surePlace: number
+  /**
+   * The last place where one may stand. Any word may be one behind a first word that is not known to read its words only; what a known program in front runs is asked for itself. An interpreter
+   * runs one file, which is no further back than the first word that is no option and stands behind none: a word behind an option may be its value.
+   */
+  readonly lastPlace: number
+}
+const isOption = (word: string): boolean => /^[-+]/.test(word)
+function placesOf(words: readonly string[]): Places {
+  const first = nameOf(words[0] ?? '')
+  if (runsAFile(first)) {
+    const isBehind = (word: string, index: number): boolean => index > 0 && !isOption(word)
+    return { surePlace: words.findIndex(isBehind), lastPlace: words.findIndex((word, index) => isBehind(word, index) && !isOption(words[index - 1] as string)) }
+  }
+  return { surePlace: 0, lastPlace: READS_ITS_WORDS.has(first) || shownBehindFronts(words) !== null ? 0 : words.length }
+}
+/** Whether a pattern says enough of one of the names, its ending left out: fewer letters (`*.ts`, `c*.ts`) are what a list of files is written with. */
+function isNarrow(word: string, names: readonly string[]): boolean {
+  const letters = nameOf(word).replace(/\[[^\]]*\]/g, '').replace(/\.[^.]*$/, '').replace(/[^A-Za-z]/g, '').length
+  return names.some((name) => letters >= (name === 'cli.ts' ? 2 : 3))
+}
+
+/** What a word is that a pattern makes a guarded program: `sure` where a program stands, or where the pattern is narrow; `wide` for another one at a place where a program may stand. */
+function patternAt(words: readonly string[], index: number, { surePlace, lastPlace }: Places, isExpanded: ExpandedInLine): 'sure' | 'wide' | null {
+  const word = words[index] as string
+  const isSure = index === surePlace
+  if (!isSure && !(index <= lastPlace && isExpanded(word))) return null
+  const names = programsMatched(word)
+  if (names.length === 0) return null
+  return isSure || isNarrow(word, names) ? 'sure' : 'wide'
+}
+
 /** Whether a subcommand is one of the runtime's, or is a word the line does not show (a variable or a substitution can stand for any of them). */
 const isRuntimeSubcommand = (word: string): boolean => RUNTIME_COMMANDS.has(word) || isFilledIn(word)
 
@@ -80,20 +123,23 @@ export const isTextTool = (words: readonly string[]): boolean => TEXT_TOOLS.has(
 export function runsRuntime(words: readonly string[], isExpanding: Expanding, isExpanded: ExpandedInLine): boolean {
   if (isTextTool(words)) return false
   const made = withFirstExpanded(words, isExpanded)
+  const behind = shownBehindFronts(words)
+  if (behind !== null && runsRuntime(behind, never, isExpanded)) return true
   return callsRuntime(words, isExpanding, isExpanded) || (made !== null && !isTextTool(made.words) && callsRuntime(made.words, never, made.isExpanded))
 }
 
 function callsRuntime(words: readonly string[], isExpanding: Expanding, isExpanded: ExpandedInLine): boolean {
+  const places = placesOf(words)
   return words.some((word, index) => {
     const isProgram = ['scrum', 'scrum.sh'].includes(nameOf(word)) || nameOf(word) === 'cli.ts' || (index === 0 && isSubstituted(word))
-    const isPattern = isPatternOfOne(words, index)
-    if (!isPattern && !isProgram) return false
+    const pattern = patternAt(words, index, places, isExpanded)
+    if (pattern === null && !isProgram) return false
     // Copied only here: a copy for each word of a long line takes a time that grows with the square of its words.
     const rest = words.slice(index + 1)
     const at = rest.findIndex((one) => !one.startsWith('-'))
-    if (canBecomeOne(rest, at, isExpanded, RUNTIME_COMMANDS)) return true
+    if (pattern !== 'wide' && canBecomeOne(rest, at, isExpanded, RUNTIME_COMMANDS)) return true
     // A pattern in front is a program in a call, and the first word of a list in `x=(*.ts "$y")`: it counts where the subcommand is written out or is a pattern that can become one.
-    if (isPattern) return bracesExpanded(rest[at] ?? '').some((one) => RUNTIME_COMMANDS.has(one))
+    if (pattern !== null) return bracesExpanded(rest[at] ?? '').some((one) => RUNTIME_COMMANDS.has(one))
     return isRuntimeSubcommand(rest[at] ?? '') || isExpandedUpTo(rest, at, index + 1, isExpanding)
   })
 }
@@ -132,18 +178,21 @@ const SUBSTITUTED_REASON = 'a word that names agency, or may name it, is followe
 export const signingReason = (words: readonly string[], isExpanding: Expanding, isExpanded: ExpandedInLine): string | null => {
   if (isTextTool(words)) return null
   const made = withFirstExpanded(words, isExpanded)
-  return callReason(words, isExpanding, isExpanded) ?? (made === null || isTextTool(made.words) ? null : callReason(made.words, never, made.isExpanded))
+  const behind = shownBehindFronts(words)
+  const reason = behind === null ? null : signingReason(behind, never, isExpanded)
+  return reason ?? callReason(words, isExpanding, isExpanded) ?? (made === null || isTextTool(made.words) ? null : callReason(made.words, never, made.isExpanded))
 }
 
 function callReason(words: readonly string[], isExpanding: Expanding, isExpanded: ExpandedInLine): string | null {
   let reason: string | null = null
+  const places = placesOf(words)
   words.forEach((word, index) => {
-    const isMatched = isPatternOfOne(words, index)
-    if (nameOf(word) !== 'agency' && !(index === 0 && isSubstituted(word)) && !isMatched) return
+    const pattern = patternAt(words, index, places, isExpanded)
+    if (nameOf(word) !== 'agency' && !(index === 0 && isSubstituted(word)) && pattern === null) return
     const rest = words.slice(index + 1)
     const subcommand = agencySubcommand(rest)
-    const isMatchedToo = canBecomeOne(rest, agencySubcommandIndex(rest), isExpanded, SIGNING_COMMANDS)
-    if (isMatched && !isMatchedToo && !bracesExpanded(subcommand).some((one) => SIGNING_COMMANDS.has(one))) return
+    const isMatchedToo = pattern !== 'wide' && canBecomeOne(rest, agencySubcommandIndex(rest), isExpanded, SIGNING_COMMANDS)
+    if (pattern !== null && !isMatchedToo && !bracesExpanded(subcommand).some((one) => SIGNING_COMMANDS.has(one))) return
     // A word in front of the subcommand, or the subcommand itself, that the shell expands into other words can bring the subcommand with it.
     const isUnknown = isMatchedToo || isFilledIn(subcommand) || isExpandedUpTo(rest, agencySubcommandIndex(rest), index + 1, isExpanding)
     if (!isUnknown && printsOnlyItsHelp(rest)) return
