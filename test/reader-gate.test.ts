@@ -70,7 +70,7 @@ describe('githubReaderGate, through the REST interface', () => {
   const rest = (calls: string[][]) => (args: readonly string[]): string => {
     calls.push([...args])
     const path = args[1] ?? ''
-    if (path.startsWith('repos/acme/app/pulls?')) return JSON.stringify([{ number: 7, title: 'feat: a thing', html_url: 'https://example.test/pull/7', draft: false, body: 'Closes #3', head: { sha: HEAD } }, { number: 8, title: 'x', html_url: 'u', draft: true, body: null, head: { sha: 'c'.repeat(40) } }, { title: 'no number' }])
+    if (path.startsWith('repos/acme/app/pulls?')) return [{ number: 7, title: 'feat: a thing', html_url: 'https://example.test/pull/7', draft: false, body: 'Closes #3', head: { sha: HEAD } }, { number: 8, title: 'x', html_url: 'u', draft: true, body: null, head: { sha: 'c'.repeat(40) } }].map((one) => JSON.stringify(one)).join('\n')
     if (path.includes('/check-runs')) return JSON.stringify({ check_runs: [{ status: 'completed', conclusion: 'success', completed_at: iso(45) }] })
     if (path === 'repos/acme/app/issues/3') return JSON.stringify({ body: 'Merge needs the PASS of bob.' })
     if (path.includes('/comments')) return `${JSON.stringify('hello')}\n${JSON.stringify(`PASS (carol) at ${HEAD}\n\nread`)}\n`
@@ -86,6 +86,19 @@ describe('githubReaderGate, through the REST interface', () => {
     assert.equal(port.hasPass('acme/app', 7, ['bob', 'carol'], HEAD), true)
     assert.equal(port.hasPass('acme/app', 7, ['bob'], HEAD), false)
     assert.equal(calls.every((call) => call[0] === 'api' && !call.includes('graphql') && !call.includes('pr') && !call.includes('issue')), true)
+  })
+  it('reads every page of the open pull requests, and reads to null when an entry has no number or no head sha', () => {
+    const lines = (count: number): string => Array.from({ length: count }, (_, at) => JSON.stringify({ number: at + 1, title: 't', html_url: 'u', draft: false, body: null, head: { sha: HEAD } })).join('\n')
+    const calls: string[][] = []
+    const port = githubReaderGate((args) => {
+      calls.push([...args])
+      return lines(130)
+    })
+    assert.equal(port.openPulls('acme/app')?.length, 130)
+    assert.equal(calls[0]?.includes('--paginate'), true)
+    assert.equal(githubReaderGate(() => `${lines(2)}\n${JSON.stringify({ title: 'no number', head: { sha: HEAD } })}`).openPulls('acme/app'), null)
+    assert.equal(githubReaderGate(() => `${lines(2)}\n${JSON.stringify({ number: 9, title: 'no head' })}`).openPulls('acme/app'), null)
+    assert.equal(githubReaderGate(() => `${lines(2)}\n${JSON.stringify({ number: 9, title: 'empty head', head: {} })}`).openPulls('acme/app'), null)
   })
   it('says pending, failure and none for a check that has not finished, failed, or is not there', () => {
     const answer = (check_runs: readonly object[]): CheckAt | null => githubReaderGate(() => JSON.stringify({ check_runs })).checkAt('acme/app', HEAD, 'pr-result')
@@ -120,6 +133,22 @@ describe('the refresh and the record', () => {
     const path = state()
     assert.equal(refresh(spy().port, path), null)
     assert.deepEqual(readReaderRecord(path)?.repos, { 'acme/app': { '7': { head: HEAD, since: iso(45), title: 'feat: a thing', url: 'https://example.test/pull/7' } } })
+  })
+  it('keeps all of the pull requests when more than 100 are open, and fails the read when an entry has no number', () => {
+    const lines = (extra: readonly object[]): string => [...Array.from({ length: 101 }, (_, at) => ({ number: at + 1, title: 't', html_url: 'u', draft: false, body: 'Closes #3', head: { sha: HEAD } })), ...extra].map((one) => JSON.stringify(one)).join('\n')
+    const host = (extra: readonly object[]) => githubReaderGate((args) => {
+      const path = args[1] ?? ''
+      if (path.startsWith('repos/acme/app/pulls?')) return lines(extra)
+      if (path.includes('/check-runs')) return JSON.stringify({ check_runs: [{ status: 'completed', conclusion: 'success', completed_at: iso(45) }] })
+      if (path === 'repos/acme/app/issues/3') return JSON.stringify({ body: 'Merge needs the PASS of bob.' })
+      return ''
+    })
+    const path = state()
+    assert.equal(refresh(host([]), path), null)
+    assert.equal(Object.keys(readReaderRecord(path)?.repos['acme/app'] ?? {}).length, 101)
+    const failed = state()
+    assert.equal(typeof refresh(host([{ title: 'no number', head: { sha: HEAD } }]), failed), 'string')
+    assert.deepEqual(readReaderRecord(failed)?.repos['acme/app'], {})
   })
   it('keeps nothing for a draft, a check that is not green, an issue that needs no reader, or a PASS of any reader for the head', () => {
     const none = (port: ReaderGate, pulls?: readonly OpenPull[]) => { const path = state(); refresh(port, path); return readReaderRecord(path)?.repos['acme/app'] }

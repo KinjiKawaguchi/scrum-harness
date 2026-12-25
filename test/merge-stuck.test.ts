@@ -195,7 +195,7 @@ describe('stuckMinutes and the labels of a pull request', () => {
     const calls: string[][] = []
     const port = githubReaderGate((args) => {
       calls.push([...args])
-      return JSON.stringify([{ number: 7, title: 't', html_url: 'u', draft: false, body: '', head: { sha: HEAD }, labels: [{ name: 'merge-ready' }, { name: 'x' }, { id: 3 }, null] }, { number: 8, head: { sha: HEAD } }])
+      return [{ number: 7, title: 't', html_url: 'u', draft: false, body: '', head: { sha: HEAD }, labels: [{ name: 'merge-ready' }, { name: 'x' }, { id: 3 }, null] }, { number: 8, head: { sha: HEAD } }].map((one) => JSON.stringify(one)).join('\n')
     })
     assert.deepEqual(port.openPulls('acme/app')?.map((one) => [one.number, one.labels]), [[7, ['merge-ready', 'x']], [8, []]])
     assert.equal(calls.length, 1)

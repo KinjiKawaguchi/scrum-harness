@@ -18,6 +18,14 @@ The handoff label is `merge-ready` unless `--label` gives another. The command r
 
 Any other exit code, a crash, or a missing line is treated as not ready.
 
+## Listing what may go on a train
+
+```
+scrum pass ready [--label <handoff label>] [--json]
+```
+
+The command asks the question of `scrum pass check` of every open pull request of `readerGate.repos` that carries the handoff label, and prints those that are ready: with `--json` one line `{"ready":[{"repo","number","head","labelledAt","title","url"}]}` ordered by repository and number (`head` is the whole sha, `labelledAt` the time the label was put on), without it one `ready: <repo>#<number> at <first 8 characters of the head>` line for each. It changes nothing. Exit code 0 means every read was answered, and the list may be empty; exit code 2 means a read failed, and nothing is listed. A list is the answer at the time it was made: a train asks `scrum pass check` again just before the merge of each pull request, as below.
+
 ## What "ready" means
 
 The repository is one of `readerGate.repos`; the pull request is open, not a draft, and from a branch of the same repository; it carries the handoff label and not the label `hold` (labels are compared in any case); a go stands for its newest commit that is not a merge of main; and, when an issue it closes asks for a reader, the newest verdict of a reader that names the head or that commit is a PASS. The full rule is in the README under `scrum pass check`.
