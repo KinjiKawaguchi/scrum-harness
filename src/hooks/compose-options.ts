@@ -106,14 +106,15 @@ export function variablesOfLine(commands: readonly SimpleCommand[]): ReadonlyMap
   return set
 }
 
-/** The variables of a file of settings (`NAME=value` or `NAME: value` a line), a value that names an earlier one having it put in. */
-export function variablesOfFile(text: string): ReadonlyMap<string, string> {
-  const set = new Map<string, string>()
+/** The variables of a file of settings (`NAME=value` or `NAME: value` a line), a value that names an earlier one having it put in. The variables that are given first are looked up first, and the file does not replace them. */
+export function variablesOfFile(text: string, given: ReadonlyMap<string, string> = new Map()): ReadonlyMap<string, string> {
+  const set = new Map<string, string>(given)
   for (const raw of text.split(/\r\n|\r|\n/)) {
     const line = raw.trim().replace(/^export\s+/, '')
     const at = line.search(/[=:]/)
     if (at < 1 || line.startsWith('#') || !/^[A-Za-z_]\w*$/.test(line.slice(0, at).trim())) continue
-    set.set(line.slice(0, at).trim(), interpolated(line.slice(at + 1).trim().replace(/^(['"])(.*)\1(?:\s.*)?$/s, '$2'), set))
+    const name = line.slice(0, at).trim()
+    if (!given.has(name)) set.set(name, interpolated(line.slice(at + 1).trim().replace(/^(['"])(.*)\1(?:\s.*)?$/s, '$2'), set))
   }
   return set
 }
