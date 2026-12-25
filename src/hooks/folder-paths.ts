@@ -111,8 +111,8 @@ export function hasGroupBeforeDots(commands: readonly Pieces[]): boolean {
 const FOLDER_OPTIONS = new Set(['-C', '-D', '--chdir', '--directory', '--work-tree'])
 
 /** The folders a command is given by options (`env -C dir`, `git -C dir`, `tar -C dir`, `make -C dir`): the relative paths among its words may be read from them. */
-export function foldersOfOptions(words: readonly string[]): readonly string[] {
-  const inFront = foldersGivenInFront(words)
+export function foldersOfOptions(words: readonly string[], withLogins = true): readonly string[] {
+  const inFront = foldersGivenInFront(words, withLogins)
   const given = words.flatMap((word, at) => {
     if (FOLDER_OPTIONS.has(word)) return words[at + 1] === undefined ? [] : [words[at + 1] as string]
     const joined = /^(--chdir|--directory|--work-tree)=(.+)$/s.exec(word) ?? /^(-[CD])(.+)$/s.exec(word)
