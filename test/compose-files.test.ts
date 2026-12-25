@@ -74,7 +74,15 @@ describe('a mount that a file of services names', () => {
   })
   it('is judged where a path is told by a variable, as the guard judges it for a mount of the line', () => {
     for (const path of ['${DIR}/a', '$DIR', '${DIR:-./a}']) assert.equal(isRefusedIn(project({ 'compose.yaml': `services:\n  web:\n    volumes:\n      - ${path}:/in\n` }), 'docker compose up'), false, path)
-    assert.ok(isRefusedIn(project({ 'compose.yaml': 'services:\n  web:\n    volumes:\n      - ${HOME}:/in\n' }), 'docker compose up'))
+    // The home folder is the folder that holds the guarded files, so the result does not depend on the machine the test runs on.
+    const realHome = process.env.HOME
+    try {
+      process.env.HOME = ROOT
+      assert.ok(isRefusedIn(project({ 'compose.yaml': 'services:\n  web:\n    volumes:\n      - ${HOME}:/in\n' }), 'docker compose up'))
+    } finally {
+      if (realHome === undefined) delete process.env.HOME
+      else process.env.HOME = realHome
+    }
   })
 })
 
