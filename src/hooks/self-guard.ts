@@ -34,6 +34,7 @@ import { inEitherReading } from './shell-escapes.ts'
 import { isSubstituted, type SimpleCommand } from './shell-words.ts'
 import { withoutOwnSigns, wordsFilled } from './own-signs.ts'
 import { isMerelyRead } from './code-reads.ts'
+import { CODE_REASON, reasonForCode } from './code-reasons.ts'
 import { codeOnInput, isCodeOnInputBeyondReading, isCodeWord, MOST_INTERPRETER_CODE } from './interpreter-code.ts'
 import { writesByItsArguments } from './opens-otherwise.ts'
 import { namedByOption } from './option-targets.ts'
@@ -388,10 +389,6 @@ const readsCodeFromInput = (words: readonly string[]): boolean => {
   return !rest.some((word) => CODE_OPTION.test(word) || SCRIPT_FILE.test(word) || word === '-m' || word.includes(' '))
 }
 
-/** What is said when interpreter code is refused for naming a file of the guard: why, and the way out for a file that is not the harness's own. */
-const CODE_REASON = "its code names a file of the guard (config.json, applied-settings.json or held-delegations.json) and does more than read it. A file that is not the harness's own, such as a project's config.json, can be written with the Write or Edit tool instead"
-
-
 /** Whether any of the code in an interpreter's words does more than read, or is too long to judge. */
 const hasCodeBeyondReading = (words: readonly string[]): boolean => words.slice(1).filter(isCodeWord).some((word) => word.length > MOST_INTERPRETER_CODE || !isMerelyRead(word, words.slice(0, 1)))
 
@@ -740,7 +737,7 @@ function bashReason(source: string, commands: readonly (PlacedCommand & ShownCom
     if (readsCodeFromInput(words) && inputNamesFile()) return CODE_REASON
     if (toolOf(words[0] ?? '') === 'awk' && (lineNamesStore() || namesStoreFolder()) && words.slice(1).some(awkNamesByInput)) return CODE_REASON
     if (readsAwkCodeFromInput(words) && lineNamesStore() && codeOnInput(commands).mustOnlyRead.some(({ code }) => AWK_MAY_OPEN_A_FILE.test(code))) return CODE_REASON
-    if (readFrom.some((folder) => writesStore(withCode, words, p, folder, false, reassigned))) return namesFileInCode(words) ? CODE_REASON : "it writes the harness's configuration or its message store"
+    if (readFrom.some((folder) => writesStore(withCode, words, p, folder, false, reassigned))) return namesFileInCode(words) ? reasonForCode(words, storeSpellings(p), CODE_PATTERNS) : "it writes the harness's configuration or its message store"
     // A line may give a function of its own the name of an editor (`ed() { …; }`): what stands behind such a call is no file of an editor unless the guard can read it as one, so where the target is not written out only its redirections count.
     const written = EDITORS.has(toolOf(words[0] ?? '')) && defined.has(words[0] ?? '') ? ['shell-function', ...words.slice(1)] : words
     const unpacked = foldersUnpacked(words, command.words)
