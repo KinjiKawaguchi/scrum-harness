@@ -67,6 +67,40 @@ function foldersOfFind(rest: readonly string[]): readonly string[] {
   return [...named, ...(test === -1 ? behind : behind.slice(0, test))]
 }
 
+/** The options that name the files a search takes in, and the pattern of a name that a value of one stands for. */
+const NAMES_FILES: Readonly<Record<string, readonly (readonly [string, (value: string) => string])[]>> = {
+  grep: [['--include', (value) => value]],
+  rg: [['g', (value) => value], ['--glob', (value) => value], ['--iglob', (value) => value]],
+  fd: [['e', (value) => `*.${value}`], ['--extension', (value) => `*.${value}`]],
+}
+
+/** The commands that `fd` runs on what it finds, each up to its `;`, and the words left without them. The folder of a file (`{//}`) counts for the file. */
+function commandsOf(rest: readonly string[]): { readonly runs: readonly (readonly string[])[]; readonly left: readonly string[] } {
+  const at = rest.findIndex((word) => /^(?:-[A-Za-z0-9]*[xX]|--exec(?:-batch)?)$/.test(word))
+  if (at === -1) return { runs: [], left: rest }
+  const end = [...rest, ';'].indexOf(';', at)
+  const command = rest.slice(at + 1, end).map((word) => word.replaceAll('{//}', '{}'))
+  const { runs, left } = commandsOf(rest.slice(end + 1))
+  return { runs: [command.some((word) => word.includes('{')) ? command : [...command, '{}'], ...runs], left: [...rest.slice(0, at), ...left] }
+}
+
+/**
+ * A search of another program as the folders and the tests of the `find` that finds the same files or more, or null: what the options leave out by name, and for `fd` the command that it runs
+ * on the files. A pattern that is not one of a name alone leaves nothing out.
+ */
+export function asFind(name: string, rest: readonly string[]): { readonly roots: readonly string[]; readonly tests: readonly string[] } | null {
+  const known = OPTIONS[searchProgram(name)]
+  if (known === undefined) return null
+  const { runs, left } = known.commands.length === 0 ? { runs: [], left: rest } : commandsOf(rest)
+  const folders = foldersSearched(name, left)
+  if (folders === null) return null
+  const { options } = wordsOf(left, known)
+  const patterns = options.flatMap(([option, value]) => (NAMES_FILES[searchProgram(name)] ?? []).flatMap(([one, patternOf]) => (one === option && value !== null && !value.startsWith('!') ? [patternOf(value)] : [])))
+  const tests = patterns.length === 0 || patterns.some((one) => /[/{}]/.test(one)) ? [] : ['(', ...patterns.flatMap((one, at) => [...(at === 0 ? [] : ['-o']), '-iname', one]), ')']
+  // Each command is run on the same files: one after another, whatever the one before it answers.
+  return { roots: folders.length === 0 ? ['.'] : folders, tests: runs.length === 0 ? tests : [...tests, '(', ...runs.flatMap((command, at) => [...(at === 0 ? [] : [',']), '-exec', ...command, ';']), ')'] }
+}
+
 /**
  * The folders a search program looks in, as the words that name them; empty where it names none, so that it looks in the working folder. Null for a program that is not a search of folders.
  * `find` names its folders before its first test; the others take the pattern first, unless an option gives it.

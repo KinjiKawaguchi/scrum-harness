@@ -44,6 +44,7 @@ import { writtenInFront } from './front-files.ts'
 import { scriptWords } from './script-words.ts'
 import { foldersUnpacked, type Unpacked } from './unpacks.ts'
 import { hasUntoldTyping, TYPED_REASON } from './typed-lines.ts'
+import { changesByFind, partsOfFind, WRITES_NOTHING, type Writes } from './found-changes.ts'
 import { hasFolderInFront, TAKEN_REASON, takesAway } from './folders-taken.ts'
 import { FILE_TOOLS, filesOf, foldersPrintedFrom, isUnreadPatch, READ_TOOLS } from './tool-paths.ts'
 import { runsNoText, textsHandedOn } from './text-only.ts'
@@ -480,11 +481,11 @@ function writesTo(command: SimpleCommand, words: readonly string[], target: Targ
   if (WRITES_LAST.has(name)) return protectedWord(files.at(-1) ?? '')
   if (name === 'find') {
     // `find <store> -delete`, and `find <store> -exec rm {} \\;`: what it is run on is the store, and `{}` is each file it finds.
-    const stop = rest.findIndex((word) => word.startsWith('-') || word === '(')
-    const roots = stop === -1 ? rest : rest.slice(0, stop)
+    const { roots, tests } = partsOfFind(rest)
+    if (!roots.some(protectedWord)) return false
     const run = executedByFind(words).map((one) => toolOf(one.words[0] ?? ''))
-    const changes = rest.includes('-delete') || run.some((one) => WRITES_ANY.has(one) || WRITES_LAST.has(one) || EDITORS.has(one))
-    return changes && roots.some(protectedWord)
+    if (rest.includes('-delete') || run.some((one) => WRITES_ANY.has(one) || WRITES_LAST.has(one) || EDITORS.has(one))) return true
+    return changesByFind(tests, [...target.spellings, ...CONFIGURATION_FILES], writesFound)
   }
   if (name === 'dd') return rest.some((word) => word.startsWith('of=') && protectedWord(word))
   if (OUTPUT_FLAGS.has(name)) return writesByOutputFlag(name, rest, protectedWord)
@@ -509,6 +510,9 @@ function writesTo(command: SimpleCommand, words: readonly string[], target: Targ
   }
   return false
 }
+
+/** Whether a command writes to a file that a search hands it. */
+const writesFound: Writes = (command, words, isFile) => writesTo(command, words, { isWord: isFile, spellings: ['{}'], refusesUnlessRead: true })
 
 /** Whether a tool is given a protected file as what it writes: by its output flag (the next word, `--output=f`, or `-of`), or, for `zip`, as the archive. */
 function writesByOutputFlag(name: string, rest: readonly string[], isProtectedWord: (word: string) => boolean): boolean {
@@ -632,7 +636,7 @@ function bashReason(source: string, commands: readonly (PlacedCommand & ShownCom
   // Where the line can move the shell unseen, a relative path may be read from any folder above a guarded one.
   const above = isUnseen ? foldersAbove(guardedFolders) : []
   let judgements = 0
-  const held = [...(scope.isStoreGuarded ? [...guardedTargets(p), ...STORE_NAMES.map((name) => join(p.dir, name))] : []), ...(scope.keys?.dirs ?? []).flatMap((dir) => [dir, canonical(dir)])]
+  const held = [...(scope.isStoreGuarded ? [...guardedTargets(p), ...STORE_NAMES.map((name) => join(p.dir, name)), ...CONFIGURATION_FILES.map((name) => join(p.dir, 'talk', name))] : []), ...(scope.keys?.dirs ?? []).flatMap((dir) => [dir, canonical(dir)])]
   // Where no part runs after a `cd` that failed, the one folder that a command starts in (as text and as the disk has it).
   let inTurn: readonly string[] | null = startCwd !== null && !isOutOfOrder && !isUnseen && commands.every(({ reading }) => reading === undefined) && runsInTurn(source, commands) ? [startCwd] : null
   // Another reading of a command starts where the first one did: it does not run after it.
@@ -708,7 +712,7 @@ function bashReason(source: string, commands: readonly (PlacedCommand & ShownCom
     if (keyReason !== null) return keyReason
     // The folder that the tool's own option gives is read by the tool's rules: only one that a program in front of it gives (`env -C`) is where the tool starts.
     const isStartedByOption = foldersOfOptions(command.words.slice(0, command.words.length - words.length)).length > 0
-    if ((isStartedByOption || command.mayBeElsewhere === true || (optionFolders.length > 0 && !hasFolderInFront(words)) ? judgedIn : inTurn ?? [cwd, ...every]).some((folder) => takesAway(words, held, folder === UNTRACED ? null : folder, (word) => spelledOut(word, folder), command.isGiven === true ? commands : null))) return TAKEN_REASON
+    if ((isStartedByOption || command.mayBeElsewhere === true || (optionFolders.length > 0 && !hasFolderInFront(words)) ? judgedIn : inTurn ?? [cwd, ...every]).some((folder) => takesAway(words, held, folder === UNTRACED ? null : folder, (word) => spelledOut(word, folder), command.isGiven === true ? commands : null, command.isGivenBehind === true ? WRITES_NOTHING : writesFound))) return TAKEN_REASON
     // The code on the input of the command stands with it, wherever the line gives it.
     const code = codeGiven(commands, at, words)
     const withCode = code.length === 0 ? command : { ...command, heredocs: code }
