@@ -393,3 +393,69 @@ describe('the self-guard on the guard\'s own inputs and on the words that hide a
       assert.equal(decide(command), undefined, command)
   })
 })
+
+describe('the calls of the owner rule, in a team that has it', () => {
+  const rule = { logins: ['train'], ids: [], label: 'merge-ready' }
+  const talk = parseRuntime({ talk: { enabled: true, rootKey: ed25519Signer().publicKey, owner: 'owner', org: 'acme', team: 'app' } })
+  const settings: readonly [string, Config][] = [
+    ['the rule alone', { ...baseConfig, mergeNotice: rule }],
+    ['with a folder of keys', { ...baseConfig, mergeNotice: { ...rule, keyDirs: ['/k/merge/app'] } }],
+    ['with the owner\'s messages on', { ...baseConfig, mergeNotice: rule, runtime: talk }],
+    ['with no scripts of the board', { ...baseConfig, mergeNotice: rule, scripts: {} as Config['scripts'] }],
+  ]
+  const calls = (body: string): readonly string[] => [
+    `gh pr create --title t --body "${body}"`,
+    `gh pr new --title t --body "${body}"`,
+    `gh pr edit 5 --body "${body}"`,
+    `gh pr revert 5 --body "${body}"`,
+    `gh -R acme/web pr create -t t -b "${body}"`,
+    `gh pr -R acme/web create -t t -b "${body}"`,
+    `GH pr create -t t -b "${body}"`,
+    `echo one\ngh pr create -t t -b "${body}"`,
+    `echo one\ngh\tpr\tcreate -t t -b "${body}"`,
+    `/usr/bin/gh pr create -t t -b "${body}"`,
+  ]
+  // `GH` is `gh` only where the disk takes a name in any case; elsewhere it is another program, which the rule does not hold.
+  const isHeld = (command: string): boolean => !command.startsWith('GH ') || ['darwin', 'win32'].includes(process.platform)
+  const judged = (command: string, config: Config): string | undefined => {
+    const home = mkdtempSync(join(tmpdir(), 'scrum-entry-owner-'))
+    const deps: HookDeps = {
+      p: paths(join(home, '.claude', 'scrum')), config, now: new Date(), identity: { sessionId: 'sid-SWE1', name: 'SWE1', pid: null },
+      ports: { actions: fakePorts().actions, code: fakePorts().code, sessions: fakePorts().sessions }, spawnRefresh: () => undefined, spawnMoveRefused: () => undefined, spawnCheckpoint: () => undefined,
+    }
+    const result = handleHook('PreToolUse', { session_id: 's', tool_name: 'Bash', tool_input: { command } }, deps)
+    return (result.stdout as { hookSpecificOutput?: { permissionDecision?: string } } | undefined)?.hookSpecificOutput?.permissionDecision
+  }
+
+  for (const [name, config] of settings) {
+    it(`reach node and are judged, with and without the owner's line: ${name}`, () => {
+      const { ran } = entry(patternsOf(config))
+      for (const command of [...calls('Owner of this change: SWE1'), ...calls('Why')]) assert.equal(ran(command), true, command)
+      for (const command of calls('Owner of this change: SWE1')) assert.equal(judged(command, config), undefined, command)
+      for (const command of calls('Why')) assert.equal(judged(command, config), isHeld(command) ? 'deny' : undefined, command)
+    })
+  }
+
+  it('reach node where the three words stand in another order', () => {
+    const { ran } = entry(patternsOf({ ...baseConfig, mergeNotice: rule }))
+    for (const command of ['echo gh pr new', 'echo gh new pr', 'echo pr gh new', 'echo pr new gh', 'echo new gh pr', 'echo new pr gh', 'alias x=create; gh pr x', 'echo pr create | xargs gh'])
+      assert.equal(ran(command), true, command)
+  })
+
+  it('start no node for ordinary work', () => {
+    const { ran, ask } = entry(patternsOf({ ...baseConfig, mergeNotice: rule }))
+    for (const command of ['ls -la', 'pnpm test', 'git commit -m "fix: a thing"', 'gh pr view 12', 'gh pr list', 'gh pr checks 12', 'gh issue create --title "new thing"', 'gh issue edit 5', 'git push origin new-pr', 'echo "a new edit through the process"', 'ls high/pr/create', 'cat create-pr.md'])
+      assert.equal(ran(command), false, command)
+    assert.equal(ask('{"session_id":"s","tool_name":"Read","tool_input":{"file_path":"/x/y.ts"}}'), false)
+  })
+
+  it('leave every call asked of node where the board has no scripts', () => {
+    const { ran } = entry(patternsOf({ ...baseConfig, mergeNotice: rule, scripts: {} as Config['scripts'] }))
+    assert.equal(ran('ls -la'), true)
+  })
+
+  it('are not looked for in a team without the rule', () => {
+    const { ran } = entry(patternsOf(baseConfig))
+    assert.equal(ran('gh pr create --title t --body "y"'), false)
+  })
+})

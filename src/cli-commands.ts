@@ -37,6 +37,7 @@ import { checkIdleAck, type IdleAckCheck } from './dispatch/idle-ack.ts'
 import { idleAckRefusal } from './dispatch/idle-ack-work.ts'
 import { checkOverrunAck } from './sprint/overrun-ack.ts'
 import type { BoardSource, IssueThread, Ports, SessionDirectory } from './ports/index.ts'
+import { OWNER_RULE_LINES } from './hooks/pr-owner-guard.ts'
 import { guardsKeyFolders } from './tickets/key-scope.ts'
 import { readTicketSessions } from './tickets/sessions.ts'
 import { ticketLines } from './tickets/team-lines.ts'
@@ -194,6 +195,8 @@ export function installCommand(p: Paths, isInstall: boolean, targets: readonly s
 /** From the configured script names, writes the patterns that bin/scrum reads. Writes only when the content changes. */
 export function writeShellPatterns(p: Paths, config: Config, ports: Pick<Ports, 'actions'> & WorkPorts): void {
   const { post, pre } = ports.actions.shellPatterns()
+  // Line 2 is what starts node before a call; empty, it starts node before every one. The owner rule's lines are among them in every team that has the rule, whatever else it has
+  const asked = pre === '' || config.mergeNotice === undefined ? pre : `${pre}|${OWNER_RULE_LINES}`
   // Line 3: whether to start the member's watch (hand over the next work once free). bin/scrum reads it to decide whether to start node in a member's watch
   // Line 4: whether to start the liaison's watch (advance stall detection and receive the text to send to the liaison). 1 only when the liaison's name is set
   const alerts = alertsOf(config)
@@ -204,7 +207,7 @@ export function writeShellPatterns(p: Paths, config: Config, ports: Pick<Ports, 
   const memberWatch = dispatchOf(config).enabled || talkOf(config) !== null || config.mergeNotice !== undefined
   // Line 7: whether the PreToolUse guard also keeps an agent from the runtime command, the configuration and the message store (see hooks/self-guard.ts)
   // Line 8: whether the team keeps its agents from a folder of keys, which is when bin/scrum asks node about every PreToolUse call, whatever its words are
-  const content = `${post}\n${pre}\n${memberWatch ? '1' : '0'}\n${liaisonFlag}\n${config.techlead}\n${config.members.join('|')}\n${keepsAgentsOut(config, ports) ? '1' : '0'}\n${guardsKeyFolders(config) ? '1' : '0'}\n`
+  const content = `${post}\n${asked}\n${memberWatch ? '1' : '0'}\n${liaisonFlag}\n${config.techlead}\n${config.members.join('|')}\n${keepsAgentsOut(config, ports) ? '1' : '0'}\n${guardsKeyFolders(config) ? '1' : '0'}\n`
   if (readText(p.shellPatterns) === content) return
   mkdirSync(dirname(p.shellPatterns), { recursive: true })
   writeFileSync(p.shellPatterns, content)
