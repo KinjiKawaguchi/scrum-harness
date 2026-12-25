@@ -6,7 +6,7 @@ import { SETS_A_VALUE } from './values-read-back.ts'
 import { bracesExpanded, MOST_WORDS } from './spelled-names.ts'
 import { isInsideOnDisk, isSameOnDisk, nameOf, onDisk } from './disk-names.ts'
 import { throughLinks } from './link-patterns.ts'
-import { isInterpreter } from './command-reach.ts'
+import { AROUND_A_VALUE, pathsInCode, runsCode } from './code-paths.ts'
 import { pathsIn, wordsInFront } from './front-files.ts'
 import { homeWritten } from './folder-shorthands.ts'
 import { mayLeadTo } from './name-chain.ts'
@@ -101,19 +101,6 @@ function placeWritten(name: string, rest: readonly string[]): string | null {
   return ['cp', 'rsync', 'scp', 'ditto', 'mv', 'ln'].includes(name) && operands.length > 1 && !isPlaceAnOption ? (operands.at(-1) as string) : null
 }
 
-/** The programs beside the interpreters that take code, as a word or on their input, and can open a file by a name in it: editors and databases, debuggers and `make`, the prompts of languages, other shells. Written as `nameOf` gives a name, which is in small letters only where the disk does not tell case apart: a program that is installed with a capital stands in both ways. */
-const CODE_PROGRAMS = new Set(
-  `awk tclsh expect swift sqlite3 duckdb gnuplot vim ed emacs lldb gdb make gmake irb pry jshell ipython ipython3 bpython ptpython pypy pypy3 micropython tsx ts-node ts-node-esm qjs electron
-  R r julia elixir iex erl groovy groovysh scala kotlin guile racket clojure clj bb ghc ghci runghc ocaml nu pwsh powershell elvish xonsh`.split(/\s+/),
-)
-/** A runner of packages names a program with its version behind it (`npx tsx@4`). */
-const runsCode = (word: string): boolean => isInterpreter(nameOf(word)) || CODE_PROGRAMS.has(toolOf(word)) || CODE_PROGRAMS.has(nameOf(word).replace(/(?<=\w)@.*$/, ''))
-/** What stands around a path in code: quotes, and the signs of the code itself. A path with a space in it is one between quotes. */
-const AROUND_A_STRING = /["'`]/
-const AROUND_A_PATH = /["'`(){}<>,;|\s]+/
-/** The same with the `=` in front of a value and the `:` between two paths. A path may have them in it too, so code is read in both ways. */
-const AROUND_A_VALUE = /["'`(){}<>,;|=:\s]+/
-
 /** Whether a text that a program is given, or that a command may hand on to one (`isHandedOn`), names a file in a key folder: by its whole path, by the home folder, or by the names on the way down to it (`join(home, '…/x.key')`). */
 function namesKeyInCode(command: SimpleCommand, words: readonly string[], scope: KeyScope, tools: KeyTools, isHandedOn: boolean, isValueRead: boolean): boolean {
   const isRun = isHandedOn || !runsNoText(words) || words.some(runsCode)
@@ -123,10 +110,7 @@ function namesKeyInCode(command: SimpleCommand, words: readonly string[], scope:
   const front = command.words.slice(0, Math.max(command.words.length - words.length, 0)).filter((word) => !isNoText(word))
   const given = isRun ? [...front, ...(isSetting(words) ? words.filter((word) => !isNoText(word)) : words)] : isValueRead ? command.words.filter((word) => SETS_A_VALUE.test(word)) : front
   const written = [...given.filter((word) => AROUND_A_VALUE.test(word)), ...(isRun ? [...(command.heredocs ?? []), ...(command.inputs ?? [])] : [])]
-  // Texts that the code puts together one after the other (`"a/" + "b"`), and as the names of a path (`home / "a" / "b"`, `join("a", "b")`).
-  const code = written.flatMap((text) => [text, text.replace(/["'`]\s*(?:[+.]\s*)?["'`]/g, ''), text.replace(/["'`]\s*[/,]\s*["'`]/g, '/')])
-  const paths = new Set(code.flatMap((text) => [...text.split(AROUND_A_STRING), ...text.split(AROUND_A_PATH), ...text.split(AROUND_A_VALUE)]).map((path) => fileOfAddress(path.replace(/^[<>+\s]+/, ''))).filter((path) => path.includes('/')))
-  return [...paths].some((path) => mayLeadTo(path.replace(/^\/+/, ''), scope.dirs, 'inside') || (!isRelativeName(path) && reaches(homeWritten(path), scope, tools, false, 'text')))
+  return [...pathsInCode(written)].some((path) => mayLeadTo(path.replace(/^\/+/, ''), scope.dirs, 'inside') || (!isRelativeName(path) && reaches(homeWritten(path), scope, tools, false, 'text')))
 }
 
 /** The part of a word after its first `=`, where an option gives its value (`--key=/path`, `of=/path`). */

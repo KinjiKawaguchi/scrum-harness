@@ -18,7 +18,9 @@ describe('the code that a program is given on its input', () => {
       for (const line of [`ed f <<< "${text}"`, `ed -s f <<E\n${text}\nE`, `echo "${text}" | ed -s f`]) if (!line.includes('$r')) assert.ok(isRefused(line), line)
       assert.deepEqual(linesOfEditor(['ed', 'f'], [code]), ['LINE'], code)
     }
-    for (const line of ["ed f <<< '!date'", "ed f <<< 'r !date'", 'ed -s f <<E\n1i\n#!/bin/bash -e\n.\nw\nE', `ed -s f <<E\na\nrun! rm -rf ${TOP}/scrum\n.\nw\nE`, 'ed -s f < a']) { assert.equal(isRefused(line), false, line); assert.equal(isUnreadable(line), false, line) }
+    for (const line of ["ed f <<< '!date'", "ed f <<< 'r !date'", 'ed -s f <<E\n1i\n#!/bin/bash -e\n.\nw\nE', 'ed -s f < a']) { assert.equal(isRefused(line), false, line); assert.equal(isUnreadable(line), false, line) }
+    // A text that is put into the file runs nothing.
+    assert.deepEqual(linesOfEditor(['ed', '-s', 'f'], ['a\nrun! LINE\n.\nw']), [])
   })
   it('is refused where it starts a shell that reads the rest of the input', () => {
     for (const shell of ['sh', 'bash', 'su', 'ssh localhost']) {

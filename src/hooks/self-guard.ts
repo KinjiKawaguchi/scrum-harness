@@ -1,6 +1,7 @@
 import { homedir } from 'node:os'
 import { basename, dirname, join, resolve, sep } from 'node:path'
-import { awkNamesByInput } from './awk-targets.ts'
+import { AWK_MAY_OPEN_A_FILE, AWK_OPENS_A_FILE, awkNamesByInput, readsAwkCodeFromInput } from './awk-targets.ts'
+import { codeGiven, writesInCode } from './code-paths.ts'
 import { commandOfCall } from '../command-tools.ts'
 import { configPath } from '../config.ts'
 import type { Paths } from '../store.ts'
@@ -364,15 +365,6 @@ const CODE_PATTERNS: readonly RegExp[] = [PROTECTED_NAMES]
 /** The longest code an interpreter is given that is read: a longer one is refused without being read, since reading it takes time the hook does not have. */
 export const MOST_INTERPRETER_CODE = 32_768
 
-/** What the code of awk does to open a file of its own: a print or printf redirected or piped, a pipe into `getline`, or a call of `system`. A comparison (`$3 > 100`) or a pattern with a bar is not. */
-const AWK_OPENS_A_FILE = /\bprintf?\b[^;}\n]*[>|]|\|\s*getline|\bsystem\s*\(/
-/** The same where the line names a guarded file itself: its code is not told apart by what stands before the `>`, since a string or a brace in front of it hides it. */
-const AWK_MAY_OPEN_A_FILE = /[>|]|\bsystem\s*\(/
-
-/** Whether awk is given its program on its input (`-f -`, `-f /dev/stdin`). */
-const readsAwkCodeFromInput = (words: readonly string[]): boolean =>
-  toolOf(words[0] ?? '') === 'awk' && words.some((word, index) => (word === '-f' && (['-', '/dev/stdin', '/dev/fd/0'].includes(words[index + 1] ?? '') || ['()', '<()'].includes(words[index + 1] ?? '') || (words[index + 1] ?? '').startsWith('<('))) || ['-f-', '--file=-', '--file=/dev/stdin', '--file=/dev/fd/0'].includes(word))
-
 /** The options of an interpreter that carry code in the command's own words, and the file a script is run from. */
 const CODE_OPTION = /^-[A-Za-z]*[ceEpr]$|^--(?:eval|command|print)$/
 const SCRIPT_FILE = /\.(?:py|js|mjs|cjs|ts|rb|pl|php|sh)$/
@@ -477,6 +469,8 @@ function writesTo(command: SimpleCommand, words: readonly string[], target: Targ
   if (command.redirects.some(target.isRedirect ?? protectedWord)) return true
   // Where a variable can be any file, only an option that says that it writes is judged.
   if ([...namedForOutput(words, command.words), ...namedByOption(words)].some(({ place, isPlain }) => (isPlain || target.isOfUnknownFiles !== true) && protectedWord(place))) return true
+  // A file that the code of an editor or another program names is one that it may write, as one among its words is. Where a variable can be any file, code is left to the paths that it writes out.
+  if (target.isOfUnknownFiles !== true && writesInCode(words, command.heredocs ?? [], protectedWord, target.spellings)) return true
   // What a program in front writes by an option of its own (`time -o file`) is written as by a redirection.
   if (writtenInFront(command.words).some(protectedWord)) return true
   const name = toolOf(words[0] ?? '')
@@ -733,7 +727,10 @@ function bashReason(source: string, commands: readonly (PlacedCommand & ShownCom
     // The folder that the tool's own option gives is read by the tool's rules: only one that a program in front of it gives (`env -C`) is where the tool starts.
     const isStartedByOption = foldersOfOptions(command.words.slice(0, command.words.length - words.length)).length > 0
     if ((isStartedByOption || command.mayBeElsewhere === true || (optionFolders.length > 0 && !hasFolderInFront(words)) ? judgedIn : inTurn ?? [cwd, ...every]).some((folder) => takesAway(words, held, folder === UNTRACED ? null : folder, (word) => spelledOut(word, folder), command.isGiven === true ? commands : null))) return TAKEN_REASON
-    if (project !== undefined && places.some((folder) => writesProject(command, words, project, p, folder))) return PROJECT_REASON
+    // The code on the input of the command stands with it, wherever the line gives it.
+    const code = codeGiven(commands, at, words)
+    const withCode = code.length === 0 ? command : { ...command, heredocs: code }
+    if (project !== undefined && places.some((folder) => writesProject(withCode, words, project, p, folder))) return PROJECT_REASON
     if (isGuardedSession && retargetsCommands(command.words)) return 'it changes what a name runs or how a command line is read, which ordinary work does not'
     if (isGuardedSession && places.some((folder) => readings.some((reading) => renamesGuardedProgram(reading, source, folder, commands)))) return 'it links, copies or moves a program the guard refuses, which would give it a name the guard does not know'
     if (isGuardedSession && takesSubcommandFromInput(command.words)) return "its subcommand comes from its input, so it may be the runtime's or a signing call, which are refused"
@@ -748,7 +745,7 @@ function bashReason(source: string, commands: readonly (PlacedCommand & ShownCom
     if (readsCodeFromInput(words) && inputNamesFile()) return CODE_REASON
     if (toolOf(words[0] ?? '') === 'awk' && (lineNamesStore() || namesStoreFolder()) && words.slice(1).some(awkNamesByInput)) return CODE_REASON
     if (readsAwkCodeFromInput(words) && lineNamesStore() && codeOnInput(commands).mustOnlyRead.some(({ code }) => AWK_MAY_OPEN_A_FILE.test(code))) return CODE_REASON
-    if (readFrom.some((folder) => writesStore(command, words, p, folder, false, reassigned))) return namesFileInCode(words) ? CODE_REASON : "it writes the harness's configuration or its message store"
+    if (readFrom.some((folder) => writesStore(withCode, words, p, folder, false, reassigned))) return namesFileInCode(words) ? CODE_REASON : "it writes the harness's configuration or its message store"
     // A line may give a function of its own the name of an editor (`ed() { …; }`): what stands behind such a call is no file of an editor unless the guard can read it as one, so where the target is not written out only its redirections count.
     const written = EDITORS.has(toolOf(words[0] ?? '')) && defined.has(words[0] ?? '') ? ['shell-function', ...words.slice(1)] : words
     const unpacked = foldersUnpacked(words, command.words)
