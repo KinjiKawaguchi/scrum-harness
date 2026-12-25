@@ -183,3 +183,40 @@ describe('the time to look for a change of folder', () => {
     }
   })
 })
+
+describe('the time to read the files of services that a line names', () => {
+  it('stays within what a hook has, for many mounts, many commands, many folders and a long chain of files', () => {
+    const many = (count: number, of: (at: number) => string, by = '\n'): string => Array.from({ length: count }, (_, at) => of(at)).join(by)
+    const project = join(TOP, 'services')
+    mkdirSync(join(project, 'a'), { recursive: true })
+    writeFileSync(join(project, 'compose.yaml'), `services:\n  web:\n    volumes:\n${many(20_000, (at) => `      - ./data${at}:/in${at}`)}\n`)
+    writeFileSync(join(project, 'wide.yaml'), `services:\n${many(3_000, (at) => `  s${at}:\n    build: ./b${at}\n    env_file: [e${at}.env]\n    volumes: [./v${at}:/v]`)}\n`)
+    for (let at = 0; at < 9; at += 1) writeFileSync(join(project, `chain${at}.yaml`), `include:\n  - chain${at + 1}.yaml\n`)
+    const limit = 256 * 1024 - 100
+    writeFileSync(join(project, 'blanks.yaml'), `a:${' '.repeat(limit)}x\n`)
+    writeFileSync(join(project, 'dots.yaml'), `${'./a '.repeat(limit / 4)}\n`)
+    writeFileSync(join(project, 'escapes.yaml'), `source: "${'\\x2f'.repeat(limit / 4)}"\n`)
+    writeFileSync(join(project, 'unclosed.yaml'), `v: ${'${A:- '.repeat(limit / 6)}\n`)
+    writeFileSync(join(project, 'nested.yaml'), `v: ${'${A:-'.repeat(limit / 8)}x${'}'.repeat(limit / 8)}\n`)
+    writeFileSync(join(project, 'variables.yaml'), `v: ${'${A:-${B}} $C '.repeat(limit / 16)}\n`)
+    mkdirSync(join(project, 'blank-env'), { recursive: true })
+    writeFileSync(join(project, 'blank-env', '.env'), '\n'.repeat(limit))
+    writeFileSync(join(project, 'blank-env', 'compose.yaml'), 'services: {}\n')
+    mkdirSync(join(project, 'long-env'), { recursive: true })
+    writeFileSync(join(project, 'long-env', '.env'), `A=${' '.repeat(limit)}\n`)
+    writeFileSync(join(project, 'long-env', 'compose.yaml'), 'services: {}\n')
+    const lines = [
+      'docker compose -f blanks.yaml up', 'docker compose -f dots.yaml up', 'docker compose -f escapes.yaml up', 'docker compose -f variables.yaml up', 'docker compose -f unclosed.yaml up', 'docker compose -f nested.yaml up', 'cd blank-env && docker compose up', 'cd long-env && docker compose up',
+      `cp x ${'.env '.repeat(20_000)}&& docker compose up`, `${'cd a; '.repeat(20_000)}docker compose up`, `echo ${'a '.repeat(90_000)}> .env; docker compose up`,
+      'docker compose up', 'docker compose -f wide.yaml up', 'docker compose -f chain0.yaml up', many(300, () => 'docker compose up', '; '), many(300, (at) => `docker compose -f wide.yaml -f compose.yaml --profile p${at} up`, '; '),
+      `${many(30, (at) => `cd a${at}`, '; ')}; ${many(30, () => 'docker compose up', '; ')}`, `docker compose -f - up <<EOF\n${many(20_000, (at) => `  - ./x${at}:/in`)}\nEOF`, `COMPOSE_FILE=${many(60, () => 'wide.yaml', ':')} docker compose up`,
+    ]
+    for (const line of lines) {
+      // The time of the processor, which other work on the machine does not make longer.
+      const started = process.cpuUsage()
+      refuses(line, project)
+      const took = process.cpuUsage(started).user / 1000
+      assert.ok(took < 6000, `${Math.round(took)} ms: ${line.slice(0, 40)}`)
+    }
+  })
+})
