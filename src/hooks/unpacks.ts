@@ -1,7 +1,7 @@
 import { gitSubcommand } from './git-commands.ts'
 import { checkTime } from './judging-time.ts'
 import { unpackedByPython } from './output-options.ts'
-import { toolOf } from './tool-names.ts'
+import { OTHER_NAMES, toolOf } from './tool-names.ts'
 
 /**
  * The folders in which a tool writes files whose names the line does not show: they are in an archive, in a patch or in what git keeps. A tool writes under the folder that an option names,
@@ -127,7 +127,7 @@ function byTool(tool: Tool, words: readonly string[]): readonly string[] {
 }
 
 /** The commands of git that put files in the worktree, from what git keeps or from a patch. */
-const GIT_WRITES = new Set(['apply', 'am', 'checkout', 'checkout-index', 'cherry-pick', 'clean', 'merge', 'pull', 'read-tree', 'rebase', 'reset', 'restore', 'revert', 'stash', 'switch'])
+export const GIT_WRITES: ReadonlySet<string> = new Set(['apply', 'am', 'checkout', 'checkout-index', 'cherry-pick', 'clean', 'merge', 'pull', 'read-tree', 'rebase', 'reset', 'restore', 'revert', 'stash', 'switch'])
 /** The options with which `apply`, `clean` and `restore` write nothing there, where they have no other. */
 const GIT_READS: ReadonlyMap<string, ReadonlySet<string>> = new Map([['apply', new Set(['--check', '--stat', '--numstat', '--summary', '--cached'])], ['clean', new Set(['-n', '--dry-run'])], ['restore', new Set(['--staged'])]])
 const STASH_READS = new Set(['list', 'show', 'drop', 'clear', 'create', 'store'])
@@ -163,6 +163,9 @@ function bySetting(word: string, next: string | undefined): readonly Unpacked[] 
 
 /** The tools whose last word is always the folder, with the option by which they unpack. */
 const NAMES_ITS_FOLDER: ReadonlyMap<string, RegExp> = new Map([['ditto', /^-[A-Za-z]*x/], ['pkgutil', /^--expand/]])
+
+/** The names of every tool that is read here, with the other names it is installed by: `bin/scrum` asks node about them. */
+export const UNPACKERS: readonly string[] = [...TOOLS.keys(), ...NAMES_ITS_FOLDER.keys()].flatMap((name) => [name, ...(OTHER_NAMES[name] ?? [])])
 
 /** The names that `pax -s` puts in place of the ones in the archive: what stands between the signs of the pattern is a path of its own. */
 const renamedByPax = (rest: readonly string[]): readonly string[] => rest.flatMap((word, at) => {

@@ -4,14 +4,19 @@ import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { isUnreadable, SHELLS, WRAPPERS } from '../src/hooks/command-reach.ts'
 import { LINE_EDITORS } from '../src/hooks/editor-lines.ts'
+import { UNPACKS } from '../src/hooks/output-options.ts'
 import { IN_FRONT, SSH_LIKE, STARTS_WHERE_ALONE } from '../src/hooks/shell-starters.ts'
 import { MULTIPLEXERS, TYPES_BEHIND, TYPES_ITS_INPUT } from '../src/hooks/typed-lines.ts'
+import { GIT_WRITES, UNPACKERS } from '../src/hooks/unpacks.ts'
 
-const PATTERN = (/^RUNS_LINES='(.*)'$/m.exec(readFileSync(new URL('../bin/scrum', import.meta.url), 'utf8')) as RegExpExecArray)[1] as string
+const BIN = readFileSync(new URL('../bin/scrum', import.meta.url), 'utf8')
+const patternOf = (name: string): string => (new RegExp(`^${name}='(.*)'$`, 'm').exec(BIN) as RegExpExecArray)[1] as string
+const PATTERN = patternOf('RUNS_LINES')
+const WRITES_UNNAMED = patternOf('WRITES_UNNAMED')
 
-/** The commands that the pattern of bin/scrum does not find, as the hook is given them: one grep for all of them. */
-function notFound(commands: readonly string[]): readonly string[] {
-  const { stdout } = spawnSync('grep', ['-Eiv', PATTERN], { input: `${commands.map((command) => JSON.stringify(command).slice(1, -1)).join('\n')}\n`, encoding: 'utf8' })
+/** The commands that a pattern of bin/scrum does not find, as the hook is given them: one grep for all of them. */
+function notFound(commands: readonly string[], pattern = PATTERN): readonly string[] {
+  const { stdout } = spawnSync('grep', ['-Eiv', pattern], { input: `${commands.map((command) => JSON.stringify(command).slice(1, -1)).join('\n')}\n`, encoding: 'utf8' })
   return stdout.split('\n').filter((line) => line !== '')
 }
 
@@ -32,5 +37,26 @@ describe('the names that bin/scrum asks node about', () => {
   it('leave ordinary lines alone', () => {
     const lines = ['ls -la', 'pnpm test', 'git push origin main', 'git stash', 'git add .', 'ls . | head', 'ls .; ls', '(ls .)', 'ls .\nls', 'ls ../a ./b', 'cat a.txt', 'gh pr view 12 --json title', 'mkdir -p a/b', 'grep -rn flash src', 'echo done.', 'git commit -m "fix(hooks): a thing"', 'ls 2>&1 | head -5', 'cat a > b 2>&1', 'wc -l a']
     assert.equal(notFound(lines).length, lines.length)
+  })
+})
+
+describe('the names that bin/scrum asks node about because they write files that a line does not name', () => {
+  const inEachPlace = (name: string): readonly string[] => [name, `ls; ${name} x`, `ls\n${name}\tx`, `ls|${name}`, `(${name})`, `/usr/bin/${name} x`, `./${name} x`, `"${name}" x`, `'${name}' x`, `x ${name.toUpperCase()} y`]
+  const ofGit = [...GIT_WRITES]
+
+  it('hold every tool of the guard\'s lists, wherever it stands in a line, by its path, and in capital letters', () => {
+    assert.ok(UNPACKERS.length > 30 && ofGit.length > 12)
+    assert.deepEqual(notFound([...UNPACKERS, 'ptar5.34', 'bsdtar-3.5'].flatMap(inEachPlace), WRITES_UNNAMED), [])
+    assert.deepEqual(notFound([...UNPACKS].flatMap((name) => [`pypy -m ${name} -e a b`, `pypy -m${name} -e a b`]), WRITES_UNNAMED), [])
+  })
+
+  it('hold every command of git that puts files in a worktree, whatever stands between', () => {
+    assert.deepEqual(notFound(ofGit.flatMap((name) => [`git ${name}`, `git ${name} x`, `git\t${name}\tx`, `ls\ngit  ${name}\nls`, `/usr/bin/git --no-pager ${name}`, `git -P "${name}"`, `git --git-dir a '${name}' x`, `(git ${name})`, `git ${name}; ls`, `GIT ${name}`]), WRITES_UNNAMED), [])
+    assert.deepEqual(notFound(['git config core.worktree x'], WRITES_UNNAMED), [])
+  })
+
+  it('leave ordinary lines alone', () => {
+    const lines = ['ls -la', 'pnpm test', 'git status', 'git push origin main', 'git add .', 'git commit -m "fix: a thing"', 'git log --oneline', 'git diff --stat', 'git fetch', 'git log --cherry-pick a', 'ls a.tar b.zip', 'cat fix.patch', 'ls out/a.jar', 'gh pr checkout 5', 'cat .gitignore', 'grep -rn dispatch src', 'mkdir -p a/b', 'ls clean']
+    assert.deepEqual(notFound(lines, WRITES_UNNAMED), lines.map((line) => JSON.stringify(line).slice(1, -1)))
   })
 })

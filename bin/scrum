@@ -162,6 +162,10 @@ HIDING_QUOTE='(^|[^\\])[A-Za-z0-9_./=:@%+,-](['\'']|\\")([A-Za-z0-9_./=:@%+,-]|[
 # the team, so node is asked about them whether or not the owner's messages are on. Only the names are looked for, in any case and in any place; node tells what they are.
 # (test/hook-entry-lines.test.ts holds this to the lists of the guard.)
 RUNS_LINES='(^|[^A-Za-z0-9_]|\\[nrt])((ba|z|da|k|c|tc|fi|rba|a|mk|rz)?sh|source|eval|exec(dir)?|ok(dir)?|command|builtin|coproc|alias|autoload|trap|env|g?xargs|sudo|doas|pkexec|su|runuser|newgrp|sg|login|nice|timeout|nohup|time|stdbuf|setsid|flock|chrt|taskset|ionice|unbuffer|(g|gnu|u)?chroot|nsenter|unshare|setpriv|setarch|runcon|cpulimit|chpst|eatmydata|catchsegv|busybox|toybox|coreutils|setuidgid|envuidgid|envdir|pgrphack|setlock|softlimit|proot|bwrap|ssh|slogin|rsh|mosh|autossh|sshpass|caffeinate|arch|strace|fakeroot|systemd-run|watch|entr|expect|gdb|lldb|(env_)?parallel|parset|sem|at|batch|crontab|script|screen|tmux|tmate|byobu|psmux|zellij|wezterm|kitty|kitten|xdotool|ydotool|wtype|cliclick|ttyecho|dtach|dotool|emacs|n?vim?|ex|mvim|neovide|kak|subl|sublime_text|osascript|python|node(js)?|ruby|perl|php|deno|bun|lua|rscript|[gmn]?awk|docker|podman|kubectl|nix|poetry|pipenv|npx|pnpx|uvx|dlx)[0-9.]*([^A-Za-z0-9_]|$)|(^|[^A-Za-z0-9_./~-]|\\[nrt])\.(( |\\t)+([^ |;)\\]|\\[^nrt])|[^A-Za-z0-9_./ |;)\\-]|\\[^nrt])|(^|[^A-Za-z0-9_.-]|\\[nrt])[A-Za-z_][A-Za-z0-9_]*[+]?=|--(pre|template|exec-path|compress-program|use-compress-program|to-command|checkpoint-action|rsh)([^a-z]|$)|git +-c|(^|[^A-Za-z0-9_./-]|\\[nrt])=[A-Za-z.]|[<>=][(]|[()|&>][0-9 ]*#|\\r|>[>&]*[!|]|>>&|<&[!|]|[A-Za-z0-9_./~-][(][^ )]*(e[^ )A-Za-z0-9]|[+.])'
+# What writes files that the line does not name: a tool that unpacks an archive or applies a patch, a module of python that does, and a command of git that puts files in a worktree. The guard judges
+# such a line by the folder it writes in, which need not have a word of the harness either, so node is asked about them while the team keeps its agents from the harness's files (line 7 of shell-patterns).
+# (test/hook-entry-lines.test.ts holds this to the lists of the guard.)
+WRITES_UNNAMED='(^|[^A-Za-z0-9_.-]|\\[nrt])((bsd|g|gnu|gpg|p|s)?tar|(bsd)?unzip|(bsd|g)?cpio|7z[zar]?|(un)?rar|g?patch|y?aa|pax|jar|ar|unar|xar|cabextract|unsquashfs|uudecode|ditto|pkgutil|git([^A-Za-z0-9_].*)?([^A-Za-z0-9_-]|\\[nrt])(apply|am|checkout|cherry-pick|clean|merge|pull|read-tree|rebase|reset|restore|revert|stash|switch))[0-9.]*([^A-Za-z0-9_]|$)|(zip|tar)file|core\.worktree'
 # Whether a PreToolUse call is asked of node. Node is asked when the call can have something to do with a guard (the patterns), or when what the call says could be
 # hiding it, about every call when the team keeps its agents from a folder of keys (line 8 of shell-patterns is anything but 0: a line can reach a folder without a word
 # that says so), and whenever what this decides by cannot be trusted: a file of patterns that is missing, unreadable, a link, not this user's, not whole, or one of the
@@ -195,8 +199,10 @@ pre_asks_node() {
       [ -n "$command" ] || return 0
       case $command in *'$'* | *'`'* | *'\\'* | *'*'* | *'?'* | *'['* | *'{'*) return 0 ;; esac
       printf '%s' "$command" | grep -Eq "$HIDING_QUOTE" && return 0
+      lines=$RUNS_LINES
+      [ "$selfline" = 1 ] && lines="$lines|$WRITES_UNNAMED"
       # A grep that fails is no answer.
-      printf '%s' "$command" | grep -Eiq "$RUNS_LINES"
+      printf '%s' "$command" | grep -Eiq "$lines"
       [ "$?" = 1 ] || return 0
       ;;
   esac
