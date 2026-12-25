@@ -292,8 +292,8 @@ describe('the settings and the variables that put a path in', () => {
   })
   it('puts in the text of a variable that is set to a value that is there, and nothing where it is not', () => {
     const text = (path: string): string => `services:\n  w:\n    volumes:\n      - ${path}:/in\n`
-    assert.ok(isRefusedIn(project({ 'compose.yaml': text('${HOME:+../agent-keys}') }), 'HOME=x docker compose up'))
-    assert.equal(isRefusedIn(project({ 'compose.yaml': text('${HOME:+../agent-keys}') }), 'docker compose up'), false)
+    assert.ok(isRefusedIn(project({ 'compose.yaml': text('${NOBODY_SETS:+../agent-keys}') }), 'NOBODY_SETS=x docker compose up'))
+    assert.equal(isRefusedIn(project({ 'compose.yaml': text('${NOBODY_SETS:+../agent-keys}') }), 'docker compose up'), false)
   })
   it('undoes every escape of a quoted string before it puts the variables in', () => {
     for (const quoted of ['"\\U0000002e\\U0000002e/agent-keys"', '"\\x2e\\x2e/agent-keys"', '"\\u002e\\u002e/agent-keys"', '"../agent-\\\nkeys"']) {

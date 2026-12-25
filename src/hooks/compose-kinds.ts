@@ -49,6 +49,8 @@ export function kindOf(rest: readonly string[]): { readonly kind: 'kube' | 'bake
 }
 
 export const isRemote = (file: string): boolean => /^[a-z][a-z0-9+.-]*:\/\//i.test(file)
+/** A file, or a list of files, that `bake` is given with the scheme that says a file is in the folder it runs in (`cwd://`), as the paths without it. */
+export const withoutCwdScheme = (files: string): string => files.replace(/cwd:\/\//gi, '')
 
 /** What the options of `podman kube play` name: its files, the files of its configmaps, and the folder of its build. */
 function kubeGiven(words: readonly string[], from: number): Given {
@@ -81,8 +83,8 @@ function bakeGiven(words: readonly string[], from: number): Given {
     const joined = /^(--[\w-]+|-[a-zA-Z])=(.*)$/s.exec(word)
     const name = joined?.[1] ?? word
     const value = joined === null ? words[at + 1] ?? '' : joined[2] as string
-    if (name === '-f' || name === '--file') files.push(value.replace(/^cwd:\/\//, ''))
-    else if (/^-f[^-=]/.test(word)) files.push(word.slice(2))
+    if (name === '-f' || name === '--file') files.push(withoutCwdScheme(value))
+    else if (/^-f[^-=]/.test(word)) files.push(withoutCwdScheme(word.slice(2)))
     else if (name === '--set') texts.push(...setText(value))
   }
   return { kind: 'bake', files, texts, contexts: [], isBuild: false }
@@ -92,7 +94,7 @@ function bakeGiven(words: readonly string[], from: number): Given {
 function setText(setting: string): readonly string[] {
   const at = setting.indexOf('=')
   if (at === -1) return []
-  const key = PATH_ATTRIBUTES.test(setting.slice(0, at)) ? 'context' : 'args'
+  const key = PATH_ATTRIBUTES.test(setting.slice(0, at).replace(/\+$/, '')) ? 'context' : 'args'
   return [`${key} = ${JSON.stringify(setting.slice(at + 1))}`]
 }
 

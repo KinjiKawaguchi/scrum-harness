@@ -18,8 +18,8 @@ export type Scanned = {
 
 /** The most distinct paths that one file gives. */
 export const MOST_PATHS = 4000
-/** The keys whose value is a path even where it has no mark of a path in front of it. */
-const PATH_KEYS = new Set(['source', 'src', 'file', 'context', 'device', 'path', 'env_file', 'build', 'dockerfile', 'label_file', 'ssh', 'cache_from', 'cache_to', 'additional_contexts'])
+/** The keys whose value is a path even where it has no mark of a path in front of it: those of a file of services, and the attributes of a target of a file of builds. */
+const PATH_KEYS = new Set(['source', 'src', 'file', 'context', 'device', 'path', 'env_file', 'build', 'dockerfile', 'label_file', 'ssh', 'cache_from', 'cache_to', 'additional_contexts', 'contexts', 'output', 'dest'])
 /** The keys whose value is another file of services, or a file that may be one. */
 const FILE_KEYS = new Set(['file', 'path', 'include'])
 const SEPARATORS = new Set([' ', '\t', '\n', '\r', '\u0085', '\u2028', '\u2029', '"', "'", '`', ',', '[', ']', '{', '}', '=', '|', ';', '(', ')', '<', '>'])
@@ -89,7 +89,7 @@ export function interpolated(text: string, env: ReadonlyMap<string, string>, dep
 }
 
 /** Where a piece stands: the indentation of its line (the column of the first character that is not a blank), whether the line is an item of a list, and how many brackets and braces of a flow collection are open at it. */
-type Place = { readonly indent: number; readonly depth: number; /** Whether the line is an item of a list (it starts with a dash and a blank) */ readonly isItem: boolean }
+type Place = { /** Where the line starts in the text */ readonly line: number; readonly indent: number; readonly depth: number; /** Whether the line is an item of a list (it starts with a dash and a blank) */ readonly isItem: boolean }
 type Pieces = { readonly tokens: readonly string[]; readonly places: readonly Place[] }
 
 const LINE_BREAKS = new Set(['\n', '\r', '\u0085', '\u2028', '\u2029'])
@@ -156,7 +156,7 @@ function tokensOf(text: string, hasComments: boolean, knowsQuotes = true): Piece
   let indent = -1
   let depth = 0
   let isItem = false
-  let startPlace: Place = { indent: 0, depth: 0, isItem: false }
+  let startPlace: Place = { line: 0, indent: 0, depth: 0, isItem: false }
   for (let at = 0; at <= text.length; at += 1) {
     const character = text[at]
     const isQuoted = quoted[at] === 1
@@ -185,7 +185,7 @@ function tokensOf(text: string, hasComments: boolean, knowsQuotes = true): Piece
         }
       } else {
         start = at
-        startPlace = { indent, depth, isItem }
+        startPlace = { line: lineStart, indent, depth, isItem }
       }
     }
   }
@@ -193,7 +193,7 @@ function tokensOf(text: string, hasComments: boolean, knowsQuotes = true): Piece
 }
 
 /** The keys whose value is a map of names to paths. */
-const MAP_KEYS = new Set(['additional_contexts'])
+const MAP_KEYS = new Set(['additional_contexts', 'contexts'])
 
 const startsAPath = (piece: string): boolean => /^[/~.$]/.test(piece) && piece !== '$' && !/^\.{3,}$/.test(piece)
 
@@ -209,7 +209,7 @@ function scanTokens({ tokens, places }: Pieces, found: Found, isPlain: boolean):
   let next: Next = null
   let scope: Next = null
   let isMap = false
-  let mapPlace: Place = { indent: 0, depth: 0, isItem: false }
+  let mapPlace: Place = { line: 0, indent: 0, depth: 0, isItem: false }
   /** Whether the piece stands inside the value of the map: on a line indented deeper than the line of its key, on an item of a list level with it, or inside brackets or braces that the key's value opened. */
   const isInMap = (place: Place): boolean => place.indent > mapPlace.indent || place.depth > mapPlace.depth || (place.isItem && place.indent === mapPlace.indent)
   let isInInclude = false
@@ -222,6 +222,8 @@ function scanTokens({ tokens, places }: Pieces, found: Found, isPlain: boolean):
   tokens.forEach((token, at) => {
     if (at % 2048 === 0) checkTime()
     if (token === ':' || token === '-' || token.includes('://')) return
+    // A piece outside the map ends it, but not on the line of its key: a mark or a call may stand there in front of the value.
+    if (isMap && (places[at] as Place).line !== mapPlace.line && !isInMap(places[at] as Place)) isMap = false
     const isKey = token.endsWith(':') || (!isPlain && tokens[at + 1] === ':')
     const name = (token.endsWith(':') ? token.slice(0, -1) : token).toLowerCase()
     const isNamed = PATH_KEYS.has(name) || FILE_KEYS.has(name) || name === 'extends' || name === 'project_directory'
@@ -273,10 +275,17 @@ function scanText(text: string, found: Found): void {
   scanTokens(tokensOf(text.replace(PROPERTY, (mark, at: number) => (quoted[at] === 1 ? mark.replace(/^[^'"]+/, '') : '')), true), found, false)
 }
 
-/** The paths and the files that a file of services names, with the variables that are known replaced. */
+/** An address that names a place on this machine, by a scheme, then the path, then a tag or a digest (`cwd://../x`, `oci-layout://./x:tag`, `oci-layout://./x@sha256:abc`). */
+const LOCAL_ADDRESS = /(?:cwd|oci-layout|file):\/\/([^\s"'`,[\]{}=|;()<>]*)/gi
+
+/** The text with the scheme of each such address taken off, and a digest too (the path is given with and without it, as a path may hold an `@`). */
+const withoutSchemes = (text: string): string =>
+  text.replace(LOCAL_ADDRESS, (_address, path: string) => (path.includes('@') ? `${path} ${path.slice(0, path.indexOf('@'))}` : path))
+
+/** The paths and the files that a file of services names, with the variables that are known replaced and the schemes of local addresses taken off. */
 export function scanCompose(text: string, env: ReadonlyMap<string, string> = new Map()): Scanned {
   const found: Found = { paths: new Set(), files: new Set(), softFiles: new Set() }
-  scanText(interpolated(text, env), found)
-  if (text.includes('\\')) scanText(interpolated(decoded(text), env), found)
+  scanText(withoutSchemes(interpolated(text, env)), found)
+  if (text.includes('\\')) scanText(withoutSchemes(interpolated(decoded(text), env)), found)
   return { paths: [...found.paths], files: [...found.files], softFiles: [...found.softFiles], isTooMany: found.paths.size > MOST_PATHS }
 }

@@ -30,7 +30,7 @@ const isRefused = (scope: Scope, compose: string): boolean => {
 const pathsOf = (text: string): readonly string[] => scanCompose(text).paths
 
 /** The names that an entry of a map of paths may have: the keys of a service and of a build, the keys of a path, and others. */
-const NAMES = ['web', 'image', 'volumes', 'ports', 'environment', 'command', 'entrypoint', 'depends_on', 'networks', 'secrets', 'configs', 'services', 'build', 'context', 'dockerfile', 'args', 'target', 'labels', 'restart', 'source', 'file', 'path', 'env_file', 'include', 'extends', 'additional_contexts', 'Image', 'VOLUMES']
+const NAMES = ['web', 'image', 'volumes', 'ports', 'environment', 'command', 'entrypoint', 'depends_on', 'networks', 'secrets', 'configs', 'services', 'build', 'context', 'dockerfile', 'args', 'target', 'labels', 'restart', 'source', 'file', 'path', 'env_file', 'include', 'extends', 'additional_contexts', 'Image', 'VOLUMES', 'dest', 'output', 'cache-to', 'contexts', 'secret']
 
 /** Every way to write a map of names to paths whose entry named `name` holds `word`, with a service key after it. */
 const FORMS = (name: string, word: string): readonly (readonly [string, string])[] => [

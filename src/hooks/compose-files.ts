@@ -3,12 +3,13 @@ import { homedir } from 'node:os'
 import { unwrap } from './command-reach.ts'
 import { toolOf } from './tool-names.ts'
 import { basename, dirname, join, resolve } from 'node:path'
-import { isRemote } from './compose-kinds.ts'
+import { isRemote, withoutCwdScheme } from './compose-kinds.ts'
 import { composeWords, filled, isUnspelled, listedFiles, optionsOf, variablesOfFile, variablesOfLine, type Options } from './compose-options.ts'
 import { givesVariablesByText, setsVariablesByBuiltin } from './compose-settings.ts'
 import { buildsReason, isSettingsFile, writesReason, REASON_WRITES } from './compose-writes.ts'
 import { MOST_PATHS, scanCompose } from './compose-yaml.ts'
 import { asCopy } from './handed-paths.ts'
+import { temporaryFolder } from './home-values.ts'
 import { checkTime } from './judging-time.ts'
 import type { SimpleCommand } from './shell-words.ts'
 
@@ -54,11 +55,33 @@ const absolute = (path: string, base: string): string => (path.startsWith('~') ?
 
 const BAKE_NAMES = [...DEFAULT_NAMES, ...OVERRIDE_NAMES, 'docker-bake.json', 'docker-bake.override.json', 'docker-bake.hcl', 'docker-bake.override.hcl']
 
+/** One way of judging a command in a folder: whether the file of settings of `bake` is read, and whether the variables that the guard knows are put in. */
+type Judging = { readonly withSettings: boolean; readonly withKnown: boolean }
+
+/** The judgings of a command. The first is for a session that holds none of the variables the guard knows, the second for one that holds them. */
+function judgingsOf(options: Options): readonly Judging[] {
+  if (options.kind === 'kube') return [{ withSettings: false, withKnown: false }]
+  return options.kind === 'bake' ? [{ withSettings: false, withKnown: false }, { withSettings: true, withKnown: true }] : [{ withSettings: true, withKnown: false }, { withSettings: true, withKnown: true }]
+}
+
 type Place = { readonly files: readonly string[]; readonly project: string; readonly variables: ReadonlyMap<string, string> }
 
-/** The files that the command reads in a folder, the folder that is the project, and the variables that are set: from the options, the line, the files of settings, or the file that the program looks for. */
-function placeIn(folder: string, options: Options, fromLine: ReadonlyMap<string, string>, read: Reader): Place | 'refused' {
-  if (options.kind !== 'compose') return placeOfOwnFiles(folder, options, fromLine, read)
+/** The variables that the guard knows the value of: those that a file of settings does not take the place of for a command (the variables of the session come before it). */
+const KNOWN_NAMES = ['HOME', 'TMPDIR', 'PWD'] as const
+/** The variables that the guard knows, each standing for its own name, so that it counts as set and no default or file of settings takes its place; `walk` puts its value in place of the name. */
+const knownVariables = (): ReadonlyMap<string, string> => new Map(KNOWN_NAMES.map((name) => [name, '$' + name]))
+const knownValues = (folder: string): ReadonlyMap<string, string> => new Map([['HOME', homedir()], ['TMPDIR', temporaryFolder()], ['PWD', folder]])
+/** The path with the name of a known variable at its start (`$HOME`) replaced by its value. */
+function withKnownValue(path: string, known: ReadonlyMap<string, string>): string {
+  const found = /^\$(HOME|TMPDIR|PWD)/.exec(path)
+  const value = found === null ? undefined : known.get(found[1] as string)
+  return found === null || value === undefined ? path : value + path.slice(found[0].length)
+}
+
+/** The files that the command reads in a folder, the folder that is the project, and the variables that are set: from the options, the line, the files of settings, or the file that the program looks for. `bake` reads the file of settings of the folder only when the judging has `withSettings`. */
+function placeIn(folder: string, options: Options, fromLine: ReadonlyMap<string, string>, read: Reader, judging: Judging): Place | 'refused' {
+  if (options.kind !== 'compose') return placeOfOwnFiles(folder, options, fromLine, read, judging)
+  const assumed = judging.withKnown ? knownVariables() : new Map<string, string>()
   const named = options.files.map((file) => filled(file, fromLine))
   const given = [...named.filter((file) => file !== '-'), ...options.envFiles.map((file) => filled(file, fromLine)), ...(options.projectDirectory === null ? [] : [filled(options.projectDirectory, fromLine)])]
   if (given.some(isUnspelled)) return 'refused'
@@ -70,9 +93,9 @@ function placeIn(folder: string, options: Options, fromLine: ReadonlyMap<string,
   for (const file of settings) {
     const source = read(file)
     if (source === 'refused') return 'refused'
-    if (source !== 'missing') variables = new Map([...variables, ...variablesOfFile(source.text)])
+    if (source !== 'missing') variables = new Map([...variables, ...variablesOfFile(source.text, assumed)])
   }
-  variables = new Map([...variables, ...fromLine])
+  variables = new Map([...variables, ...assumed, ...fromLine])
   if (named.length > 0) return { files: named.map((file) => (file === '-' ? file : absolute(file, folder))), project, variables }
   const listed = listedFiles(variables)
   if (listed.some(isUnspelled)) return 'refused'
@@ -88,13 +111,20 @@ function placeIn(folder: string, options: Options, fromLine: ReadonlyMap<string,
   }
 }
 
-/** The files that a `kube play` or `bake` command reads: the ones it names, or for `bake` those that it looks for in the folder (all of them, as it reads each that is there). */
-function placeOfOwnFiles(folder: string, options: Options, fromLine: ReadonlyMap<string, string>, read: Reader): Place | 'refused' {
+/** The files that a `kube play` or `bake` command reads: the ones it names, or for `bake` those that it looks for in the folder (all of them, as it reads each that is there). `bake` reads the file of settings of the folder it runs in, and no other. */
+function placeOfOwnFiles(folder: string, options: Options, fromLine: ReadonlyMap<string, string>, read: Reader, judging: Judging): Place | 'refused' {
   const named = options.files.map((file) => filled(file, fromLine))
-  const listed = options.kind === 'bake' && named.length === 0 ? listedFiles(fromLine, 'BUILDX_BAKE_FILE', 'BUILDX_BAKE_PATH_SEPARATOR') : []
+  const listedAs = new Map([...fromLine].map(([name, value]) => [name, name === 'BUILDX_BAKE_FILE' ? withoutCwdScheme(value) : value] as const))
+  const listed = options.kind === 'bake' && named.length === 0 ? listedFiles(listedAs, 'BUILDX_BAKE_FILE', 'BUILDX_BAKE_PATH_SEPARATOR') : []
   if ([...named, ...listed].some((file) => file !== '-' && !isRemote(file) && isUnspelled(file))) return 'refused'
   const files = named.length > 0 || options.kind === 'kube' ? named : listed.length > 0 ? listed : BAKE_NAMES.filter((name) => read(resolve(folder, name)) !== 'missing')
-  return { files: files.filter((file) => !isRemote(file)).map((file) => (file === '-' ? file : absolute(file, folder))), project: folder, variables: fromLine }
+  const own = files.filter((file) => !isRemote(file)).map((file) => (file === '-' ? file : absolute(file, folder)))
+  const given = judging.withKnown ? knownVariables() : new Map<string, string>()
+  const known = new Map([...given, ...fromLine])
+  if (!judging.withSettings) return { files: own, project: folder, variables: known }
+  const settings = read(resolve(folder, '.env'))
+  if (settings === 'refused') return 'refused'
+  return { files: own, project: folder, variables: settings === 'missing' ? known : new Map([...variablesOfFile(settings.text, given), ...known]) }
 }
 
 /** The folders that the options of a command hand to a build: the one named, and for a pod built from the folder of its file, that folder. Null where one is not spelled. */
@@ -104,7 +134,7 @@ function handedFolders(options: Options, place: Place, folder: string, fromLine:
   return [...named.map((context) => absolute(context, folder)), ...(options.isBuild ? place.files.filter((file) => file !== '-').map((file) => dirname(file)) : [])]
 }
 
-type Walk = { readonly read: Reader; readonly softRead: Reader; readonly project: string; readonly variables: ReadonlyMap<string, string>; readonly seen: Set<string>; readonly soft: Set<string>; readonly lines: Set<string> }
+type Walk = { readonly known: ReadonlyMap<string, string>; readonly read: Reader; readonly softRead: Reader; readonly project: string; readonly variables: ReadonlyMap<string, string>; readonly seen: Set<string>; readonly soft: Set<string>; readonly lines: Set<string> }
 
 /** Puts the paths that a text gives, and those of the files that it points to, among the lines to be judged. Refused where a file that must be read cannot be, or there is too much. */
 function walk(text: string, folderOfFile: string, depth: number, w: Walk, isSoft = false): 'refused' | null {
@@ -112,14 +142,15 @@ function walk(text: string, folderOfFile: string, depth: number, w: Walk, isSoft
   if (depth > MOST_DEPTH) return isSoft ? null : 'refused'
   const scanned = scanCompose(text, w.variables)
   if (scanned.isTooMany && !isSoft) return 'refused'
-  for (const path of isSoft ? scanned.paths.slice(0, MOST_SOFT_PATHS) : scanned.paths) {
+  for (const written of isSoft ? scanned.paths.slice(0, MOST_SOFT_PATHS) : scanned.paths) {
+    const path = withKnownValue(written, w.known)
     const bases = /^[/~$]/.test(path) ? [''] : [...new Set([folderOfFile, w.project])]
     for (const base of bases) w.lines.add(asCopy(base === '' ? path : resolve(base, path)))
   }
   if (w.lines.size > MOST_LINES) return isSoft ? null : 'refused'
   for (const [isHard, files] of [[true, scanned.files], [false, scanned.softFiles]] as const) {
     for (const file of files) {
-      const path = absolute(file, folderOfFile)
+      const path = absolute(withKnownValue(file, w.known), folderOfFile)
       const seen = isHard && !isSoft ? w.seen : w.soft
       if (seen.has(path)) continue
       if (seen.size >= (isHard ? MOST_FILES : MOST_SOFT_FILES)) {
@@ -180,6 +211,40 @@ function isRunPerFolder(commands: readonly SimpleCommand[], composed: readonly S
   return commands.some(({ words }) => (words.includes('-execdir') || words.includes('-okdir')) && (words.some((word) => word.includes('compose')) || composed.some((command) => words.join('\u0000').includes(command.words.join('\u0000')))))
 }
 
+type FolderContext = { readonly commands: readonly SimpleCommand[]; readonly fromLine: ReadonlyMap<string, string>; readonly recording: Reader; readonly read: Reader; readonly lines: Set<string> }
+
+/** Puts the paths that the command gives when it runs in the folder among the lines to be judged; the reason to refuse where something cannot be read or is too much, or null. */
+function reasonInFolder(context: FolderContext, command: SimpleCommand, options: Options, folder: string, judging: Judging): string | null {
+  const sourced = context.commands.filter((one) => ['source', '.'].includes(toolOf(unwrap(one.words).rest[0] ?? '')) && isSettingsFile(unwrap(one.words).rest[1] ?? '')).length > 0 ? context.recording(resolve(folder, '.env')) : 'missing'
+  if (sourced === 'refused') return REASON_UNREAD
+  const here = sourced === 'missing' ? context.fromLine : new Map([...variablesOfFile(sourced.text), ...context.fromLine])
+  const place = placeIn(folder, options, here, context.recording, judging)
+  if (place === 'refused') return REASON_UNREAD
+  const w: Walk = { known: judging.withKnown ? knownValues(folder) : new Map(), read: context.recording, softRead: context.read, project: place.project, variables: place.variables, seen: new Set(), soft: new Set(), lines: context.lines }
+  for (const file of place.files.filter((one) => one !== '-')) {
+    w.seen.add(file)
+    const source = context.recording(file)
+    if (source === 'refused') return REASON_UNREAD
+    if (source !== 'missing' && walk(source.text, dirname(file), 0, w) === 'refused') return REASON_UNREAD
+  }
+  const handed = handedFolders(options, place, folder, here)
+  if (handed === null) return REASON_UNREAD
+  for (const one of handed) context.lines.add(asCopy(one))
+  if (options.texts.some((text) => walk(text, folder, 0, w) === 'refused')) return REASON_UNREAD
+  if (place.files.includes('-')) {
+    const own = [...(command.heredocs ?? [])]
+    if (own.length === 0 && (command.inputs ?? []).length === 0) return REASON_PIPE
+    for (const file of command.inputs ?? []) {
+      const source = context.recording(absolute(file, folder))
+      if (source === 'refused') return REASON_UNREAD
+      // A here-string reaches the command as an input whose name is its text.
+      own.push(source === 'missing' ? file : source.text)
+    }
+    if (own.some((text) => walk(text, folder, 0, w) === 'refused')) return REASON_UNREAD
+  }
+  return null
+}
+
 /** The reason a line that runs a compose command is refused for what its files of services name, or null. `judge` is the guard's judgement of a line of shell. */
 export function composeReason(commands: readonly SimpleCommand[], foldersOf: ReadonlyMap<SimpleCommand, readonly (string | null)[]>, judge: (line: string) => string | null, read: Reader = readFromDisk): string | null {
   const composed = commands.map((command, at) => ({ command, at, words: composeWords(command) })).flatMap(({ command, at, words }) => (words === null ? [] : [{ command, at, words, options: optionsOf(words) }])).filter(({ options }) => options.isReading)
@@ -201,35 +266,13 @@ export function composeReason(commands: readonly SimpleCommand[], foldersOf: Rea
   if (folders.length > MOST_FOLDERS) return REASON_UNREAD
   const cwd = (folders[0] as string | undefined) ?? null
   const lines = new Set<string>()
+  const context: FolderContext = { commands, fromLine, recording, read, lines }
   for (const { command, options } of composed) {
     for (const folder of (placesFor.get(command) ?? []) as readonly string[]) {
       checkTime()
-      const sourced = commands.filter((one) => ['source', '.'].includes(toolOf(unwrap(one.words).rest[0] ?? '')) && isSettingsFile(unwrap(one.words).rest[1] ?? '')).length > 0 ? recording(resolve(folder, '.env')) : 'missing'
-      if (sourced === 'refused') return REASON_UNREAD
-      const here = sourced === 'missing' ? fromLine : new Map([...variablesOfFile(sourced.text), ...fromLine])
-      const place = placeIn(folder, options, here, recording)
-      if (place === 'refused') return REASON_UNREAD
-      const w: Walk = { read: recording, softRead: read, project: place.project, variables: place.variables, seen: new Set(), soft: new Set(), lines }
-      for (const file of place.files.filter((one) => one !== '-')) {
-        w.seen.add(file)
-        const source = recording(file)
-        if (source === 'refused') return REASON_UNREAD
-        if (source !== 'missing' && walk(source.text, dirname(file), 0, w) === 'refused') return REASON_UNREAD
-      }
-      const handed = handedFolders(options, place, folder, here)
-      if (handed === null) return REASON_UNREAD
-      for (const one of handed) lines.add(asCopy(one))
-      if (options.texts.some((text) => walk(text, folder, 0, w) === 'refused')) return REASON_UNREAD
-      if (place.files.includes('-')) {
-        const own = [...(command.heredocs ?? [])]
-        if (own.length === 0 && (command.inputs ?? []).length === 0) return REASON_PIPE
-        for (const file of command.inputs ?? []) {
-          const source = recording(absolute(file, folder))
-          if (source === 'refused') return REASON_UNREAD
-          // A here-string reaches the command as an input whose name is its text.
-          own.push(source === 'missing' ? file : source.text)
-        }
-        if (own.some((text) => walk(text, folder, 0, w) === 'refused')) return REASON_UNREAD
+      for (const judging of judgingsOf(options)) {
+        const reason = reasonInFolder(context, command, options, folder, judging)
+        if (reason !== null) return reason
       }
     }
   }
