@@ -21,6 +21,7 @@ import { inEachReading, type PlacedCommand } from './folder-shorthands.ts'
 import { temporaryFolder } from './home-values.ts'
 import { foldersAbove, movesUnseen, withMovesShown } from './hidden-moves.ts'
 import { runsInTurn } from './in-turn.ts'
+import { fromSureFolder } from './sure-folder.ts'
 import { foldersOfOptions, hasGroupBeforeDots, hasPatternBeforeDots, isLaterPattern, readingsOf, resolved } from './folder-paths.ts'
 import { agencySubcommand, isTextTool, mayCallBehindAName, runsRuntime, setIn, signingReason } from './guarded-calls.ts'
 import { asUnknownProgram, givenNames, linkedProgramNamed, redefinesTrustedTool, renamesGuardedProgram } from './renamed-programs.ts'
@@ -770,7 +771,7 @@ function judged(input: Record<string, unknown>, p: Paths, scope: GuardScope): st
   const hookCwd = typeof input.cwd === 'string' && input.cwd.startsWith('/') ? resolve(input.cwd) : null
   if (command === null) return null
   let isBack = false
-  const reasonOf = (commands: readonly ShownCommand[], isShown: boolean): string | null => inEachReading(withMovesShown(isShown ? withInputGiven(commands, true) : commands), (placed) => bashReason(command, placed, p, isShown ? { ...scope, isPathsOnly: true, refusesUnknownTargets: false } : scope, hookCwd, isBack))
+  const reasonOf = (commands: readonly ShownCommand[], isShown: boolean): string | null => inEachReading(withMovesShown(isShown ? withInputGiven(commands, true) : commands), (placed) => fromSureFolder(command, placed, hookCwd, (moved, cwd) => bashReason(command, moved, p, isShown ? { ...scope, isPathsOnly: true, refusesUnknownTargets: false } : scope, cwd, isBack)))
   return inEitherReading(() => {
     const commands = allCommands(command)
     isBack = comesBack(command, commands, hookCwd)
