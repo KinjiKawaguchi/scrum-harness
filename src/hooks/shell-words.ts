@@ -6,7 +6,7 @@ import { isArithmetic, isLongArithmetic, isUnclearIndex, runsCommands, isUnclear
  * `$(`, but not inside quotes, a here-document's body is not read as commands, and a command substitution is a command of its own and leaves `$()` in the word it
  * stood in. It is not a shell: it reads enough to tell what a command starts with, which is all the guard needs, and it never runs anything.
  */
-export type SimpleCommand = { readonly words: readonly string[]; readonly redirects: readonly string[]; /** The places of the words the shell puts the value of a variable or the output of a command into, in quotes or not */ readonly filled?: readonly number[]; /** Whether its output goes into the next command (`|`) */ readonly isPiped?: true; /** Whether it is one that `xargs` runs with words of its input: what the line does not show of them is not held against it */ readonly isGiven?: true; /** The files its input is read from (`< file`) */ readonly inputs?: readonly string[]; /** The bodies of the here-documents it opens, in order, each up to the line that is its delimiter word as the shell reads it */ readonly heredocs?: readonly string[]; /** The places in `words` of the words the shell goes on to expand into other words when it runs the command: a substitution, a glob or a brace that is not in quotes, or all of an array in quotes (what such a word is, is not in the text) */ readonly expanding?: readonly number[]; /** Which subshells, command substitutions and backticks it runs in, outermost first (the ids are unique in the line); none when it runs at the top. What it changes in its shell, such as the working folder, does not reach the shell around it */ readonly scope?: readonly string[]; /** Whether it is only an argument of a command that runs none of its words (the folder a `cd` names, a file that `stat` is given), read as a command in case the name of that command has another meaning */ readonly isOnlyNamed?: true; /** Whether it was read out of the words of a command that is given text on its input, which it then reads */ readonly isFed?: true; /** Whether it is the name in front of a `()`, which makes a function of what follows */ readonly definesFunction?: true }
+export type SimpleCommand = { readonly words: readonly string[]; readonly redirects: readonly string[]; /** The places of the words the shell puts the value of a variable or the output of a command into, in quotes or not */ readonly filled?: readonly number[]; /** Whether its output goes into the next command (`|`) */ readonly isPiped?: true; /** Whether it is one that `xargs` runs with words of its input: what the line does not show of them is not held against it */ readonly isGiven?: true; /** The files its input is read from (`< file`) */ readonly inputs?: readonly string[]; /** The bodies of the here-documents it opens, in order, each up to the line that is its delimiter word as the shell reads it */ readonly heredocs?: readonly string[]; /** The places in `words` of the words the shell goes on to expand into other words when it runs the command: a substitution, a glob or a brace that is not in quotes, or all of an array in quotes (what such a word is, is not in the text) */ readonly expanding?: readonly number[]; /** Which subshells, command substitutions and backticks it runs in, outermost first (the ids are unique in the line); none when it runs at the top. What it changes in its shell, such as the working folder, does not reach the shell around it */ readonly scope?: readonly string[]; /** Whether it is only an argument of a command that runs none of its words (the folder a `cd` names, a file that `stat` is given), read as a command in case the name of that command has another meaning */ readonly isOnlyNamed?: true; /** Whether it was read out of the words of a command that is given text on its input, which it then reads */ readonly isFed?: true; /** Whether the shell reads its input from elsewhere behind it, by an `exec` in a text that it reads itself (`eval`, `trap`, an alias) */ readonly isInputSet?: true; /** Whether it is the name in front of a `()`, which makes a function of what follows */ readonly definesFunction?: true }
 
 type Out = SimpleCommand[]
 const SUBSTITUTION = '$()'
@@ -85,10 +85,15 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
   let isDefinition = false
   /** What was waited for in front of the last `<` or `>`: a word of the command, or the file of a redirection before it. */
   let waited: 'word' | 'redirect' | 'input' = 'word'
+  // Whether the file of a redirection is opened to be written and read at once, as the input (`<> file`).
+  let isBoth = false
   const endWord = (): void => {
     if (!hasWord) return
     word = settled(word)
-    if (target === 'redirect') redirects.push(word)
+    if (target === 'redirect') {
+      redirects.push(word)
+      if (isBoth) inputs.push(word)
+    }
     else if (target === 'input') inputs.push(word)
     else if (target === 'word') {
       if (isWordQuoted) quoted.add(words.length)
@@ -101,6 +106,7 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
       words.push(word)
     }
     target = 'word'
+    isBoth = false
     word = ''
     hasWord = false
     isWordQuoted = false
@@ -618,6 +624,7 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
         if (!operator.isDescriptor) target = 'redirect'
       }
     } else if (c === '<') {
+      const isOfInput = !hasWord || !/^0*[1-9]\d*$/.test(word)
       if (hasWord && /^\d+$/.test(word)) {
         word = ''
         hasWord = false
@@ -646,6 +653,7 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
       } else {
         reader.index = source[second] === '<' ? second + 2 : reader.index + 1
         target = 'input'
+        isBoth = isOfInput && source[second] === '>'
       }
     } else {
       word += c

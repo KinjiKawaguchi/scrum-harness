@@ -1,3 +1,4 @@
+import { nameOf } from './disk-names.ts'
 import { checkTime, OutOfTime } from './judging-time.ts'
 import { linesHandedOver, openTextOf, textsOfScript, withoutComments } from './script-lines.ts'
 import { toolOf } from './tool-names.ts'
@@ -18,6 +19,17 @@ const keysWritten = (text: string): string =>
 /** The texts in quotes of a code, without the quotes. */
 const textsInQuotes = (code: string): readonly string[] =>
   [...code.matchAll(/"((?:[^"\\]|\\.)*)(?:"|$)|'((?:[^']|'')*)'/gs)].map((found) => (found[1] === undefined ? (found[2] as string).replaceAll("''", "'") : signsWritten(found[1].replace(/\\(["\\])/g, '$1'))))
+
+/** A command of `ex` or `ed` that runs a program: `!` behind the lines it is for, or behind the command that reads its output or writes to it (`1,5w !line`, `r !line`, `g/a/!line`). */
+const RUNS_A_PROGRAM = /^[\s:]*(?:sil(?:ent)?!?\s+)?(?:[\d.,;$%+-]|'\w|\/[^/]*\/|\?[^?]*\?)*\s*(?:(?:r(?:ead?)?|w(?:r(?:i(?:te?)?)?)?|e(?:d(?:it?)?)?)!?\s+|[gv]\/.*\/\s*)?!(.*)$/i
+/** The lines that such commands run, without what only looks like one in a text that is put into the file (`#!/bin/sh`). */
+const linesOfPrograms = (codes: readonly string[]): readonly string[] => codes.flatMap((code) => code.split('\n')).flatMap((line) => RUNS_A_PROGRAM.exec(line)?.[1] ?? [])
+
+/** The editors that start a program with their own input: what they have not read of it goes to the program. */
+const LEAVES_ITS_INPUT = new Set(['vim', 'ed'])
+/** The lines that an editor runs while its own input is open to them, and so may read what the line gives the editor. */
+export const editorLinesOnInput = (words: readonly string[], inputs: readonly string[]): readonly string[] =>
+  LEAVES_ITS_INPUT.has(toolOf(words[0] ?? '')) && nameOf(words[0] ?? '') !== 'nvim' ? linesOfPrograms([...words.slice(1).map(codeOf), ...inputs]) : []
 
 /** What a line of the editor's own commands runs, as lines of shell: what stands behind `!` or `:terminal`. Another `!` may stand in front of the one that runs a program (`silent! !line`, `q! | !line`). */
 function linesOfCommand(line: string): readonly string[] {
@@ -115,13 +127,13 @@ function linesOfOneScript(code: string): { readonly lines: readonly string[]; re
 }
 
 /** Whether a program runs the code of an editor or a script, which it may be given on its input. */
-export const runsCode = (word: string): boolean => ['emacs', 'osascript'].includes(toolOf(word)) || LINE_EDITORS.has(toolOf(word))
+export const runsCode = (word: string): boolean => ['emacs', 'osascript', 'ed'].includes(toolOf(word)) || LINE_EDITORS.has(toolOf(word))
 
 /** The command lines in the words that an editor or `osascript` is given, and in the texts on its input (`kak -p session <<< 'code'`, `ex -s file <<E`); none for any other program. */
 export function linesOfEditor(words: readonly string[], inputs: readonly string[] = []): readonly string[] {
   checkTime()
   const program = toolOf(words[0] ?? '')
   const given = [...words.slice(1), ...inputs]
-  const lines = program === 'emacs' ? linesOfLisp(given) : program === 'osascript' ? linesOfAppleScript(given) : LINE_EDITORS.has(program) ? linesOfLineEditor(given) : []
+  const lines = program === 'emacs' ? linesOfLisp(given) : program === 'osascript' ? linesOfAppleScript(given) : program === 'ed' ? linesOfPrograms(given) : LINE_EDITORS.has(program) ? linesOfLineEditor(given) : []
   return [...new Set(lines.map(withoutOpenedShells))]
 }

@@ -144,6 +144,13 @@ function linesOfExpect(words: readonly string[]): readonly string[] {
   return behindFolders(folders, linesIn().map(withoutOpenedShells))
 }
 
+/** The lines that `expect` runs with its own input, by `system` and `exec`: what it has not read of its code goes to the program. A program that it spawns has a terminal of its own. */
+export function expectLinesOnInput(words: readonly string[], inputs: readonly string[]): readonly string[] {
+  if (!isExpect(words)) return []
+  const code = [...words.slice(1).filter((word) => /\s/.test(word)), ...inputs].join('\n')
+  return [...code.matchAll(/\b(?:exec|system)\s+(?:"((?:[^"\\]|\\.)*)"|\{([^{}]*)\}|([^;\n\]]+))/gs)].map((found) => found[1] ?? found[2] ?? (found[3] as string))
+}
+
 /** The lines that a command of such a program hands to a shell: what it types, and each of its words, with one of its own commands among them. */
 export function linesTypedBy(words: readonly string[], inputs: readonly string[] = []): readonly string[] {
   if (isExpect(words)) return linesOfExpect([...words, ...inputs])
