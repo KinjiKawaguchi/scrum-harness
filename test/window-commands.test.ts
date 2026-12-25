@@ -47,9 +47,10 @@ describe('the parts of it', () => {
   })
   it('gives the folder of a window to the words of a command in it, and to no other program', () => {
     assert.deepEqual(foldersOfOptions(['tmux', 'neww', '-c', 'a', 'cat', 'b']), ['a'])
-    assert.deepEqual(foldersOfOptions(['kitten', '@', 'launch', '--cwd=a', '-C', 'b']), ['b', 'a'])
+    assert.deepEqual(foldersOfOptions(['kitten', '@', 'launch', '--cwd=a', '-C', 'b']), ['a', 'b'])
     assert.deepEqual(foldersOfOptions(['tmux', 'neww', 'git', '--work-tree=a', 'add']), ['a'])
-    assert.deepEqual(foldersOfOptions(['ls', '--cwd=a', '-c', 'b']), [])
+    assert.deepEqual(foldersOfOptions(['ls', '-c', 'b']), [])
+    assert.deepEqual(foldersOfOptions(['yarn', '--cwd=a', '-c', 'b']), ['a'])
     for (const name of ['tmux', 'tmate', 'byobu', 'psmux', 'zellij', 'kitten', 'kitty', '/usr/bin/tmux']) assert.equal(opensAWindow(['nice', name]), true, name)
     assert.equal(opensAWindow(['ls', 'tmux.conf']), false)
   })

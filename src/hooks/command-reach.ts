@@ -1,7 +1,7 @@
 import { basename } from 'node:path'
 import { nameOf } from './disk-names.ts'
 import { linesOfEditor } from './editor-lines.ts'
-import { asNamedProgram, CHROOT_VALUED, SPLITS_LONG, takesNextByForm } from './front-forms.ts'
+import { asNamedProgram, SPLITS_LONG, takesNextByForm } from './front-forms.ts'
 import { TEXT_TOOLS } from './program-kinds.ts'
 import { foldersItStartsIn } from './folder-paths.ts'
 import { gitCommandLines } from './git-commands.ts'
@@ -18,6 +18,7 @@ import { isUnclearName, otherSpellings } from './spelled-names.ts'
 import { ORDINARY_WORDS, toolAmongArguments, toolOf, usualName } from './tool-names.ts'
 import { linesTypedBy, typedInTurn, typesInto } from './typed-lines.ts'
 import { commandOpened, linesOfTerminal } from './window-lines.ts'
+import { WRAPPERS } from './wrapper-table.ts'
 
 export { TEXT_TOOLS }
 
@@ -27,56 +28,14 @@ export { TEXT_TOOLS }
  * takes its arguments from its input) is said so, as a command whose word is `TOO_DEEP`, so that what decides on the commands can refuse the line instead of clearing the part it saw.
  */
 
-/** What may stand in front of a command and run it, with the options of each that take a value (which are not the command). */
-export const WRAPPERS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
-  ['sudo', new Set(['-u', '-g', '-h', '-p', '-C', '-D', '-R', '-T'])],
-  ['env', new Set(['-u', '-C', '-S', '-P'])],
-  ['xargs', new Set(['-I', '-J', '-n', '-P', '-L', '-s', '-d', '-E', '-a'])],
-  ['nice', new Set(['-n'])],
-  ['timeout', new Set(['-s', '-k'])],
-  ['exec', new Set(['-a'])],
-  ['nohup', new Set()],
-  ['command', new Set()],
-  ['builtin', new Set()],
-  ['time', new Set(['-o', '--output', '-f', '--format'])],
-  ['stdbuf', new Set(['-i', '-o', '-e'])],
-  ['setsid', new Set()],
-  ['doas', new Set(['-u', '-C'])],
-  ['flock', new Set(['-w', '--timeout', '--wait', '-E', '--conflict-exit-code'])],
-  ['chrt', new Set()],
-  ['taskset', new Set(['-c', '--cpu-list'])],
-  ['ionice', new Set(['-c', '-n', '-t', '-p', '-P', '-u'])],
-  ['unbuffer', new Set()],
-  ['chroot', CHROOT_VALUED],
-  ['nsenter', new Set(['-t', '--target', '-S', '--setuid', '-G', '--setgid', '-W', '--wd'])],
-  ['unshare', new Set(['-R', '--root', '-w', '--wd', '-S', '--setuid', '-G', '--setgid', '--propagation', '--setgroups', '--map-user', '--map-group', '--map-users', '--map-groups'])],
-  ['setpriv', new Set(['--reuid', '--regid', '--ruid', '--euid', '--rgid', '--egid', '--groups', '--inh-caps', '--bounding-set', '--ambient-caps', '--securebits', '--pdeathsig', '--selinux-label', '--apparmor-profile'])],
-  ['setarch', new Set()],
-  ['runcon', new Set(['-t', '--type', '-u', '--user', '-r', '--role', '-l', '--range'])],
-  ['cpulimit', new Set(['-l', '--limit', '-p', '--pid', '-e', '--exe'])],
-  ['chpst', new Set(['-u', '-U', '-b', '-e', '-/', '-C', '-n', '-l', '-L', '-m', '-d', '-o', '-p', '-f', '-c'])],
-  ['eatmydata', new Set()],
-  ['catchsegv', new Set()],
-  // One program that holds many: the word behind it names which one runs.
-  ['busybox', new Set()],
-  ['toybox', new Set()],
-  ['coreutils', new Set()],
-  // The names under which `chpst` does one of its jobs, each with the syntax of the program of that name.
-  ['setuidgid', new Set()],
-  ['envuidgid', new Set()],
-  ['envdir', new Set()],
-  ['pgrphack', new Set()],
-  ['setlock', new Set()],
-  ['softlimit', new Set(['-a', '-c', '-d', '-f', '-l', '-m', '-o', '-p', '-r', '-s', '-t'])],
-  ['proot', new Set(['-r', '-R', '-b', '-B', '-w', '-q', '-k', '-i', '-v'])],
-  ['bwrap', new Set(['--tmpfs', '--proc', '--dev', '--dir', '--chdir', '--uid', '--gid', '--hostname', '--remount-ro', '--lock-file', '--sync-fd', '--userns', '--userns2', '--pidns', '--block-fd', '--info-fd', '--json-status-fd', '--seccomp', '--exec-label', '--file-label', '--cap-add', '--cap-drop', '--perms', '--argv0', '--unsetenv'])],
-])
+/** The programs that may stand in front of a command and run it, and the options of each that take a value. */
+export { WRAPPERS }
 /** The options of a program put in front of a command that take two values (`bwrap --bind from to`), which are not the command either. */
 const PAIR_OPTIONS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
   ['bwrap', new Set(['--bind', '--bind-try', '--dev-bind', '--dev-bind-try', '--ro-bind', '--ro-bind-try', '--symlink', '--setenv', '--file', '--bind-data', '--ro-bind-data', '--chmod'])],
 ])
 /** The words that come right after the options of a program that is put in front of a command and are its own: the lock file, the priority, the mask of processors. */
-const OWN_WORDS: ReadonlyMap<string, number> = new Map([['flock', 1], ['chrt', 1], ['taskset', 1], ['chroot', 1], ['runcon', 1], ['setuidgid', 1], ['envuidgid', 1], ['envdir', 1], ['setlock', 1]])
+const OWN_WORDS: ReadonlyMap<string, number> = new Map([['flock', 1], ['chrt', 1], ['taskset', 1], ['chroot', 1], ['runcon', 1], ['setuidgid', 1], ['envuidgid', 1], ['envdir', 1], ['setlock', 1], ['cmake', 2]])
 /** Options that stand where the own word would (`taskset -c list command`, `runcon -t type command`): with one of them the program has no such word. */
 const OWN_WORD_REPLACED_BY: ReadonlyMap<string, ReadonlySet<string>> = new Map([
   ['taskset', new Set(['-c', '--cpu-list'])],
@@ -133,6 +92,9 @@ function xargsOption(word: string, next: string | undefined): { readonly length:
   return { length: 1, marks: [] }
 }
 
+/** Whether a program in front of a command runs one here: `cmake` does for one of its jobs, and does the others itself. */
+const startsACommand = (words: readonly string[], at: number): boolean => toolOf(words[at] as string) !== 'cmake' || (words[at + 1] === '-E' && words[at + 2] === 'chdir')
+
 /** What a command is, once what runs it is taken off: the assignments in front of it, the words of the shell's syntax (`if`, `then`, `{`), `sudo`, `env`, `nohup` and the like; and which of those stood in front. */
 export function unwrap(words: readonly string[]): { readonly rest: readonly string[]; readonly wrappers: ReadonlySet<string> } {
   // The position moves along `words`, and the rest is cut out once at the end: cutting it again for each wrapper or assignment takes time that grows with the square of their number.
@@ -144,7 +106,7 @@ export function unwrap(words: readonly string[]): { readonly rest: readonly stri
     // `function name {` and `coproc name {` put a name, and a brace, in front of the commands of the body; `coproc` alone is followed by the command.
     else if (first === 'function') at += words[at + 2] === '{' ? 3 : 2
     else if (first === 'coproc') at += words[at + 2] === '{' ? 3 : 1
-    else if (WRAPPERS.has(toolOf(first))) {
+    else if (WRAPPERS.has(toolOf(first)) && startsACommand(words, at)) {
       const wrapper = toolOf(first)
       wrappers.add(wrapper)
       const valued = WRAPPERS.get(wrapper) as ReadonlySet<string>
