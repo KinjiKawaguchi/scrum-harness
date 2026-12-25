@@ -1,14 +1,15 @@
 import { basename } from 'node:path'
 import { nameOf } from './disk-names.ts'
-import { linesOfEditor } from './editor-lines.ts'
+import { editorLinesOnInput, linesOfEditor } from './editor-lines.ts'
 import { asNamedProgram, SPLITS_LONG, takesNextByForm } from './front-forms.ts'
 import { TEXT_TOOLS } from './program-kinds.ts'
 import { foldersItStartsIn } from './folder-paths.ts'
 import { gitCommandLines } from './git-commands.ts'
 import { transferLines } from './handed-paths.ts'
 import { handsOverItsWords, optionCommandLines } from './option-programs.ts'
-import { fedAt, placeOfName } from './fed-input.ts'
-import { checkTime, isOver, OutOfTime } from './judging-time.ts'
+import { fedAt, setsInput } from './fed-input.ts'
+import { isOver, OutOfTime } from './judging-time.ts'
+import { type Aliases, aliasesOf, behindAlias, NO_ALIASES } from './line-aliases.ts'
 import { linesOfParallel, PARALLELS, readBy, templateOf, UNTOLD } from './parallel-lines.ts'
 import { commandStrings, scriptWords } from './script-words.ts'
 import { inEitherReading } from './shell-escapes.ts'
@@ -16,7 +17,7 @@ import { startsShellOnFedInput } from './shell-starters.ts'
 import { simpleCommands, TOO_DEEP, type SimpleCommand } from './shell-words.ts'
 import { isUnclearName, otherSpellings } from './spelled-names.ts'
 import { ORDINARY_WORDS, toolAmongArguments, toolOf, usualName } from './tool-names.ts'
-import { linesTypedBy, typedInTurn, typesInto } from './typed-lines.ts'
+import { expectLinesOnInput, linesTypedBy, typedInTurn, typesInto } from './typed-lines.ts'
 import { commandOpened, linesOfTerminal } from './window-lines.ts'
 import { WRAPPERS } from './wrapper-table.ts'
 
@@ -360,13 +361,15 @@ export function shellStrings(arguments_: readonly string[]): readonly number[] {
 }
 
 /** What one command hands on, read from its words (`depth` counts the shells and evals it stands in). */
-function handedOn(command: SimpleCommand, depth: number): readonly SimpleCommand[] {
+function handedOn(command: SimpleCommand, depth: number, aliases: Aliases = NO_ALIASES): readonly SimpleCommand[] {
   const { rest: words, wrappers } = unwrap(command.words)
   const name = toolOf(words[0] ?? '')
   const arguments_ = words.slice(1)
   const isTooDeep = depth >= MOST_SHELL_DEPTH
   const inner = (text: string): readonly SimpleCommand[] => (isTooDeep ? [UNREAD] : allCommands(text, depth + 1))
-  const again = (found: readonly SimpleCommand[]): readonly SimpleCommand[] => found.flatMap((one) => (isTooDeep ? [UNREAD] : [one, ...handedOn(one, depth + 1)]))
+  const again = (found: readonly SimpleCommand[]): readonly SimpleCommand[] => found.flatMap((one) => (isTooDeep ? [UNREAD] : [one, ...handedOn(one, depth + 1, aliases)]))
+  // A text that the shell itself reads, where the aliases of the line hold.
+  const readHere = (text: string): readonly SimpleCommand[] => (isTooDeep ? [UNREAD] : allCommands(text, depth + 1, aliases))
   const string = envString(command.words)
   const stringWithWords = envString(command.words, asOneWord)
   // `flock lockfile -c command` runs its string in a shell.
@@ -420,10 +423,10 @@ function handedOn(command: SimpleCommand, depth: number): readonly SimpleCommand
     // The file that `find` names, as the program that runs: it can be any.
     return [...viaEnv, ...(executed.some((one) => (unwrap(one.words).rest[0] ?? '').includes('{}')) ? [UNREAD] : []), ...again(executed), ...ofAnotherName()]
   }
-  if (name === 'eval') return [...viaEnv, ...unlessDynamic(inner(arguments_.join(' '))), ...(arguments_.some((_, index) => isFilled(index + 1)) ? [UNREAD] : [])]
+  if (name === 'eval') return [...viaEnv, ...unlessDynamic(readHere(arguments_.join(' '))), ...(arguments_.some((_, index) => isFilled(index + 1)) ? [UNREAD] : [])]
   if (name === 'trap') {
     const text = trapString(arguments_)
-    return [...viaEnv, ...(text === null ? [] : innerOf(text))]
+    return [...viaEnv, ...(text === null ? [] : [...innerOf(text), ...(aliases === NO_ALIASES ? [] : readHere(text))])]
   }
   if (name === 'mapfile' || name === 'readarray' || name === 'complete') {
     const text = callbackOf(arguments_)
@@ -549,9 +552,28 @@ function readsInputItself(command: SimpleCommand): boolean {
   return texts.length > 0 && linesIn(texts) > linesIn([])
 }
 
-/** The commands a line runs, with the ones it hands on to read too. */
-export function allCommands(source: string, depth = 0): readonly SimpleCommand[] {
-  const written = simpleCommands(source, depth).map(asNamedProgram)
+/** The commands in a text that a command makes the shell itself read (`eval`, `trap`), and in the texts of those. */
+function readByTheShell(command: SimpleCommand, depth = 0): readonly SimpleCommand[] {
+  const [name = '', ...arguments_] = effective(command.words)
+  const text = name === 'eval' ? arguments_.join(' ') : name === 'trap' ? trapString(arguments_) : null
+  return text === null || depth >= MOST_SHELL_DEPTH ? [] : simpleCommands(text).flatMap((one) => [one, ...readByTheShell(one, depth + 1)])
+}
+
+/** What an editor or `expect` that is given an input runs with the same input. */
+function startedOnInput(command: SimpleCommand, depth: number): readonly SimpleCommand[] {
+  const words = effective(command.words)
+  const texts = [...(command.inputs ?? []), ...(command.heredocs ?? [])]
+  const lines = [...editorLinesOnInput(words, texts), ...expectLinesOnInput(words, texts)]
+  return depth >= MOST_SHELL_DEPTH ? [] : [...new Set(lines)].flatMap((line) => allCommands(line, depth + 1))
+}
+
+/** The commands a line runs, with the ones it hands on to read too. The aliases are those that hold where the line stands. */
+export function allCommands(source: string, depth = 0, outer: Aliases = NO_ALIASES): readonly SimpleCommand[] {
+  const read = simpleCommands(source, depth).map(asNamedProgram)
+  const inTexts = read.map((command) => readByTheShell(command))
+  const aliases = aliasesOf([...read, ...inTexts.flat()], outer, effective)
+  const byAlias = read.map((command) => behindAlias(command, aliases))
+  const written = read.map((command, at): SimpleCommand => ([...(inTexts[at] ?? []), ...(byAlias[at] ?? [])].some(setsInput) ? { ...command, isInputSet: true } : command))
   const typed = typedInTurn(written.map(({ words }) => effective(words)))
   const typing = written.filter(({ words }) => typesInto(effective(words)[0] ?? ''))
   const windows = [...new Set(written.flatMap(({ words }) => foldersItStartsIn(words)))]
@@ -559,41 +581,20 @@ export function allCommands(source: string, depth = 0): readonly SimpleCommand[]
   const inWindows = (words: readonly string[]): readonly string[] => (typesInto(effective(words)[0] ?? '') ? windows : [])
   const ofTyped = typed === null || depth >= MOST_SHELL_DEPTH ? [] : startedFrom({ words: [], redirects: [] }, -1, allCommands(typed, depth + 1), windows)
   const fed = (at: number, found: readonly SimpleCommand[]): readonly SimpleCommand[] => (found.length > 0 && fedAt(written, at).atAll ? found.map((one): SimpleCommand => ({ ...one, isFed: true })) : found)
-  const aliases = aliasesOf(written)
-  const otherwise = written.flatMap((command, at) => fed(at, [...namedOtherwise(command), ...behindAlias(command, aliases)]))
+  const otherwise = written.flatMap((command, at) => fed(at, [...namedOtherwise(command), ...(byAlias[at] ?? [])]))
   const commands = [...written, ...otherwise, ...behindQuotedAssignments(written), ...ofTyped]
   const handed = (command: SimpleCommand): readonly SimpleCommand[] => {
-    const found = handedOn(command, depth)
+    const found = handedOn(command, depth, aliases)
     if (!isLookup(command.words)) return found
     return depth === 0 ? onlyNamed(found) : unreadIfRenamed(found)
   }
   const givesInput = (command: SimpleCommand, at: number): boolean => fedAt(commands, at).atAll && !readsInputItself(command)
   return [...commands, ...commands.flatMap((command, at) => {
     const found = startedFrom(command, at, handed(command), inWindows(command.words))
-    return found.length > 0 && givesInput(command, at) ? found.map((one): SimpleCommand => ({ ...one, isFed: true })) : found
+    const onInput = fedAt(commands, at).atAll ? startedFrom(command, at, startedOnInput(command, depth)) : []
+    const asFed = (one: SimpleCommand): SimpleCommand => ({ ...one, isFed: true })
+    return [...(found.length > 0 && givesInput(command, at) ? found.map(asFed) : found), ...onInput.map(asFed)]
   })]
-}
-
-/** The names that a line gives with `alias`, each with the texts they may stand for. */
-function aliasesOf(commands: readonly SimpleCommand[]): ReadonlyMap<string, readonly string[]> {
-  const given = commands.map(({ words }) => effective(words)).filter(([name]) => name === 'alias').flatMap((words) => words.slice(1)).map((word) => /^([^=]+)=(.*)$/s.exec(word)).filter((found) => found !== null)
-  return new Map([...Map.groupBy(given, ([, name = '']) => name)].map(([name, texts]) => [name, [...new Set(texts.map((one) => one[2] ?? ''))]]))
-}
-
-/** The most aliases that are followed from one to the next: a line that goes on is not read. */
-const MOST_ALIASES = 50
-/** What a command runs where its name is an alias of the line: the commands of the alias, the last of them with the words of the command. As in a shell, an alias is not looked up in its own text (`within`). */
-function behindAlias(command: SimpleCommand, aliases: ReadonlyMap<string, readonly string[]>, within: readonly string[] = []): readonly SimpleCommand[] {
-  const at = placeOfName(command.words)
-  const name = command.words[at] ?? ''
-  if (!aliases.has(name) || within.includes(name)) return []
-  if (within.length === MOST_ALIASES) return [UNREAD]
-  checkTime()
-  return (aliases.get(name) ?? []).flatMap((text) => {
-    const read = simpleCommands(text)
-    const found = read.map((one, index): SimpleCommand => ({ ...command, ...one, scope: [...(command.scope ?? []), ...(one.scope ?? []).map((id) => `alias/${id}`)], words: index === read.length - 1 ? [...one.words, ...command.words.slice(at + 1)] : one.words, isPiped: one.isPiped, filled: undefined, expanding: undefined }))
-    return found.flatMap((one) => [one, ...behindAlias(one, aliases, [...within, name])])
-  })
 }
 
 /** The commands a command may be besides what its program's word says (an empty expansion in the word, a default, braces): the same command with each of the other words in the program's place. */

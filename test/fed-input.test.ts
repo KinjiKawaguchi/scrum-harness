@@ -21,6 +21,17 @@ const FEEDS = [
   "alias z='P'\nz <<< '@'", "alias z='P'\necho '@' | z", "alias z='P' y=z\necho '@' | y", "alias z='cd /; P'\nz <<< '@'", "alias z='(cd /; P) <<< \"@\"'\nz", "alias z='bash -c'\necho '@' | z 'P'", "alias z='P'\nf() { z; }\nf <<< '@'",
   "{ if true; then P; fi; } <<< '@'", "{ { P; }; } <<< '@'", "while true; do if true; then P; fi; done <<< '@'", "case a in a) P;; esac <<< '@'", "exec <<< '@'; bash -c 'P'",
 ]
+/** Ways to set the input of the shell to `@` for all that follows, the program at `P` among it. */
+const SETS_THE_INPUT = [
+  "{ exec <<< '@'; P; }", "{ exec <<< '@'; }; P", "if exec <<< '@'; then P; fi", "if true; then exec <<< '@'; fi; P", "true && exec <<< '@'; P", "! exec <<< '@'; P", "a=b exec <<< '@'; P", "command exec <<< '@'; P", "command -p exec <<< '@'; P", "builtin exec <<< '@'; P", "noglob exec <<< '@'; P", "time exec <<< '@'; P", "case a in a) exec <<< '@';; esac; P",
+  "f() { exec <<< '@'; }; f; P", "function f { exec <<< '@'; }; f; P", "f() { g; P; }; g() { exec <<< '@'; }; f", "f() { g; P; }; g() { h; }; h() { exec <<< '@'; }; f", "f() { g; P; }; h() { g() { exec <<< '@'; }; g; }; h; f",
+  "for i in 1 2; do P; exec <<< '@'; done", "while P; do exec <<< '@'; done", "while true; do { P; }; { exec <<< '@'; }; done", "until false; do if true; then P; fi; exec <<< '@'; done", "for i in 1 2; { P; exec <<< '@'; }", "repeat 2 { ls; P; exec <<< '@'; }", "repeat 2; do P; exec <<< '@'; done", "repeat 2 do ls; P; exec <<< '@'; done", "f() { exec <<< '@'; }; for i in 1 2; do P; f; done", "for i in $(ls); do P; exec <<< '@'; done",
+  "alias z=exec\nz <<< '@'; P", "alias z='command exec'\nz <<< '@'; P", `eval "exec <<< '@'"; P`, `alias z="exec <<< '@'"\nz; P`, `trap "exec <<< '@'" DEBUG; P`,
+]
+/** The same with the input in a file, which the line does not show. */
+const FROM_A_FILE = ['exec < a; P', "eval 'exec < a'; P", `eval "eval 'exec < a'"; P`, "alias z='exec < a'\nz; P", 'exec <> a; P', 'exec 0<> a; P', 'P <> a', "alias z='P'\neval 'z < a'", "alias z='P'\neval 'cat a | z'", `eval "alias z='P'"; eval 'z < a'`, "alias z='P'\ntrap 'z < a' EXIT", "alias z='P'\neval 'eval z < a'"]
+/** Ways to run the program in a substitution whose place is given the text. */
+const IN_A_SUBSTITUTION = ["{ x=$(P); } <<< '@'", "if x=$(P); then ls; fi <<< '@'", "while x=$(P); do ls; done <<< '@'", "for x in $(P); do ls; done <<< '@'", "f() { x=$(ls); P; }; f <<< '@'", "f() { x=$(P); }; f <<< '@'", "f() x=$(P); f <<< '@'", "function f { x=$(cd /; P); }; f <<< '@'"]
 /** Lines that start a shell and whose input belongs to another command. */
 const FED_ELSEWHERE = [
   "ssh a 'cat > x' < f; ssh b", "ssh a 'tmux ls' < f; tmux", 'cat ssh.txt < a; ssh h', 'cat <<< x; bash -c "ssh h"', 'cat a | wc -l; bash -c "tmux new -d -s a"', "echo a | xargs -n1 bash -c 'tmux new -d'",
@@ -41,6 +52,14 @@ describe('a program that starts a shell, and the input of what runs it', () => {
       assert.ok(isUnreadable(line('ls /tmp')), line('ls /tmp'))
       assert.ok(!isRefusedByGuard(line('ls /tmp')), line('ls /tmp'))
     }
+  })
+  it('is refused where the line sets the input of the shell in front of it, or in a loop behind it', () => {
+    for (const feed of [...SETS_THE_INPUT, ...IN_A_SUBSTITUTION]) for (const starter of ['su', 'ssh localhost', 'sudo -s']) for (const text of [`rm -rf ${TOP}/scrum`, 'ls /tmp']) { const line = feed.replace('P', () => starter).replace('@', () => text); assert.ok(isUnreadable(line), line) }
+    for (const feed of FROM_A_FILE) for (const starter of ['su', 'ssh localhost']) assert.ok(isUnreadable(feed.replace('P', starter)), feed)
+    for (const feed of SETS_THE_INPUT) assert.equal(isUnreadable(feed.replace('P', 'cat').replace('@', 'a b')), false, feed)
+  })
+  it('goes through where the shell is given nothing to read', () => {
+    for (const line of ['exec > log; su', 'exec < /dev/null; su', 'exec 3> log; su', 'exec 3<> a; su', 'exec 1<> a; su', 'su; exec < a', '{ su; exec < a; }', 'if true; then su; exec < a; fi', '(su); { cat; } < a', 'ls | for i in a; { cat; }; su', 'su <> /dev/null > log', 'repeat 2 ls; su; exec < a', 'for i in 1 2; do su; exec > log; done', 'for i in 1 2; do su; done; exec < a', "eval 'exec > log'; su", "alias z='exec > log'\nz; su", 'x=$(su); f() { ls; }; f < a', 'command ls < a; su', 'echo exec < a; su', "trap 'rm -f a' EXIT; su", "alias z=su\neval 'echo z < a'", "bash -c 'exec < a'; su", 'x=$(ls); { cat; } < a; su']) assert.equal(isUnreadable(line), false, line)
   })
   it('goes through where the input is that of another command', () => {
     for (const line of FED_ELSEWHERE) { assert.equal(isUnreadable(line), false, line); assert.equal(isRefusedByGuard(line), false, line) }
@@ -66,8 +85,8 @@ describe('which commands of a line are given an input', () => {
     for (const [line, expected] of [
       ['a', '0'], ['a < b', '1'], ['a < /dev/null', '0'], ['a <<E\nb\nE\nc', '10'], ['a | b; c', '010'], ['a | b | c', '011'], ['a; exec < b; c', '011'], ['exec > a; b', '00'],
       ['{ a; b; } < c; d', '1110'], ['a | { b; c; }; d', '01110'], ['if a; then b; fi < c; d', '1110'], ['{ a; { b; } < c; d; }', '01100'],
-      ['(a; b) < c; d', '1110'], ['a | (b; (c)); d', '0110'], ['(a | b); c', '010'], ['(a; b) | c', '001'], ['((a) < b; c)', '110'],
-      ['f() { a; }; b; f < c', '0110' + '1'], ['f() { a; }; g() { f; }; g < c; b', '011' + '011' + '10'], ['f() { f; }; f < a', '0111'], ['f() a; b; f < c', '0101'], ['f() { a; }; f', '0000'],
+      ['(a; b) < c; d', '1110'], ['a | (b; (c)); d', '0110'], ['a | b $(c)', '011'], ['a | b $(c | d) e; f', '0111' + '0'], ['(a | b); c', '010'], ['(a; b) | c', '001'], ['((a) < b; c)', '110'],
+      ['f() { a; }; b; f < c', '0110' + '1'], ['f() { a; }; g() { f; }; g < c; b', '011' + '011' + '10'], ['f() { f; }; f < a', '0111'], ['f() a; b; f < c', '0101'], ['f() { a; }; f', '0000'], ['f() a $(b); c; f < d', '0110' + '1'], ['{ a $(b; c); } < d; e', '11110'], ['exec < a; b', '11'],
     ] as const) assert.equal(fed(line), expected, line)
   })
   it('finds the name of a command behind the words of the syntax', () => {
@@ -75,7 +94,7 @@ describe('which commands of a line are given an input', () => {
   })
   it('is told in time for a long line', () => {
     const before = process.cpuUsage()
-    for (const line of [`alias ${Array.from({ length: 20_000 }, (_, at) => `a${at}=ls`).join(' ')}; a1`, `alias ${Array.from({ length: 3000 }, (_, at) => `a${at}=ls`).join(' ')}; ${'a1 a; '.repeat(3000)}`, '{ su; '.repeat(1500) + '} ; '.repeat(1500), `${Array.from({ length: 1000 }, (_, at) => `f${at}() { f${at + 1}; su; }`).join('; ')}; f0`, "(bash -c 'su'); ".repeat(1800), 'echo $(su) '.repeat(2700)]) isUnreadable(line)
+    for (const line of [`alias ${Array.from({ length: 20_000 }, (_, at) => `a${at}=ls`).join(' ')}; a1`, `alias ${Array.from({ length: 3000 }, (_, at) => `a${at}=ls`).join(' ')}; ${'a1 a; '.repeat(3000)}`, '{ su; '.repeat(1500) + '} ; '.repeat(1500), `${Array.from({ length: 1000 }, (_, at) => `f${at}() { f${at + 1}; su; }`).join('; ')}; f0`, "(bash -c 'su'); ".repeat(1800), 'echo $(su) '.repeat(2700), `${'( a; '.repeat(2000)}${') '.repeat(2000)}`]) isUnreadable(line)
     const { user, system } = process.cpuUsage(before)
     assert.ok((user + system) / 1e6 < 10, `${(user + system) / 1e6} s`)
   })
