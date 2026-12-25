@@ -7,6 +7,7 @@ import { isRemote, withoutCwdScheme } from './compose-kinds.ts'
 import { composeWords, filled, isUnspelled, listedFiles, optionsOf, variablesOfFile, variablesOfLine, type Options } from './compose-options.ts'
 import { givesVariablesByText, setsVariablesByBuiltin } from './compose-settings.ts'
 import { buildsReason, isSettingsFile, writesReason, REASON_WRITES } from './compose-writes.ts'
+import { hintOfName, type BakeHint } from './compose-bake-values.ts'
 import { MOST_PATHS, scanCompose } from './compose-yaml.ts'
 import { asCopy } from './handed-paths.ts'
 import { temporaryFolder } from './home-values.ts'
@@ -137,10 +138,10 @@ function handedFolders(options: Options, place: Place, folder: string, fromLine:
 type Walk = { readonly known: ReadonlyMap<string, string>; readonly read: Reader; readonly softRead: Reader; readonly project: string; readonly variables: ReadonlyMap<string, string>; readonly seen: Set<string>; readonly soft: Set<string>; readonly lines: Set<string> }
 
 /** Puts the paths that a text gives, and those of the files that it points to, among the lines to be judged. Refused where a file that must be read cannot be, or there is too much. */
-function walk(text: string, folderOfFile: string, depth: number, w: Walk, isSoft = false): 'refused' | null {
+function walk(text: string, folderOfFile: string, depth: number, w: Walk, isSoft = false, hint: BakeHint = 'none'): 'refused' | null {
   checkTime()
   if (depth > MOST_DEPTH) return isSoft ? null : 'refused'
-  const scanned = scanCompose(text, w.variables)
+  const scanned = scanCompose(text, w.variables, hint)
   if (scanned.isTooMany && !isSoft) return 'refused'
   for (const written of isSoft ? scanned.paths.slice(0, MOST_SOFT_PATHS) : scanned.paths) {
     const path = withKnownValue(written, w.known)
@@ -225,7 +226,7 @@ function reasonInFolder(context: FolderContext, command: SimpleCommand, options:
     w.seen.add(file)
     const source = context.recording(file)
     if (source === 'refused') return REASON_UNREAD
-    if (source !== 'missing' && walk(source.text, dirname(file), 0, w) === 'refused') return REASON_UNREAD
+    if (source !== 'missing' && walk(source.text, dirname(file), 0, w, false, options.kind === 'bake' ? hintOfName(file) : 'none') === 'refused') return REASON_UNREAD
   }
   const handed = handedFolders(options, place, folder, here)
   if (handed === null) return REASON_UNREAD
@@ -240,7 +241,7 @@ function reasonInFolder(context: FolderContext, command: SimpleCommand, options:
       // A here-string reaches the command as an input whose name is its text.
       own.push(source === 'missing' ? file : source.text)
     }
-    if (own.some((text) => walk(text, folder, 0, w) === 'refused')) return REASON_UNREAD
+    if (own.some((text) => walk(text, folder, 0, w, false, options.kind === 'bake' ? 'sniff' : 'none') === 'refused')) return REASON_UNREAD
   }
   return null
 }
