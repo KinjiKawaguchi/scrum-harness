@@ -46,8 +46,21 @@ const LINE_OPTIONS: ReadonlyMap<string, readonly string[]> = new Map([
   // The command that runs on the other machine, which the guard reads as it reads one that runs here.
   ['vagrant', ['-c', '--command']],
   ['gcloud', ['--command']],
-  ['az', ['--scripts']],
+  ['aws', ['--command']],
+  ['fly', ['-C', '--command']],
+  ['flyctl', ['-C', '--command']],
+  ['eb', ['-c', '--command']],
+  ['doctl', ['--ssh-command']],
 ])
+
+/** The lines behind an option that takes more than one, wherever it stands: its value, and every word up to the next option (`az … --scripts 'line' 'line'`). */
+function linesOfList(words: readonly string[], option: string): readonly string[] {
+  const further = words.filter((word, at) => {
+    const last = words.slice(0, at).findLast((one) => one.startsWith('-')) ?? ''
+    return !word.startsWith('-') && (last === option || last.startsWith(`${option}=`))
+  })
+  return [...new Set([...optionValues(words, [option]), ...further])]
+}
 
 /** The programs that read `-o setting`, where the settings that hold a command line are the ones that matter. */
 const SETTING_PROGRAMS = new Set(['ssh', 'scp', 'sftp'])
@@ -147,7 +160,8 @@ export function optionCommandLines(name: string, arguments_: readonly string[], 
   const fromSettings = SETTING_PROGRAMS.has(program) ? settingLines(arguments_) : []
   const fromRemote = program === 'ssh' ? [remoteCommand(arguments_)].filter((line): line is string => line !== null) : []
   const fromAssignments = program === 'make' ? arguments_.filter((word) => word.startsWith('SHELL=')).flatMap((word) => guardedWordsIn(word.slice('SHELL='.length), guarded)) : []
+  const fromLists = program === 'az' ? linesOfList(arguments_, '--scripts') : program === 'heroku' && arguments_[0]?.startsWith('run') === true ? [arguments_.slice(1).join(' ')] : []
   const fromAlias = program === 'gh' ? ghAliasLines(arguments_) : []
   const fromCode = CODE_PROGRAMS.has(program) ? arguments_.flatMap((word) => guardedWordsIn(word, guarded)) : []
-  return [...fromOptions, ...fromSettings, ...fromRemote, ...fromAssignments, ...fromAlias, ...fromCode, ...handedPathLines(name, arguments_), ...parameterLines(name, arguments_)]
+  return [...fromOptions, ...fromSettings, ...fromRemote, ...fromAssignments, ...fromLists, ...fromAlias, ...fromCode, ...handedPathLines(name, arguments_), ...parameterLines(name, arguments_)]
 }
