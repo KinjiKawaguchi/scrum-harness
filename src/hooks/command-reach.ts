@@ -6,6 +6,7 @@ import { TEXT_TOOLS } from './program-kinds.ts'
 import { foldersItStartsIn } from './folder-paths.ts'
 import { gitCommandLines } from './git-commands.ts'
 import { transferLines, transferTexts } from './transfer-lines.ts'
+import { handedPathLines } from './handed-paths.ts'
 import { handsOverItsWords, optionCommandLines } from './option-programs.ts'
 import { opensPackageShell, packageLines } from './package-runners.ts'
 import { fedAt, setsInput } from './fed-input.ts'
@@ -405,7 +406,7 @@ function handedOn(command: SimpleCommand, depth: number, aliases: Aliases = NO_A
   // The mark as the program, as the subcommand of a guarded one, or in a string of `env -S`.
   const isMarkRun = marks.length > 0 && (hasMark(words[0] ?? '') || isMarkOption(command.words, marks) || (string !== null && hasMark(string)) || (GUARDED_PROGRAMS.has(name) && arguments_.filter((word, index) => (!word.startsWith('-') || hasMark(word)) && !(arguments_[index - 1] ?? '').startsWith('--')).slice(0, 1).some(hasMark)))
   const innerOf = (text: string): readonly SimpleCommand[] => [...inner(text), ...(hasMark(text) ? [UNREAD] : []), ...(command.filled?.some((index) => (command.words[index] ?? '').includes(text) || text.includes(command.words[index] ?? '')) === true ? [UNREAD] : [])]
-  const viaEnv = [...(isAnyShellFilled || isEvalFilled || isMarkInString || isMarkRun || isMarkUnknown || isProgramRead ? [UNREAD] : []), ...(string === null ? [] : innerOf(string)), ...(stringWithWords === null ? [] : innerOf(stringWithWords)), ...(flockString === null ? [] : innerOf(flockString))]
+  const viaEnv = [...(isAnyShellFilled || isEvalFilled || isMarkInString || isMarkRun || isMarkUnknown || isProgramRead ? [UNREAD] : []), ...(string === null ? [] : innerOf(string)), ...(stringWithWords === null ? [] : innerOf(stringWithWords)), ...(flockString === null ? [] : innerOf(flockString)), ...(wrappers.has('bwrap') ? handedPathLines('bwrap', command.words).flatMap(inner) : [])]
   if (SHELLS.has(name)) {
     // Braces with a list put other words in their place, so which one is the string is not in the text. Without an option there is none (`bash {a,b}.sh`).
     const isListed = (word: string, index: number): boolean => /\{.*(?:,|\.\.).*\}/s.test(word) && command.expanding?.includes(index + 1 + behind_) === true

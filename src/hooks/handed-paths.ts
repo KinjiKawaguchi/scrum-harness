@@ -1,4 +1,5 @@
 import { GROUPS, HANDS_OVER, type HandOver, type Value } from './hand-over-table.ts'
+import { valuesOf } from './option-values.ts'
 import { toolOf } from './tool-names.ts'
 
 /**
@@ -6,17 +7,6 @@ import { toolOf } from './tool-names.ts'
  * program uploads (`hand-over-table.ts`). What the program then does there is out of the guard's sight, so each such path is read as a folder that is copied whole to itself: the reasons that
  * stop a copy of a folder that holds a key, or of one that writes a file of the guard, stop the line. What a program only reads is read as a copy to another machine.
  */
-
-/** The values of an option: in the next word, or stuck to the name (`-v/path`, `--volume=/path`, `-v=/path`). A short one may stand behind letters that take no value (`-itv /path`). */
-function valuesOf(words: readonly string[], name: string): readonly string[] {
-  return words.flatMap((word, at) => {
-    if (word === name) return words[at + 1] === undefined ? [] : [words[at + 1] as string]
-    if (name.startsWith('--')) return word.startsWith(`${name}=`) ? [word.slice(name.length + 1)] : []
-    const letters = word.startsWith(name) ? word : word.replace(/^-[ditPqR]+(?=[A-Za-z])/, '-')
-    if (letters === name) return words[at + 1] === undefined ? [] : [words[at + 1] as string]
-    return letters.startsWith(name) ? [letters.slice(name.length).replace(/^=/, '')] : []
-  })
-}
 
 /** The fields of a mount or a secret (`type=bind,"source=/path",target=/in`) that name a path of the machine. */
 const sourcesOf = (value: string): readonly string[] =>
@@ -26,6 +16,7 @@ const sourcesOf = (value: string): readonly string[] =>
 const PATHS_IN: Readonly<Record<Value, (value: string) => readonly string[]>> = {
   path: (value) => [...new Set([value, value.replace(/^[\w.*-]+=/, '')])],
   volume: (value) => [value.split(':')[0] as string],
+  volumes: (value) => value.split(',').flatMap((one) => PATHS_IN.volume(one)),
   fields: sourcesOf,
   behind: (value) => [value, ...value.split(':')],
 }
@@ -79,13 +70,13 @@ const asRead = (path: string): string => `scp -r ${quoted(path)} handed:over`
 export const asFetched = (path: string): string => `rsync -a handed:over ${quoted(path)}`
 
 /** The lines of shell that stand for what a program hands over by one of its rules. */
-function linesOfRule({ command, operands, options = {}, onlyReads, otherwise }: HandOver, words: readonly string[]): readonly string[] {
+function linesOfRule({ command, operands, options = {}, finds, onlyReads, otherwise }: HandOver, words: readonly string[]): readonly string[] {
   const behind = behindCommand(words, command)
   if (behind === null) return []
   const named = Object.entries(options).flatMap(([name, value]) => valuesOf(words, name).flatMap(PATHS_IN[value]))
   const sent = operands === 'sent' ? behind.filter((word, at) => !word.startsWith('-') && !NAMES_NO_PATH.has(behind[at - 1] ?? '')) : []
   const { taken, places } = operands === 'copied' || operands === 'synced' ? copied(behind) : { taken: [], places: [] }
-  const paths = [...named, ...sent, ...taken].filter((path) => path !== '')
+  const paths = [...named, ...(finds?.(words) ?? []), ...sent, ...taken].filter((path) => path !== '')
   const handed = (paths.length === 0 && otherwise !== undefined ? [otherwise] : paths).map(onlyReads === true ? asRead : asCopy)
   return [...handed, ...(operands === 'synced' ? places.map(asCopy) : places.filter((place) => !isDecidedLater(place)).map(asFetched))]
 }

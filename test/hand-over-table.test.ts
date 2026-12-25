@@ -15,6 +15,7 @@ const isRefused = (command: string, cwd = '/work/app'): boolean =>
 const FORMS: Readonly<Record<Value, (path: string) => readonly string[]>> = {
   path: (path) => [path, `name=${path}`],
   volume: (path) => [path, `${path}:/in`],
+  volumes: (path) => [path, `${path}:/in`, `a:/a,${path}:/in`],
   fields: (path) => [`type=bind,source=${path},target=/in`, `'type=bind,"source=${path}",target=/in'`, `type=bind,SRC=${path}`],
   behind: (path) => [path, `name:${path}`, `${path}:ro`],
 }
