@@ -5,6 +5,7 @@ import { toolOf } from './tool-names.ts'
 import { basename, dirname, join, resolve } from 'node:path'
 import { isRemote } from './compose-kinds.ts'
 import { composeWords, filled, isUnspelled, listedFiles, optionsOf, variablesOfFile, variablesOfLine, type Options } from './compose-options.ts'
+import { givesVariablesByText } from './compose-settings.ts'
 import { buildsReason, isSettingsFile, writesReason, REASON_WRITES } from './compose-writes.ts'
 import { MOST_PATHS, scanCompose } from './compose-yaml.ts'
 import { asCopy } from './handed-paths.ts'
@@ -46,6 +47,7 @@ const OVERRIDE_NAMES = ['compose.override.yaml', 'compose.override.yml', 'docker
 
 const REASON_PIPE = 'a command that is given its file of services by a pipe cannot be read: write the file first and name it'
 const REASON_UNKNOWN_FOLDER = 'a command that reads a file of services runs in a folder that the guard cannot tell (a name made by a pattern, a variable or a command): name the folder in full'
+const REASON_VARIABLES = 'a command that reads a file of services is given variables or options by a word that the shell makes (a substitution, a variable, a pattern): write it out'
 const REASON_UNREAD = 'a file of services that a command reads is too large, too deep, too long, or cannot be read, or its name is not in the line: name a smaller one that can'
 
 const absolute = (path: string, base: string): string => (path.startsWith('~') ? resolve(homedir(), path.slice(2)) : resolve(base, path))
@@ -181,6 +183,7 @@ function isRunPerFolder(commands: readonly SimpleCommand[], composed: readonly S
 /** The reason a line that runs a compose command is refused for what its files of services name, or null. `judge` is the guard's judgement of a line of shell. */
 export function composeReason(commands: readonly SimpleCommand[], foldersOf: ReadonlyMap<SimpleCommand, readonly (string | null)[]>, judge: (line: string) => string | null, read: Reader = readFromDisk): string | null {
   const composed = commands.map((command, at) => ({ command, at, words: composeWords(command) })).flatMap(({ command, at, words }) => (words === null ? [] : [{ command, at, words, options: optionsOf(words) }])).filter(({ options }) => options.isReading)
+  if (commands.some(givesVariablesByText)) return REASON_VARIABLES
   if (composed.length === 0) return null
   const names = new Set<string>(['.env'])
   const readFolders = new Set<string>()

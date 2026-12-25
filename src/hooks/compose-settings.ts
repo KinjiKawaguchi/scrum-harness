@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { delimiter, join, resolve } from 'node:path'
 import { unwrap } from './command-reach.ts'
+import { composeWords, optionsOf } from './compose-options.ts'
 import type { SimpleCommand } from './shell-words.ts'
 import { toolOf } from './tool-names.ts'
 
@@ -59,3 +60,32 @@ export function isPlainSettingsSource(commands: readonly SimpleCommand[], comman
 
 /** Whether a folder of the search path of programs holds a file `.env`, which the shell looks at first for a name with no slash. */
 const isInSearchPath = (): boolean => (process.env.PATH ?? '').split(delimiter).some((folder) => folder !== '' && existsSync(join(folder, '.env')))
+
+/** The programs that take `NAME=value` words in front of the command that they run. */
+const SETS_VARIABLES = new Set(['env', 'sudo', 'doas'])
+const NAMED_ASSIGNMENT = /^([A-Za-z_]\w*)=/
+const MAY_BE_MADE_BY_SHELL = /[$*?[{]/
+
+/**
+ * Whether a word between such a program, which runs the command, and a compose command or a bake command that reads files is made by the shell (a substitution, a variable, a pattern), so that the line does not
+ * show which variables or options the command is given. A word that sets a variable of another name is let go.
+ */
+export function givesVariablesByText(command: SimpleCommand): boolean {
+  const at = command.words.findIndex((word) => SETS_VARIABLES.has(toolOf(word)))
+  if (at === -1 || unwrap(command.words.slice(0, at + 1)).rest.length > 1) return false
+  const startsProgram = (place: number): boolean => {
+    const words = command.words.slice(place)
+    if (unwrap(words).rest.length !== words.length) return false
+    const found = composeWords({ ...command, words })
+    if (found === null) return false
+    const options = optionsOf(found)
+    return options.isReading && options.kind !== 'kube'
+  }
+  const start = command.words.findIndex((_word, place) => startsProgram(place))
+  if (start === -1) return false
+  return command.words.slice(at + 1, start).some((word) => {
+    if (!MAY_BE_MADE_BY_SHELL.test(word)) return false
+    const name = NAMED_ASSIGNMENT.exec(word)?.[1]
+    return name === undefined || /^(COMPOSE_|BUILDX_BAKE_)/i.test(name)
+  })
+}

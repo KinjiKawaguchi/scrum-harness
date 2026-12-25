@@ -84,12 +84,23 @@ const isAssignment = (word: string): boolean => /^[A-Za-z_]\w*=/.test(word)
 /** The variables that the commands of the line set in front of their program or with `export`: the one that comes last has the say. */
 export function variablesOfLine(commands: readonly SimpleCommand[]): ReadonlyMap<string, string> {
   const set = new Map<string, string>()
-  for (const { words } of commands) {
+  for (const command of commands) {
+    const { words } = command
+    const isCompose = composeWords(command) !== null
+    let isBare = true
+    // Every word in front of the program counts, whatever runs the program (`sudo`, `nice env`, `timeout 5 env`); behind it only the words that set variables do.
+    const inFront = words.length - unwrap(words).rest.length
     for (let at = 0; at < words.length; at += 1) {
       const word = words[at] as string
-      if (isAssignment(word)) set.set(word.slice(0, word.indexOf('=')), word.slice(word.indexOf('=') + 1).replace(/^(['"])(.*)\1$/s, '$2'))
-      else if (word === '-u' || word === '--unset') at += 1
-      else if (!['export', 'env', 'declare', 'typeset', 'readonly', 'local', 'command', '--'].includes(word) && !word.startsWith('-')) break
+      const name = word.slice(0, word.indexOf('='))
+      if (isAssignment(word)) {
+        // What a program sets for another command does not take the place of what is set already.
+        if (isBare || isCompose || !set.has(name)) set.set(name, word.slice(word.indexOf('=') + 1).replace(/^(['"])(.*)\1$/s, '$2'))
+      } else if (word === '-u' || word === '--unset') at += 1
+      else if (!['export', 'env', 'declare', 'typeset', 'readonly', 'local', 'command', '--'].includes(word) && !word.startsWith('-')) {
+        if (at >= inFront) break
+        isBare = false
+      }
     }
   }
   return set
