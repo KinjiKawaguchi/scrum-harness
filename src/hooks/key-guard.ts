@@ -17,11 +17,14 @@ import { isSubstituted, type SimpleCommand } from './shell-words.ts'
 import { foldersUnpacked } from './unpacks.ts'
 import { isSetting, isSetToPath, runsItsEnvironment, runsNoText } from './text-only.ts'
 import { toolOf } from './tool-names.ts'
+import { isHomeOrAbove, isWidePattern, type WrittenPart } from './written-part.ts'
 
 /** What the guard needs of the file system and of the `agency` command line, which self-guard.ts has. */
 export type KeyTools = {
   /** A word as a path, with `~` and the variables the harness knows taken out; null for a word that has another variable in it */
   readonly expand: (word: string) => string | null
+  /** What a word with another variable in it names in the part that is written out, `~` and the known variables taken out */
+  readonly written: (word: string) => WrittenPart
   /** The path with its symlinks resolved */
   readonly canonical: (path: string) => string
   /** The first non-option word after `agency` */
@@ -66,7 +69,15 @@ type Reading = 'pattern' | 'quoted' | 'text'
  */
 function reaches(word: string, scope: KeyScope, tools: KeyTools, isRecursive: boolean, reading: Reading, isSought: boolean): boolean {
   const path = tools.expand(word)
-  if (path === null || !path.startsWith('/')) return false
+  if (path !== null) return pathReaches(path, scope, tools, isRecursive, reading, isSought, false)
+  // A value that the line does not show may be empty, and it may be, or be a part of, any name in the folder that stands in front of it.
+  const part = tools.written(word)
+  return part.paths.some((one) => !isWidePattern(one, part.front, GLOBS) && pathReaches(one, scope, tools, isRecursive, reading, isSought, true)) || pathReaches(part.front.slice(0, part.front.lastIndexOf(sep) + 1), scope, tools, false, reading, isSought, true)
+}
+
+/** `isWrittenPart`: the path is what a word names without the values in it. It counts for what is below it, but not where it is the home folder or one above it. */
+function pathReaches(path: string, scope: KeyScope, tools: KeyTools, isRecursive: boolean, reading: Reading, isSought: boolean, isWrittenPart: boolean): boolean {
+  if (!path.startsWith('/')) return false
   const glob = path.search(GLOBS)
   const literal = glob === -1 ? path : path.slice(0, glob)
   return scope.dirs.some((dir) => {
@@ -81,7 +92,7 @@ function reaches(word: string, scope: KeyScope, tools: KeyTools, isRecursive: bo
     if (glob !== -1) {
       // A pattern may stand for a link (`l*`), which leads where its name does not say: each link it matches is put in its place, and the path that makes is read as it is. Where more would have to be looked at than the limits allow, the path counts as reaching.
       const viaLinks = throughLinks(path, tools.canonical, (rest) => mayFollowLink(rest, scope))
-      if (viaLinks === null || viaLinks.some((one) => reaches(one, scope, tools, isRecursive, reading, isSought))) return true
+      if (viaLinks === null || viaLinks.some((one) => pathReaches(one, scope, tools, isRecursive, reading, isSought, isWrittenPart))) return true
       return patternedPaths(path, tools).some((one) => {
         const parts = one.split('/')
         const deep = parts.findIndex((part) => /^\*{2,}$/.test(part))
@@ -92,12 +103,15 @@ function reaches(word: string, scope: KeyScope, tools: KeyTools, isRecursive: bo
         return (deep > 0 && patternReaches(parts.slice(0, deep).join('/') || '/', dirs, [])) || spelled.some((path) => patternReaches(path, (isRecursive && !isSought) || one.includes('()') ? dirs : [], dirs))
       })
     }
-    return isRecursive && targets.some((reading) => !(isSought && reading === sep) && dirs.some((one) => isInside(one, reading)))
+    return isRecursive && targets.some((target) => !(isSought && target === sep) && !(isWrittenPart && isHomeOrAbove(target)) && dirs.some((one) => isInside(one, target)))
   })
 }
 
 /** Whether a word is a relative path that is written out, with no variable or home folder in it. */
 const isRelativeName = (word: string): boolean => !word.startsWith('/') && !word.startsWith('~') && !word.startsWith('-') && !word.includes('$') && !word.includes('=')
+
+/** A relative word with a value in it, as a path from the folder: none where nothing of it is written out, or where it starts at the root or the home folder. */
+const inFolderWritten = (cwd: string, word: string, tools: KeyTools): readonly string[] => (tools.written(word).paths.some((one) => !one.startsWith('/')) ? [`${cwd}/${word}`] : [])
 
 /** The words of a command that are paths: the folders of a search, or else its words that are not options. */
 const folderWords = (searched: readonly string[] | null, rest: readonly string[]): readonly string[] => (searched ?? rest.filter((word) => !word.startsWith('-')))
@@ -166,14 +180,15 @@ export function keysReason(command: SimpleCommand, words: readonly string[], sco
     const spelled = some.flatMap(bracesExpanded)
     const given = spelled.flatMap(filesGiven)
     // A way up may be read from a folder that the line moved to already (`tar -C .. -xf a.tar` is judged in `..` too), so the root folder that it ends in is not judged.
-    const inFolder = (words: readonly string[]): readonly string[] => (cwd === null ? [] : words.filter((word) => !word.startsWith('/') && !word.startsWith('-') && !word.startsWith('~') && !word.includes('$')).flatMap((word) => readingsOf(cwd, word).filter((path) => path !== sep || THAT_FOLDER.test(word))))
+    const inFolder = (words: readonly string[]): readonly string[] => (cwd === null ? [] : words.filter((word) => !word.startsWith('/') && !word.startsWith('-') && !word.startsWith('~')).flatMap((word) => (word.includes('$') ? inFolderWritten(cwd, word, tools) : readingsOf(cwd, word).filter((path) => path !== sep || THAT_FOLDER.test(word)))))
     const whole = [...spelled, ...spelled.map(valueOf)]
     return [...whole, ...inFolder(whole)].some((word) => reaches(word, scope, tools, isRecursive && isRead, reading, isSought)) || [...given, ...inFolder(given)].some((word) => reaches(word, scope, tools, false, reading, isSought))
   }
+  const asWritten = (word: string): readonly string[] => [word, ...(word.includes('$') ? tools.written(word).paths : [])]
   // Where the folder is not known, a relative path that has the name of the key folder in it may be the key folder.
-  if (cwd === null && written.flatMap(bracesExpanded).some((word) => !word.startsWith('/') && !word.startsWith('~') && word.split('/').length > 1 && word.split('/').some((part) => scope.dirs.some((dir) => isSameOnDisk(part, basename(dir)))))) return KEY_REASON
+  if (cwd === null && written.flatMap(bracesExpanded).flatMap(asWritten).some((word) => !word.startsWith('/') && !word.startsWith('~') && word.split('/').length > 1 && word.split('/').some((part) => scope.dirs.some((dir) => isSameOnDisk(part, basename(dir)))))) return KEY_REASON
   // Where the folder is not known, a relative path whose names are the names on the way down to a key folder, from any folder above it, may lead there; so may the folder that a search looks in, with names on the way down to the key folder or above it.
-  if (cwd === null && [...folderWords(searched, rest), ...command.redirects, ...(command.inputs ?? [])].flatMap(bracesExpanded).some((word) => isRelativeName(word) && mayLeadTo(word, scope.dirs, searched !== null || COPIES.has(name) ? 'hold' : 'inside'))) return KEY_REASON
+  if (cwd === null && [...folderWords(searched, rest), ...command.redirects, ...(command.inputs ?? [])].flatMap(bracesExpanded).flatMap(asWritten).some((word) => isRelativeName(word) && mayLeadTo(word, scope.dirs, searched !== null || COPIES.has(name) ? 'hold' : 'inside'))) return KEY_REASON
   // Only the operand in the last place is not read: the same folder may also be a source (`rsync a b a`).
   const place = placeWritten(name, rest)
   const at = place === null ? -1 : rest.lastIndexOf(place)

@@ -7,6 +7,7 @@ import { configPath } from '../config.ts'
 import type { Paths } from '../store.ts'
 import type { KeyScope } from '../tickets/key-scope.ts'
 import { KEY_REASON, keysReason, type KeyTools } from './key-guard.ts'
+import { foldersWritten, pathsWritten, writtenPart } from './written-part.ts'
 import { hasPattern, patternReaches } from './pattern-reach.ts'
 import { bracesExpanded, MOST_WORDS } from './spelled-names.ts'
 import { allCommands, canRenameTools, effective, executedByFind, isInterpreter, nonOptions, SHELLS, TEXT_TOOLS, unwrap, WRITES_ANY, WRITES_LAST } from './command-reach.ts'
@@ -174,11 +175,16 @@ function reassignedIn(commands: readonly SimpleCommand[]): ReadonlySet<string> {
 function isProtectedWord(word: string, p: Paths, cwd: string | null = null, refusesUnknownTargets = false, reassigned: ReadonlySet<string> = NONE): boolean {
   if (reassigned.size > 0 && isProtectedWord(word, p, cwd)) return true
   const path = expanded(word.replace(/^of=/, ''), p, cwd, reassigned)
-  if (path.includes('$')) return namesProtected(path) || refusesUnknownTargets
+  if (path.includes('$')) return namesProtected(path) || refusesUnknownTargets || pathsWritten(path).some((one) => isProtectedPath(one, p, cwd))
+  return isProtectedPath(path, p, cwd)
+}
+
+/** The same for a path that is written out. A `$` in it stands for itself. */
+function isProtectedPath(path: string, p: Paths, cwd: string | null): boolean {
   if (hasPattern(path) && patternIsGuarded(path, p, cwd)) return true
   // What stands in front of a group is judged as a path of its own too, where the working folder is not known as well.
   const group = path.indexOf('()')
-  if (group >= 0 && isProtectedWord(path.slice(0, group), p, cwd, refusesUnknownTargets, reassigned)) return true
+  if (group >= 0 && isProtectedPath(path.slice(0, group), p, cwd)) return true
   if (path.startsWith('/')) return isProtected(path, p) || namesStoreFile(path)
   if (cwd === UNTRACED) return !path.startsWith('-') && (namesStoreFile(path) || path.split('/').some((segment) => isOneOnDisk(segment, CONFIGURATION_FILES)) || mayLeadTo(path, [...storeFolders(p), ...STORE_NAMES.map((name) => join(p.dir, name)), configPath(p.dir)], 'reach'))
   if (cwd !== null && !path.startsWith('-') && readingsOf(cwd, path).some((reading) => isProtected(reading, p))) return true
@@ -314,8 +320,8 @@ function patternFolders(path: string, cwd: string | null): readonly string[] | n
   return foldersMatching(path.startsWith('/') ? '/' : (cwd as string), path)
 }
 
-/** Every folder a command may lead to from one: given two words, the bash of macOS goes to the first of them, and zsh puts the second in the place of the first in the folder's path. */
-function ledTo(raw: readonly string[], words: readonly string[], p: Paths, folder: string | null, reassigned: ReadonlySet<string>): readonly string[] {
+/** Every folder a command may lead to from one, and for a word with a value that the line does not show the folder on the way to a guarded one that it names without it: given two words, the bash of macOS goes to the first of them, and zsh puts the second in the place of the first in the folder's path. */
+function ledTo(raw: readonly string[], words: readonly string[], p: Paths, folder: string | null, reassigned: ReadonlySet<string>, guarded: readonly string[]): readonly string[] {
   const targets = MOVERS.has(nameOf(words[0] ?? '')) ? nonOptions(words.slice(1)) : []
   const [first, second] = targets
   const found = [movedTo(raw, words, p, folder, reassigned)]
@@ -330,6 +336,7 @@ function ledTo(raw: readonly string[], words: readonly string[], p: Paths, folde
   // With `-P`, `set -P` or zsh's chase_links, and in bash where the path as text is not there, the shell goes where the disk takes `..` to lead.
   const path = first === undefined ? null : expanded(first, p, folder)
   if (path !== null && !path.includes('$') && (path.startsWith('/') || (folder !== null && folder !== UNTRACED))) found.push(resolved(folder ?? '/', path))
+  if (path?.includes('$') === true) found.push(...foldersWritten(path, folder, guarded, (one) => patternFolders(one, folder) ?? []))
   return found.filter((one): one is string => one !== null)
 }
 
@@ -413,6 +420,7 @@ function unpacksIntoStore(unpacked: readonly Unpacked[], p: Paths, cwd: string |
   return unpacked.some(({ place, isBelowToo }) => {
     if (isProtectedWord(place, p, cwd, false, reassigned)) return true
     const path = expanded(place, p, cwd, reassigned)
+    if (isBelowToo && foldersWritten(path, cwd, guarded).some((folder) => guarded.some((one) => isInsideOnDisk(one, folder)))) return true
     if (!isBelowToo || (!path.startsWith('/') && (cwd === null || cwd === UNTRACED))) return false
     return readingsOf(cwd === null || cwd === UNTRACED ? '/' : cwd, path).flatMap(targetsOf).some((folder) => guarded.some((one) => folder === sep || isInsideOnDisk(one, folder)))
   })
@@ -568,7 +576,7 @@ function bashReason(source: string, commands: readonly (PlacedCommand & ShownCom
   const isOnTheWay = (folder: string): boolean => guardedFolders.some((one) => isInsideOnDisk(one, folder) || isInsideOnDisk(folder, one))
   const isOther = (command: ShownCommand): boolean => (command.reading ?? 0) > 0
   const ledOnFrom = (folders: readonly string[], command: ShownCommand, words: readonly string[]): readonly string[] =>
-    isOther(command) && MOVERS.has(nameOf(words[0] ?? '')) ? folders.flatMap((folder) => ledTo(command.words, words, p, folder, reassigned)).filter(isOnTheWay) : []
+    isOther(command) && MOVERS.has(nameOf(words[0] ?? '')) ? folders.flatMap((folder) => ledTo(command.words, words, p, folder, reassigned, guardedFolders)).filter(isOnTheWay) : []
   const possibleIn = (scope: readonly string[]): readonly string[] => {
     for (let depth = scope.length; depth >= 0; depth -= 1) {
       const known = possible.get(scope.slice(0, depth).join('/'))
@@ -587,7 +595,7 @@ function bashReason(source: string, commands: readonly (PlacedCommand & ShownCom
     for (let fresh = all; fresh.length > 0;) {
       const next = movers.flatMap((command) => fresh.flatMap((folder) => {
         checkTime()
-        return ledTo(command.words, effective(command.words), p, folder, reassigned)
+        return ledTo(command.words, effective(command.words), p, folder, reassigned, guardedFolders)
       }))
       fresh = [...new Set(next)].filter((folder) => !known.includes(folder) && onTheWay.has(onDisk(folder)))
       known = [...known, ...fresh]
@@ -605,7 +613,7 @@ function bashReason(source: string, commands: readonly (PlacedCommand & ShownCom
       if (!MOVERS.has(nameOf(words[0] ?? ''))) continue
       steps += isOther(command) ? all.length : before.length
       if (steps > MOST_JUDGEMENTS) return TOO_LONG
-      all = [...new Set([...all, ...before.flatMap((folder) => ledTo(command.words, words, p, folder, reassigned)), ...ledOnFrom(all.filter((folder) => !before.includes(folder)), command, words), movedTo(command.words, words, p, null, reassigned) ?? UNTRACED])]
+      all = [...new Set([...all, ...before.flatMap((folder) => ledTo(command.words, words, p, folder, reassigned, guardedFolders)), ...ledOnFrom(all.filter((folder) => !before.includes(folder)), command, words), movedTo(command.words, words, p, null, reassigned) ?? UNTRACED])]
       if (all.length > mostFolders) return 'it moves among more folders than the guard can follow: split the line'
     }
     possible.set('', isBack ? all : repeated(all))
@@ -619,7 +627,7 @@ function bashReason(source: string, commands: readonly (PlacedCommand & ShownCom
   const namesStoreFolder = (): boolean => includesOnDisk(source, p.dir.split(sep).slice(-2).join(sep))
   const inputNamesFile = (): boolean =>
     (namesFileByInput ??= lineNamesStore() && isCodeOnInputBeyondReading(codeOnInput(commands)))
-  const tools: KeyTools = { expand: (word) => { const path = expanded(word, p); return path.includes('$') ? null : path }, canonical, subcommand: agencySubcommand }
+  const toolsWith = (spell: (word: string) => string): KeyTools => ({ expand: (word) => { const path = spell(word); return path.includes('$') ? null : path }, written: (word) => writtenPart(spell(word)), canonical, subcommand: agencySubcommand })
   /** A word as a path, with what HOME and PWD are where the line does not set them; where it does, it may do so for another command only, so what they were is read. */
   const spelledOut = (word: string, folder: string | null): string => {
     const path = expanded(word, p, folder, reassigned)
@@ -678,11 +686,11 @@ function bashReason(source: string, commands: readonly (PlacedCommand & ShownCom
     // What a subshell or a substitution does to the working folder stays in it.
     const cwd = isFolderUnknown || (command.mayBeElsewhere === true && MOVERS.has(nameOf(words[0] ?? ''))) ? UNTRACED : movedTo(command.words, words, p, start.folder, reassigned)
     folders.set(inside.join('/'), cwd)
-    const led = earlier.flatMap((folder) => ledTo(command.words, words, p, folder, reassigned))
+    const led = earlier.flatMap((folder) => ledTo(command.words, words, p, folder, reassigned, guardedFolders))
     // Where the parts run in any order, every folder that one reading leads to is among the earlier ones by now.
     const reached = isOutOfOrder && command.reading !== undefined ? led.filter((folder) => earlier.includes(folder) || isOnTheWay(folder)) : led
     const every = [...new Set([...earlier, ...reached, ...(cwd === null ? [] : [cwd])])]
-    const goesOnIn = inTurn?.flatMap((folder) => ledTo(command.words, words, p, folder, reassigned)) ?? [UNTRACED]
+    const goesOnIn = inTurn?.flatMap((folder) => ledTo(command.words, words, p, folder, reassigned, guardedFolders)) ?? [UNTRACED]
     inTurn = goesOnIn.includes(UNTRACED) ? null : [...new Set(goesOnIn)]
     if (every.length > mostFolders) return 'it moves among more folders than the guard can follow: split the line'
     possible.set(inside.join('/'), isOther(command) ? [...new Set([...possibleIn(inside), ...every, ...ledOnFrom(others, command, asWritten)])] : every)
@@ -691,7 +699,7 @@ function bashReason(source: string, commands: readonly (PlacedCommand & ShownCom
     const wordsAndFiles = [...command.words, ...command.redirects, ...(command.inputs ?? [])]
     // A login or a new root need not move the command (`sudo -D dir -i`, `chroot --skip-chdir /`): the options lead on from one another without it as well.
     const chains = optionFolders.length === 0 ? [] : [optionFolders, foldersOfOptions(command.words, false)]
-    const starts = [...new Set([cwd, ...every])].flatMap((folder) => chains.map((chain) => ({ from: folder === UNTRACED ? null : folder, given: chain.map((one) => spelledOut(one, folder)).filter((one) => !one.includes('$')) })))
+    const starts = [...new Set([cwd, ...every])].flatMap((folder) => chains.map((chain) => ({ from: folder === UNTRACED ? null : folder, given: chain.map((one) => spelledOut(one, folder)).flatMap((one) => (one.includes('$') ? [...foldersWritten(one, folder, guardedFolders), ...pathsWritten(one).filter(hasPattern)] : [one])) })))
     // One folder more than can be judged says as much as all of them.
     const most = Math.max(1, Math.floor((MOST_JUDGEMENTS - judgements) / (command.words.length + command.redirects.length)))
     const { given, apart } = foldersFromStarts(starts, wordsAndFiles, allGuarded(), most)
@@ -709,7 +717,7 @@ function bashReason(source: string, commands: readonly (PlacedCommand & ShownCom
     const { keys, project } = scope
     // `<(…)` is written as `()` too, and it is no pattern: its commands stand in front of the command, where those of a group stand behind it.
     const isGivenOutput = commands[at - 1]?.scope?.at(-1)?.endsWith('s') === true && commands[at + 1]?.scope?.at(-1)?.endsWith('g') !== true
-    const keyReason = keys === null ? null : readFrom.map((folder) => keysReason(command, isGivenOutput ? words.filter((word) => word !== '()') : words, keys, folder === UNTRACED ? null : folder, { ...tools, expand: (word) => { const path = spelledOut(word, folder); return path.includes('$') ? null : path } }, handedOn[at], valuesRead[at])).find((reason) => reason !== null) ?? null
+    const keyReason = keys === null ? null : readFrom.map((folder) => keysReason(command, isGivenOutput ? words.filter((word) => word !== '()') : words, keys, folder === UNTRACED ? null : folder, toolsWith((word) => spelledOut(word, folder)), handedOn[at], valuesRead[at])).find((reason) => reason !== null) ?? null
     if (keyReason !== null) return keyReason
     // The folder that the tool's own option gives is read by the tool's rules: only one that a program in front of it gives (`env -C`) is where the tool starts.
     const isStartedByOption = foldersOfOptions(command.words.slice(0, command.words.length - words.length)).length > 0

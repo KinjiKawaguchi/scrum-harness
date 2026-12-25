@@ -12,6 +12,7 @@ import { asFind } from './search-operands.ts'
 import type { SimpleCommand } from './shell-words.ts'
 import { bracesExpanded } from './spelled-names.ts'
 import { OTHER_NAMES, toolOf } from './tool-names.ts'
+import { isHomeOrAbove, pathsWritten } from './written-part.ts'
 
 /**
  * The folders that a command takes away with all that is in them: it removes or moves them, empties them, or changes who may use them. What it does to such a folder it does to every file
@@ -196,11 +197,14 @@ export const TAKEN_REASON = "it removes, moves or closes a folder that holds the
  */
 export function takesAway(words: readonly string[], guarded: readonly string[], from: string | null, spelled: (word: string) => string, given: readonly SimpleCommand[] | null, writes: Writes): boolean {
   const taken = given === null ? foldersTaken(words, guarded, writes) : takenFromInput(words, guarded, given, writes)
-  return taken.flatMap((word) => bracesExpanded(word)).map(spelled).some((folder) => {
+  const paths = taken.flatMap((word) => bracesExpanded(word)).map(spelled)
+  // A value that the line does not show may be a folder that `..` leads out of again, or empty: then the word counts for the folder that it names without it, where that is below the home folder.
+  const read = paths.flatMap((path) => [{ folder: path, isWrittenPart: false }, ...(path.includes('$') ? pathsWritten(path).map((folder) => ({ folder, isWrittenPart: true })) : [])])
+  return read.some(({ folder, isWrittenPart }) => {
     checkTime()
     if (from === null && !folder.startsWith(sep)) return false
     const full = folder.startsWith(sep) ? folder : `${from}/${folder}`
     if (hasPattern(folder)) return readingsOf(sep, full).some((path) => patternReaches(path, guarded, []))
-    return readingsOf(sep, full).flatMap(targetsOf).some((place) => place === sep || guarded.some((one) => isInsideOnDisk(one, place)))
+    return readingsOf(sep, full).flatMap(targetsOf).some((place) => !(isWrittenPart && isHomeOrAbove(place)) && (place === sep || guarded.some((one) => isInsideOnDisk(one, place))))
   })
 }
