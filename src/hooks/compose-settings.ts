@@ -63,29 +63,45 @@ const isInSearchPath = (): boolean => (process.env.PATH ?? '').split(delimiter).
 
 /** The programs that take `NAME=value` words in front of the command that they run. */
 const SETS_VARIABLES = new Set(['env', 'sudo', 'doas'])
+const SETS_BY_BUILTIN = new Set(['export', 'declare', 'typeset', 'readonly', 'local'])
 const NAMED_ASSIGNMENT = /^([A-Za-z_]\w*)=/
 const MAY_BE_MADE_BY_SHELL = /[$*?[{]/
 
+/** Whether a word is made by the shell (a substitution, a variable, a pattern), so that the line does not show which variable it sets, unless it sets a variable that is neither one of compose nor one of bake. */
+function isVariableMadeByShell(word: string): boolean {
+  if (!MAY_BE_MADE_BY_SHELL.test(word)) return false
+  const name = NAMED_ASSIGNMENT.exec(word)?.[1]
+  return name === undefined || /^(COMPOSE_|BUILDX_BAKE_)/i.test(name)
+}
+
+/** Whether a command is a compose command or a bake command that reads files, which are told by variables (a command that plays a pod is given its files on the line). */
+function readsFilesByVariables(command: SimpleCommand): boolean {
+  const found = composeWords(command)
+  if (found === null) return false
+  const options = optionsOf(found)
+  return options.isReading && options.kind !== 'kube'
+}
+
 /**
- * Whether a word between such a program, which runs the command, and a compose command or a bake command that reads files is made by the shell (a substitution, a variable, a pattern), so that the line does not
- * show which variables or options the command is given. A word that sets a variable of another name is let go.
+ * Whether a word between such a program, which runs the command, and a compose command or a bake command that reads files is made by the shell, so that the line does not show which variables or
+ * options the command is given.
  */
 export function givesVariablesByText(command: SimpleCommand): boolean {
   const at = command.words.findIndex((word) => SETS_VARIABLES.has(toolOf(word)))
   if (at === -1 || unwrap(command.words.slice(0, at + 1)).rest.length > 1) return false
   const startsProgram = (place: number): boolean => {
     const words = command.words.slice(place)
-    if (unwrap(words).rest.length !== words.length) return false
-    const found = composeWords({ ...command, words })
-    if (found === null) return false
-    const options = optionsOf(found)
-    return options.isReading && options.kind !== 'kube'
+    return unwrap(words).rest.length === words.length && readsFilesByVariables({ ...command, words })
   }
   const start = command.words.findIndex((_word, place) => startsProgram(place))
   if (start === -1) return false
-  return command.words.slice(at + 1, start).some((word) => {
-    if (!MAY_BE_MADE_BY_SHELL.test(word)) return false
-    const name = NAMED_ASSIGNMENT.exec(word)?.[1]
-    return name === undefined || /^(COMPOSE_|BUILDX_BAKE_)/i.test(name)
+  return command.words.slice(at + 1, start).some(isVariableMadeByShell)
+}
+
+/** Whether a command of the line sets variables that the line does not show (`export $(cat settings.env)`) before a later command of it that reads files by variables. */
+export function setsVariablesByBuiltin(commands: readonly SimpleCommand[]): boolean {
+  return commands.some((command, at) => {
+    const [name, ...given] = unwrap(command.words).rest
+    return name !== undefined && SETS_BY_BUILTIN.has(toolOf(name)) && given.some((word) => !word.startsWith('-') && isVariableMadeByShell(word)) && commands.slice(at + 1).some(readsFilesByVariables)
   })
 }
