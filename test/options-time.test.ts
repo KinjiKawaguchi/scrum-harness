@@ -43,10 +43,32 @@ describe('the time to judge a command grows with the number of its options, not 
     ['folders that one program after another starts in', (count) => `env ${many(count, (at) => `--chdir=sub${at}`)} ls`],
     ['work trees', (count) => `git ${many(count, (at) => `--work-tree=sub${at}`)} status`],
   ]
-  for (const [kind, line] of kinds) {
-    it(kind, () => {
-      const [few, more] = [timed(line(FEW)), timed(line(MORE))]
-      assert.ok(more < MOST_GROWTH * Math.max(few, LEAST_TIME), `${FEW} options: ${Math.round(few)} ms, ${MORE}: ${Math.round(more)} ms`)
-    })
+  const grows = (line: (count: number) => string): void => {
+    const [few, more] = [timed(line(FEW)), timed(line(MORE))]
+    assert.ok(more < MOST_GROWTH * Math.max(few, LEAST_TIME), `${FEW} options: ${Math.round(few)} ms, ${MORE}: ${Math.round(more)} ms`)
+  }
+  for (const [kind, line] of kinds) it(kind, () => grows(line))
+
+  // A value that stands for more than it says keeps its folder apart from every other: such a line is given up, and no more folders are made than it takes to tell.
+  const values: readonly (readonly [string, (count: number) => string])[] = [
+    ['values with a star, one from another', (count) => `git ${many(count, (at) => `-C sub${at}*`)} status`],
+    ['values with braces', (count) => `make ${many(count, (at) => `-C {a,b}${at}`)}`],
+    ['settings with brackets', (count) => `cmake ${many(count, (at) => `-DKEY${at}="(v${at})"`)} .`],
+    ['a value with a star, then plain ones', (count) => `git -C p* ${many(count, (at) => `-C sub${at}`)} status`],
+    ['plain values, then one with a star', (count) => `git ${many(count, (at) => `-C sub${at}`)} -C p* status`],
+    ['the same value with a star again and again', (count) => `make ${many(count, () => '-C d*')}`],
+  ]
+  for (const [kind, line] of values) it(kind, () => grows(line))
+
+  // Whatever the other words are, a line with many options is judged as one with few is: it is not given up as too long, which would take no time to speak of.
+  const ANSWERED = 400
+  for (const word of ['*.c', 'a.{c,h}', 'file?', '[ab]', '"(all)"', 'HEAD^', '%2e', 'x#1']) {
+    for (const [kind, line] of kinds.slice(2)) {
+      it(`${kind}, beside the word ${word}`, () => {
+        const beside = (count: number): string => `${line(count)} ${word}`
+        assert.equal(judge(beside(ANSWERED)), judge(beside(3)))
+        grows(beside)
+      })
+    }
   }
 })

@@ -42,11 +42,27 @@ describe('the folders that the options of a command give', () => {
     assert.deepEqual(kept(['a', 'link/agent-keys', 'link/agent-keys/x'], ['x'], [join(TOP, 'agent-keys')]), ['a', 'link/agent-keys', 'link/agent-keys/x'])
   })
 
+  it('are not made further once more are told apart than can be judged', () => {
+    const made: string[] = []
+    function* folders(): Generator<string, void> {
+      for (const name of ['a', 'b', 'a', 'c/d', 'p*', 'p*', 'q*', 'r*']) {
+        made.push(name)
+        yield join(WORK, name)
+      }
+    }
+    assert.deepEqual(foldersToldApart(folders(), ['../x'], [HARNESS], 3).map((folder) => folder.slice(WORK.length + 1)), ['a', 'c/d', 'p*', 'q*'])
+    assert.deepEqual(made, ['a', 'b', 'a', 'c/d', 'p*', 'p*', 'q*'])
+  })
+
   it('are kept where the disk cannot tell', () => assert.deepEqual(kept(['a', 'x'.repeat(300), 'b'], ['x']), ['a', 'x'.repeat(300)]))
 
-  it('are all kept where a word may be more than it says', () => {
-    for (const word of ['*', '?', '[a]', '{a,b}', '(a)', '^a', 'a#', 'file:%2E%2E/x', '%2e%2e/x']) assert.deepEqual(kept(['a', 'b'], [word]), ['a', 'b'], word)
+  it('are told apart to one depth more for each name of a word that may be more than it says', () => {
+    for (const word of ['*', '?', '[a]', '(a)', '^a', 'a#']) assert.deepEqual(kept(['a', 'b', 'c/d', 'e/f/g'], [word]), ['a', 'c/d'], word)
+    for (const word of ['*/x', '{a,b}', '%2e/x', 'x;(a)']) assert.deepEqual(kept(['a', 'c/d', 'g/h/i', 'j/k/l/m'], [word]), ['a', 'c/d', 'g/h/i'], word)
+    assert.deepEqual(kept(['a', 'c/d', 'g/h/i', 'j/k/l/m'], ['*', '../x']), ['a', 'c/d', 'g/h/i'])
   })
+
+  it('are all kept where their own names may be more than they say', () => assert.deepEqual(kept(['a', 'p*', 'b', 'c/{d,e}', 'f/(g)', 'h'], ['x']), ['a', 'p*', 'c/{d,e}', 'f/(g)']))
 })
 
 describe('a folder that options one after another lead to is cut where more names would not tell it apart', () => {
@@ -61,11 +77,25 @@ describe('a folder that options one after another lead to is cut where more name
     assert.equal(cut('src', [], ['x']), 'src')
   })
 
-  it('cuts nothing on the way to a guarded place, where a word may be more than it says, or where the disk cannot tell', () => {
+  it('keeps one name more for each name of a word that may be more than it says', () => {
+    assert.equal(cut('a/b/c/d', [], ['*']), 'a/b')
+    assert.equal(cut('a/b/c/d', [], ['x', '{y,z}']), 'a/b/c')
+  })
+
+  it('cuts nothing on the way to a guarded place, where a name below may be more than it says, or where the disk cannot tell', () => {
     assert.equal(cut('new/keys/x', [], ['x'], [join(WORK, 'new/keys')]), 'new/keys/x')
-    assert.equal(cut('a/b/c', [], ['*']), 'a/b/c')
-    assert.equal(cut('a/b/c', ['{d,e}'], ['x']), 'a/b/c')
+    assert.equal(cut('a/b/c/d/p*', [], ['x']), 'a/b/c/d/p*')
+    assert.equal(cut('a/b/c/{d,e}/f', [], ['x']), 'a/b/c/{d,e}/f')
     assert.equal(cut(`${'x'.repeat(300)}/b`, [], ['y']), `${'x'.repeat(300)}/b`)
+  })
+
+  it('cuts the plain names in front of one that may be more than it says, deep enough for what that one may climb', () => {
+    assert.equal(cut('a/b/c/d/e', ['*'], ['x']), 'a/b')
+    assert.equal(cut('a/b/c/d/e', ['{d,e}'], ['x']), 'a/b/c')
+    // A folder that is there and reads as a pattern may stand for another one, so nothing below it is cut where an option may be more than it says.
+    mkdirSync(join(WORK, '[id]'), { recursive: true })
+    assert.equal(cut('[id]/a/b/c', ['*'], ['x']), '[id]/a/b/c')
+    assert.equal(cut('[id]/a/b/c', [], ['x']), '[id]/a')
   })
 
   it('leaves what a later option climbs to, also where only a variable of the line says how far', () => {
@@ -78,6 +108,8 @@ describe('a folder that options one after another lead to is cut where more name
 describe('a command with many options that may give a folder', () => {
   // Judged in the folder of each option, these are more judgements than are made of one line.
   it('is judged in a few folders, and passes', () => { for (const tool of ['python3 -m cmake', 'cmake']) assert.equal(judged(`${tool} -S . -B build -G Ninja ${settings(100)}`), null, tool) })
+
+  it('is given up as too long where a line has used up the judgements, also when its first folder is the one it starts in', () => assert.match(judged(`echo ${'w '.repeat(10_000)}; env -C . -C a ls`) ?? '', /can be judged/))
 
   it('is refused where one of them leads to a file of the harness', () => {
     const name = ['config', 'json'].join('.')

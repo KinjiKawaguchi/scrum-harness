@@ -137,17 +137,18 @@ export function foldersItStartsIn(words: readonly string[]): readonly string[] {
   return [...given, ...foldersOfWindows(words)]
 }
 
-/** The folders that options one after another lead to from a folder: each of them on its own, and each from the one before it (`git -C a -C b`, `env -C a env -C b`). From no folder, only whole paths count. */
-export function ledByOptions(folder: string | null, given: readonly string[], cut: (folder: string) => string = (one) => one): readonly string[] {
-  const found: string[] = []
+/**
+ * The folders that options one after another lead to from a folder: each of them on its own, and each from the one before it (`git -C a -C b`, `env -C a env -C b`). From no folder, only whole paths count.
+ * They are made one at a time, so that who takes them may stop.
+ */
+export function* ledByOptions(folder: string | null, given: readonly string[], cut: (folder: string) => string = (one) => one): Generator<string, void> {
   let last = folder
   for (const one of given) {
     checkTime()
-    if (folder !== null || one.startsWith('/')) found.push(resolved(folder ?? '/', one))
+    if (folder !== null || one.startsWith('/')) yield resolved(folder ?? '/', one)
     if (last !== null || one.startsWith('/')) last = cut(resolved(last ?? '/', one))
-    if (last !== null) found.push(last)
+    if (last !== null) yield last
   }
-  return found
 }
 
 /** The file that an address names (`file:/path`, `file:///path`, `file://localhost/path`, with `%2e` for a letter), or the word as it is. */
