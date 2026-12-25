@@ -321,6 +321,33 @@ case "$role" in
     ;;
 esac
 
+# The calls that may change the session's timeline (launch.mcp.timeline, line 9 of shell-patterns). Node is run in the foreground, so that a change has its `seq`
+# before the hook returns (src/timeline/); it prints nothing. The shell picks the calls with its builtins, so that an ordinary one starts no process. A tool call
+# is asked about when its tool keeps the task list or starts or ends a background run, and any call while the session waits or its turn has ended (`.rest`); the
+# other events only once the session has said something (`.json`).
+note_timeline() {
+  [ -r "$STATE/cache/shell-patterns" ] || return 0
+  { IFS= read -r _l1; IFS= read -r _l2; IFS= read -r _l3; IFS= read -r _l4; IFS= read -r _l5; IFS= read -r _l6; IFS= read -r _l7; IFS= read -r _l8; IFS= read -r timeline; } <"$STATE/cache/shell-patterns"
+  [ "$timeline" = 1 ] || return 0
+  session=${input#*\"session_id\":}
+  session=${session#*\"}
+  kept=${SCRUM_DROP_DIR:-$STATE/cache}/timeline/${session%%\"*}
+  if [ "$event" = PostToolUse ]; then
+    case $input in
+      *'"tool_name":'*'"TaskCreate"'* | *'"tool_name":'*'"TaskUpdate"'* | *'"tool_name":'*'"Agent"'* | *'"tool_name":'*'"SubagentHandback"'* | *'"backgroundTaskId"'*) ;;
+      *) [ -e "$kept.rest" ] || return 0 ;;
+    esac
+  else
+    [ -e "$kept.json" ] || return 0
+  fi
+  printf '%s' "$input" | node --no-warnings "$CLI" timeline "$event" >/dev/null 2>&1
+  return 0
+}
+case "$role:$event" in
+  none:* | liaison:*) ;;
+  *:PostToolUse | *:UserPromptSubmit | *:Stop | *:SessionStart | *:SessionEnd | *:Notification) note_timeline ;;
+esac
+
 case "$role" in
   none)
     exit 0

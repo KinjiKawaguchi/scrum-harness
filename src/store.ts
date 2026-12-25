@@ -103,6 +103,8 @@ export function paths(dir: string = stateDir(), drop: string | undefined = proce
     authRefusals: dropped('auth-refusals'),
     /** The shell commands each session is still waiting for, one file per session (see team/shell-wait.ts) */
     shellRuns: dropped('shell-runs'),
+    /** What each session's hooks have told the node of its timeline, and what it has not taken yet, one file per session (see timeline/) */
+    timeline: dropped('timeline'),
     /** When the team's lead began to wait at a permission prompt, and whether the lead above was told of it (see team/lead-wait.ts) */
     leadWait: join(dir, 'cache', 'lead-wait.json'),
     readySince: join(dir, 'cache', 'ready-since.json'),

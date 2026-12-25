@@ -207,7 +207,8 @@ export function writeShellPatterns(p: Paths, config: Config, ports: Pick<Ports, 
   const memberWatch = dispatchOf(config).enabled || talkOf(config) !== null || config.mergeNotice !== undefined
   // Line 7: whether the PreToolUse guard also keeps an agent from the runtime command, the configuration and the message store (see hooks/self-guard.ts)
   // Line 8: whether the team keeps its agents from a folder of keys, which is when bin/scrum asks node about every PreToolUse call, whatever its words are
-  const content = `${post}\n${asked}\n${memberWatch ? '1' : '0'}\n${liaisonFlag}\n${config.techlead}\n${config.members.join('|')}\n${keepsAgentsOut(config, ports) ? '1' : '0'}\n${guardsKeyFolders(config) ? '1' : '0'}\n`
+  // Line 9: whether the hooks send agents' timelines (launch.mcp.timeline), which is when bin/scrum asks node about the calls that change one
+  const content = `${post}\n${asked}\n${memberWatch ? '1' : '0'}\n${liaisonFlag}\n${config.techlead}\n${config.members.join('|')}\n${keepsAgentsOut(config, ports) ? '1' : '0'}\n${guardsKeyFolders(config) ? '1' : '0'}\n${config.launch?.mcp?.timeline === true ? '1' : '0'}\n`
   if (readText(p.shellPatterns) === content) return
   mkdirSync(dirname(p.shellPatterns), { recursive: true })
   writeFileSync(p.shellPatterns, content)

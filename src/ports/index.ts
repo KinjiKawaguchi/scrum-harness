@@ -3,6 +3,7 @@ import type { CodeHost } from './code-host.ts'
 import type { IssueThread } from './issue-thread.ts'
 import type { NoticeSource } from './notices.ts'
 import type { AgentRecordReader } from './agent-record.ts'
+import type { TimelineSender } from './timeline.ts'
 import type { AgentMessenger } from './agent-messages.ts'
 import type { BudgetReader } from './budget.ts'
 import type { FundingLister, FundingPicker } from './funding.ts'
@@ -65,6 +66,8 @@ export type Ports = {
   readonly budget: BudgetReader | null
   /** Null when the tracker cannot make a ticket (a board module replaces the GitHub tracker): then the runtime does not list `createTicket` */
   readonly ticketMaker: TicketMaker | null
+  /** Null unless `launch.mcp.timeline` is true: then no timeline is sent */
+  readonly timeline: TimelineSender | null
   /** Null when `runtime.talk` has no `agentMessageCheck` (or messages are off): then no agent message is taken or delivered */
   readonly agentRecords: AgentRecordReader | null
   /** Whether the harness's hooks are in a Claude Code configuration directory (a member under another login runs unguarded and unwatched without them) */

@@ -2,6 +2,10 @@
 
 /**
  * What a browser sends to redeem a claim link: the code of the link, the device key it just made (as text, Ed25519
- * or P-256), and what it calls itself. An unknown field is refused.
+ * or P-256), what it calls itself, and the key's signature over the code. An unknown field is refused.
  */
-export type ClaimInput = { code: string, publicKey: string, label: string, };
+export type ClaimInput = { code: string, publicKey: string, label: string, 
+/**
+ * The signature of the device key over the link's code (`redeem_text`): the sender holds the key.
+ */
+signature: string, };

@@ -34,7 +34,8 @@ import { dispatchOnce, formatOnce } from './dispatch/once.ts'
 import { guarded } from './hooks/fail-closed.ts'
 import { handleHook } from './hooks/handlers.ts'
 import { linkPullRequests, type LinkPlan } from './links/run.ts'
-import { hookDeps, parseInput, readStdin, runtimeSocketPath, sourceRoot, spawnRefresh, spawnUsageIndex } from './runtime.ts'
+import { hookDeps, parseInput, readStdin, runtimeSocketPath, sourceRoot, spawnRefresh, spawnTimelineSend, spawnUsageIndex } from './runtime.ts'
+import { noteTimeline, sendTimeline } from './timeline/hook.ts'
 import { newestMtime, requestStop, serveThenSucceed, socketDirectoryProblem, socketPathProblem } from './runtime-server.ts'
 import { runUsageIndex } from './usage/run.ts'
 import { ticketUsageOfThisMachine } from './usage/ticket-usage.ts'
@@ -44,7 +45,8 @@ import { scheduleSetup } from './schedule/setup.ts'
 import { SCRUM_CLI } from './cli-path.ts'
 import { appendLine, logError, paths, type Paths } from './store.ts'
 import { aimsOfState } from './team/aims.ts'
-import { resolveIdentity } from './team/identity.ts'
+import { resolveIdentity, roleOf } from './team/identity.ts'
+import { baseName } from './usage/attribution.ts'
 import type { Ports } from './ports/index.ts'
 import { watchFor } from './watch-role.ts'
 import { SOURCE_DIR } from './code-change.ts'
@@ -155,6 +157,27 @@ async function runHook(p: Paths, event: string): Promise<number> {
     return handleHook(event, input, hookDeps(p, config, identityOf(p, input, now, config, ports), now, ports))
   })
   if (result.stdout !== undefined) process.stdout.write(JSON.stringify(result.stdout))
+  return 0
+}
+
+/**
+ * The hook of a session's timeline (`launch.mcp.timeline`), for a lead or a member of the team. It queues what the event changes and has it sent. It prints
+ * nothing, and a failure of it is recorded and goes no further.
+ */
+async function runTimelineHook(p: Paths, event: string): Promise<number> {
+  try {
+    const config = loadConfig()
+    if (config?.launch?.mcp?.timeline !== true) return 0
+    const input = parseInput(await readStdin())
+    const now = new Date()
+    const identity = identityOf(p, input, now, config, buildPorts(config))
+    const role = identity === null ? null : roleOf(identity.name, config)
+    if (identity === null || (role !== 'techlead' && role !== 'member')) return 0
+    const session = { sessionId: identity.sessionId, name: baseName(identity.name) }
+    if (noteTimeline(p.timeline, session, event, input, now)) spawnTimelineSend(session.sessionId)
+  } catch (error) {
+    logError(p, 'timeline', error)
+  }
   return 0
 }
 
@@ -308,6 +331,7 @@ async function main(argv: readonly string[]): Promise<number> {
   if (command === 'runtime-socket') return runRuntimeSocket()
   // Before the configuration is read and the ports are built: a hook decides for itself what a failure of either means (see runHook).
   if (command === 'hook') return runHook(p, positional[0] ?? '')
+  if (command === 'timeline') return runTimelineHook(p, positional[0] ?? '')
   const config = loadConfig()
   // Before the ports are built: the check is for a module that cannot be loaded, and it says why.
   if (command === 'adapter') return runAdapterCheck(positional, flags, config)
@@ -321,6 +345,9 @@ async function main(argv: readonly string[]): Promise<number> {
   switch (command) {
     case 'watch':
       return runWatchCommand(p)
+    case 'timeline-send':
+      if (ports?.timeline != null) sendTimeline(p.timeline, positional[0] ?? '', ports.timeline, (text) => logError(p, 'timeline', new Error(text)))
+      return 0
     case 'board':
       return needConfig((cfg, prt) => boardCommand(p, cfg, prt, positional, flags))
     case 'member':
