@@ -1,3 +1,5 @@
+import { bakeTexts } from './compose-bake.ts'
+import type { BakeHint } from './compose-bake-values.ts'
 import { checkTime } from './judging-time.ts'
 
 /**
@@ -283,9 +285,12 @@ const withoutSchemes = (text: string): string =>
   text.replace(LOCAL_ADDRESS, (_address, path: string) => (path.includes('@') ? `${path} ${path.slice(0, path.indexOf('@'))}` : path))
 
 /** The paths and the files that a file of services names, with the variables that are known replaced and the schemes of local addresses taken off. */
-export function scanCompose(text: string, env: ReadonlyMap<string, string> = new Map()): Scanned {
+export function scanCompose(text: string, env: ReadonlyMap<string, string> = new Map(), hint: BakeHint = 'none'): Scanned {
   const found: Found = { paths: new Set(), files: new Set(), softFiles: new Set() }
-  scanText(withoutSchemes(interpolated(text, env)), found)
-  if (text.includes('\\')) scanText(withoutSchemes(interpolated(decoded(text), env)), found)
-  return { paths: [...found.paths], files: [...found.files], softFiles: [...found.softFiles], isTooMany: found.paths.size > MOST_PATHS }
+  const made = bakeTexts(text, env, hint)
+  for (const read of [text, ...made.texts]) {
+    scanText(withoutSchemes(interpolated(read, env)), found)
+    if (read.includes('\\')) scanText(withoutSchemes(interpolated(decoded(read), env)), found)
+  }
+  return { paths: [...found.paths], files: [...found.files], softFiles: [...found.softFiles], isTooMany: found.paths.size > MOST_PATHS || made.isTooMany }
 }
