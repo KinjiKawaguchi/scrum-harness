@@ -40,6 +40,7 @@ import { writtenInFront } from './front-files.ts'
 import { scriptWords } from './script-words.ts'
 import { foldersUnpacked, type Unpacked } from './unpacks.ts'
 import { hasUntoldTyping, TYPED_REASON } from './typed-lines.ts'
+import { hasFolderInFront, TAKEN_REASON, takesAway } from './folders-taken.ts'
 import { FILE_TOOLS, filesOf, foldersPrintedFrom, isUnreadPatch, READ_TOOLS } from './tool-paths.ts'
 import { runsNoText, textsHandedOn } from './text-only.ts'
 import { valuesReadBack } from './values-read-back.ts'
@@ -657,6 +658,7 @@ function bashReason(source: string, commands: readonly (PlacedCommand & ShownCom
   // Where the line can move the shell unseen, a relative path may be read from any folder above a guarded one.
   const above = isUnseen ? foldersAbove(guardedFolders) : []
   let judgements = 0
+  const held = [...(scope.isStoreGuarded ? [...guardedTargets(p), ...STORE_NAMES.map((name) => join(p.dir, name))] : []), ...(scope.keys?.dirs ?? []).flatMap((dir) => [dir, canonical(dir)])]
   // Where no part runs after a `cd` that failed, the one folder that a command starts in (as text and as the disk has it).
   let inTurn: readonly string[] | null = startCwd !== null && !isOutOfOrder && !isUnseen && commands.every(({ reading }) => reading === undefined) && runsInTurn(source, commands) ? [startCwd] : null
   // Another reading of a command starts where the first one did: it does not run after it.
@@ -728,6 +730,9 @@ function bashReason(source: string, commands: readonly (PlacedCommand & ShownCom
     const isGivenOutput = commands[at - 1]?.scope?.at(-1)?.endsWith('s') === true && commands[at + 1]?.scope?.at(-1)?.endsWith('g') !== true
     const keyReason = keys === null ? null : readFrom.map((folder) => keysReason(command, isGivenOutput ? words.filter((word) => word !== '()') : words, keys, folder === UNTRACED ? null : folder, { ...tools, expand: (word) => { const path = spelledOut(word, folder); return path.includes('$') ? null : path } }, handedOn[at], valuesRead[at])).find((reason) => reason !== null) ?? null
     if (keyReason !== null) return keyReason
+    // The folder that the tool's own option gives is read by the tool's rules: only one that a program in front of it gives (`env -C`) is where the tool starts.
+    const isStartedByOption = foldersOfOptions(command.words.slice(0, command.words.length - words.length)).length > 0
+    if ((isStartedByOption || command.mayBeElsewhere === true || (optionFolders.length > 0 && !hasFolderInFront(words)) ? judgedIn : inTurn ?? [cwd, ...every]).some((folder) => takesAway(words, held, folder === UNTRACED ? null : folder, (word) => spelledOut(word, folder), command.isGiven === true ? commands : null))) return TAKEN_REASON
     if (project !== undefined && places.some((folder) => writesProject(command, words, project, p, folder))) return PROJECT_REASON
     if (isGuardedSession && retargetsCommands(command.words)) return 'it changes what a name runs or how a command line is read, which ordinary work does not'
     if (isGuardedSession && places.some((folder) => readings.some((reading) => renamesGuardedProgram(reading, source, folder, commands)))) return 'it links, copies or moves a program the guard refuses, which would give it a name the guard does not know'
@@ -746,8 +751,6 @@ function bashReason(source: string, commands: readonly (PlacedCommand & ShownCom
     if (readFrom.some((folder) => writesStore(command, words, p, folder, false, reassigned))) return namesFileInCode(words) ? CODE_REASON : "it writes the harness's configuration or its message store"
     // A line may give a function of its own the name of an editor (`ed() { …; }`): what stands behind such a call is no file of an editor unless the guard can read it as one, so where the target is not written out only its redirections count.
     const written = EDITORS.has(toolOf(words[0] ?? '')) && defined.has(words[0] ?? '') ? ['shell-function', ...words.slice(1)] : words
-    // The folder that the tool's own option gives is read by the tool's rules: only one that a program in front of it gives (`env -C`) is where the tool starts.
-    const isStartedByOption = foldersOfOptions(command.words.slice(0, command.words.length - words.length)).length > 0
     const unpacked = foldersUnpacked(words, command.words)
     // Where the line may have moved unseen, a folder that it names is looked for from each folder above a guarded one too.
     if ((isStartedByOption ? judgedIn : inTurn ?? [cwd, ...every]).some((folder) => unpacksIntoStore(unpacked, p, folder, reassigned)) || above.some((folder) => unpacksIntoStore(unpacked.filter(({ place }) => place !== '.'), p, folder, reassigned))) return "it writes in a folder of the harness by a tool that takes the names of the files from an archive, a patch or a commit: to write elsewhere, name that folder first with the tool's own option, or go there with `cd` and join every part of the line with `&&`"

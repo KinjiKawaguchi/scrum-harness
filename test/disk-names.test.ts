@@ -263,9 +263,9 @@ describe('the names of the guard, with the signs that a disk counts as letters',
       const reason = (command: string): string | null =>
         selfGuardReason({ tool_name: 'Bash', cwd: '/work/app', tool_input: { command } }, home, { isStoreGuarded: true, isRuntimeGuarded: true, keys: null, refusesUnknownTargets: true })
       onPlatform('darwin')
-      assert.notEqual(reason('rm -rf /zz-home/alice/work'), null)
+      assert.notEqual(reason('echo a > /zz-home/alice/work'), null)
       onPlatform('linux')
-      assert.equal(reason('rm -rf /zz-home/alice/work'), null)
+      assert.equal(reason('echo a > /zz-home/alice/work'), null)
     } finally {
       if (realHome === undefined) delete process.env.HOME
       else process.env.HOME = realHome

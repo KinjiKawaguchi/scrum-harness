@@ -81,6 +81,13 @@ describe('what bin/scrum asks of node for a PreToolUse call', () => {
     }
   })
 
+  it('asks node for a line that takes a folder away, while the line for the guard is 1', () => {
+    for (const command of ['rm -rf /made-up', 'cd ..; rm -r a', 'mv ../a b', 'chmod -R 755 ..', 'chown a /made-up', 'find .. -delete', 'rsync -a --delete a/ ..', 'trash ..', 'install -d -m 0 ..', 'cd ..; git clean -fdx']) {
+      assert.equal(entry('\nset-status\n0\n0\nLead\nSWE1\n1\n0\n').ran(command), true, command)
+      assert.equal(entry('\nset-status\n0\n0\nLead\nSWE1\n0\n0\n').ran(command), false, command)
+    }
+  })
+
   it('asks node for a path of the harness in any case, while the line for the guard is 1', () => {
     for (const command of ['ls /made-up/.CLAUDE', 'ls /made-up/Scrum/a', 'ls Config.JSON']) {
       assert.equal(entry('\nset-status\n0\n0\nLead\nSWE1\n1\n0\n').ran(command), true, command)
