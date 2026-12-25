@@ -197,6 +197,11 @@ const MAP_KEYS = new Set(['additional_contexts'])
 
 const startsAPath = (piece: string): boolean => /^[/~.$]/.test(piece) && piece !== '$' && !/^\.{3,}$/.test(piece)
 
+/** A piece that may stand between a key and its value without being it: what follows the sign of a block of text (`>+`, `|2-`), and the signs of a value of hcl that is worked out (`"${"a"}"`, `"${~ "a" ~}"`). */
+const MARK = /^(?:[+-]?\d?[+-]?|[$~])$/
+/** An anchor or a tag of YAML in front of a value (`&a`, `!!str`, `!<tag:yaml.org,2002:str>`). Its name may hold characters that the pieces are cut at; that of an anchor ends at a comma, a bracket and a brace, that of a tag only at a brace. */
+const PROPERTY = /(?<=[\s:])(?:&[^\s,[\]{}]*|![^\s{}]*)/g
+
 type Found = { readonly paths: Set<string>; readonly files: Set<string>; readonly softFiles: Set<string> }
 type Next = 'path' | 'soft-file' | 'hard-file' | null
 
@@ -241,12 +246,13 @@ function scanTokens({ tokens, places }: Pieces, found: Found, isPlain: boolean):
     const pieces = token.split(':')
     const host = pieces[0] as string
     const kind: Next = next ?? scope ?? (isInInclude ? 'hard-file' : null)
-    if (host !== '' && kind !== null) {
+    // The root folder counts right behind its key and in a map of paths: further on, a slash alone is a word of another key, or what a call joins or splits by.
+    if (host !== '' && kind !== null && (host !== '/' || next !== null || (isMap && isInMap(places[at] as Place)))) {
       found.paths.add(host)
       if (kind === 'hard-file') found.files.add(host)
       else if (kind === 'soft-file') found.softFiles.add(host)
     }
-    next = null
+    if (!MARK.test(token)) next = null
     addPieces(pieces)
   })
 }
@@ -257,6 +263,14 @@ function scanText(text: string, found: Found): void {
   scanTokens(tokensOf(text, true), found, false)
   // Once more with no quote known: one that stands alone in a plain text or in a block of text would make the rest of the file a quoted string.
   scanTokens(tokensOf(text, true, false), found, false)
+  // The same two without the anchors and the tags, so that a value stands right behind its key.
+  const bare = text.replace(PROPERTY, '')
+  if (bare === text) return
+  scanTokens(tokensOf(bare, true), found, false)
+  scanTokens(tokensOf(bare, true, false), found, false)
+  // In a quoted text the sign may be no mark but a part of the text (`"now!"`, `"a !"`): the quote that ends the text stays.
+  const quoted = quotedAt(text)
+  scanTokens(tokensOf(text.replace(PROPERTY, (mark, at: number) => (quoted[at] === 1 ? mark.replace(/^[^'"]+/, '') : '')), true), found, false)
 }
 
 /** The paths and the files that a file of services names, with the variables that are known replaced. */
