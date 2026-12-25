@@ -69,8 +69,15 @@ describe('what bin/scrum asks of node for a PreToolUse call', () => {
     for (const guard of ['0', '1']) {
       const { ran, ask } = entry(`\nset-status\n0\n0\nLead\nSWE1\n${guard}\n0\n`)
       for (const command of ['bash', 'cat x | sh', 'ls; /bin/zsh -s < x', 'BASH x', 'ls\nsh x', 'source x', '. ./x', 'ls && . x', 'ls\n. x', 'eval ls', 'env sh', 'ls | xargs ls', 'su', 'A=b ls', 'python3 x.py', 'cat <(ls)']) assert.equal(ran(command), true, `${guard} ${command}`)
-      for (const command of ['ls -la', 'git push', 'git add .', 'tar cf a.tar .; ls', 'cat x.txt', 'ls ./a ../b', 'git stash', 'pnpm test']) assert.equal(ran(command), false, `${guard} ${command}`)
+      for (const command of ['ls -la', 'git push', 'git add .', 'cat x.txt', 'ls ./a ../b', 'ls a.tar', 'pnpm test']) assert.equal(ran(command), false, `${guard} ${command}`)
       for (const input of ['{"command":["ls"]}', '{"command":5}', '{"command":null}', '{"command":{"command":"ls"}}', '{"command":["sh"],"more":{"command":"ls"}}', '{"command":\n["ls"]}']) assert.equal(ask(`{"session_id":"s","tool_name":"Bash","tool_input":${input}}`), true, `${guard} ${input}`)
+    }
+  })
+
+  it('asks node for a line that writes files it does not name, while the line for the guard is 1', () => {
+    for (const command of ['tar -xf a.tar -C /made-up', 'cd ..; tar xf a.tar', 'unzip -o a.zip -d /made-up', 'patch -d /made-up -i a', 'ditto -xk a.zip /made-up', 'pypy -m zipfile -e a /made-up', 'cd ..; git apply a', 'cd ../x; git checkout .', 'git config core.worktree x', 'git stash', 'tar cf a.tar .; ls']) {
+      assert.equal(entry('\nset-status\n0\n0\nLead\nSWE1\n1\n0\n').ran(command), true, command)
+      assert.equal(entry('\nset-status\n0\n0\nLead\nSWE1\n0\n0\n').ran(command), false, command)
     }
   })
 

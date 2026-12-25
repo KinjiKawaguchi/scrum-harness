@@ -118,7 +118,8 @@ function moduleOf(words: readonly string[]): { readonly module: string; readonly
   return { module, behind }
 }
 
-const UNPACKS = new Set(['zipfile', 'tarfile'])
+/** The modules of python that unpack an archive. */
+export const UNPACKS: ReadonlySet<string> = new Set(['zipfile', 'tarfile'])
 
 /** The places in which python unpacks an archive with a module of its own: the folder behind the archive, or else the one the line is in. */
 export function unpackedByPython(words: readonly string[]): readonly Place[] {
