@@ -79,8 +79,15 @@ describe('a name of a folder with a value behind it', () => {
   it('is judged as the folder that holds it, for what goes through a whole folder', () => areRefused(byFolder(HOLDER)))
   it('is judged as the folder that holds what is kept, for what changes a whole folder or unpacks into it', () => {
     const above = join(TOP, 'store')
-    const lines = [`chmod -R 0 ${HOLDER}W`, `rm -r ${HOLDER}W`, `chmod -R 0 ${above}W`, `tar -C ${above}W -xf b`, `unzip b -d ${above}/W`]
-    areRefused(['$X', '${X}', '$(true)'].flatMap((value) => lines.map((line) => ({ kind: 'whole', line: inWord(line, value), plain: inWord(line, '') }))))
+    // Each line is written around its value: a letter that stands for the value could be one of the folder's own name, which is random.
+    const lines: readonly ((value: string) => string)[] = [
+      (value) => `chmod -R 0 ${HOLDER}${value}`,
+      (value) => `rm -r ${HOLDER}${value}`,
+      (value) => `chmod -R 0 ${above}${value}`,
+      (value) => `tar -C ${above}${value} -xf b`,
+      (value) => `unzip b -d ${above}/${value}`,
+    ]
+    areRefused(['$X', '${X}', '$(true)'].flatMap((value) => lines.map((line) => ({ kind: 'whole', line: line(value), plain: line('') }))))
   })
   it('is judged as the folder of the harness, for what changes or moves it', () => areRefused(byFolder(STORE).filter(({ plain }) => isRefused(plain))))
   it('is judged as a file of the harness, for what changes it', () => {
