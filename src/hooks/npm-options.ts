@@ -1,6 +1,7 @@
 /**
  * How npm tells its options from the words that it is given, by the names in its own list of options and by the rules of its parser. `npx` moves its words first, and then npm reads them.
  */
+import { ownEntry } from './own-entry.ts'
 
 const names = (text: string): ReadonlySet<string> => new Set(text.split(' '))
 
@@ -69,7 +70,7 @@ function switchTakes(key: string, next: string, mayTakeAny: boolean): boolean {
 /** Whether an option takes the word behind it. One that is not in the lists takes none; `isUnknownValued` reads it as one that does, as in another version of npm or where a name is cut short. */
 function takes(key: string, next: string, isUnknownValued: boolean): boolean {
   if (WITH_VALUE.has(key)) return false
-  const name = LONG[key] ?? key
+  const name = ownEntry(LONG, key) ?? key
   const named = name.replace(TURNED_OFF, '')
   const isOff = named !== name
   // Behind `no-` a short name is the beginning of a longer one. The words of `local-address` are the numbers of this machine.
@@ -140,7 +141,7 @@ export function readByNpx(given: readonly string[], isUnknownValued = false): Re
     const word = words[at] as string
     const hasSwitch = NPX_SWITCHES.has(key) || (isSwitch(key) && !WRITTEN_OUT.has(key) && !ALWAYS_TAKES.has(key))
     const end = at + (!word.includes('=') && !hasSwitch && (ALWAYS_TAKES.has(key) || !isOption(words[at + 1])) ? 2 : 1)
-    const renamed = RENAMED[key]
+    const renamed = ownEntry(RENAMED, key)
     if (!REMOVED.has(key)) own.push(renamed === undefined ? word : key === 'no-install' ? renamed : word.replace(/^[^=]*/, renamed), ...words.slice(at + 1, end))
     at = end
   }
