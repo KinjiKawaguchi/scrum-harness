@@ -1,6 +1,8 @@
+import { type Heredoc, readDelimiter, readHeredocs } from './here-documents.ts'
+import { backtickEnd, Reader, unescaped } from './line-reader.ts'
 import { BEFORE_A_COMMAND, endsBefore, endsInZsh, fromWith } from './loop-heads.ts'
 import { ansiQuoted, dollarOfQuote, isBackslashKept, readNextAt, settled } from './shell-escapes.ts'
-import { isArithmetic, isLongArithmetic, isUnclearIndex, runsCommands, isUnclearArithmetic, closesBeforeBrace, behindParenthesis, isUnclearComment, redirectOperator, skipContinued } from './shell-unclear.ts'
+import { isArithmetic, isLongArithmetic, isUnclearIndex, runsCommands, isUnclearArithmetic, closesBeforeBrace, isUnclearComment, redirectOperator, skipContinued } from './shell-unclear.ts'
 import { isBalanced, withNamesEnded } from './written-part.ts'
 /**
  * A command line of the shell cut into the simple commands it runs, each with its words and the targets of its output redirects, the way a person reads it:
@@ -10,7 +12,6 @@ import { isBalanced, withNamesEnded } from './written-part.ts'
  */
 export type SimpleCommand = { readonly words: readonly string[]; readonly redirects: readonly string[]; /** The places of the words the shell puts the value of a variable or the output of a command into, in quotes or not */ readonly filled?: readonly number[]; /** Whether its output goes into the next command (`|`) */ readonly isPiped?: true; /** Whether it is one that `xargs` runs with words of its input: what the line does not show of them is not held against it */ readonly isGiven?: true; /** Whether those words stand behind the command although `xargs` is told to put each in the place of a mark: where it takes a mark, it puts none there */ readonly isGivenBehind?: true; /** The files its input is read from (`< file`) */ readonly inputs?: readonly string[]; /** The bodies of the here-documents it opens, in order, each up to the line that is its delimiter word as the shell reads it */ readonly heredocs?: readonly string[]; /** The places in `words` of the words the shell goes on to expand into other words when it runs the command: a substitution, a glob or a brace that is not in quotes, or all of an array in quotes (what such a word is, is not in the text) */ readonly expanding?: readonly number[]; /** Which subshells, command substitutions and backticks it runs in, outermost first (the ids are unique in the line); none when it runs at the top. What it changes in its shell, such as the working folder, does not reach the shell around it */ readonly scope?: readonly string[]; /** Whether it is only an argument of a command that runs none of its words (the folder a `cd` names, a file that `stat` is given), read as a command in case the name of that command has another meaning */ readonly isOnlyNamed?: true; /** Whether it was read out of the words of a command that is given text on its input, which it then reads */ readonly isFed?: true; /** Whether the shell reads its input from elsewhere behind it, by an `exec` in a text that it reads itself (`eval`, `trap`, an alias) */ readonly isInputSet?: true; /** Whether it is the name in front of a `()`, which makes a function of what follows */ readonly definesFunction?: true; /** Set where one command of the shell is read as more than one: `head` is a part that the next one stands behind in the same words (`repeat 2`, `for x`), and `whole` all of the words as one command, in front of the parts */ readonly piece?: 'head' | 'whole' }
 
-type Out = SimpleCommand[]
 const SUBSTITUTION = '$()'
 /** `[(r)a]` with nothing in it that the shell would end a word at, or read as a command. */
 const INDEX_WITH_FLAGS = /\[\([^()[\]\s;&|<>"'`\\]*\)[^()[\]\s;&|<>"'`\\]*\]/y
@@ -23,20 +24,6 @@ export const MOST_DEPTH = 64
 export const MOST_COMMAND_CHARACTERS = 200_000
 /** The word of the command that stands for a line nested deeper than `MOST_DEPTH`: no real word has a NUL in it. */
 export const TOO_DEEP = '\u0000too-deep'
-
-class Reader {
-  readonly source: string
-  index = 0
-  readonly out: Out = []
-  depth: number
-  isTooDeep = false
-  scope: readonly string[] = []
-  count = 0
-  constructor(source: string, depth = 0) {
-    this.source = source
-    this.depth = depth
-  }
-}
 
 /** Reads commands until the end, or until the `)` that closes a substitution when `nested`. Past `MOST_DEPTH` levels of substitution it stops reading and says so. */
 function readCommands(reader: Reader, nested: boolean): void {
@@ -78,8 +65,8 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
     return /\$[\p{L}_][\p{L}\p{N}_]*$/u.test(name) && INDEX_WITH_FLAGS.test(source)
   }
   let target: 'word' | 'redirect' | 'input' = 'word'
-  // The here-documents opened on the line, whose bodies start on the next one: the delimiter (null when no line can be it), whether tabs in front of its line are ignored, and where the body goes.
-  const pending: { readonly delimiter: string | null; readonly isQuoted: boolean; readonly isTabbed: boolean; readonly sink: string[] }[] = []
+  // The here-documents opened on the line, whose bodies start on the next one.
+  const pending: Heredoc[] = []
   let opened: string[] | null = null
 
   // The words of the command that had a quote or a backslash in them: `"esac"` is no end of a `case`.
@@ -226,137 +213,9 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
     hasWord = true
     isWordFilled = true
   }
-  /** The word after `<<` as the shell takes it for a delimiter: quotes and backslashes taken off, and a continued line joined. It is null when it has a newline in it, which no line is. */
-  const readDelimiter = (): { readonly text: string | null; readonly isQuoted: boolean; readonly isAmbiguous: boolean } => {
-    let text = ''
-    let isQuoted = false
-    let isAmbiguous = false
-    while (reader.index < source.length) {
-      const c = source[reader.index] as string
-      const next = source[reader.index + 1]
-      if (c === '\\') {
-        if (next !== '\n') {
-          text += next ?? ''
-          isQuoted = true
-        }
-        reader.index += 2
-      } else if (c === "'") {
-        isQuoted = true
-        const close = source.indexOf("'", reader.index + 1)
-        text += source.slice(reader.index + 1, close === -1 ? source.length : close)
-        reader.index = close === -1 ? source.length : close + 1
-      } else if (c === '"') {
-        isQuoted = true
-        reader.index += 1
-        while (reader.index < source.length && source[reader.index] !== '"') {
-          const d = source[reader.index] as string
-          const after = source[reader.index + 1] ?? ''
-          if (d === '\\' && after === '\n') reader.index += 2
-          else if (d === '\\' && '$`"\\'.includes(after)) {
-            text += after
-            reader.index += 2
-          } else {
-            text += d
-            reader.index += 1
-          }
-        }
-        reader.index += 1
-      } else if (c === '$' && (next === "'" || next === '"')) {
-        // bash takes `$"` for a quote and zsh for a variable followed by a quote, so the line that ends the body is not the same.
-        if (next === '"') isAmbiguous = true
-        // A `$'...'` word with an escape in it stands for the text that the escape makes, which the shells do not all make the same way.
-        if (next === "'" && source.slice(reader.index + 2, source.indexOf("'", reader.index + 2) === -1 ? source.length : source.indexOf("'", reader.index + 2)).includes('\\')) isAmbiguous = true
-        isQuoted = true
-        reader.index += 1
-      } else if (c === '`' || (c === '$' && next === '(')) {
-        // The word is what a command prints: no line can be told to be its end.
-        isAmbiguous = true
-        reader.index += 1
-      } else if (/[\s;&|()<>]/.test(c)) break
-      else {
-        text += c
-        reader.index += 1
-      }
-    }
-    return { text: text.includes('\n') ? null : text, isQuoted, isAmbiguous }
-  }
-  /** The commands that a body expands: those of its `$(...)` and backticks, which are commands of their own. */
-  const readExpansions = (body: string): void => {
-    const bodyReader = new Reader(body, reader.depth)
-    bodyReader.scope = [...reader.scope, `${(reader.count += 1)}h`]
-    while (bodyReader.index < body.length) {
-      const c = body[bodyReader.index] as string
-      if (c === '\\') bodyReader.index += 2
-      else if (c === '$' && runsCommands(body, skipContinued(body, bodyReader.index + 1))) {
-        bodyReader.isTooDeep = true
-        bodyReader.index = body.length
-      }
-      else if (c === '$' && body[bodyReader.index + 1] === '(') {
-        bodyReader.index += 2
-        const outer = bodyReader.scope
-        bodyReader.scope = [...outer, `${(bodyReader.count += 1)}s`]
-        readCommands(bodyReader, true)
-        bodyReader.scope = outer
-      } else if (c === '`') {
-        const close = backtickEnd(body, bodyReader.index + 1)
-        const nestedReader = new Reader(unescaped(body.slice(bodyReader.index + 1, close === -1 ? body.length : close)), bodyReader.depth)
-        nestedReader.scope = [...bodyReader.scope, `${(bodyReader.count += 1)}b`]
-        readCommands(nestedReader, false)
-        bodyReader.out.push(...nestedReader.out)
-        if (nestedReader.isTooDeep) bodyReader.isTooDeep = true
-        bodyReader.index = close === -1 ? body.length : close + 1
-      } else bodyReader.index += 1
-    }
-    reader.out.push(...bodyReader.out)
-    if (bodyReader.isTooDeep) reader.isTooDeep = true
-  }
   /** Moves past blanks and continued lines. */
   const skipBlanks = (): void => {
     while (source[reader.index] === ' ' || source[reader.index] === '\t' || (source[reader.index] === '\\' && source[reader.index + 1] === '\n')) reader.index += source[reader.index] === '\\' ? 2 : 1
-  }
-  /** Reads the bodies of the here-documents opened on the line that ended: each to the line that is its delimiter (or to the end when none is). */
-  const readHeredocs = (): void => {
-    for (const { delimiter, isQuoted, isTabbed, sink } of pending.splice(0)) {
-      const body: string[] = []
-      let isEnded = false
-      let isUnclear = false
-      while (reader.index < source.length) {
-        const parts: string[] = []
-        for (;;) {
-          const end = source.indexOf('\n', reader.index)
-          const part = source.slice(reader.index, end === -1 ? source.length : end)
-          reader.index = end === -1 ? source.length : end + 1
-          const isContinued = !isQuoted && end !== -1 && (/\\*$/.exec(part) as RegExpExecArray)[0].length % 2 === 1
-          parts.push(isContinued ? part.slice(0, -1) : part)
-          if (!isContinued || reader.index >= source.length) break
-        }
-        const line = parts.join('')
-        const withoutTabs = (text: string): string => (isTabbed ? text.replace(/^\t+/, '') : text)
-        if (withoutTabs(line) === delimiter) {
-          isEnded = true
-          break
-        }
-        // A line that starts with the delimiter and goes on (`E )`, `Ex)`), which bash takes for the last one when the parenthesis is on it, or a last line that is joined to the line before it.
-        if (delimiter !== null && ((delimiter !== '' && withoutTabs(line).startsWith(delimiter)) || (parts.length > 1 && withoutTabs(parts.at(-1) as string).startsWith(delimiter)))) isUnclear = true
-        body.push(line)
-      }
-      // In a substitution bash also ends a here-document that has no last line of its own at the parenthesis, and goes on behind it: the line is not read.
-      if (nested && (!isEnded || isUnclear)) {
-        reader.isTooDeep = true
-        reader.index = source.length
-      }
-      sink.push(body.join('\n'))
-      // The bash of macOS (3.2) ends the substitution at a parenthesis in the body and goes on behind it, so what stands there is judged as commands too.
-      const behind = nested ? behindParenthesis(body.join('\n')) : null
-      if (behind !== null) {
-        const older = new Reader(behind)
-        older.depth = reader.depth
-        readCommands(older, false)
-        reader.out.push(...older.out)
-      }
-      // The body of a here-document whose delimiter is not quoted is expanded: what it substitutes runs.
-      if (!isQuoted) readExpansions(body.join('\n'))
-    }
   }
   /** The text between double quotes up to `close`: the quote that ends it, or the brace of a parameter that stands in it, whose own quotes open and close inside it. */
   const readDouble = (close: '"' | '}' = '"'): void => {
@@ -693,7 +552,7 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
     } else if (c === '\n') {
       endCommand()
       reader.index += 1
-      readHeredocs()
+      readHeredocs(reader, pending, nested, readCommands)
     } else if (c === ' ' || c === '\t' || c === '\r') {
       endWord()
       reader.index += 1
@@ -735,7 +594,7 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
         if (isTabbed) reader.index += 1
         skipBlanks()
         opened ??= []
-        const delimiter = readDelimiter()
+        const delimiter = readDelimiter(reader)
         // Behind `<<-` the tabs at the start of a line are ignored, and which of them are part of the word is not told alike.
         if (delimiter.isAmbiguous || (isTabbed && delimiter.text?.includes('\t') === true)) {
           reader.isTooDeep = true
@@ -760,15 +619,6 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
   }
   endCommand()
 }
-
-/** The index of the backtick that closes one opened before `from`, or -1: one after a backslash does not. */
-function backtickEnd(source: string, from: number): number {
-  for (let index = from; index < source.length; index += source[index] === '\\' ? 2 : 1) if (source[index] === '`') return index
-  return -1
-}
-
-/** What a shell reads between backticks: a backslash in front of a backtick, a backslash or a dollar is taken off. */
-const unescaped = (inner: string): string => inner.replace(/\\([`\\$])/g, '$1')
 
 /** Whether the first word at `index`, past blanks, line breaks and comments (however many), is the `in` or the opening brace that starts the list of a `case`. */
 const LIST_START = /(?:\s|\\\n|#[^\n]*\n)*(?:in(?![\w-])|\{)/y
