@@ -116,10 +116,16 @@ export function textsHandedOn(commands: readonly SimpleCommand[], source: string
 /** For each command of a line, whether it stands in a group, a loop or a subshell. */
 function partsOf(commands: readonly SimpleCommand[]): readonly boolean[] {
   let depth = 0
-  return commands.map(({ words: [first = ''], scope }) => {
-    if (OPENS_A_PART.has(first)) depth += 1
+  // Whether the head of a part stands in front in the same words: the `{` or the next head behind it opens no other one.
+  let isBehindHead = false
+  return commands.map(({ words, scope, piece }) => {
+    const [first = ''] = words
+    if (piece === 'whole') return depth > 0 || OPENS_A_PART.has(first) || (scope ?? []).length > 0
+    // A head may open more than one (`while { true } do …`, `{ for x { …`), and each is ended by a word of its own.
+    if (OPENS_A_PART.has(first) && !isBehindHead) depth += piece === 'head' ? words.findIndex((word, at) => !OPENS_A_PART.has(words[at + 1] ?? '')) + 1 : 1
     const isInPart = depth > 0 || (scope ?? []).length > 0
     if (ENDS_A_PART.has(first)) depth = Math.max(0, depth - 1)
+    isBehindHead = piece === 'head' && !ENDS_A_PART.has(first) && (isBehindHead || OPENS_A_PART.has(first))
     return isInPart
   })
 }

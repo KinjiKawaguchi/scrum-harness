@@ -1,31 +1,13 @@
 import { checkTime } from './judging-time.ts'
+import { behindHead, groupsOf, hasInput, IN_FRONT, isAssignment, isInWordsOf, type Part, placeOfName, startOf, wholesOf } from './line-groups.ts'
 import type { SimpleCommand } from './shell-words.ts'
+
+export { placeOfName }
 
 /**
  * Whether the line gives a command text on its input: by a redirection or a pipe of its own, by that of what runs it (a group, a subshell, a function, a string that a shell is given), or by
  * an `exec` that sets the input of the shell from there on.
  */
-
-/** The words that open a group, and those that close one. */
-const OPENS = new Set(['{', 'if', 'while', 'until', 'for', 'select', 'case'])
-const CLOSES = new Set(['}', 'fi', 'done', 'esac'])
-/** Those of a group that may run more than once: what stands in front of a command in it also runs behind it. */
-const LOOPS = new Set(['while', 'until', 'for', 'select'])
-/** The words that may stand in front of a command that the shell itself runs, a function too. */
-const IN_FRONT = new Set([...OPENS, 'then', 'else', 'elif', 'do', '!', 'time', 'coproc'])
-const isAssignment = (word: string): boolean => /^[A-Za-z_]\w*\+?=/.test(word)
-
-/** The place of the word that the shell looks up as the name of a command, behind the words of its syntax and the assignments, or -1. */
-export const placeOfName = (words: readonly string[]): number => words.findIndex((word) => !IN_FRONT.has(word) && !isAssignment(word))
-
-const hasInput = (command: SimpleCommand): boolean => command.heredocs !== undefined || (command.inputs ?? []).some((input) => input !== '/dev/null')
-
-/** The words of a command behind those that define a function (`function name`) or say how often it runs (`repeat 2`). */
-function behindHead(words: readonly string[]): readonly string[] {
-  const from = words[0] === 'function' ? 2 : 0
-  const at = words.findIndex((word, index) => index >= from && !IN_FRONT.has(word) && !isAssignment(word))
-  return words[at] === 'repeat' ? [...words.slice(from, at), ...words.slice(at + 2)] : words.slice(from)
-}
 
 /** The words that leave the command behind them to the shell itself. */
 const LEAVES_TO_THE_SHELL = new Set(['command', 'builtin', 'noglob', 'nocorrect', '-'])
@@ -34,38 +16,6 @@ export function setsInput(command: SimpleCommand): boolean {
   if (!hasInput(command)) return false
   const words = behindHead(command.words)
   return words.find((word, at) => !IN_FRONT.has(word) && !isAssignment(word) && !LEAVES_TO_THE_SHELL.has(word) && (at === 0 || !word.startsWith('-'))) === 'exec'
-}
-
-/** The part of a line that runs together, as the places of its first command and of the one that closes it. */
-type Part = { readonly open: number; readonly close: number; readonly isLoop?: boolean; /** Whether its end was not found: zsh ends a loop in ways that are not read here */ readonly isOpen?: true }
-
-/** Whether a command stands in a substitution in the words of a command whose scope is given: the reader puts it in front of that command. */
-const isInWordsOf = (command: SimpleCommand | undefined, scope: readonly string[]): boolean => /\d[sb]$/.test(command?.scope?.[scope.length] ?? '')
-/** The place of the first command that belongs to the one at a place: those of the substitutions in its words stand in front of it. */
-function startOf(commands: readonly SimpleCommand[], at: number): number {
-  const scope = commands[at]?.scope ?? []
-  let start = at
-  while (start > 0 && isInWordsOf(commands[start - 1], scope)) start -= 1
-  return start
-}
-
-/** The groups of a line. A redirection on the closing command is the input of the group. */
-function groupsOf(commands: readonly SimpleCommand[]): readonly Part[] {
-  const opened: { readonly open: number; readonly isLoop: boolean }[] = []
-  const groups: Part[] = []
-  commands.forEach(({ words }, index) => {
-    if (CLOSES.has(words[0] ?? '')) {
-      const group = opened.pop()
-      if (group !== undefined) groups.push({ ...group, close: index })
-    }
-    const inFront = behindHead(words)
-    const isRepeated = inFront.length < words.length && words[0] !== 'function'
-    // `repeat 2; do` and `repeat 2 do` open a group that ends in `done`.
-    if (isRepeated && (inFront.length === 0 || inFront[0] === 'do')) opened.push({ open: startOf(commands, index), isLoop: true })
-    const end = placeOfName(inFront)
-    for (const word of end === -1 ? inFront : inFront.slice(0, end)) if (OPENS.has(word)) opened.push({ open: startOf(commands, index), isLoop: isRepeated || LOOPS.has(word) })
-  })
-  return [...groups, ...opened.map((group): Part => ({ ...group, close: commands.length - 1, isOpen: true }))]
 }
 
 type Body = Part & { readonly name: string }
@@ -79,9 +29,9 @@ function functionsOf(commands: readonly SimpleCommand[], groups: readonly Part[]
     const open = isInOne ? startOf(commands, at) : at + 1
     const id = isInOne ? undefined : commands[open]?.scope?.[scope.length]
     if (id?.endsWith('g') === true) return [{ name, open, close: commands.findLastIndex((one) => one.scope?.[scope.length] === id) }]
-    // A body without a group is one command, behind those of the substitutions in its words.
+    // A body without a group is one command with all its pieces, behind those of the substitutions in its words.
     let whole = isInOne ? at : open
-    while (whole < commands.length - 1 && isInWordsOf(commands[whole], scope)) whole += 1
+    while (whole < commands.length - 1 && (commands[whole]?.piece !== undefined || isInWordsOf(commands[whole], scope))) whole += 1
     const last = Math.max(whole, ...groups.filter((group) => group.open === open).map(({ close }) => close))
     return [{ name, open, close: last }]
   })
@@ -96,7 +46,7 @@ type Level = { readonly inner: Map<string, Level>; readonly isEntered: boolean; 
  */
 function behindPipes(commands: readonly SimpleCommand[]): readonly boolean[] {
   const line: Level = { inner: new Map(), isEntered: false, isPiped: false }
-  return commands.map(({ scope = [], isPiped }) => {
+  return commands.map(({ scope = [], isPiped, piece }) => {
     checkTime()
     const around = [line]
     for (const name of scope) {
@@ -107,7 +57,8 @@ function behindPipes(commands: readonly SimpleCommand[]): readonly boolean[] {
     }
     const isBehind = around.at(-1)?.isPiped === true || around.some(({ isEntered }) => isEntered)
     around.forEach((level, depth) => {
-      if ((scope[depth] ?? 'g').endsWith('g')) level.isPiped = isPiped === true
+      // The parts of a command stand behind the pipe in front of the whole.
+      if (piece !== 'whole' && (scope[depth] ?? 'g').endsWith('g')) level.isPiped = isPiped === true
     })
     return isBehind
   })
@@ -168,13 +119,15 @@ type Fed = { /** Where the command stands: by itself, a pipe, a group or an `exe
 
 /** For each command of a line, whether it is given text on its input. */
 function fedIn(commands: readonly SimpleCommand[]): readonly Fed[] {
-  const all = groupsOf(commands)
+  const wholes = wholesOf(commands)
+  const all = groupsOf(commands, wholes)
+  const inCoprocess = new Set(wholes.filter(({ pieces }) => commands[pieces[0] as number]?.words[0] === 'coproc').flatMap(({ pieces }) => pieces))
   const groups = all.filter(({ isOpen }) => isOpen !== true)
   const isBehindPipe = behindPipes(commands)
   const isInFedSubshell = inFedSubshells(commands)
-  const isInFedGroup = inParts(commands.length, groups.filter(({ open, close }) => commands[open - 1]?.isPiped === true || hasInput(commands[close] as SimpleCommand)))
+  const isInFedGroup = inParts(commands.length, groups.filter(({ open, isFed }) => commands[open - 1]?.isPiped === true || isFed === true))
   const from = setFrom(commands, all)
-  const inPlace = commands.map((command, at) => hasInput(command) || command.words[0] === 'coproc' || isBehindPipe[at] === true || isInFedSubshell[at] === true || isInFedGroup[at] === true || (from !== -1 && at >= from))
+  const inPlace = commands.map((command, at) => hasInput(command) || inCoprocess.has(at) || isBehindPipe[at] === true || isInFedSubshell[at] === true || isInFedGroup[at] === true || (from !== -1 && at >= from))
   const isFedAlone = inPlace.map((isIn, at) => isIn || commands[at]?.isFed === true)
   // What a function runs has the input of each call of it.
   const isInFedFunction = inParts(commands.length, fedFunctions(commands, isFedAlone, functionsOf(commands, groups)))
