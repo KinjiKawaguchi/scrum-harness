@@ -1,17 +1,22 @@
-/** How the options of a search program are written: which take a value (joined to them, or in the next word), which of those give the pattern or a folder, and which are followed by a command of its own. */
-type Options = { readonly short: string; readonly long: readonly string[]; readonly patterns: readonly string[]; readonly folders: readonly string[]; readonly commands: readonly string[] }
+import { ownEntry } from './own-entry.ts'
+
+/** The options that name the files a search takes in, and the pattern of a name that a value of one stands for. */
+type NamesFiles = readonly (readonly [string, (value: string) => string])[]
+/** How the options of a search program are written: which take a value (joined to them, or in the next word), which of those give the pattern or a folder, which are followed by a command of its own, and which name files. */
+type Options = { readonly short: string; readonly long: readonly string[]; readonly patterns: readonly string[]; readonly folders: readonly string[]; readonly commands: readonly string[]; readonly namesFiles: NamesFiles }
 
 const OPTIONS: Readonly<Record<string, Options>> = {
-  grep: { short: 'efABCmdD', long: ['--regexp', '--file', '--after-context', '--before-context', '--context', '--max-count', '--directories', '--devices', '--binary-files', '--include', '--include-dir', '--exclude', '--exclude-from', '--exclude-dir', '--label', '--group-separator'], patterns: ['e', 'f', '--regexp', '--file'], folders: [], commands: [] },
-  rg: { short: 'efEmjgdtTABCMr', long: ['--regexp', '--file', '--pre', '--pre-glob', '--dfa-size-limit', '--encoding', '--engine', '--max-count', '--regex-size-limit', '--threads', '--glob', '--iglob', '--ignore-file', '--max-depth', '--maxdepth', '--max-filesize', '--type', '--type-not', '--type-add', '--type-clear', '--after-context', '--before-context', '--color', '--colors', '--context', '--context-separator', '--field-context-separator', '--field-match-separator', '--hostname-bin', '--hyperlink-format', '--max-columns', '--path-separator', '--replace', '--sort', '--sortr', '--generate'], patterns: ['e', 'f', '--regexp', '--file', '--files'], folders: [], commands: [] },
-  ag: { short: 'ABCGgmpW', long: ['--after', '--before', '--context', '--depth', '--file-search-regex', '--ignore', '--ignore-dir', '--max-count', '--pager', '--path-to-ignore', '--width', '--workers', '--color-line-number', '--color-match', '--color-path'], patterns: ['g'], folders: [], commands: [] },
-  fd: { short: 'dEteSxXcjCo', long: ['--and', '--max-depth', '--min-depth', '--exact-depth', '--exclude', '--type', '--extension', '--size', '--changed-within', '--changed-before', '--owner', '--format', '--batch-size', '--ignore-file', '--color', '--ignore-contain', '--threads', '--max-results', '--base-directory', '--path-separator', '--search-path'], patterns: [], folders: ['C', '--base-directory', '--search-path'], commands: ['x', 'X', '--exec', '--exec-batch'] },
+  grep: { short: 'efABCmdD', long: ['--regexp', '--file', '--after-context', '--before-context', '--context', '--max-count', '--directories', '--devices', '--binary-files', '--include', '--include-dir', '--exclude', '--exclude-from', '--exclude-dir', '--label', '--group-separator'], patterns: ['e', 'f', '--regexp', '--file'], folders: [], commands: [], namesFiles: [['--include', (value) => value]] },
+  rg: { short: 'efEmjgdtTABCMr', long: ['--regexp', '--file', '--pre', '--pre-glob', '--dfa-size-limit', '--encoding', '--engine', '--max-count', '--regex-size-limit', '--threads', '--glob', '--iglob', '--ignore-file', '--max-depth', '--maxdepth', '--max-filesize', '--type', '--type-not', '--type-add', '--type-clear', '--after-context', '--before-context', '--color', '--colors', '--context', '--context-separator', '--field-context-separator', '--field-match-separator', '--hostname-bin', '--hyperlink-format', '--max-columns', '--path-separator', '--replace', '--sort', '--sortr', '--generate'], patterns: ['e', 'f', '--regexp', '--file', '--files'], folders: [], commands: [], namesFiles: [['g', (value) => value], ['--glob', (value) => value], ['--iglob', (value) => value]] },
+  ag: { short: 'ABCGgmpW', long: ['--after', '--before', '--context', '--depth', '--file-search-regex', '--ignore', '--ignore-dir', '--max-count', '--pager', '--path-to-ignore', '--width', '--workers', '--color-line-number', '--color-match', '--color-path'], patterns: ['g'], folders: [], commands: [], namesFiles: [] },
+  fd: { short: 'dEteSxXcjCo', long: ['--and', '--max-depth', '--min-depth', '--exact-depth', '--exclude', '--type', '--extension', '--size', '--changed-within', '--changed-before', '--owner', '--format', '--batch-size', '--ignore-file', '--color', '--ignore-contain', '--threads', '--max-results', '--base-directory', '--path-separator', '--search-path'], patterns: [], folders: ['C', '--base-directory', '--search-path'], commands: ['x', 'X', '--exec', '--exec-batch'], namesFiles: [['e', (value) => `*.${value}`], ['--extension', (value) => `*.${value}`]] },
 }
 /** The other names of `grep`, which read folders with the same options. */
 const GREPS = new Set(['grep', 'egrep', 'fgrep', 'rgrep', 'zgrep', 'zegrep', 'zfgrep', 'bzgrep', 'xzgrep', 'zstdgrep'])
 
 /** The name whose options a search program takes. */
 export const searchProgram = (name: string): string => (GREPS.has(name) ? 'grep' : name)
+const optionsOf = (name: string): Options | undefined => ownEntry(OPTIONS, searchProgram(name))
 
 /** An option (a letter, or a long option, by its whole name where it takes a value), its value, and the place of the word that holds them. */
 type Given = readonly [string, string | null, number]
@@ -92,19 +97,12 @@ const isNoFolderOption = ({ short, long, folders }: Options, option: string): bo
  * `rsync` and `tar` are told to leave out or to take.
  */
 export function noFolderPlaces(name: string, rest: readonly string[]): readonly number[] {
-  const known = OPTIONS[searchProgram(name)]
+  const known = optionsOf(name)
   if (known === undefined) return FILTERING.has(name) ? filterPlaces(rest) : []
   const words = wordsOf(rest, known)
   const values = words.options.flatMap(([option, value, place]) => (value !== null && isNoFolderOption(known, option) ? [place] : []))
   const isGiven = words.options.some(([option]) => known.patterns.includes(option))
   return isGiven || words.firstAt === -1 ? values : [...values, words.firstAt]
-}
-
-/** The options that name the files a search takes in, and the pattern of a name that a value of one stands for. */
-const NAMES_FILES: Readonly<Record<string, readonly (readonly [string, (value: string) => string])[]>> = {
-  grep: [['--include', (value) => value]],
-  rg: [['g', (value) => value], ['--glob', (value) => value], ['--iglob', (value) => value]],
-  fd: [['e', (value) => `*.${value}`], ['--extension', (value) => `*.${value}`]],
 }
 
 /** The commands that `fd` runs on what it finds, each up to its `;`, and the words left without them. The folder of a file (`{//}`) counts for the file. */
@@ -122,13 +120,13 @@ function commandsOf(rest: readonly string[]): { readonly runs: readonly (readonl
  * on the files. A pattern that is not one of a name alone leaves nothing out.
  */
 export function asFind(name: string, rest: readonly string[]): { readonly roots: readonly string[]; readonly tests: readonly string[] } | null {
-  const known = OPTIONS[searchProgram(name)]
+  const known = optionsOf(name)
   if (known === undefined) return null
   const { runs, left } = known.commands.length === 0 ? { runs: [], left: rest } : commandsOf(rest)
   const folders = foldersSearched(name, left)
   if (folders === null) return null
   const { options } = wordsOf(left, known)
-  const patterns = options.flatMap(([option, value]) => (NAMES_FILES[searchProgram(name)] ?? []).flatMap(([one, patternOf]) => (one === option && value !== null && !value.startsWith('!') ? [patternOf(value)] : [])))
+  const patterns = options.flatMap(([option, value]) => known.namesFiles.flatMap(([one, patternOf]) => (one === option && value !== null && !value.startsWith('!') ? [patternOf(value)] : [])))
   const tests = patterns.length === 0 || patterns.some((one) => /[/{}]/.test(one)) ? [] : ['(', ...patterns.flatMap((one, at) => [...(at === 0 ? [] : ['-o']), '-iname', one]), ')']
   // Each command is run on the same files: one after another, whatever the one before it answers.
   return { roots: folders.length === 0 ? ['.'] : folders, tests: runs.length === 0 ? tests : [...tests, '(', ...runs.flatMap((command, at) => [...(at === 0 ? [] : [',']), '-exec', ...command, ';']), ')'] }
@@ -140,7 +138,7 @@ export function asFind(name: string, rest: readonly string[]): { readonly roots:
  */
 export function foldersSearched(name: string, rest: readonly string[]): readonly string[] | null {
   if (name === 'find') return foldersOfFind(rest)
-  const known = OPTIONS[searchProgram(name)]
+  const known = optionsOf(name)
   if (known === undefined) return null
   const words = wordsOf(rest, known)
   if (words.options.some(([option]) => option === '--version' || option === '--help')) return null
