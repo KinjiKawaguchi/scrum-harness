@@ -73,9 +73,12 @@ function withoutEscapes(text: string, isZsh: boolean): string {
   return made
 }
 
-/** One reading of a line: the shell that reads it and each line in it, by how deep it stands (bash where none is said), and whether every backslash between double quotes is taken out. */
-type Reading = { readonly shells: ReadonlyMap<number, Shell>; readonly isEachBackslashOut: boolean }
-const FIRST: Reading = { shells: new Map(), isEachBackslashOut: false }
+/**
+ * One reading of a line: the shell that reads it and each line in it, by how deep it stands (bash where none is said), whether every backslash between double quotes is taken out, and at which
+ * depths a brace that is joined to a word is syntax, as zsh takes it.
+ */
+type Reading = { readonly shells: ReadonlyMap<number, Shell>; readonly isEachBackslashOut: boolean; readonly braces: ReadonlySet<number> }
+const FIRST: Reading = { shells: new Map(), isEachBackslashOut: false, braces: new Set() }
 /** The most readings of one line: a line that needs more is not judged. */
 const MOST_READINGS = 24
 
@@ -100,8 +103,19 @@ function need(name: string, made: (from: Reading) => Reading): void {
 function shellOr(different: readonly Shell[]): Shell {
   const chosen = reading.shells.get(level)
   const at = level
-  if (chosen === undefined) for (const shell of different) need(`${at} ${shell}`, ({ shells, isEachBackslashOut }) => ({ shells: new Map([...shells, [at, shell] as const]), isEachBackslashOut }))
+  if (chosen === undefined) for (const shell of different) need(`${at} ${shell}`, (from) => ({ ...from, shells: new Map([...from.shells, [at, shell] as const]) }))
   return chosen ?? 'bash'
+}
+
+/**
+ * Whether the brace that is read, which is joined to a word, is read as zsh does (the end or the start of a group) and not as bash does (a part of the word). Where it is not, one more
+ * reading is asked for. It is a reading of its own beside those of the shells, so that each of theirs is still made.
+ */
+export function isBraceOfZsh(): boolean {
+  const at = level
+  if (reading.braces.has(at)) return true
+  need(`${at} braces`, (from) => ({ ...from, braces: new Set([...from.braces, at]) }))
+  return false
 }
 
 /** The text of `$'…'`. In bash a NUL ends it. */
@@ -129,7 +143,7 @@ export const dollarOfQuote = (): string => (shellOr(['zsh']) === 'bash' ? '' : '
 
 /** A backslash between double quotes that the shell leaves there: whether it is in the text at this reading. */
 export function isBackslashKept(): boolean {
-  if (!reading.isEachBackslashOut) need('backslashes', ({ shells }) => ({ shells, isEachBackslashOut: true }))
+  if (!reading.isEachBackslashOut) need('backslashes', (from) => ({ ...from, isEachBackslashOut: true }))
   return !reading.isEachBackslashOut
 }
 
@@ -145,7 +159,7 @@ export function settled(word: string): string {
  * ruby or perl, the input of xargs or `read`, a pattern of find). The file it opens is then the one without it.
  */
 export function inEitherReading<T>(find: () => T, isFound: (found: T) => boolean): T {
-  const nameOf = ({ shells, isEachBackslashOut }: Reading): string => JSON.stringify([[...shells].sort(([a], [b]) => a - b), isEachBackslashOut])
+  const nameOf = ({ shells, isEachBackslashOut, braces }: Reading): string => JSON.stringify([[...shells].sort(([a], [b]) => a - b), isEachBackslashOut, [...braces].sort((a, b) => a - b)])
   const known = new Set([nameOf(FIRST)])
   const open = [FIRST]
   try {
