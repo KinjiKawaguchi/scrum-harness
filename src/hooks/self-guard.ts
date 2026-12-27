@@ -4,7 +4,7 @@ import { codeGiven } from './code-paths.ts'
 import { commandOfCall } from '../command-tools.ts'
 import type { Paths } from '../store.ts'
 import type { KeyScope } from '../tickets/key-scope.ts'
-import { KEY_REASON, keysReason, type KeyTools } from './key-guard.ts'
+import { keysFileReason, keysReason, type KeyTools } from './key-guard.ts'
 import { foldersWritten, pathsWritten, writtenPart } from './written-part.ts'
 import { hasPattern } from './pattern-reach.ts'
 import { allCommands, canRenameTools, effective, isInterpreter, nonOptions, TEXT_TOOLS, unwrap } from './command-reach.ts'
@@ -33,6 +33,7 @@ import { givesStoreToOtherProgram, otherMeanings, UNKNOWN_READER_REASON } from '
 import { CODE_REASON, reasonForCode } from './code-reasons.ts'
 import { codeOnInput, isCodeOnInputBeyondReading } from './interpreter-code.ts'
 import { composeReason } from './compose-files.ts'
+import { listedReason } from './listed-names.ts'
 import { isPlainSettingsSource } from './compose-settings.ts'
 import { foldersFromStarts } from './option-folders.ts'
 import { EDITORS, toolOf } from './tool-names.ts'
@@ -40,7 +41,7 @@ import { foldersUnpacked } from './unpacks.ts'
 import { hasUntoldTyping, TYPED_REASON } from './typed-lines.ts'
 import { WRITES_NOTHING } from './found-changes.ts'
 import { hasFolderInFront, TAKEN_REASON, takesAway } from './folders-taken.ts'
-import { FILE_TOOLS, filesOf, foldersPrintedFrom, isUnreadPatch, READ_TOOLS } from './tool-paths.ts'
+import { FILE_TOOLS, filesOf, isUnreadPatch, READ_TOOLS } from './tool-paths.ts'
 import { runsNoText, textsHandedOn } from './text-only.ts'
 import { valuesReadBack } from './values-read-back.ts'
 import { STORE_NAMES, isProtected, guardedTargets, CONFIGURATION_FILES, expanded, UNTRACED, reassignedIn, storeFileIn, storeFolderIn, PROTECTED_NAMES, storeSpellings } from './kept-paths.ts'
@@ -172,6 +173,8 @@ export type GuardScope = {
   readonly refusesUnknownTargets?: boolean
   /** Whether only the paths a line reaches are judged, and not what its names run */
   readonly isPathsOnly?: boolean
+  /** Whether a line stands for the reading of files that a list names, whose own list is then not read once more */
+  readonly isListRead?: boolean
   /** The files of a ticket session's worktree that it may not write */
   readonly project?: ProjectFiles
 }
@@ -384,15 +387,8 @@ function bashReason(source: string, commands: readonly (PlacedCommand & ShownCom
     if ((isStartedByOption ? judgedIn : inTurn ?? [cwd, ...every]).some((folder) => unpacksIntoStore(unpacked, p, folder, reassigned)) || above.some((folder) => unpacksIntoStore(unpacked.filter(({ place }) => place !== '.'), p, folder, reassigned))) return "it writes in a folder of the harness by a tool that takes the names of the files from an archive, a patch, a commit or what it downloads: to write elsewhere, name that folder first with the tool's own option, or go there with `cd` and join every part of the line with `&&`"
     if (scope.refusesUnknownTargets === true && command.isGiven !== true && judgedIn.some((folder) => writesStore(command, written, p, folder, true, reassigned, filled))) return 'it writes to a path that a variable or a substitution decides, which can be any file: write the path out'
   }
-  return composeReason(commands, composeFolders, (text) => judged({ tool_name: 'Bash', cwd: '/', tool_input: { command: text } }, p, scope), undefined, source)
-}
-
-/** Why a file tool is refused on account of a key folder, or null: a path in one, as written and as the file it really is, or a search that prints what is in the files below a folder that holds one. */
-function keysFileReason(input: Record<string, unknown>, scope: GuardScope): string | null {
-  const dirs = (scope.keys?.dirs ?? []).flatMap((dir) => [dir, canonical(dir)])
-  const isInKeys = (path: string): boolean => targetsOf(path).some((target) => dirs.some((dir) => isInsideOnDisk(target, dir)))
-  const holdsKeys = (path: string): boolean => targetsOf(path).some((target) => dirs.some((dir) => target === '/' || isInsideOnDisk(dir, target)))
-  return filesOf(input).some(isInKeys) || foldersPrintedFrom(input).some((path) => isInKeys(path) || holdsKeys(path)) ? KEY_REASON : null
+  const judge = (line: string, folder = '/', isReading = false): string | null => judged({ tool_name: 'Bash', cwd: folder, tool_input: { command: line } }, p, isReading ? { ...scope, isListRead: true } : scope)
+  return composeReason(commands, composeFolders, (text) => judge(text), undefined, source) ?? (scope.isListRead === true ? null : listedReason(commands, composeFolders, judge))
 }
 
 /** The reason a tool call is refused, or null when it is not. */
@@ -408,9 +404,9 @@ function judged(input: Record<string, unknown>, p: Paths, scope: GuardScope): st
     const files = filesOf(input)
     if (scope.project !== undefined && files.some(projectTarget(scope.project, p, null).isWord)) return PROJECT_REASON
     if (scope.isStoreGuarded && files.some((path) => isProtected(path, p))) return "it writes the harness's configuration or its message store"
-    return keysFileReason(input, scope)
+    return keysFileReason(input, scope.keys)
   }
-  if (READ_TOOLS.has(tool)) return keysFileReason(input, scope)
+  if (READ_TOOLS.has(tool)) return keysFileReason(input, scope.keys)
   const command = commandOfCall(input)
   const hookCwd = typeof input.cwd === 'string' && input.cwd.startsWith('/') ? resolve(input.cwd) : null
   if (command === null) return null

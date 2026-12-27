@@ -21,6 +21,8 @@ import { isSubstituted, type SimpleCommand } from './shell-words.ts'
 import { foldersUnpacked } from './unpacks.ts'
 import { isSetting, isSetToPath, runsItsEnvironment, runsNoText } from './text-only.ts'
 import { toolOf } from './tool-names.ts'
+import { canonical, targetsOf } from './real-paths.ts'
+import { filesOf, foldersPrintedFrom } from './tool-paths.ts'
 import { isHomeOrAbove, isWidePattern, type WrittenPart } from './written-part.ts'
 
 /** What the guard needs of the file system and of the `agency` command line, which self-guard.ts has. */
@@ -212,4 +214,12 @@ export function keysReason(command: SimpleCommand, words: readonly string[], sco
   const sought = new Set(noFolderPlaces(name, rest))
   const isReadAs = (reading: Reading): boolean => [false, true].some((isSought) => isReached(written.filter((_word, index) => index !== at && sought.has(index) === isSought && readingAt[index] === reading), true, reading, isSought))
   return isReadAs('pattern') || isReadAs('quoted') || isReadAs('text') || (place !== null && isReached([place], false, 'pattern', false)) ? KEY_REASON : null
+}
+
+/** Why a file tool is refused on account of a key folder, or null: a path in one, as written and as the file it really is, or a search that prints what is in the files below a folder that holds one. */
+export function keysFileReason(input: Record<string, unknown>, keys: KeyScope | null | undefined): string | null {
+  const dirs = (keys?.dirs ?? []).flatMap((dir) => [dir, canonical(dir)])
+  const isInKeys = (path: string): boolean => targetsOf(path).some((target) => dirs.some((dir) => isInsideOnDisk(target, dir)))
+  const holdsKeys = (path: string): boolean => targetsOf(path).some((target) => dirs.some((dir) => target === '/' || isInsideOnDisk(dir, target)))
+  return filesOf(input).some(isInKeys) || foldersPrintedFrom(input).some((path) => isInKeys(path) || holdsKeys(path)) ? KEY_REASON : null
 }
