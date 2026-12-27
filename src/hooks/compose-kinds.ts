@@ -1,4 +1,9 @@
+import { optionOf } from './compose-words.ts'
 import { toolOf } from './tool-names.ts'
+
+/** The letters of the options that take a value, in front of the subcommand of a container program, and the one among those of `bake` that names a file. */
+export const GLOBAL_LETTERS = 'Hcl'
+const BAKE_LETTER = 'f'
 
 /** The commands of a container program that read files of their own, other than `compose`: a pod that `podman` plays, and the targets that `buildx` bakes. */
 
@@ -39,7 +44,8 @@ export function kindOf(rest: readonly string[]): { readonly kind: 'kube' | 'bake
   const places: number[] = []
   for (let at = 1; at < rest.length && places.length < 2; at += 1) {
     const word = rest[at] as string
-    if (GLOBAL_VALUED.has(word)) at += 1
+    const { name: option, value } = optionOf(word, GLOBAL_LETTERS)
+    if (GLOBAL_VALUED.has(option) && value === null) at += 1
     else if (!word.startsWith('-')) places.push(at)
   }
   const [first, second] = places.map((place) => rest[place] as string)
@@ -80,11 +86,9 @@ function bakeGiven(words: readonly string[], from: number): Given {
   const texts: string[] = []
   for (let at = from; at < words.length; at += 1) {
     const word = words[at] as string
-    const joined = /^(--[\w-]+|-[a-zA-Z])=(.*)$/s.exec(word)
-    const name = joined?.[1] ?? word
-    const value = joined === null ? words[at + 1] ?? '' : joined[2] as string
+    const { name, value: joined } = optionOf(word, BAKE_LETTER)
+    const value = joined ?? words[at + 1] ?? ''
     if (name === '-f' || name === '--file') files.push(withoutCwdScheme(value))
-    else if (/^-f[^-=]/.test(word)) files.push(withoutCwdScheme(word.slice(2)))
     else if (name === '--set') texts.push(...setText(value))
   }
   return { kind: 'bake', files, texts, contexts: [], isBuild: false }

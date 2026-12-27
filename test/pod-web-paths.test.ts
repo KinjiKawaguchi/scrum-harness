@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
-import { withoutWebPaths, withoutWebPathsOfInput } from '../src/hooks/pod-web-paths.ts'
+import { withoutWebPaths } from '../src/hooks/pod-web-paths.ts'
 import { selfGuardReason } from '../src/hooks/self-guard.ts'
 import { paths } from '../src/store.ts'
 
@@ -100,7 +100,9 @@ describe('a path that a file of pods has for a web request', () => {
 
   it('is no folder of the machine in a pod that is written as json', () => {
     const json = { apiVersion: 'v1', kind: 'Pod', spec: { containers: [{ name: 'c', image: 'x', livenessProbe: { httpGet: { path: '/', port: 80 } }, readinessProbe: { httpGet: { port: 80, path: '/' } } }] } }
-    for (const text of [JSON.stringify(json), JSON.stringify(json, null, 2)]) assert.equal(isRefused(`podman kube play ${fileOf(text, 'json')}`), false, text)
+    for (const text of [JSON.stringify(json), JSON.stringify(json, null, 2)]) {
+      for (const by of ['', '- < ']) assert.equal(isRefused(`podman kube play ${by}${fileOf(text, 'json')}`), false, `${by}${text}`)
+    }
   })
 
   it('is no folder of the machine in the rules of an ingress', () => {
@@ -170,11 +172,6 @@ describe('the text of a file of pods without the paths of requests', () => {
     assert.equal(withoutWebPaths('httpGet:\n  path: / # note\n  port: 80\nhostPath:\n  path: /\n'), 'httpGet:\n  path: # note\n  port: 80\nhostPath:\n  path: /\n')
     assert.equal(withoutWebPaths('{"httpGet": {"port": 80, "path": "/"}, "hostPath": {"path": "/"}}'), '{"httpGet": {"port": 80, "path": }, "hostPath": {"path": "/"}}')
     for (const text of ['', '\n', '# httpGet: {path: /}\n', 'paths: [/]\n', 'httpGet:\n  path: a\n', ...MOUNTS.map(([, lines]) => volume(lines))]) assert.equal(withoutWebPaths(text), text, text)
-  })
-
-  it('keeps the first line of what is read from the input', () => {
-    for (const text of ['{"httpGet": {"path": "/"}}', 'httpGet:\n  path: /\n', 'httpGet: {\n  path: /}\n', 'paths:\n- path: /\n', '']) assert.equal(withoutWebPathsOfInput(text), text, text)
-    assert.equal(withoutWebPathsOfInput('x:\n  httpGet:\n    path: /\ny: {httpGet: {path: /}}'), 'x:\n  httpGet:\n    path:\ny: {httpGet: {path: }}')
   })
 
   it('is made in little time from a long file', () => {

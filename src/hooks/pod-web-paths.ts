@@ -59,9 +59,3 @@ const FLOW = new RegExp(`#[^\\n]*|((?<![\\w.-])(["']?)httpGet\\2${GAP}:${GAP}\\{
 
 /** The text of a file of pods without the paths of the web requests in it. The text is that of the file, with nothing in it that a shell is still to replace. */
 export const withoutWebPaths = (text: string): string => withoutBlockPaths(text).replace(FLOW, (whole, front: string | undefined) => front ?? whole)
-
-/**
- * The same for a text that a program reads from its input. The shell may put another text in front of it there (zsh joins all that a command is given, and what a pipe brings), so that its first line is
- * the end of a line of that one: the first line stays as it is.
- */
-export const withoutWebPathsOfInput = (text: string): string => text.replace(/\n[\s\S]*/, withoutWebPaths)

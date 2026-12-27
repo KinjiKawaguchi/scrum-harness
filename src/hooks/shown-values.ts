@@ -225,7 +225,14 @@ function withPrintedText(commands: readonly SimpleCommand[]): readonly (readonly
     const printed: string[] = []
     if ([...command.words, ...command.redirects, ...(command.inputs ?? [])].some((word) => word.includes(MARK))) {
       const inside: SimpleCommand[] = []
-      for (let before = at - 1; before >= 0 && isBelow(scopeOf(commands[before]), scopeOf(command)); before -= 1) inside.push(...(shown[before] as readonly SimpleCommand[]))
+      const scope = scopeOf(command)
+      // All words of a list stand behind the commands that it was cut into, each with its substitutions in front.
+      const isOfList = (one: readonly string[]): boolean => command.fills !== undefined && one.at(-1) === scope.at(-1)
+      for (let before = at - 1; before >= 0; before -= 1) {
+        const of = scopeOf(commands[before])
+        if (isBelow(of, scope)) inside.push(...(shown[before] as readonly SimpleCommand[]))
+        else if (!isOfList(of)) break
+      }
       printed.push(...inside.flatMap(printedBy))
       // `$(cd dir && pwd)` prints the folder it goes to.
       if (inside.some(({ words }) => words.includes('pwd'))) printed.push(...inside.filter(({ words }) => words.includes('cd')).flatMap(({ words }) => withoutOptions(words.slice(words.indexOf('cd') + 1))))
@@ -246,6 +253,47 @@ function textsSet(name: string, isAdded: boolean, text: string, values: Values):
 }
 
 const LOOPS = new Set(['for', 'foreach', 'select'])
+
+/**
+ * The variables of a loop, and where their values stand: `words` behind `in`, or `isGrouped` for a list in parentheses, which is a group of its own behind the command (the reader
+ * leaves `()` for it in the words). zsh takes several variables. The first word behind the loop's is one of them, whatever it is (`for in in a`).
+ */
+function headOfLoop(words: readonly string[]): { readonly names: readonly string[]; readonly words: readonly string[]; readonly isGrouped: boolean } | null {
+  const loop = words.findIndex((word) => LOOPS.has(word))
+  if (loop === -1 || words[loop + 1] === undefined) return null
+  const end = words.findIndex((word, at) => at > loop + 1 && (word === 'in' || word === '()'))
+  const names = words.slice(loop + 1, end === -1 ? words.length : end)
+  return { names, words: words[end] === 'in' ? words.slice(end + 1) : [], isGrouped: words[end] === '()' }
+}
+
+/** The commands of the group that stands behind the command at `at`, whose words are those of a list, or none: its lines are commands of the group, as are those of a group in it (a pattern of zsh), and not what a substitution in it runs. What the reader adds for all of the list says its words again. */
+function groupBehind(commands: readonly (readonly SimpleCommand[])[], at: number): readonly SimpleCommand[] {
+  const outer = scopeOf(commands[at]?.[0])
+  const next = scopeOf(commands[at + 1]?.[0])
+  const group = next.slice(0, outer.length + 1)
+  if (!isBelow(next, outer) || group.at(-1)?.endsWith('g') !== true) return []
+  const behind = commands.slice(at + 1)
+  const end = behind.findIndex(([one]) => !group.every((part, place) => scopeOf(one)[place] === part))
+  return (end === -1 ? behind : behind.slice(0, end)).filter(([one]) => one?.fills === undefined && scopeOf(one).slice(group.length).every((part) => part.endsWith('g'))).flat()
+}
+
+/** A word that stays one word, whatever the shell does with it. */
+const isOneWord = (word: string): boolean => !/[$`*?[\](){}~^#]/.test(word)
+
+/** Whether a substitution stands in the words of a loop at `at`, whose list stands behind that command (`isBehind`: a group, or `in` on its own line) or in it. What it prints may stand in the list as one word, which the shell cuts into several, or drops. */
+function hasPrintedWords(commands: readonly (readonly SimpleCommand[])[], at: number, isBehind: boolean): boolean {
+  const outer = scopeOf(commands[at]?.[0])
+  // The reader puts the commands of a substitution in front of the command that they stand in.
+  const near = isBehind ? commands.slice(at + 1) : commands.slice(0, at).reverse()
+  const end = near.findIndex(([one]) => !isBelow(scopeOf(one), outer))
+  return (end === -1 ? near : near.slice(0, end)).some(([one]) => scopeOf(one).slice(outer.length).some((part) => !part.endsWith('g')))
+}
+
+/** What each variable of a loop gets of the list: with several of them every word in turn, or any word where the list may become more words or fewer, or where the reader has other words than the shell (`isCut`). */
+function sharesOf(names: readonly string[], list: readonly string[], isCut: boolean): readonly (readonly string[])[] {
+  const isByPlace = !isCut && list.every(isOneWord) && names.every((name) => /^\w+$/.test(name))
+  return names.map((_, place) => (isByPlace ? list.filter((_, at) => at % names.length === place) : list))
+}
 /** What `read` may take for the end of a field: spaces, and the signs that lines set `IFS` to. */
 const BETWEEN_FIELDS = /[\s:,;|=]+/
 const READS = new Set(['read', 'mapfile', 'readarray'])
@@ -269,11 +317,20 @@ function valuesSet(commands: readonly (readonly SimpleCommand[])[], functions: R
       if (name !== undefined) add(name, textsSet(name, appends === '+', text as string, values))
       for (const [, defaulted, text] of word.matchAll(DEFAULT)) add(defaulted as string, [text as string])
     }
-    const loop = words.findIndex((word) => LOOPS.has(word))
-    if (loop !== -1 && words[loop + 2] === 'in') add(words[loop + 1] as string, words.slice(loop + 3))
-    // The words of a list (`x=(…)`, and in zsh `for x (…)`) are a group of their own behind the command.
-    const listed = /^([A-Za-z_]\w*)\+?=$/.exec(words.at(-1) ?? '')?.[1] ?? (loop !== -1 && words.length === loop + 2 ? words[loop + 1] : undefined)
-    if (listed !== undefined && scopeOf(commands[at + 1]?.[0]).at(-1)?.endsWith('g') === true) add(listed, (commands[at + 1] as readonly SimpleCommand[]).flatMap((one) => one.words.map((word) => word.replace(/^\[[^\]]*\]=/, ''))))
+    const head = headOfLoop(words)
+    if (head !== null) {
+      // `in` may stand on a line of its own, where the reader starts another command.
+      const next = (commands.slice(at + 1).find(([one]) => !isBelow(scopeOf(one), scopeOf(command))) ?? []).filter((one) => one.words[0] === 'in').flatMap((one) => one.words.slice(1))
+      const group = head.isGrouped ? groupBehind(commands, at) : []
+      const list = head.isGrouped ? group.flatMap((one) => one.words) : head.words.length > 0 ? head.words : next
+      // The reader cuts a word at a group in it (`(a|b)/c`).
+      const isCut = group.some((one) => scopeOf(one).length > scopeOf(command).length + 1) || hasPrintedWords(commands, at, head.isGrouped || head.words.length === 0)
+      const shares = sharesOf(head.names, list, isCut)
+      head.names.forEach((one, place) => add(one, shares[place] as readonly string[]))
+    }
+    // The words of a list (`x=(…)`) are a group of their own behind the command.
+    const assigned = /^([A-Za-z_]\w*)\+?=$/.exec(words.at(-1) ?? '')?.[1]
+    if (assigned !== undefined) add(assigned, groupBehind(commands, at).flatMap((one) => one.words).map((word) => word.replace(/^\[[^\]]*\]=/, '')))
     const run = effective(words)
     const name = basename(run[0] ?? '')
     if (name === 'set') setsPlaces(withoutOptions(run.slice(1)), 1)

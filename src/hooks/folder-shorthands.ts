@@ -78,12 +78,12 @@ const withPlaces = (words: readonly string[]): readonly string[] => {
   return words.some((word) => nameOf(word) === 'cd') ? words.map((word) => (/^[+-]\d+$/.test(word) ? `~${word}` : word)) : words
 }
 
-/** Whether a command is the front of a list of folders for the stack (`dirstack=(…)`), which the reader gives as the command after it. */
-const isStackBefore = (before: SimpleCommand | undefined): boolean => /^dirstack\+?=$/.test(before?.words.at(-1) ?? '')
+/** Whether the words of a command are a list of folders for the stack (`dirstack=(…)`): the reader gives the list as the command after its name, and all of it once more where it was cut. */
+const fillsStack = ({ fills }: SimpleCommand, before: SimpleCommand | undefined): boolean => fills === 'dirstack' || /^dirstack\+?=$/.test(before?.words.at(-1) ?? '')
 
 /** The folders that a command puts in the place of the ones the shell remembers: a value of the variables (`OLDPWD=dir`), and the folders of a stack (`dirs dir`, `dirstack=(dir)`). */
 function foldersSet(command: SimpleCommand, before: SimpleCommand | undefined): readonly string[] {
-  if (command.words[0] === 'dirs' || isStackBefore(before)) return command.words.filter((word) => word !== 'dirs' && !/^[+-]/.test(word))
+  if (command.words[0] === 'dirs' || fillsStack(command, before)) return command.words.filter((word) => word !== 'dirs' && !/^[+-]/.test(word))
   return command.words.flatMap((word) => /^(?:PWD|OLDPWD|DIRSTACK|dirstack)(?:\[[^\]]*\])?\+?=(.+)$/s.exec(word)?.[1] ?? [])
 }
 
@@ -102,7 +102,7 @@ function withFoldersWritten(commands: readonly SimpleCommand[]): readonly Placed
   })
   if (!hasOne) return null
   // The reader gives the folders of `dirstack=(…)` a scope of their own, and they are set for the shell around it.
-  return written.flatMap((command, at) => [command, ...foldersSet(command, written[at - 1]).map((folder): PlacedCommand => ({ words: ['cd', folder], redirects: [], scope: isStackBefore(written[at - 1]) ? (command.scope ?? []).slice(0, -1) : (command.scope ?? []) }))])
+  return written.flatMap((command, at) => [command, ...foldersSet(command, written[at - 1]).map((folder): PlacedCommand => ({ words: ['cd', folder], redirects: [], scope: fillsStack(command, written[at - 1]) ? (command.scope ?? []).slice(0, -1) : (command.scope ?? []) }))])
 }
 
 /** The first reason that a reading of the line gives: the line as it is written, and with the shorthands for a folder written out. Either of them can refuse it. */

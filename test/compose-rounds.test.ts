@@ -55,6 +55,9 @@ describe('the judging that is made again where a file uses variables that were l
     assert.equal(judged('export A=1; unset A; docker compose -f v.yaml up').reads, BASE)
   })
   it('judges the variables of a text that the line gives a command in a here-string', () => {
+    // Such a text is no file, so fewer are read than for one that `-f` names.
+    const BASE = judged("docker compose -f - up <<< '{services: {app: {build: sub}}}'").reads
+    assert.ok(BASE > 0)
     assert.equal(judged("export SRC=sub; true && export SRC=sub2; docker compose -f - up <<< '{services: {app: {build: ${SRC}}}}'").reads, 3 * BASE)
     assert.equal(judged("export SRC=sub; docker compose -f - up <<< '{services: {app: {build: ${SRC}}}}'").reads, 2 * BASE)
   })
