@@ -250,6 +250,18 @@ describe('a file of the store goes only to a program that is known to read it', 
     through(['export LC_ALL=C; cat FILE', 'FOO=1; cat FILE', 'export FOO; cat FILE', 'declare FOO=1; cat FILE', 'set -e; FOO=1; cat FILE', 'export FOO=1; cat /tmp/x', 'export SCRUM_STATE_DIR=/tmp/y; cat FILE'])
   })
 
+  it('takes each way of a shell to export for an export', () => {
+    stopped(['setopt allexport; FOO=1; cat FILE', 'setopt ALL_EXPORT; FOO=1; cat FILE', 'setopt -a; FOO=1; cat FILE', 'set -o all_export; FOO=1; cat FILE', 'integer -x FOO=1; cat FILE', 'local -x FOO=1; cat FILE', 'float -x FOO=1; cat FILE', 'readonly -x FOO=1; cat FILE'])
+    stopped(['read FOO <<<1; export FOO; cat FILE', 'printf -v FOO 1; export FOO; cat FILE', 'mapfile FOO </dev/null; export FOO; cat FILE', 'for FOO in 1; do export FOO; cat FILE; done', 'export $X; cat FILE', 'export "$X"=1; cat FILE', 'declare -x "${X}"; cat FILE'])
+    stopped(['readarray FOO </dev/null; export FOO; cat FILE', 'getopts a FOO; export FOO; cat FILE', 'select FOO in 1; do export FOO; cat FILE; done'])
+    through(['setopt noallexport; FOO=1; cat FILE', 'setopt extendedglob; FOO=1; cat FILE', 'integer FOO=1; cat FILE', 'local -x LC_ALL=C; cat FILE', 'read LC_ALL; export LC_ALL; cat FILE', 'read FOO <<<1; cat FILE', 'echo FOO; export FOO; cat FILE', 'export LC_ALL=$x; cat FILE'])
+  })
+
+  it('judges what find hands to a command with the names in the place of a pattern', () => {
+    stopped(['find /tmp/x -exec ted STORE/* +', 'find /tmp/x -name a -exec ted STORE/conf* \\;', 'find /tmp/x -execdir ted STORE/talk/* \\;'])
+    through(["find /tmp/x -exec ted 'STORE/*' +", 'find /tmp/x -exec cat STORE/* +', 'find /tmp/x -newer STORE/* -print', 'find /tmp/x -exec ted /tmp/y/* +', "find /tmp/x -newer FILE -exec ted 'STORE/*' +"])
+  })
+
   it('reads git config only where what reads stands in front of its key', () => {
     through(['git -C STORE/talk config --get a.b', 'git -C STORE/talk config -l', 'git -C STORE/talk config -zl', 'git -C STORE/talk config get a.b', 'git -C STORE/talk config list'])
     stopped(['git config -zf FILE a.b get', 'git config -f FILE a.b list', 'git -C STORE/talk config a.b -l'])
