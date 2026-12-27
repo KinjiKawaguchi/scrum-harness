@@ -57,6 +57,9 @@ function formats(rest: readonly string[], isStore: (word: string) => boolean): b
 
 export type Code = { readonly heredocs: readonly string[]; /** The words of the line that the shell puts a value in. */ readonly filled: ReadonlySet<string>; readonly isStore: (word: string) => boolean }
 
+/** Node runs what a path it loads holds, unless that is a `.json`: code that the line does not show. */
+const LOADS_A_PATH = /\b(?:require|import|from)\b\s*\(?\s*(['"`])[./](?:(?!\1).)*(?<!\.json)\1/
+
 export function interpreterReads(name: string, rest: readonly string[], { heredocs, filled, isStore }: Code): boolean {
   const interpreter = interpreterOf(name)
   if (interpreter === undefined) return false
@@ -76,5 +79,5 @@ export function interpreterReads(name: string, rest: readonly string[], { heredo
   // A value that the shell puts into the code is code that the line does not show.
   if (shown.some((one) => filled.has(one)) || (isFromInput && heredocs.some((one) => /\$[A-Za-z_{(]/.test(one)))) return false
   const code = isFromInput ? heredocs : shown
-  return areArguments(isFromInput ? rest.slice(at + 1) : after) && code.every((one) => isMerelyRead(one, [name]))
+  return areArguments(isFromInput ? rest.slice(at + 1) : after) && code.every((one) => isMerelyRead(one, [name]) && !LOADS_A_PATH.test(one))
 }

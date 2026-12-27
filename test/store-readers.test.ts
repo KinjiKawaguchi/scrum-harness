@@ -29,9 +29,17 @@ describe('a file of the store goes only to a program that is known to read it', 
     for (const line of lines) assert.notEqual(reasonOf(line), null, line)
   }
 
-  it('counts a file of the store that the line names, and not a folder or a pattern that only holds the store', () => {
-    through(['ted STORE', 'ted STORE/', 'ted STORE/*', 'ted STORE/config.jso?'])
-    through(['ted .', 'ted *', 'x * d*', 'function f { :; }'], p.dir)
+  it('takes a word with `{=` behind parallel, and node code that loads a path, for more than reading', () => {
+    stopped(["parallel cat '{= s/a/b/ =}' ::: FILE", `node -e 'require("./x.js")' FILE`, `node -p 'require("../x")' FILE`, `node -e 'import("/tmp/x.mjs")' FILE`])
+    through(['parallel cat ::: FILE', `node -e 'require("fs").readFileSync(process.argv[1])' FILE`, `node -p 'require("./package.json").name' FILE`, `node -e 'require("node:path")' FILE`])
+  })
+
+  it('counts a file of the store that the line names, also by a pattern behind its folder, and not the folder alone', () => {
+    through(['ted STORE', 'ted STORE/', 'rclone copy STORE r:', 'for f in STORE; do ted $f; done', 'ted --dir=STORE'])
+    refused(['ted STORE/*', "ted 'STORE/*' STORE/*", "env -S 'ted STORE/*'",'ted STORE/config.jso?','ted STORE/conf*', 'for f in STORE/*; do ted $f; done', 'for f in STORE/*; do ted "$f"; done', 'cd STORE && for f in *; do ted $f; done'])
+    through(['for f in STORE/*; do cat "$f"; done', 'ted STORE/cache/*', 'ted /tmp/*', 'ted ./*', 'rsync -a --exclude "/*" /tmp/a/ /tmp/b/', 'ls STORE/*'])
+    refused(['ted *', 'x * d*'], p.dir)
+    through(['function f { :; }', 'ted .', 'ted cache', 'cat *', "ted '*'"], p.dir)
     through([`ted ${basename(p.dir)}`, 'ted *'], dirname(p.dir))
     refused(['ted STORE/talk', 'ted STORE/talk/*', 'ted STORE/{config.json,x}', 'ted FILE(N)', 'ted STORE/talk/$x', 'ted "$d/config.json"', `ted ${p.shellPatterns}`, 'SCRUM_STATE_DIR=/tmp/y ted "$SCRUM_STATE_DIR/talk/x"'])
     refused(['ted *', 'ted 1.json'], join(p.dir, 'talk', 'messages'))
@@ -219,6 +227,29 @@ describe('a file of the store goes only to a program that is known to read it', 
     through(['find /tmp/x -exec ted {} +', 'find STORE -maxdepth 1', 'find STORE -newer /tmp/x -print', 'find STORE -fprint /tmp/out'])
   })
 
+  it('does not let find put a name inside the code of an interpreter over the store', () => {
+    for (const root of ['STORE', 'STORE/cache']) {
+      stopped([`find ${root} -exec sh -c 'ted {}' \\;`, `find ${root} -name x -exec bash -c "cat {}" \\;`, `find ${root} -execdir /bin/sh -c 'ted {}' \\;`, `find ${root} -exec python3 -c 'print(1)  # {}' \\;`])
+      stopped([`find ${root} -name x -fprint FILE`])
+      through([`find ${root} -exec grep -e 'a{}' {} \\;`])
+    }
+    // A file of the store that a test of `find` names is not what the command is handed.
+    through(['find /tmp/x -exec sh -c \'cat {}\' \\;', 'find /tmp/x -newer FILE -exec sh -c \'echo {}\' \\;'])
+  })
+
+  it('takes a folder that a pattern leads find to for the store\'s', () => {
+    const above = dirname(p.dir)
+    const pattern = `${basename(p.dir).slice(0, -1)}*`
+    refused([`find ${join(above, pattern)} -exec ted {} +`])
+    refused([`find ${pattern} -exec ted {} +`], above)
+    through([`find ${join(above, pattern)} -exec cat {} +`, `find /tmp/${pattern} -exec ted {} +`])
+  })
+
+  it('judges a reader by the list behind a setting that the line exports, too', () => {
+    stopped(['export FOO=1; cat FILE', 'declare -x FOO=1; cat FILE', 'typeset -gx FOO=1; cat FILE', 'set -a; FOO=1; cat FILE', 'set -o allexport; FOO=1; cat FILE', 'FOO=1; export FOO; cat FILE', 'export FOO=1 && grep a FILE'])
+    through(['export LC_ALL=C; cat FILE', 'FOO=1; cat FILE', 'export FOO; cat FILE', 'declare FOO=1; cat FILE', 'set -e; FOO=1; cat FILE', 'export FOO=1; cat /tmp/x', 'export SCRUM_STATE_DIR=/tmp/y; cat FILE'])
+  })
+
   it('reads git config only where what reads stands in front of its key', () => {
     through(['git -C STORE/talk config --get a.b', 'git -C STORE/talk config -l', 'git -C STORE/talk config -zl', 'git -C STORE/talk config get a.b', 'git -C STORE/talk config list'])
     stopped(['git config -zf FILE a.b get', 'git config -f FILE a.b list', 'git -C STORE/talk config a.b -l'])
@@ -283,11 +314,24 @@ describe('the list of readers holds by itself, where the rules in front of it wo
   const refuses = (line: string, isStore: (word: string) => boolean = (word) => word === 'S'): boolean => {
     const [command] = simpleCommands(line)
     assert.ok(command, line)
-    return givesStoreToOtherProgram(command, command.words, { isStore, isStoreFolder: () => false, isOther: () => false, filled: new Set() })
+    return givesStoreToOtherProgram(command, command.words, { isStore, isStoreFolder: () => false, isStoreHanded: () => false, isSetEarlier: false, isOther: () => false, filled: new Set() })
   }
   const refused = (lines: readonly string[]): void => {
     for (const line of lines) assert.equal(refuses(line), true, line)
   }
+
+  it('counts a pattern that is no word of the command as one that the shell may expand', () => {
+    const [command] = simpleCommands('env -S "ted s/*"')
+    assert.ok(command)
+    const line = { isStore: () => false, isStoreFolder: () => false, isStoreHanded: (word: string) => word === 's/*', isSetEarlier: false, isOther: () => false, filled: new Set<string>() }
+    assert.equal(givesStoreToOtherProgram(command, ['ted', 's/*'], line), true)
+  })
+
+  it('takes a path that stands behind a sign, behind flags or with a `=` in a word of options', () => {
+    const name = `${'n'.repeat(80)}/x`
+    for (const [word, path] of [['-#o/s', '/s'], ['-s#o/s', '/s'], [`-ab${name}`, name], ['-odir=a/x', 'dir=a/x'], [`-abcdefo${name}`, name]] as const) assert.equal(refuses(`ted ${word}`, (one) => one === path), true, word)
+    for (const word of ['-abc', '-o=x', '--x-y', '-#', '-o']) assert.equal(refuses(`ted ${word}`, (one) => one === '/s'), false, word)
+  })
   const through = (lines: readonly string[]): void => {
     for (const line of lines) assert.equal(refuses(line), false, line)
   }

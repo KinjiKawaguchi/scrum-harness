@@ -119,9 +119,35 @@ function isProtectedPath(path: string, p: Paths, cwd: string | null): boolean {
 export const storeFileIn = (p: Paths, cwd: string | null, reassigned: ReadonlySet<string>): IsStoreFile => (word) =>
   [reassigned, NONE].some((set) => isStoreWord(expanded(word, p, cwd, set), cwd === UNTRACED ? null : cwd, { files: [resolve(configPath(p.dir)), p.shellPatterns], folders: storeFolders(p), isNamed: (path) => namesStoreFile(path) || (cwd === UNTRACED && path.split('/').some((segment) => isOneOnDisk(segment, CONFIGURATION_FILES))), isNamedInParts: namesProtected }))
 
-/** Whether a word names the state folder itself or a folder in it, where the folder that the line stands in is known. */
+/** A sign by which the shell looks names up on the disk. Braces are spelled out wherever a word is judged. */
+const WILDCARD = /[*?[]/
+
+/** Whether a word is the state folder, in the meaning of `folders` (the folder and what is in it) or `files` (the folder alone). */
+const isStateFolder = (path: string, cwd: string | null, as: { readonly files: readonly string[]; readonly folders: readonly string[] }): boolean =>
+  isStoreWord(path, cwd === UNTRACED ? null : cwd, { ...as, isNamed: () => false, isNamedInParts: () => false })
+
+/** Whether the shell may put the state folder, or a file of the store, in the place of a pattern. */
+function mayFindStore(path: string, p: Paths, cwd: string | null): boolean {
+  const targets = [p.dir, configPath(p.dir), p.shellPatterns, ...storeFolders(p)]
+  return WILDCARD.test(path) && patternReachesFrom(path, cwd, [...targets, ...targets.map(canonical)], storeFolders(p))
+}
+
+/** Whether a folder that `find` starts in is the state folder or one in it, written out or by a pattern. */
 export const storeFolderIn = (p: Paths, cwd: string | null, reassigned: ReadonlySet<string>): IsStoreFile => (word) =>
-  [reassigned, NONE].some((set) => isStoreWord(expanded(word, p, cwd, set), cwd === UNTRACED ? null : cwd, { files: [], folders: [p.dir], isNamed: () => false, isNamedInParts: () => false }))
+  [reassigned, NONE].some((set) => {
+    const path = expanded(word, p, cwd, set)
+    return isStateFolder(path, cwd, { files: [], folders: [p.dir] }) || mayFindStore(path, p, cwd)
+  })
+
+/** Whether a word is a pattern written behind the state folder which the shell may put a file of the store in the place of. */
+export const storeHandedBy = (p: Paths, cwd: string | null, reassigned: ReadonlySet<string>): IsStoreFile => (word) =>
+  [reassigned, NONE].some((set) => {
+    const path = expanded(word, p, cwd, set)
+    const parts = path.split('/')
+    const first = parts.findIndex((part) => WILDCARD.test(part))
+    const front = parts.slice(0, first).join('/') || (path.startsWith('/') ? '/' : '.')
+    return first !== -1 && isStateFolder(front, cwd, { files: [p.dir], folders: [] }) && mayFindStore(path, p, cwd)
+  })
 
 /**
  * The words that a word stands for when it has a brace that is not closed in it (the reader cuts a word at a group in parentheses, so that what the braces held after it is not in the word):
@@ -142,6 +168,11 @@ function openBraceWords(word: string): readonly string[] {
 
 /** Whether a name with a pattern in it (a wildcard, a class, braces, a group in parentheses that the reader writes as `()`) may be a guarded file: it is judged where the working folder is known, as the path it makes. */
 function patternIsGuarded(path: string, p: Paths, cwd: string | null): boolean {
+  return patternReachesFrom(path, cwd, guardedTargets(p), storeFolders(p))
+}
+
+/** The same for guarded paths that are given: a pattern that matches one of `targets` or a folder above it, or that leads into one of `stores`. */
+function patternReachesFrom(path: string, cwd: string | null, targets: readonly string[], stores: readonly string[]): boolean {
   if (path.startsWith('-')) return false
   const folder = cwd === UNTRACED ? null : cwd
   // The braces come first, as in the shell: each word they make is a path of its own, absolute or not. The folders written out in front of the first pattern are the ones they really are.
@@ -155,7 +186,7 @@ function patternIsGuarded(path: string, p: Paths, cwd: string | null): boolean {
     })
   }
   const words = bracesExpanded(path).flatMap(openBraceWords)
-  return words.length >= MOST_WORDS || words.flatMap(absolute).some((one) => patternReaches(one, guardedTargets(p), storeFolders(p).flatMap((store) => [store, canonical(store)])))
+  return words.length >= MOST_WORDS || words.flatMap(absolute).some((one) => patternReaches(one, targets, stores.flatMap((store) => [store, canonical(store)])))
 }
 
 /** Whether a path names the guard's own files by the names they have in any folder: the store's names and the file of patterns. */
