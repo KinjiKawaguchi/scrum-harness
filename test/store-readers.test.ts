@@ -208,6 +208,17 @@ describe('a file of the store goes only to a program that is known to read it', 
     stopped(['GIT_EXTERNAL_DIFF=x git diff --no-index FILE /tmp/x', 'LESSOPEN=x less FILE', 'LD_PRELOAD=x cat FILE', 'PYTHONPATH=x python3 -m json.tool FILE'])
   })
 
+  it('lets find run only a program that reads over the store\'s own folder and the folders in it', () => {
+    for (const root of ['STORE', 'STORE/', 'STORE/cache']) {
+      for (const action of ['-exec', '-execdir', '-ok', '-okdir']) {
+        stopped([`find ${root} ${action} ted {} \\;`, `find ${root} -name x ${action} ted {} +`])
+        through([`find ${root} ${action} cat {} \\;`, `find ${root} -name x ${action} grep -l a {} +`])
+      }
+    }
+    refused(['find STORE -exec ted {} +', 'find /tmp/x STORE -exec ted {} +', 'cd STORE && find . -exec ted {} +', 'find STORE -exec env ted {} \\;', 'gfind STORE -exec ted {} +'])
+    through(['find /tmp/x -exec ted {} +', 'find STORE -maxdepth 1', 'find STORE -newer /tmp/x -print', 'find STORE -fprint /tmp/out'])
+  })
+
   it('reads git config only where what reads stands in front of its key', () => {
     through(['git -C STORE/talk config --get a.b', 'git -C STORE/talk config -l', 'git -C STORE/talk config -zl', 'git -C STORE/talk config get a.b', 'git -C STORE/talk config list'])
     stopped(['git config -zf FILE a.b get', 'git config -f FILE a.b list', 'git -C STORE/talk config a.b -l'])
@@ -272,7 +283,7 @@ describe('the list of readers holds by itself, where the rules in front of it wo
   const refuses = (line: string, isStore: (word: string) => boolean = (word) => word === 'S'): boolean => {
     const [command] = simpleCommands(line)
     assert.ok(command, line)
-    return givesStoreToOtherProgram(command, command.words, { isStore, isOther: () => false, filled: new Set() })
+    return givesStoreToOtherProgram(command, command.words, { isStore, isStoreFolder: () => false, isOther: () => false, filled: new Set() })
   }
   const refused = (lines: readonly string[]): void => {
     for (const line of lines) assert.equal(refuses(line), true, line)
