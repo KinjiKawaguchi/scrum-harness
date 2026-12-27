@@ -192,7 +192,7 @@ function printsItsNames(words: readonly string[]): boolean {
 }
 
 /** What comes down the pipe in front of a command: what the program at its start prints, where each program behind it only picks, orders or prints again the lines it is given. */
-function namesOfPipe(asked: Asked, pipe: readonly SimpleCommand[]): Names {
+export function namesOfPipe(asked: Asked, pipe: readonly SimpleCommand[]): Names {
   const [producer, ...filters] = [...pipe].reverse()
   if (producer === undefined) return null
   let names = byProducer(asked, producer)

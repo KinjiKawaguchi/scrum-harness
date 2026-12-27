@@ -31,7 +31,7 @@ export function isProtected(path: string, p: Paths): boolean {
 }
 
 /** The folders of the message store and the files kept beside it, in which what is there is guarded. */
-const storeFolders = (p: Paths): readonly string[] => [join(p.dir, 'talk'), p.notices, p.ticketSessions]
+export const storeFolders = (p: Paths): readonly string[] => [join(p.dir, 'talk'), p.notices, p.ticketSessions]
 
 /** The paths that a pattern in a written name must not be able to name: the configuration, the stores, and what the hook decides by, each as it is written and as the file it really is. */
 export function guardedTargets(p: Paths): readonly string[] {

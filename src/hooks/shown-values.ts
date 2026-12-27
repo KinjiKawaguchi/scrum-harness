@@ -250,8 +250,8 @@ const LOOPS = new Set(['for', 'foreach', 'select'])
 const BETWEEN_FIELDS = /[\s:,;|=]+/
 const READS = new Set(['read', 'mapfile', 'readarray'])
 
-/** The texts the line sets each variable to, in any order: a loop, a function or a trap may use one in front of where it is set. */
-function valuesSet(commands: readonly (readonly SimpleCommand[])[]): Values {
+/** The texts the line sets each variable to, in any order: a loop, a function or a trap may use one in front of where it is set. The words behind a call of one of `functions` are `$1` and so on. */
+function valuesSet(commands: readonly (readonly SimpleCommand[])[], functions: ReadonlySet<string> = new Set()): Values {
   const values = new Map<string, readonly string[]>()
   const add = (name: string, texts: readonly string[]): void => void values.set(name, within(unique([...(values.get(name) ?? []), ...texts])))
   const setsNamed = (names: readonly string[], texts: readonly string[]): void => names.forEach((name) => add(name, texts.flatMap((text) => [...text.split('\n'), ...text.split(BETWEEN_FIELDS)]).filter((text) => text !== '')))
@@ -277,6 +277,7 @@ function valuesSet(commands: readonly (readonly SimpleCommand[])[]): Values {
     const run = effective(words)
     const name = basename(run[0] ?? '')
     if (name === 'set') setsPlaces(withoutOptions(run.slice(1)), 1)
+    if (functions.has(run[0] ?? '')) setsPlaces(run.slice(1), 1)
     // What stands behind the string of a shell is `$0`, `$1` and so on in it.
     const string = SHELLS.has(name) ? run.findIndex((word) => /^-[A-Za-z]*c[A-Za-z]*$/.test(word)) + 1 : 0
     if (string > 0) setsPlaces(run.slice(string + 1), 0)
@@ -290,11 +291,11 @@ function valuesSet(commands: readonly (readonly SimpleCommand[])[]): Values {
 }
 
 /** What a line shows of one variable, as the readings of `${name}` (which stays where the line does not set it), and the texts that it prints or puts on an input. */
-export function shownByLine(commands: readonly SimpleCommand[]): { readonly textsOf: (name: string) => readonly string[]; readonly onInputs: () => readonly string[] } {
+export function shownByLine(commands: readonly SimpleCommand[], functions?: ReadonlySet<string>): { readonly textsOf: (name: string) => readonly string[]; readonly onInputs: () => readonly string[] } {
   let values: Values | null = null
   let onInputs: readonly string[] | null = null
   return {
-    textsOf: (name) => shownIn(`\${${name}}`, (values ??= valuesSet(withPrintedText(commands)))),
+    textsOf: (name) => shownIn(`\${${name}}`, (values ??= valuesSet(withPrintedText(commands), functions))),
     onInputs: () => (onInputs ??= unique(commands.flatMap((command) => [...(command.heredocs ?? []), ...(command.inputs ?? []), ...printedBy(command)]))),
   }
 }

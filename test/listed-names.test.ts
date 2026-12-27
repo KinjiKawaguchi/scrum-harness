@@ -77,8 +77,8 @@ const OF_A_FOLDER = [
 const NOT_SEEN = [
   'node gen.js | tar -cf a.tar -T -', 'node gen.js | xargs rm', 'node gen.js | xargs node --test', 'make list | xargs rm -f', 'tar -cf a.tar -T <(node gen.js)', 'tar -cf a.tar -T missing.txt', 'git ls-files > made.txt; tar -cf a.tar -T made.txt',
   'cat missing.txt | xargs rm', 'xargs --arg-file=missing.txt rm', 'echo "$files" | xargs rm', 'echo $(date) | xargs rm', 'ls -R | xargs rm', 'git log --name-only | xargs rm', 'ls test | sed "s#^#../#" | xargs rm',
-  // The folder is not seen, so the files of it are not.
-  'find "$D" -type f | tar -cf a.tar -T -', 'find "$(pwd)" -type f | xargs cat', 'find "$D/sub" -type f | xargs cat', 'for d in src test; do find "$d" -type f | xargs cat; done',
+  // The folder that a loop gives is not seen where the files are read, so the files of it are not.
+  'for d in src test; do find "$d" -type f | xargs cat; done',
   // What another program prints of the names it is given.
   'cat hold.txt | xargs dirname | xargs rm -rf',
   // What a `sed` does more than put a folder in front, and a folder in front of what no program listed.
@@ -95,6 +95,9 @@ const NOT_SEEN_AWAY = [
   'node gen.js | xargs -I{} rm {}', 'git ls-files > made.txt; rsync -a --files-from=made.txt . host:dir/', 'cat missing.txt | parallel rm', 'echo * | xargs rm -rf', 'echo $x | xargs -I{} cp {} out/', 'ls | rg x | xargs rm',
   'rg x | cut -d: -f1 | xargs sed -i s/a/b/', 'cat hold.txt | echo | xargs rm -rf','find . -printf "%f\\n" | xargs rm', 'find . -name "*.log" | xargs rm', 'find . -name "*.log" | xargs rm -rf', 'cd "$D" && git ls-files | xargs grep -n x',
 ]
+
+/** A `find` of a folder that the line does not show: above a key folder the value may name it, and the line is refused; where nothing kept is below it passes. */
+const FOUND_UNSHOWN = ['find "$D" -type f | tar -cf a.tar -T -', 'find "$(pwd)" -type f | xargs cat', 'find "$D/sub" -type f | xargs cat']
 
 /** A list is judged while its line is read: what the shells read differently in the line is still read after it. */
 const READ_TWICE = ['echo runtime x | { xargs scrum }', "{ xargs scrum } <<< 'runtime x'", "cat ok.txt | xargs cat; echo 'scrum runtime x' | { sh }"]
@@ -138,6 +141,10 @@ describe('the names that a program takes from a list', () => {
   it('refuse nothing where they are not seen', () => {
     for (const folder of [above, away]) for (const line of NOT_SEEN) assert.equal(judged(folder, line), null, line)
     for (const line of NOT_SEEN_AWAY) assert.equal(judged(away, line), null, line)
+    for (const line of FOUND_UNSHOWN) {
+      assert.notEqual(judged(above, line), null, line)
+      assert.equal(judged(away, line), null, line)
+    }
   })
 
   it('are judged where they are seen, whatever other list of the command is not', () => {
