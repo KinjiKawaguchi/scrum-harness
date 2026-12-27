@@ -6,7 +6,7 @@
 import { existsSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
-import { effective, nonOptions } from './command-reach.ts'
+import { effective, nonOptions, unwrap } from './command-reach.ts'
 import { readFromDisk, type Reader } from './compose-files.ts'
 import { partsOfFind } from './find-tests.ts'
 import { namesIn, onlyPicks, prefixOf, written } from './list-words.ts'
@@ -48,9 +48,9 @@ function findingPaths(command: SimpleCommand, paths: readonly string[], depth: r
   return finding(command, orHere(roots), [...depth, ...grouped, '-type', 'f'])
 }
 
+/** The names of several lists together: those that are seen, where one of the lists is not. */
 export function joined(all: readonly Names[]): Names {
-  if (all.some((one) => one === null)) return null
-  const found = all as readonly NonNullable<Names>[]
+  const found = all.filter((one): one is NonNullable<Names> => one !== null)
   return { literal: [...new Set(found.flatMap(({ literal }) => literal))], finds: [...new Map(found.flatMap(({ finds }) => finds).map((find) => [find.line, find])).values()] }
 }
 
@@ -70,7 +70,7 @@ function namesOfInput(asked: Asked, input: string, command: SimpleCommand): Name
   if (/\s/.test(input)) return names
   const file = namesOfFile(asked, input, command)
   // Where the word is a file that can be read, its names count also where the word itself is no list of the program (a file of checksums redirected to `sha256sum -c`).
-  return file === null ? names : joined(names === null ? [file] : [names, file])
+  return file === null ? names : joined([names, file])
 }
 
 function namesOfOwn(asked: Asked, command: SimpleCommand): readonly Names[] {
@@ -105,9 +105,7 @@ function isFolder(folder: string | null, path: string): boolean {
 /** `ls` prints the entries of a folder without its name, so they are read from the working folder; with `-R` also what is further below, which is not told here. */
 function byLs(asked: Asked, command: SimpleCommand, words: readonly string[]): Names {
   if (words.some((word) => /^-[A-Za-z1]*R|^--recursive$/.test(word))) return null
-  const operands = nonOptions(words.slice(1))
-  const isItself = words.some((word) => /^-[A-Za-z1]*d|^--directory$/.test(word))
-  return findingPaths(command, isItself ? operands : operands.map((path) => (isFolder(asked.folder, path) ? '.' : path)), ['-maxdepth', '1'])
+  return findingPaths(command, nonOptions(words.slice(1)).map((path) => (isFolder(asked.folder, path) ? '.' : path)), ['-maxdepth', '1'])
 }
 
 /** A `find` as it stands, without what prints its names; one with a choice between tests is judged as finding every file of its folders. What one with an action prints is not told. */
@@ -132,8 +130,6 @@ function byGit(asked: Asked, command: SimpleCommand, words: readonly string[]): 
   const sub = words[at] ?? ''
   const rest = words.slice(at + 1)
   const isElsewhere = words.slice(1, at).includes('-C') || rest.includes('--full-name')
-  // A pathspec with magic (`:/`, `:(top)`) starts elsewhere than it is written.
-  if (rest.some((word) => word.startsWith(':'))) return null
   if (sub === 'ls-files') return rest.some((word) => /^(?:-s|--stage|--format)/.test(word)) ? null : findingPaths(command, isElsewhere ? [] : nonOptions(rest))
   if (sub === 'grep') return namesByGrep(asked, command, ['git-grep', ...rest], isElsewhere)
   if (sub !== 'diff' || !rest.includes('--name-only')) return null
@@ -142,12 +138,19 @@ function byGit(asked: Asked, command: SimpleCommand, words: readonly string[]): 
   return findingPaths(command, isFromHere && dashes !== -1 ? rest.slice(dashes + 1) : [])
 }
 
-/** `grep -l` prints the names of the files it looks through; without `-l` it picks lines, of the files that it names. */
+/** An option of `grep` with which a count stands behind the name of its file. */
+const COUNTS_BY_NAME = /^-[A-Za-z]*[HrR]|^--(?:with-filename|(?:dereference-)?recursive)$/
+
+/** `grep -l` prints the names of the files it looks through; without `-l` it picks lines, of the files that it names. A count of one file has no name in it. */
 function namesByGrep(asked: Asked, command: SimpleCommand, words: readonly string[], isElsewhere = false): Names {
   const rest = words.slice(1)
   const isGiven = rest.some((word) => /^-[A-Za-z]*[ef]/.test(word))
   const operands = nonOptions(rest).slice(isGiven ? 0 : 1)
   if (rest.some((word) => /^-[A-Za-z]*[lL]|^--files-with(?:out)?-match/.test(word))) return findingPaths(command, isElsewhere ? [] : operands)
+  if (rest.some((word) => /^-[A-Za-z]*c|^--count/.test(word))) {
+    const isNumberAlone = /^[ef]?grep$/.test(toolOf(words[0] ?? '')) && operands.length <= 1 && !rest.some((word) => COUNTS_BY_NAME.test(word))
+    return isNumberAlone ? null : findingPaths(command, isElsewhere ? [] : operands)
+  }
   return rest.some((word) => /^-[A-Za-z]*[orR]/.test(word)) ? null : namesInFiles(asked, command, operands)
 }
 
@@ -160,7 +163,6 @@ function byProducer(asked: Asked, command: SimpleCommand): Names {
   if (name === 'ls') return byLs(asked, command, words)
   if (name === 'find') return byFind(command, words)
   if (name === 'fd' || name === 'fdfind') return rest.some((word) => /^(?:-[A-Za-z]*[xXC]|--exec|--exec-batch|--format|--base-directory)/.test(word)) ? null : finding(command, orHere(nonOptions(rest).slice(1)))
-  if (name === 'rg' && rest.includes('--files')) return finding(command, orHere(nonOptions(rest)))
   if (name === 'git') return byGit(asked, command, words)
   if (name === 'grep' || name === 'egrep' || name === 'fgrep' || name === 'rg') return namesByGrep(asked, command, words)
   if (name === 'cat' || name === 'sort' || name === 'uniq') return namesInFiles(asked, command, nonOptions(rest))
@@ -177,14 +179,21 @@ function underPrefix(names: Names, prefix: string, producer: SimpleCommand): Nam
   return finding(producer, [folder])
 }
 
-/** What comes down the pipe in front of a command: what the program at its start prints, where each program behind it only picks or orders lines. */
+/** `xargs echo` prints the names it is given, so they go on down the pipe. */
+function printsItsNames(words: readonly string[]): boolean {
+  const { rest, wrappers } = unwrap(words)
+  return wrappers.has('xargs') && rest.length === 1 && toolOf(rest[0] as string) === 'echo'
+}
+
+/** What comes down the pipe in front of a command: what the program at its start prints, where each program behind it only picks, orders or prints again the lines it is given. */
 function namesOfPipe(asked: Asked, pipe: readonly SimpleCommand[]): Names {
   const [producer, ...filters] = [...pipe].reverse()
   if (producer === undefined) return null
   let names = byProducer(asked, producer)
   for (const filter of filters) {
     const words = effective(filter.words)
-    if (onlyPicks(words)) continue
+    // A command that the guard writes for the words that `xargs` gives stands beside the `xargs` of the pipe: it is no program of its own there.
+    if (filter.isGiven === true || onlyPicks(words) || printsItsNames(filter.words)) continue
     const prefix = prefixOf(words)
     if (prefix === null) return null
     names = underPrefix(names, prefix, producer)

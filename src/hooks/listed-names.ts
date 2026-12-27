@@ -1,21 +1,21 @@
 /**
  * The names that a program takes from a list (`xargs`, `tar -T`, `git --pathspec-from-file` and the like) are not words of its command. Each such command is judged once more as what
- * it comes to with the names in place, in the folders it runs in: the names written out, or the folders whose files are listed, and then also as the reading of those files by `xargs`.
- * A name that cannot be told is written as a variable with no value, so that it gets the answer of one.
+ * it comes to with the names in place, in the folders it runs in: the names written out, and, for the files of folders, the reading of those files by `xargs`. Only what the line and the
+ * disk show is judged: a list whose names are not seen adds nothing to the answer.
  */
 
 import { effective, unwrap, xargsMarks } from './command-reach.ts'
 import { checkTime } from './judging-time.ts'
 import { type Asked, type Names, namesOfFile, namesOnInput } from './list-sources.ts'
 import { takingOf } from './list-takers.ts'
-import { literal, UNSEEN, written } from './list-words.ts'
+import { literal, written } from './list-words.ts'
 import { linesOfParallel, PARALLELS, readBy, templateOf } from './parallel-lines.ts'
 import type { SimpleCommand } from './shell-words.ts'
 import { toolOf } from './tool-names.ts'
 
 type Folders = ReadonlyMap<SimpleCommand, readonly (string | null)[]>
-/** A line to judge; `isReading` where it stands for the reading of the files of folders, which is judged without reading its list once more; `isUnseen` where its names are not seen. */
-type Line = { readonly text: string; readonly isReading: boolean; readonly isUnseen?: boolean }
+/** A line to judge; `isReading` where it stands for the reading of the files of folders, which is judged without reading its list once more. */
+type Line = { readonly text: string; readonly isReading: boolean }
 /** The lines that a command comes to in one of its folders. */
 type Lines = (folder: string | null) => readonly Line[]
 /** The command with words of a line, already written, where the names go. */
@@ -23,22 +23,18 @@ type Filled = (names: readonly string[]) => readonly string[]
 
 const writtenAll = (command: SimpleCommand): readonly string[] => command.words.map((word, at) => written(word, command.filled?.includes(at) === true))
 const asWritten = (text: string): Line => ({ text, isReading: false })
-const asUnseen = (text: string): Line => ({ text, isReading: false, isUnseen: true })
 
-/** Said behind the reason where the names are not seen: the names of a file that an earlier command has written are read. */
-const HOW_TO_SHOW = '. The names of this list are not seen: write the list to a file in an earlier command, and in the next one name that file by a path with nothing filled in'
+/** The programs that only print their words: a list adds nothing to what they do. */
+const ONLY_PRINTS = new Set(['echo', 'printf'])
+/** The programs that read and write no file that a word names, so the files of folders are not read for them. */
+const TOUCHES_NO_FILE = new Set(['basename', 'dirname', 'true', 'false'])
 
-/** The programs that only print or compare their words: they read and write no file that a word names. */
-const TOUCHES_NO_FILE = new Set(['echo', 'printf', 'basename', 'dirname', 'true', 'false'])
-
-/** The lines with the names written out, and, for the files of folders, with the folders for names and the reading of the files. `asWord` writes a name for the line it goes into. */
-function filledWith(names: Names, together: Filled, each: Filled, program: string, asWord: (name: string) => string = literal): readonly Line[] {
-  if (names === null) return together([`"${UNSEEN}"`]).map(asUnseen)
-  const out = names.literal.length === 0 ? [] : together(names.literal.map(asWord))
-  if (TOUCHES_NO_FILE.has(program)) return out.map(asWritten)
-  const roots = [...new Set(names.finds.flatMap((find) => find.roots))]
-  const readings = names.finds.map((find) => ({ text: `${find.line} | xargs cat`, isReading: true }))
-  return [...readings, ...[...out, ...(roots.length === 0 ? [] : each(roots))].map(asWritten)]
+/** The lines with the names written out, and the reading of the files of the folders that are seen. `asWord` writes a name for the line it goes into. */
+function filledWith(names: Names, together: Filled, program: string, asWord: (name: string) => string = literal): readonly Line[] {
+  if (names === null || ONLY_PRINTS.has(program)) return []
+  const out = names.literal.length === 0 ? [] : together(names.literal.map(asWord)).map(asWritten)
+  if (TOUCHES_NO_FILE.has(program)) return out
+  return [...names.finds.map((find) => ({ text: `${find.line} | xargs cat`, isReading: true })), ...out]
 }
 
 /** The lines of a program that names its list in an option. */
@@ -53,7 +49,7 @@ function ofTaker(commands: readonly SimpleCommand[], at: number): Lines | null {
   return (folder) => {
     const asked: Asked = { commands, folder, form: taking.form, isNul: taking.isNul }
     const names = taking.place === '-' ? namesOnInput(asked, at) : namesOfFile(asked, taking.place.file, command)
-    return filledWith(names, filled, filled, toolOf(words[0] ?? ''))
+    return filledWith(names, filled, toolOf(words[0] ?? ''))
   }
 }
 
@@ -95,12 +91,9 @@ function ofXargs(commands: readonly SimpleCommand[], at: number): Lines | null {
   const each: Filled = (names) => [isMarked ? names.map((name) => marked(rest, isFilled, marks, name)).join(' ; ') : [...plain, ...names].join(' ')]
   return (folder) => {
     const asked: Asked = { commands, folder, form: 'words', isNul }
-    return filledWith(file === null ? namesOnInput(asked, at) : namesOfFile(asked, file, command), each, each, toolOf(rest[0] ?? ''))
+    return filledWith(file === null ? namesOnInput(asked, at) : namesOfFile(asked, file, command), each, toolOf(rest[0] ?? ''))
   }
 }
-
-/** A sign that no line holds, for a name in the lines that `parallel` makes. */
-const PLACEHOLDER = 'zzLISTEDzz'
 
 const unquoted = (word: string): string => word.replace(/^(['"])([\s\S]*)\1$/, '$2')
 
@@ -112,14 +105,12 @@ function ofParallel(commands: readonly SimpleCommand[], at: number): Lines | nul
   if (!PARALLELS.has(name)) return null
   const { files, isInputRead } = readBy(name, words.slice(1))
   if (files.length === 0 && !isInputRead) return null
-  const made = (texts: readonly string[]): readonly string[] => linesOfParallel(name, words.slice(1), texts) ?? []
-  const unseen = (): readonly string[] => made([PLACEHOLDER]).map((line) => line.replace(new RegExp(`'?${PLACEHOLDER}'?`, 'g'), () => `"${UNSEEN}"`))
-  const each: Filled = (names) => made([names.map(unquoted).join('\n')])
+  const each: Filled = (names) => linesOfParallel(name, words.slice(1), [names.map(unquoted).join('\n')]) ?? []
   const program = toolOf(templateOf(name, words.slice(1))[0] ?? '')
   return (folder) => {
     const asked: Asked = { commands, folder, form: 'lines', isNul: false }
     const all = [...(isInputRead ? [namesOnInput(asked, at)] : []), ...files.filter((file) => file !== '-').map((file) => namesOfFile(asked, file, command))]
-    return all.flatMap((names) => (names === null ? unseen().map(asUnseen) : filledWith(names, each, each, program, (one) => one)))
+    return all.flatMap((names) => filledWith(names, each, program, (one) => one))
   }
 }
 
@@ -137,13 +128,13 @@ export function listedReason(commands: readonly SimpleCommand[], foldersOf: Fold
     const found = linesOf(commands, at)
     if (found === null) continue
     for (const folder of foldersOf.get(command) ?? [null]) {
-      for (const { text, isReading, isUnseen } of found(folder)) {
-        // Where the folder is lost, the line is judged at the root, which holds everything.
+      for (const { text, isReading } of found(folder)) {
+        // Where the folder is lost, the names are judged at the root, and the files of a folder are not seen.
         const key = `${folder ?? '/'}\0${text}`
-        if (judged.has(key)) continue
+        if (judged.has(key) || (folder === null && isReading)) continue
         judged.add(key)
         const reason = judge(text, folder ?? '/', isReading)
-        if (reason !== null) return `a command takes names from a list, and with them ${reason}${isUnseen === true ? HOW_TO_SHOW : ''}`
+        if (reason !== null) return `a command takes names from a list, and with them ${reason}`
       }
     }
   }

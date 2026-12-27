@@ -162,6 +162,8 @@ export function inEitherReading<T>(find: () => T, isFound: (found: T) => boolean
   const nameOf = ({ shells, isEachBackslashOut, joined }: Reading): string => JSON.stringify([[...shells].sort(([a], [b]) => a - b), isEachBackslashOut, [...joined].sort()])
   const known = new Set([nameOf(FIRST)])
   const open = [FIRST]
+  // A line that is built from the one at hand may be judged while that one is read: the reading at hand is put back when this one ends.
+  const outer = { reading, needed, level }
   try {
     for (;;) {
       reading = open.shift() as Reading
@@ -178,8 +180,7 @@ export function inEitherReading<T>(find: () => T, isFound: (found: T) => boolean
       if (known.size > MOST_READINGS) throw new OutOfTime()
     }
   } finally {
-    reading = FIRST
-    needed = new Map()
+    ;({ reading, needed, level } = outer)
   }
 }
 

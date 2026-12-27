@@ -1,9 +1,11 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { namesOnInput } from '../src/hooks/list-sources.ts'
 import { selfGuardReason } from '../src/hooks/self-guard.ts'
+import { simpleCommands } from '../src/hooks/shell-words.ts'
 import { paths } from '../src/store.ts'
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'ln-')))
@@ -16,21 +18,22 @@ for (const folder of [keys, state, ...[above, away].flatMap((one) => [join(one, 
 writeFileSync(join(keys, 'one'), 'made-up')
 for (const folder of [above, away]) {
   writeFileSync(join(folder, 'bad.txt'), `${keys}/one\n`)
+  writeFileSync(join(folder, 'two.txt'), `src/a.ts\n${keys}/one\n`)
+  // A name that reaches the key only from a folder below the one of the list.
+  writeFileSync(join(folder, 'up.txt'), '../../above/agent-keys/one\n')
   writeFileSync(join(folder, 'bad0.txt'), `${keys}/one\0`)
   writeFileSync(join(folder, 'TODO-bad.txt'), `${keys}/one\n`)
   writeFileSync(join(folder, 'bad.sums'), `${'0'.repeat(40)}  ${keys}/one\n`)
   writeFileSync(join(folder, 'ok.txt'), 'src/a.ts\n')
+  // A word that a line is refused for where it could be read as more than a word.
+  writeFileSync(join(folder, 'env.txt'), 'ENV=dev\n')
+  // The folder that the key folder is in: it may be read by name, and may not be removed.
+  writeFileSync(join(folder, 'hold.txt'), `${above}\n`)
   writeFileSync(join(folder, 'ok0.txt'), 'src/a.ts\0')
   writeFileSync(join(folder, 'ok.sums'), `${'0'.repeat(40)}  src/a.ts\n`)
   writeFileSync(join(folder, 'src', 'a.ts'), 'x')
   writeFileSync(join(folder, 'many.txt'), Array.from({ length: 490 }, (_, at) => `notes-${at}.txt\n`).join(''))
 }
-/** A folder with a link to a program the guard keeps, where a source of `rsync` that is not seen is refused. */
-const linked = join(root, 'linked')
-for (const folder of [join(linked, 'bin'), join(linked, 'src'), join(root, 'tools')]) mkdirSync(folder, { recursive: true })
-writeFileSync(join(root, 'tools', 'agency'), 'made-up')
-symlinkSync(join(root, 'tools', 'agency'), join(linked, 'bin', 'a'))
-writeFileSync(join(linked, 'ok.txt'), 'src/a.ts\n')
 const judged = (cwd: string, command: string): string | null =>
   selfGuardReason({ tool_name: 'Bash', cwd, tool_input: { command } }, paths(state), { isStoreGuarded: true, isRuntimeGuarded: true, keys: { dirs: [keys], launchers: [] }, refusesUnknownTargets: true })
 
@@ -47,6 +50,11 @@ const NAMED = [
   'sha1sum -c < bad.sums', 'shasum -c - < bad.sums',
   // With a mark each name has its own command: the kept one is not the first.
   `printf "%s\\n" src/a.ts ${keys}/one | xargs -I{} cat {}`, `printf "%s\\n" src/a.ts ${keys}/one | xargs -I{} cp {} /tmp/out/{}`, `printf "%s\\n" src/a.ts ${keys}/one | xargs -I{} sh -c "cat {}"`,
+  'cat two.txt | xargs -I{} sh -c "cat {}"',
+  // A name stands where the mark is, in the word that holds it, or behind a source that it is read from.
+  'xargs -a up.txt -I{} cat src/{}', 'rsync -a --files-from=up.txt src /tmp/out',
+  // The names that are printed again go to the command behind.
+  'cat bad.txt | xargs echo | xargs rm', 'cat bad.txt | xargs -n1 echo | xargs cat',
 ]
 
 /** Names that are the files of a folder. */
@@ -54,42 +62,42 @@ const OF_A_FOLDER = [
   'find . -type f | tar -cf a.tar -T -', 'git ls-files | tar -cf a.tar -T -', 'fd -t f | tar -cf a.tar -T -', 'rg --files | zip a.zip -@', 'ls | xargs cat', 'ls | xargs -I{} cat {}', 'git ls-files | xargs cat',
   'git ls-files | grep ts | sort | xargs cat', 'git diff --name-only | xargs cat', 'grep -rl foo . | xargs cat', 'git grep -l foo | xargs cat', 'find . -type f | cpio -o', 'ls | xargs -I{} cp {} /tmp/out',
   // The names that are printed of another folder are read from the working folder.
-  'ls src | xargs cat', 'git -C src ls-files | xargs cat', 'git ls-files --full-name src | xargs cat', 'git -C src grep -l foo | xargs cat', 'ls | sed "s#^#./#" | xargs cat', 'find . -type f | parallel cat',
+  'ls src | xargs cat', 'git -C src ls-files | xargs cat', 'git -C src ls-files a.ts | xargs cat', 'git ls-files --full-name src | xargs cat','git -C src grep -l foo | xargs cat', 'ls | sed "s#^#./#" | xargs cat', 'find . -type f | parallel cat',
 ]
 
-/** Names that cannot be told, each beside the same command with a variable that has no value. */
-const UNSEEN: readonly (readonly [string, string])[] = [
-  ['node gen.js | tar -cf a.tar -T -', 'tar -cf a.tar "$X"'],
-  ['node gen.js | xargs rm', 'rm "$X"'],
-  ['node gen.js | xargs node --test', 'node --test "$X"'],
-  ['node gen.js | xargs cat', 'cat "$X"'],
-  ['git ls-files | sed s/a/b/ | tar -cf a.tar -T -', 'tar -cf a.tar "$X"'],
-  ['tar -cf a.tar -T <(node gen.js)', 'tar -cf a.tar "$X"'],
-  ['make list | xargs rm -f', 'rm -f "$X"'],
-  ['ls test | sed "s#^#../#" | xargs rm', 'rm "$X"'],
-  ['ls test | sed "s#^#test/#g" | xargs rm', 'rm "$X"'],
-  ['ls test | sed "s#^#&#" | xargs rm', 'rm "$X"'],
-  ['ls -R | xargs rm', 'rm "$X"'],
-  ['node gen.js | xargs -I{} rm {}', 'rm "$X"'],
-  ['tar -cf a.tar -T missing.txt', 'tar -cf a.tar "$X"'],
-  ['node gen.js > made.txt; tar -cf a.tar -T made.txt', 'tar -cf a.tar "$X"'],
-  ['find . -printf "%f\\n" | xargs rm', 'rm "$X"'],
-  ['fd -x basename | xargs rm', 'rm "$X"'],
-  ['git ls-files -s | xargs rm', 'rm "$X"'],
-  ['git ls-files ":/" | xargs rm', 'rm "$X"'],
-  ['git log --name-only | xargs rm', 'rm "$X"'],
-  ['grep -o foo src/a.ts | xargs rm', 'rm "$X"'],
-  ['ls test | grep -o a | xargs rm', 'rm "$X"'],
-  ['ls test | sort -o made.txt | xargs rm', 'rm "$X"'],
-  ['cat ok.txt | sed "s#^#test/#" | xargs rm', 'rm "$X"'],
-  ['echo $(date) | xargs rm', 'rm "$X"'],
+/** Lists whose names are not seen: by themselves they refuse nothing, whatever takes them. */
+const NOT_SEEN = [
+  'node gen.js | tar -cf a.tar -T -', 'node gen.js | xargs rm', 'node gen.js | xargs node --test', 'make list | xargs rm -f', 'tar -cf a.tar -T <(node gen.js)', 'tar -cf a.tar -T missing.txt', 'git ls-files > made.txt; tar -cf a.tar -T made.txt',
+  'cat missing.txt | xargs rm', 'xargs --arg-file=missing.txt rm', 'echo "$files" | xargs rm', 'echo $(date) | xargs rm', 'ls -R | xargs rm', 'git log --name-only | xargs rm', 'ls test | sed "s#^#../#" | xargs rm',
+  // The folder is not seen, so the files of it are not.
+  'find "$D" -type f | tar -cf a.tar -T -', 'find "$(pwd)" -type f | xargs cat', 'find "$D/sub" -type f | xargs cat', 'for d in src test; do find "$d" -type f | xargs cat; done',
+  // What another program prints of the names it is given.
+  'cat hold.txt | xargs dirname | xargs rm -rf',
+  // What a `sed` does more than put a folder in front, and a folder in front of what no program listed.
+  'git ls-files | sort --output=made.txt | tar -cf a.tar -T -', 'ls test | sed "s#^#&#" | tar -cf a.tar -T -', 'cat ok.txt | sed "s#^#./#" | xargs cat',
+  // A file that the line writes, and what a program prints in a form of its own.
+  'git ls-files > bad.txt; tar -cf a.tar -T bad.txt', 'grep -o one bad.txt | xargs cat', 'grep -c one bad.txt | xargs cat','git ls-files -s | tar -cf a.tar -T -', 'ls -R | tar -cf a.tar -T -', 'ls | grep -o a | tar -cf a.tar -T -', 'ls | sort -o made.txt | tar -cf a.tar -T -',
+  'ls test | sed "s#^#../#" | tar -cf a.tar -T -', 'ls test | sed "s#^#/&#" | tar -cf a.tar -T -',
 ]
+/**
+ * The same where nothing kept is below: above a key folder these are refused for what stands in the command itself. Among them a program that removes some files of a folder, which the
+ * rules for that program judge, not the folder that is searched.
+ */
+const NOT_SEEN_AWAY = [
+  'node gen.js | xargs -I{} rm {}', 'git ls-files > made.txt; rsync -a --files-from=made.txt . host:dir/', 'cat missing.txt | parallel rm', 'echo * | xargs rm -rf', 'echo $x | xargs -I{} cp {} out/', 'ls | rg x | xargs rm',
+  'rg x | cut -d: -f1 | xargs sed -i s/a/b/', 'cat hold.txt | echo | xargs rm -rf','find . -printf "%f\\n" | xargs rm', 'find . -name "*.log" | xargs rm', 'find . -name "*.log" | xargs rm -rf', 'cd "$D" && git ls-files | xargs grep -n x',
+]
+
+/** A list is judged while its line is read: what the shells read differently in the line is still read after it. */
+const READ_TWICE = ['echo runtime x | { xargs scrum }', "{ xargs scrum } <<< 'runtime x'", "cat ok.txt | xargs cat; echo 'scrum runtime x' | { sh }"]
 
 /** Ordinary uses of a list, which pass above a key folder too. */
 const ORDINARY = [
   'tar -cf a.tar -T ok.txt', 'tar -cf a.tar src', 'echo src/a.ts | tar -cf a.tar -T -', 'zip -r a.zip src', 'zip a.zip -@ < ok.txt', 'cpio -o < ok.txt', 'echo src/a.ts | xargs cat', 'cat ok.txt | xargs cat',
   'cat ok.txt | xargs rm', 'xargs -a ok.txt cat', 'node gen.js | xargs echo', 'node gen.js | xargs', 'ls | xargs echo', 'sort --files0-from=ok0.txt', 'shasum -c ok.sums',
   'git add --pathspec-from-file=ok.txt', 'git hash-object --stdin-paths < ok.txt', 'file -f ok.txt', 'ctags -L ok.txt', 'printf "%s\\n" src/a.ts | xargs ls -l', 'shasum -c < ok.sums',
+  // What only prints its words adds nothing to what it does, and what reads no file that they name reads no folder.
+  'cat env.txt | xargs echo', 'xargs -a env.txt printf "%s\\n"', 'cat ok.txt | xargs echo | xargs cat', 'ls | xargs -n1 basename',
   // Hundreds of names with a mark are judged in the time a hook has.
   'cat many.txt | xargs -I% rm %', 'cat many.txt | xargs -I% mv % out/%',
 ]
@@ -119,8 +127,17 @@ describe('the names that a program takes from a list', () => {
     }
   })
 
-  it('get the answer of a value that cannot be seen where they cannot be told', () => {
-    for (const folder of [above, away]) for (const [line, variable] of UNSEEN) assert.equal(judged(folder, line) === null, judged(folder, variable) === null, line)
+  it('refuse nothing where they are not seen', () => {
+    for (const folder of [above, away]) for (const line of NOT_SEEN) assert.equal(judged(folder, line), null, line)
+    for (const line of NOT_SEEN_AWAY) assert.equal(judged(away, line), null, line)
+  })
+
+  it('are judged where they are seen, whatever other list of the command is not', () => {
+    for (const folder of [above, away]) for (const line of ['cat missing.txt bad.txt | xargs cat', 'node gen.js | xargs cat < bad.txt','xargs cat < bad.txt <<< "$x"']) assert.notEqual(judged(folder, line), null, line)
+  })
+
+  it('leave the other readings of the line to be read', () => {
+    for (const line of READ_TWICE) assert.notEqual(judged(away, line), null, line)
   })
 
   it('leave the ordinary use of a list as it was', () => {
@@ -128,23 +145,15 @@ describe('the names that a program takes from a list', () => {
     for (const line of ORDINARY_AWAY) assert.equal(judged(away, line), null, line)
   })
 
-  it('say in the reason that they come from a list', () => {
-    assert.match(judged(away, 'cat bad.txt | xargs cat') ?? '', /^a command takes names from a list, and with them /)
-    assert.doesNotMatch(judged(away, 'cat bad.txt | xargs cat') ?? '', /not seen/)
+  it('are not in the count of one file, and are where the count stands behind the name of its file', () => {
+    const names = (line: string) => namesOnInput({ commands: simpleCommands(line), folder: away, form: 'words', isNul: false }, 1)
+    for (const line of ['grep -c one ok.txt', 'egrep --count one', 'grep -ic one']) assert.deepEqual(names(`${line} | xargs cat`), { literal: [], finds: [] }, line)
+    for (const line of ['grep -cH one ok.txt', 'grep -c --with-filename one ok.txt', 'grep -rc one src', 'grep -c --recursive one src', 'grep -c one ok.txt env.txt', 'git grep -c one']) {
+      assert.ok((names(`${line} | xargs cat`)?.finds.length ?? 0) > 0, line)
+    }
   })
 
-  it('say how to show the names where they are not seen, and pass when shown that way', () => {
-    const way = /write the list to a file in an earlier command, and in the next one name that file by a path with nothing filled in$/
-    for (const [refused, shown] of [
-      ['git ls-files > made.txt; tar -cf a.tar -T made.txt', `tar -cf a.tar -T ${linked}/ok.txt`],
-      ['git ls-files > made.txt; tar cf - -T made.txt | ssh host tar xf -', `tar cf - -T ${linked}/ok.txt | ssh host tar xf -`],
-      ['git ls-files > made.txt; rsync -a --files-from=made.txt . host:dir/', `rsync -a --files-from=${linked}/ok.txt . host:dir/`],
-      ['node gen.js | rsync -a --files-from=- . host:dir/', `rsync -a --files-from=${linked}/ok.txt . host:dir/`],
-      ['node gen.js | xargs rm', `xargs rm < ${linked}/ok.txt`],
-      ['node gen.js | parallel rm', `parallel rm < ${linked}/ok.txt`],
-    ] as const) {
-      assert.match(judged(linked, refused) ?? '', way, refused)
-      assert.equal(judged(linked, shown), null, shown)
-    }
+  it('say in the reason that they come from a list', () => {
+    assert.match(judged(away, 'cat bad.txt | xargs cat') ?? '', /^a command takes names from a list, and with them /)
   })
 })
