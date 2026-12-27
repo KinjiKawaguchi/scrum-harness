@@ -1,6 +1,7 @@
 import { basename } from 'node:path'
 import { foldersItStartsIn } from './folder-paths.ts'
-import { configsOf, fileOptionsOf } from './curl-settings.ts'
+import { addressOptionsOf } from './curl-addresses.ts'
+import { configsOf, fileOptionsOf, withValueApart } from './curl-settings.ts'
 import { nameOf } from './disk-names.ts'
 import { fedAt } from './fed-input.ts'
 import { linesOfEditor, runsCode } from './editor-lines.ts'
@@ -218,7 +219,9 @@ function givenBySettings<T extends SimpleCommand>(commands: readonly T[], at: nu
   const command = commands[at] as T
   const words = effective(command.words)
   if (toolOf(words[0] ?? '') !== 'curl') return []
-  const files = configsOf(words.slice(1))
+  const apart = withValueApart(words.slice(1))
+  const given = [...words.slice(1), ...apart]
+  const files = configsOf(given)
   const own = [...(command.inputs ?? []), ...(command.heredocs ?? [])]
   const isInputRead = files.some((file) => file === '-' || /^\/dev\/(?:stdin|fd\/\d+)$/.test(file))
   // The settings may stand in a file that is redirected into `curl`, or that the pipe in front of it reads. zsh reads a pipe along with an input that is redirected.
@@ -229,7 +232,8 @@ function givenBySettings<T extends SimpleCommand>(commands: readonly T[], at: nu
   // Another descriptor than 0 (`/dev/fd/3`) may have been opened by a command in front, and `<&p` of zsh is the output of a coprocess, which the reader gives as `p`.
   const isOther = files.some((file) => /^\/dev\/fd\/0*[1-9]/.test(file))
   const texts = [...(!isInputRead ? [] : own.length > 0 && !own.some((text) => text === '()' || text === 'p') && !isPipedTo(commands, at) && !isOther ? own : inputOf(commands, at, textsOfLine)), ...(isWritten ? textsOfLine() : [])]
-  const options = fileOptionsOf(words.slice(1), [...new Set(texts)], shownByLine(commands))
+  const shown = shownByLine(commands)
+  const options = [...apart, ...fileOptionsOf(given, [...new Set(texts)], shown), ...addressOptionsOf(given, [...new Set(texts)], shown)]
   return options.length === 0 ? [] : [{ ...command, words: [...command.words, ...options], isGiven: true }]
 }
 

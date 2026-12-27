@@ -42,7 +42,7 @@ const given = (long: string, value: string): Given => {
 }
 
 /** The long name of the option that a short bundle gives a value to, and the value that is stuck to it. */
-function ofBundle(bundle: string): { readonly name: string; readonly stuck: string } | null {
+export function ofBundle(bundle: string): { readonly name: string; readonly stuck: string } | null {
   const letters = bundle.slice(1)
   const at = [...letters].findIndex((letter) => TAKES_VALUE.has(letter))
   return at === -1 ? null : { name: LONG_OF_SHORT[letters[at] as string] ?? '', stuck: letters.slice(at + 1) }
@@ -58,7 +58,7 @@ const linesOf = (text: string): readonly Given[] =>
   })
 
 /** The options of a text of settings, as it is written, and with the letters that `printf` and `echo -e` take for the end of a line. */
-const settingsOf = (text: string): readonly Given[] => [...linesOf(text), ...(text.includes('\\n') ? linesOf(text.replace(/\\n/g, '\n')) : [])]
+export const settingsOf = (text: string): readonly Given[] => [...linesOf(text), ...(text.includes('\\n') ? linesOf(text.replace(/\\n/g, '\n')) : [])]
 
 /** The options of the words that have variables put into their value. */
 const expandedOf = (words: readonly string[]): readonly Given[] => words.flatMap((word, at) => (word.startsWith('--expand-') ? [given(word.slice(2), words[at + 1] ?? '')] : []))
@@ -74,6 +74,9 @@ export function fileOptionsOf(words: readonly string[], texts: readonly string[]
     return [...new Set(values.map(named))].flatMap((file) => (file === null || file === '' || file === '-' ? [] : [`--${name}`, file]))
   })
 }
+
+/** The options of the words that have their value behind a `=`, as newer versions of `curl` take them, each as two words. */
+export const withValueApart = (words: readonly string[]): readonly string[] => words.flatMap((word) => /^(--[A-Za-z0-9.-]+)=(.*)$/s.exec(word)?.slice(1) ?? [])
 
 /** The files of settings that the words behind `curl` name. */
 export function configsOf(words: readonly string[]): readonly string[] {
