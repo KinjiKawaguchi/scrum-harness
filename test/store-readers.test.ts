@@ -202,6 +202,12 @@ describe('a file of the store goes only to a program that is known to read it', 
     stopped(['find STORE/talk -exec yq -i .a=1 {} \\;', 'find STORE/talk -name config.json -execdir ted {} +', 'find STORE -fprint FILE', 'find STORE -fls FILE', 'find STORE -delete'])
   })
 
+  it('takes a setting in front of a program only from a closed list, where the program is given a file of the store', () => {
+    through(['LANG=C cat FILE', 'LC_ALL=C sort FILE', 'TZ=UTC git -C STORE/talk log -1', 'NO_COLOR=1 COLUMNS=80 rg a FILE', 'env LANG=C cat FILE', 'SCRUM_STATE_DIR=/tmp/y cat FILE', 'FOO=1 cat /tmp/x', 'OUT=FILE head /tmp/x', 'grep FOO=1 FILE'])
+    refused(['FOO=1 cat FILE', 'XTERM=1 cat FILE', 'LANG=C FOO=1 cat FILE', 'env FOO=1 cat FILE', 'RIPGREP_CONFIG_PATH=x rg a FILE', 'find STORE/talk -exec env FOO=1 cat {} +'])
+    stopped(['GIT_EXTERNAL_DIFF=x git diff --no-index FILE /tmp/x', 'LESSOPEN=x less FILE', 'LD_PRELOAD=x cat FILE', 'PYTHONPATH=x python3 -m json.tool FILE'])
+  })
+
   it('reads git config only where what reads stands in front of its key', () => {
     through(['git -C STORE/talk config --get a.b', 'git -C STORE/talk config -l', 'git -C STORE/talk config -zl', 'git -C STORE/talk config get a.b', 'git -C STORE/talk config list'])
     stopped(['git config -zf FILE a.b get', 'git config -f FILE a.b list', 'git -C STORE/talk config a.b -l'])
