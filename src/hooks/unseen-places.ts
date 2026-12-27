@@ -18,6 +18,7 @@ import { canonical } from './real-paths.ts'
 import { givenNames } from './renamed-programs.ts'
 import type { SimpleCommand } from './shell-words.ts'
 import { shownByLine } from './shown-values.ts'
+import { bracesExpanded, MOST_WORDS } from './spelled-names.ts'
 import { placesOf, type Place } from './value-places.ts'
 
 export type Seeing = {
@@ -114,6 +115,20 @@ const holdsBelow = (folder: string, kept: readonly string[]): boolean => folder 
 
 const unquoted = (word: string): string => word.replace(/^(['"])([\s\S]*)\1$/, '$2')
 
+/** What the shell may make of a word with braces, and the word as it is written, whose braces are letters where they stand in quotes. Null where they make more words than are read. */
+function bracesOpened(word: string): readonly string[] | null {
+  const made = bracesExpanded(word)
+  return made.length >= MOST_WORDS ? null : [...new Set([word, ...made])]
+}
+
+/** The words of a command with each word that the shell opens braces in put in as the words that it makes, and those of them that the shell fills a value in. A word that makes more than are read stays among them. */
+function withBracesOpened(command: SimpleCommand, words: readonly string[]): { readonly words: readonly string[]; readonly filled: readonly string[] } {
+  const offset = command.words.length - words.length
+  const isAt = (places: readonly number[] | undefined, at: number): boolean => places?.includes(offset + at) === true
+  const made = words.map((word, at) => (isAt(command.expanding, at) ? [...bracesExpanded(word), ...(bracesOpened(word) === null ? [word] : [])] : [word]))
+  return { words: made.flat(), filled: made.flatMap((some, at) => (isAt(command.filled, at) ? some : [])) }
+}
+
 /**
  * Whether something kept lies below a folder that the value may name a place in: the one of the written part in front of it, or, with none written, the folders whose files the value is one of
  * (`listed`). Each is read from each folder that the command may run in.
@@ -126,7 +141,8 @@ function mayName(place: string, at: number, where: Kept, seeing: Seeing, listed:
   const parts = isListed ? listed.map((root) => `${unquoted(root)}/`) : [part]
   const kept = where.kept.flatMap((one) => [one, canonical(one)])
   return where.folders.some((folder) => {
-    const paths = parts.flatMap((one) => (one === '' ? [folder] : written(one, folder, seeing)))
+    // A value that the line shows may hold braces, which a loop over it opens.
+    const paths = parts.flatMap((one) => (one === '' ? [folder] : written(one, folder, seeing))).flatMap((path): readonly (string | null)[] => (path === null ? [null] : bracesOpened(path) ?? [null]))
     return paths.some((path) => {
       if (path === null) return true
       // Where the folder is lost, the files of a folder named from it are not seen, as for the names of a list: the other folders that the command may run in judge them.
@@ -159,12 +175,17 @@ const reasonFor = ({ what, listed }: Unseen): string =>
     : `it names a place by ${what}, a file of a folder where a key or the harness's store may be below it: list the files of a folder with nothing kept below, or run the command in such a folder`
 
 export function unseenPlaceReason(command: SimpleCommand, words: readonly string[], where: Kept, seeing: Seeing): string | null {
-  const filled = new Set((command.filled ?? []).map((at) => command.words[at]))
-  const places: readonly Place[] = placesOf(command, words, seeing.source).filter((place) => place.isInput === true || filled.has(place.word))
+  const opened = withBracesOpened(command, words)
+  const filled = new Set([...(command.filled ?? []).map((at) => command.words[at]), ...opened.filled])
+  // Braces may make an option of one word and a file of the next, so the places are looked for in the words that they make too.
+  const places: readonly Place[] = [...placesOf(command, words, seeing.source), ...placesOf({ ...command, inputs: [] }, opened.words, seeing.source)]
+    .filter((place) => place.isInput === true || filled.has(place.word))
+    .flatMap((place) => (place.isInput === true ? (bracesOpened(place.path) ?? [place.path]).map((path) => ({ ...place, path })) : [place]))
   const known = where.folders.filter((one) => one !== null)
   for (const { path, isCode } of places) {
     const unseen = unseenIn(path, command, known[0] ?? null, seeing)
     if (unseen === null) continue
+    if (isCode !== true && bracesOpened(path) === null) return reasonFor(unseen)
     const folders = known.length > 0 && isLostByRunningHere(known[0] as string, seeing) ? known : where.folders
     if (mayName(path, isCode === true ? 0 : unseen.at, { ...where, folders }, seeing, unseen.listed)) return reasonFor(unseen)
   }
