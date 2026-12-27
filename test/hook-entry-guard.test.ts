@@ -227,13 +227,13 @@ describe('the self-guard on the guard\'s own inputs and on the words that hide a
   })
 
   const on = (): Config => ({ ...baseConfig, runtime: parseRuntime({ talk: { enabled: true, rootKey: ed25519Signer().publicKey, owner: 'owner', org: 'acme', team: 'app' } }) }) as Config
-  const decide = (command: string, name = 'SWE1', tool = 'Bash', input: object | null = null, config: Config = on()) => {
+  const decide = (command: string, name = 'SWE1', tool = 'Bash', input: object | null = null, config: Config = on(), cwd: string | null = null) => {
     const p = paths(join(home, '.claude', 'scrum'))
     const deps: HookDeps = {
       p, config, now: new Date(), identity: { sessionId: `sid-${name}`, name, pid: null },
       ports: { actions: fakePorts().actions, code: fakePorts().code, sessions: fakePorts().sessions }, spawnRefresh: () => undefined, spawnMoveRefused: () => undefined, spawnCheckpoint: () => undefined,
     }
-    const result = handleHook('PreToolUse', { session_id: 's', tool_name: tool, tool_input: input ?? { command } }, deps)
+    const result = handleHook('PreToolUse', { session_id: 's', tool_name: tool, tool_input: input ?? { command }, ...(cwd === null ? {} : { cwd }) }, deps)
     return (result.stdout as { hookSpecificOutput?: { permissionDecision?: string } } | undefined)?.hookSpecificOutput?.permissionDecision
   }
   const state = (): string => join(home, '.claude', 'scrum')
@@ -269,8 +269,13 @@ describe('the self-guard on the guard\'s own inputs and on the words that hide a
       assert.equal(decide(command), 'deny', command)
     for (const command of ['echo x > $OUT', 'cp a "$DEST"', 'tee -a $LOG < a', 'mv a $b'])
       assert.equal(decide(command), 'deny', `talk on: ${command}`)
-    for (const command of ['cat $d/config.json', 'echo $d/config.json', 'ls $d/talk', 'echo x > ./out.txt', 'cp a b'])
+    for (const command of ['echo $d/config.json', 'echo x > ./out.txt', 'cp a b'])
       assert.equal(decide(command), undefined, command)
+    // A value that the line does not show may name the store: a read of it is refused above the store, and passes where nothing kept is below.
+    for (const command of ['cat $d/config.json', 'ls $d/talk']) {
+      assert.equal(decide(command, 'SWE1', 'Bash', null, on(), home), 'deny', command)
+      assert.equal(decide(command, 'SWE1', 'Bash', null, on(), join(home, 'work')), undefined, command)
+    }
   })
 
   it('does not refuse a write to a path that a variable decides when the owner\'s messages are off, unless it names a protected file', () => {

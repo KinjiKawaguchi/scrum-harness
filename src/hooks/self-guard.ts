@@ -44,7 +44,8 @@ import { hasFolderInFront, TAKEN_REASON, takesAway } from './folders-taken.ts'
 import { FILE_TOOLS, filesOf, isUnreadPatch, READ_TOOLS } from './tool-paths.ts'
 import { runsNoText, textsHandedOn } from './text-only.ts'
 import { valuesReadBack } from './values-read-back.ts'
-import { STORE_NAMES, isProtected, guardedTargets, CONFIGURATION_FILES, expanded, UNTRACED, reassignedIn, storeFileIn, storeFolderIn, storeHandedBy, PROTECTED_NAMES, storeSpellings } from './kept-paths.ts'
+import { STORE_NAMES, isProtected, guardedTargets, CONFIGURATION_FILES, expanded, UNTRACED, reassignedIn, storeFileIn, storeFolderIn, storeHandedBy, PROTECTED_NAMES, storeSpellings, storeFolders } from './kept-paths.ts'
+import { unseenPlaceReason } from './unseen-places.ts'
 import { movesFolderUntraceably, MOVERS, movedTo, ledTo } from './folder-moves.ts'
 import { CODE_PATTERNS, hasCodeBeyondReading, writesStore, unpacksIntoStore, type ProjectFiles, projectTarget, writesProject, writesFound } from './kept-writes.ts'
 
@@ -175,6 +176,8 @@ export type GuardScope = {
   readonly isPathsOnly?: boolean
   /** Whether a line stands for the reading of files that a list names, whose own list is then not read once more */
   readonly isListRead?: boolean
+  /** The line that a line standing for what takes the names of a list comes from: its values are seen there */
+  readonly from?: { readonly commands: readonly (PlacedCommand & ShownCommand)[]; readonly source: string }
   /** The files of a ticket session's worktree that it may not write */
   readonly project?: ProjectFiles
 }
@@ -292,6 +295,8 @@ function bashReason(source: string, commands: readonly (PlacedCommand & ShownCom
   const isExpanded = (word: string): boolean => expandedInLine.has(word)
   const grouped = groupedCallReason(commands, { isRuntimeGuarded, isStoreGuarded: judgesNames && scope.isStoreGuarded, isExpandedInLine: isExpanded, setInLine: setInLine !== null && canRenameTools(source, commands.map(withoutGroupMarks)) ? setInLine : null })
   if (grouped !== null) return grouped
+  // What the values of the line are read from, the same for each of its commands: what is read from it is kept for the next one.
+  const seenIn = { commands: scope.from === undefined ? commands : [...scope.from.commands, ...commands], source: scope.from === undefined ? source : `${scope.from.source}\n${source}` }
   for (const [at, command] of commands.entries()) {
     // Each command after the first looks at the time, so that a line of many commands that each take a little is stopped, not only a word that takes long.
     if (at > 0) checkTime()
@@ -386,9 +391,12 @@ function bashReason(source: string, commands: readonly (PlacedCommand & ShownCom
     // Where the line may have moved unseen, a folder that it names is looked for from each folder above a guarded one too.
     if ((isStartedByOption ? judgedIn : inTurn ?? [cwd, ...every]).some((folder) => unpacksIntoStore(unpacked, p, folder, reassigned)) || above.some((folder) => unpacksIntoStore(unpacked.filter(({ place }) => place !== '.'), p, folder, reassigned))) return "it writes in a folder of the harness by a tool that takes the names of the files from an archive, a patch, a commit or what it downloads: to write elsewhere, name that folder first with the tool's own option, or go there with `cd` and join every part of the line with `&&`"
     if (scope.refusesUnknownTargets === true && command.isGiven !== true && judgedIn.some((folder) => writesStore(command, written, p, folder, true, reassigned, filled))) return 'it writes to a path that a variable or a substitution decides, which can be any file: write the path out'
+    const seeing = { ...seenIn, expand: (word: string): string => expanded(word, p, places.find((one) => one !== null) ?? null, reassigned) }
+    const unseen = scope.refusesUnknownTargets === true && command.isGiven !== true ? unseenPlaceReason(command, words, { folders: places, kept: [...(keys?.dirs ?? []), ...storeFolders(p)] }, seeing) : null
+    if (unseen !== null) return unseen
   }
-  const judge = (line: string, folder = '/', isReading = false): string | null => judged({ tool_name: 'Bash', cwd: folder, tool_input: { command: line } }, p, isReading ? { ...scope, isListRead: true } : scope)
-  return composeReason(commands, composeFolders, (text) => judge(text), undefined, source) ?? (scope.isListRead === true ? null : listedReason(commands, composeFolders, judge))
+  const judge = (line: string, folder = '/', isReading = false, from?: GuardScope['from']): string | null => judged({ tool_name: 'Bash', cwd: folder, tool_input: { command: line } }, p, { ...scope, ...(isReading ? { isListRead: true } : {}), ...(from === undefined ? {} : { from }) })
+  return composeReason(commands, composeFolders, (text) => judge(text), undefined, source) ?? (scope.isListRead === true ? null : listedReason(commands, composeFolders, (line, folder, isReading) => judge(line, folder, isReading, { commands, source })))
 }
 
 /** The reason a tool call is refused, or null when it is not. */
