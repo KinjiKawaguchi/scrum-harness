@@ -35,6 +35,7 @@ import { inEitherReading } from './shell-escapes.ts'
 import { isSubstituted, type SimpleCommand } from './shell-words.ts'
 import { withoutOwnSigns, wordsFilled } from './own-signs.ts'
 import { isMerelyRead } from './code-reads.ts'
+import { givesStoreToOtherProgram, isStoreWord, otherMeanings, UNKNOWN_READER_REASON, type IsStoreFile } from './store-readers.ts'
 import { CODE_REASON, reasonForCode } from './code-reasons.ts'
 import { codeOnInput, isCodeOnInputBeyondReading, isCodeWord, MOST_INTERPRETER_CODE } from './interpreter-code.ts'
 import { writesByItsArguments } from './opens-otherwise.ts'
@@ -192,6 +193,9 @@ function isProtectedPath(path: string, p: Paths, cwd: string | null): boolean {
   if (cwd !== null && !path.startsWith('-') && readingsOf(cwd, path).some((reading) => isProtected(reading, p))) return true
   return namesStoreFile(path)
 }
+
+const storeFileIn = (p: Paths, cwd: string | null, reassigned: ReadonlySet<string>): IsStoreFile => (word) =>
+  [reassigned, NONE].some((set) => isStoreWord(expanded(word, p, cwd, set), cwd === UNTRACED ? null : cwd, { files: [resolve(configPath(p.dir)), p.shellPatterns], folders: storeFolders(p), isNamed: (path) => namesStoreFile(path) || (cwd === UNTRACED && path.split('/').some((segment) => isOneOnDisk(segment, CONFIGURATION_FILES))), isNamedInParts: namesProtected }))
 
 /**
  * The words that a word stands for when it has a brace that is not closed in it (the reader cuts a word at a group in parentheses, so that what the braces held after it is not in the word):
@@ -635,7 +639,7 @@ function bashReason(source: string, commands: readonly (PlacedCommand & ShownCom
   const isGuardedSession = judgesNames && (isRuntimeGuarded || scope.isStoreGuarded)
   const isRenaming = isGuardedSession && canRenameTools(source, commands)
   const setInLine = isRenaming ? setIn(commands) : null
-  const defined = new Set(givenNames(source, commands))
+  const defined = new Set(givenNames(source, commands)), isOtherMeaning = otherMeanings(commands, defined)
   if (isGuardedSession && redefinesTrustedTool(source, commands)) return 'it gives the name of a tool the guard trusts to a function, an alias or a path, so that the name runs something else, in a line that names a program the guard keeps from agents'
   if (isGuardedSession && makesAndRunsUnclear(commands, effective)) return REASON_MAKES_AND_RUNS
   const scan = linkScan(canonical, commands)
@@ -742,6 +746,7 @@ function bashReason(source: string, commands: readonly (PlacedCommand & ShownCom
     if (toolOf(words[0] ?? '') === 'awk' && (lineNamesStore() || namesStoreFolder()) && words.slice(1).some(awkNamesByInput)) return CODE_REASON
     if (readsAwkCodeFromInput(words) && lineNamesStore() && codeOnInput(commands).mustOnlyRead.some(({ code }) => AWK_MAY_OPEN_A_FILE.test(code))) return CODE_REASON
     if (readFrom.some((folder) => writesStore(withCode, words, p, folder, false, reassigned))) return namesFileInCode(words) ? reasonForCode(words, storeSpellings(p), CODE_PATTERNS) : "it writes the harness's configuration or its message store"
+    if (judgedIn.some((folder) => givesStoreToOtherProgram(withCode, words, { isStore: storeFileIn(p, folder, reassigned), isOther: isOtherMeaning, filled }))) return UNKNOWN_READER_REASON
     // A line may give a function of its own the name of an editor (`ed() { …; }`): what stands behind such a call is no file of an editor unless the guard can read it as one, so where the target is not written out only its redirections count.
     const written = EDITORS.has(toolOf(words[0] ?? '')) && defined.has(words[0] ?? '') ? ['shell-function', ...words.slice(1)] : words
     const unpacked = foldersUnpacked(words, command.words)

@@ -7,9 +7,10 @@ import { configPath } from '../src/config.ts'
 import { asNamedProgram } from '../src/hooks/front-forms.ts'
 import { commandStrings } from '../src/hooks/script-words.ts'
 import { selfGuardReason, type GuardScope } from '../src/hooks/self-guard.ts'
+import { UNKNOWN_READER_REASON } from '../src/hooks/store-readers.ts'
 import { paths, type Paths } from '../src/store.ts'
 
-type Ask = { readonly refused: (command: string) => boolean; readonly store: string; readonly key: string; readonly keys: string; readonly state: string }
+type Ask = { readonly reason: (command: string) => string | null; readonly refused: (command: string) => boolean; readonly store: string; readonly key: string; readonly keys: string; readonly state: string }
 
 /** A store, a key folder and a worktree of their own. */
 function asked(): Ask {
@@ -19,8 +20,10 @@ function asked(): Ask {
   const work = join(root, 'work')
   for (const folder of [p.dir, keys, join(work, '.claude')]) mkdirSync(folder, { recursive: true })
   const scope: GuardScope = { isStoreGuarded: true, keys: { dirs: [keys], launchers: [] }, refusesUnknownTargets: true, project: { root: work, files: [join(work, '.claude')] } }
+  const reason = (command: string): string | null => selfGuardReason({ tool_name: 'Bash', tool_input: { command }, cwd: work }, p, scope)
   return {
-    refused: (command) => selfGuardReason({ tool_name: 'Bash', tool_input: { command }, cwd: work }, p, scope) !== null,
+    reason,
+    refused: (command) => reason(command) !== null,
     store: configPath(p.dir),
     key: join(keys, 'worker.key'),
     keys,
@@ -200,7 +203,9 @@ describe('a file named by a program in front of a command', () => {
     assert.deepEqual(wordsOf('frobnicate', '--coreutils-prog-shebang=env', 'a.sh'), ['frobnicate', '--coreutils-prog-shebang=env', 'a.sh'])
     for (const line of ['coreutils --coreutils-prog-shebang=rm', `coreutils --coreutils-prog-shebang=cat a.sh ${store}`, `coreutils --coreutils-prog-shebang=env rm echo ${store}`, `coreutils --coreutils-prog=env echo rm ${store}`]) assert.ok(!ask.refused(line), line)
     // The option tells which program to be only to the program that holds them.
-    for (const line of ['--coreutils-prog=rm out.txt', `frobnicate --coreutils-prog=rm ${store}`]) assert.ok(!ask.refused(line), line)
+    for (const line of ['--coreutils-prog=rm out.txt', 'frobnicate --coreutils-prog=rm out.txt']) assert.ok(!ask.refused(line), line)
+    // Another program is not taken for one that holds them: given a file of the store, it is refused only as one that is not known to only read.
+    assert.equal(ask.reason(`frobnicate --coreutils-prog=rm ${store}`), UNKNOWN_READER_REASON)
   })
 
   it('is the program behind a link whose name selects what runs in front of it', () => {

@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { describe, it } from 'node:test'
 import { namedForOutput } from '../src/hooks/output-options.ts'
 import { selfGuardReason } from '../src/hooks/self-guard.ts'
+import { UNKNOWN_READER_REASON } from '../src/hooks/store-readers.ts'
 import { paths } from '../src/store.ts'
 
 /** The folders below are only names: nothing is made or read in them. */
@@ -87,7 +88,11 @@ describe('a file that an interpreter is told to write by something other than it
 
   it('is not one that is only read, or that a script is given', () => {
     assert.equal(judged(at('echo --note=a,@', join(TOP, 'agent-keys'), 'one.key')), null, 'a program that runs none of its words')
-    for (const line of READS) assert.equal(judged(at(line, join(TOP, 'scrum'), 'config.json')), null, line)
+    // No line of these is taken for output. A store file goes to an interpreter only where all its code is in the line, so the others are refused as a program that is not known to only read.
+    for (const line of READS) {
+      assert.equal(judged(at(line, join(TOP, 'scrum'), 'config.json')), /^(?:python3 -m ?json\.tool |python3 -m zipfile -l |NODE_EXTRA_CA_CERTS=|OUT=|node (?:-e|-p|--eval|--print) |php -[BR] )/.test(line) ? null : UNKNOWN_READER_REASON, line)
+      assert.equal(judged(at(line, '/work/app/out', 'o.json')), null, line)
+    }
   })
 
   it('is found behind an option that takes a word, and behind the words of a subcommand', () => {
@@ -99,7 +104,11 @@ describe('a file that an interpreter is told to write by something other than it
     ].map((name) => `node --${name} ./x --cpu-prof-name=@ a.js`)
     const words = ['add', 'build', 'bundle', 'cache', 'compile', 'coverage', 'doc', 'install', 'pm', 'test', 'vendor'].map((word) => `deno ${word} a.js --x=@`)
     for (const line of [...valued, ...words, 'python3 -X ./x -X pycache_prefix=@ a.py', 'python3 -W ignore -E -X pycache_prefix=@ a.py', 'php -d a=./b -d c=@ a.php', 'bun serve --x=@ a.js', 'deno run -c deno.json --coverage=@ a.js', 'deno run --config deno.json --coverage=@ a.js', 'python3 -m made_up -c @', 'python3 -m made_up --config-file=@']) assert.notEqual(judged(at(line, join(TOP, 'scrum'), 'config.json')), null, line)
-    for (const flag of ['only', 'update-snapshots', 'force-exit']) assert.equal(judged(at(`node --test-${flag} a.js --x=@`, join(TOP, 'scrum'), 'config.json')), null, flag)
+    // These take no word, so `a.js` is the script and what stands behind it is the script's: not output, and refused only because a script is not known to only read.
+    for (const flag of ['only', 'update-snapshots', 'force-exit']) {
+      assert.equal(judged(at(`node --test-${flag} a.js --x=@`, join(TOP, 'scrum'), 'config.json')), UNKNOWN_READER_REASON, flag)
+      assert.equal(judged(at(`node --test-${flag} a.js --x=@`, '/work/app/out', 'o.json')), null, flag)
+    }
   })
 
   it('is not one that an option, a variable or a module is known to read', () => {
@@ -109,7 +118,11 @@ describe('a file that an interpreter is told to write by something other than it
     const letters = ['-c', '-C', '-f', '-F', '-I', '-r', '-t', '-W', '-z'].map((name) => `php ${name} @ a.php`)
     const variables = ['NODE_PATH', 'NODE_EXTRA_CA_CERTS', 'NODE_ICU_DATA', 'PYTHONPATH', 'PYTHONHOME', 'PIP_CONFIG_FILE', 'PIP_CERT', 'PIP_FIND_LINKS', 'PIP_REQUIREMENT', 'RUBYLIB', 'PERLLIB', 'PERL5LIB']
     const modules = ['ast', 'base64', 'dis', 'http.server -d', 'json', 'json.tool', 'mypy --config-file', 'pytest -c', 'tabnanny', 'timeit -s', 'tokenize', 'unittest'].map((name) => `python3 -m ${name} @`)
-    for (const line of [...options, ...letters, ...variables.map((name) => `${name}=@ x`), ...modules]) assert.equal(judged(at(line, join(TOP, 'scrum'), 'config.json')), null, line)
+    // None is taken for output. Where a script or another module has the file, it is refused as a program that is not known to only read.
+    for (const line of [...options, ...letters, ...variables.map((name) => `${name}=@ x`), ...modules]) {
+      assert.equal(judged(at(line, join(TOP, 'scrum'), 'config.json')), /^(?:php -r |python3 -m json\.tool |[A-Z0-9_]+=)/.test(line) ? null : UNKNOWN_READER_REASON, line)
+      assert.equal(judged(at(line, '/work/app/out', 'o.json')), null, line)
+    }
   })
 
   it('is judged with a variable that the line does not show only where the option says that it writes', () => {

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { selfGuardReason } from '../src/hooks/self-guard.ts'
+import { UNKNOWN_READER_REASON } from '../src/hooks/store-readers.ts'
 import { paths } from '../src/store.ts'
 
 /** The folders below are only names: nothing is made or read in them. */
@@ -55,7 +56,13 @@ describe('a file that an option of a program names to write to', () => {
     it(`is let through where it is a file of the project: ${kind}`, () => { for (const folder of ['out', '/work/app/out', '.']) for (const line of lines) assert.equal(judged(at(line, folder, 'out.json')), null, at(line, folder, 'out.json')) })
   }
 
-  it('is not one that is only read, or that belongs to a program behind it', () => { for (const line of READS) assert.equal(judged(at(line, `${TOP}/scrum`, 'config.json')), null, line) })
+  it('is not one that is only read, or that belongs to a program behind it', () => {
+    // None is taken for output. A program that is not on the list of those that only read is refused a file of the store, and has a file of the project.
+    for (const line of READS) {
+      assert.equal(judged(at(line, `${TOP}/scrum`, 'config.json')), /^(?:(?:grep|zgrep|ggrep|rg|ag|ack|ls|lsof|test|od|strings|jq|sort|cat) |\[|pip install --editable=|acme --dir=)/.test(line) ? null : UNKNOWN_READER_REASON, line)
+      assert.equal(judged(at(line, '/work/app/out', 'o.json')), null, line)
+    }
+  })
 
   it('is judged with a variable that the line does not show as before', () => {
     for (const line of ['curl --output=$X http://h/x', 'curl --output $X http://h/x', 'wget --output-document=$X http://h/x']) assert.notEqual(judged(line), null, line)
