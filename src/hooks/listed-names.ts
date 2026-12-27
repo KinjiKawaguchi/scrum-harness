@@ -9,7 +9,7 @@ import { checkTime } from './judging-time.ts'
 import { type Asked, type Names, namesOfFile, namesOnInput } from './list-sources.ts'
 import { takingOf } from './list-takers.ts'
 import { literal, written } from './list-words.ts'
-import { linesOfParallel, PARALLELS, readBy, templateOf } from './parallel-lines.ts'
+import { linesOfParallel, PARALLELS, readBy } from './parallel-lines.ts'
 import type { SimpleCommand } from './shell-words.ts'
 import { toolOf } from './tool-names.ts'
 
@@ -106,11 +106,11 @@ function ofParallel(commands: readonly SimpleCommand[], at: number): Lines | nul
   const { files, isInputRead } = readBy(name, words.slice(1))
   if (files.length === 0 && !isInputRead) return null
   const each: Filled = (names) => linesOfParallel(name, words.slice(1), [names.map(unquoted).join('\n')]) ?? []
-  const program = toolOf(templateOf(name, words.slice(1))[0] ?? '')
   return (folder) => {
     const asked: Asked = { commands, folder, form: 'lines', isNul: false }
     const all = [...(isInputRead ? [namesOnInput(asked, at)] : []), ...files.filter((file) => file !== '-').map((file) => namesOfFile(asked, file, command))]
-    return all.flatMap((names) => filledWith(names, each, program, (one) => one))
+    // `parallel` gives its words to a shell, where a program that only prints, or that reads no file, can do more than that: none is passed over.
+    return all.flatMap((names) => filledWith(names, each, '', (one) => one))
   }
 }
 

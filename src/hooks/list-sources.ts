@@ -138,20 +138,26 @@ function byGit(asked: Asked, command: SimpleCommand, words: readonly string[]): 
   return findingPaths(command, isFromHere && dashes !== -1 ? rest.slice(dashes + 1) : [])
 }
 
-/** An option of `grep` with which a count stands behind the name of its file. */
-const COUNTS_BY_NAME = /^-[A-Za-z]*[HrR]|^--(?:with-filename|(?:dereference-)?recursive)$/
+/** A word of options of `grep` that holds one of some letters. Behind a letter that takes a value, the rest of the word is that value. */
+const grepOption = (letters: string): RegExp => new RegExp(`^-[^-efmABCdD]*[${letters}]`)
+const LISTS_FILES = grepOption('lL')
+const COUNTS = grepOption('c')
+/** With one of these a count stands behind the name of its file. */
+const NAMES_EACH = grepOption('HrR')
+const PRINTS_OTHER = grepOption('orR')
 
 /** `grep -l` prints the names of the files it looks through; without `-l` it picks lines, of the files that it names. A count of one file has no name in it. */
 function namesByGrep(asked: Asked, command: SimpleCommand, words: readonly string[], isElsewhere = false): Names {
   const rest = words.slice(1)
   const isGiven = rest.some((word) => /^-[A-Za-z]*[ef]/.test(word))
   const operands = nonOptions(rest).slice(isGiven ? 0 : 1)
-  if (rest.some((word) => /^-[A-Za-z]*[lL]|^--files-with(?:out)?-match/.test(word))) return findingPaths(command, isElsewhere ? [] : operands)
-  if (rest.some((word) => /^-[A-Za-z]*c|^--count/.test(word))) {
-    const isNumberAlone = /^[ef]?grep$/.test(toolOf(words[0] ?? '')) && operands.length <= 1 && !rest.some((word) => COUNTS_BY_NAME.test(word))
+  if (rest.some((word) => LISTS_FILES.test(word) || /^--files-with(?:out)?-match/.test(word))) return findingPaths(command, isElsewhere ? [] : operands)
+  if (rest.some((word) => COUNTS.test(word) || word.startsWith('--count'))) {
+    const namesEach = rest.some((word) => NAMES_EACH.test(word) || /^--(?:with-filename|(?:dereference-)?recursive)$/.test(word))
+    const isNumberAlone = /^[ef]?grep$/.test(toolOf(words[0] ?? '')) && operands.length <= 1 && !namesEach
     return isNumberAlone ? null : findingPaths(command, isElsewhere ? [] : operands)
   }
-  return rest.some((word) => /^-[A-Za-z]*[orR]/.test(word)) ? null : namesInFiles(asked, command, operands)
+  return rest.some((word) => PRINTS_OTHER.test(word)) ? null : namesInFiles(asked, command, operands)
 }
 
 /** What a program that starts a pipe prints. */
