@@ -2,6 +2,8 @@
  * The options a program may have where it is given a file of the harness's store: a list of what is allowed, for each program that only reads under a condition. An
  * option that is not listed refuses the command, so that a short form of a long name, a value stuck to a letter or a new option is not passed for one that reads.
  */
+import { isReadingScript } from './sed-script.ts'
+import { isWithoutBackslashes } from './shell-escapes.ts'
 
 /** The allowed options: letters that stand alone, letters that take a value, whole words that stand alone and whole words that take a value. */
 export type Listed = {
@@ -14,6 +16,8 @@ export type Listed = {
   readonly longStuck?: string
   /** A program that reads one letter to a word, whatever stands behind it. */
   readonly isUnbundled?: true
+  /** What a value stuck to its letter must look like, for a program that reads anything else there as more options. */
+  readonly stuckValue?: RegExp
   /** The words with a `+` in front that only say where to start. Without it, such a word is a file. */
   readonly plus?: RegExp
 }
@@ -31,6 +35,7 @@ function readLetters(letters: string, next: string | undefined, listed: Listed):
     if ((listed.stuck ?? '').includes(letter)) return 'flag'
     if ((listed.valued ?? '').includes(letter)) {
       const stuck = letters.slice(at + 1)
+      if (stuck !== '' && listed.stuckValue?.test(stuck) === false) return null
       return { name: letter, value: stuck === '' ? next ?? '' : stuck, taken: stuck === '' ? 1 : 0 }
     }
     if (!(listed.flags ?? '').includes(letter) || (listed.isUnbundled === true && letters.length > 1)) return null
@@ -72,7 +77,7 @@ export function readOptions(rest: readonly string[], listed: Listed, isUpToOpera
 }
 
 /** A program that only reads under a condition: its allowed options, and what else must hold of what they were read as. */
-export type Conditional = { readonly options: Listed; readonly isStillReading?: (read: OptionsRead, isStore: (word: string) => boolean, rest: readonly string[]) => boolean }
+export type Conditional = { readonly options: Listed; readonly isStillReading?: (read: OptionsRead, isStore: (word: string) => boolean, rest: readonly string[], filled: ReadonlySet<string>) => boolean }
 
 const writesNoStoreBy = (...names: readonly string[]): Conditional['isStillReading'] => (read, isStore) => !names.some((name) => (read.values.get(name) ?? []).some(isStore))
 const writesNoStoreSecond: Conditional['isStillReading'] = (read, isStore) => !isStore(read.operands[1] ?? '')
@@ -87,6 +92,12 @@ const PAGER_PLUS = /^\+(?:[GF]|\d+)$/
 
 const SED: Conditional = {
   options: { flags: 'nrsuzE', valued: 'e', long: '--posix --quiet --regexp-extended --separate --silent', longValued: '--expression' },
+  // Each script is in the line, and only reads. `sed` is given it as written, so a reading with the backslashes taken out says nothing of it.
+  isStillReading: (read, _, __, filled) => {
+    const given = [...(read.values.get('e') ?? []), ...(read.values.get('--expression') ?? [])]
+    const scripts = given.length > 0 ? given : read.operands.slice(0, 1)
+    return isWithoutBackslashes() || scripts.every((script) => isReadingScript(script) && !(script.includes('$') && [...filled].some((word) => word.includes(script))))
+  },
 }
 
 /** gawk reads more code into its program by `@include` and `@load`. */
@@ -124,13 +135,14 @@ export const CONDITIONAL: ReadonlyMap<string, Conditional> = new Map([
   ['lsof', { options: { flags: 'abhlnoOPtUVRNXC', valued: 'cdgipsuF', plus: /^\+(?:[Dd]|L\d*|r\d*)$/ } }],
   ['cp', CP],
   ['gcp', CP],
-  // No `-R`, which writes a page in each folder below.
-  ['tree', { options: { flags: 'adfghilnpqrstuxCDFJNQX', valued: 'ILoP', long: '--dirsfirst --du --noreport --prune', longValued: '--filelimit' }, isStillReading: writesNoStoreBy('o') }],
-  ['less', { options: { flags: 'efimnqrFMNRSX', valued: 'px', long: '--no-init --quit-if-one-screen --RAW-CONTROL-CHARS', plus: PAGER_PLUS } }],
+  // No `-R`, which writes a page in each folder below. A value is stuck to its letter only as digits: any other letter is one more option.
+  ['tree', { options: { flags: 'adfghilnpqrstuxCDFJNQX', valued: 'ILoP', stuckValue: /^\d+$/, long: '--dirsfirst --du --noreport --prune', longValued: '--filelimit' }, isStillReading: writesNoStoreBy('o') }],
+  // The pattern of `-p` ends at a `$`, and what stands behind it is read as more options.
+  ['less', { options: { flags: 'efimnqrFMNRSX', valued: 'px', long: '--no-init --quit-if-one-screen --RAW-CONTROL-CHARS', plus: PAGER_PLUS }, isStillReading: (read) => !(read.values.get('p') ?? []).some((value) => /\$./.test(value)) && (read.values.get('x') ?? []).every((value) => /^[\d,]*$/.test(value)) }],
   ['more', { options: { flags: 'cdflpsu', plus: PAGER_PLUS } }],
   ['base64', { options: { flags: 'dD', valued: 'biow', long: '--decode', longValued: '--input --output --wrap' }, isStillReading: writesNoStoreBy('o', '--output') }],
   ['uniq', { options: { flags: 'cdiuzD', valued: 'fsw', long: '--count --ignore-case --repeated --unique', plus: /(?!)/ }, isStillReading: writesNoStoreSecond }],
-  ['xxd', { options: { flags: 'abeiprruCEX', valued: 'cglnos', long: '-autoskip -bits -decimal -include -plain -postscript -ps -revert -uppercase', longValued: '-cols -len -seek', isUnbundled: true }, isStillReading: writesNoStoreSecond }],
+  ['xxd', { options: { flags: 'abeiprruCEX', valued: 'cglnos', long: '-autoskip -bits -decimal -include -plain -postscript -ps -revert -uppercase', longValued: '-cols -len -name -offset -seek', isUnbundled: true, stuckValue: /^[+-]?(?:0x[\da-fA-F]+|\d+)$/ }, isStillReading: writesNoStoreSecond }],
   // No `--pre` and no `-z`, which run a program on each file.
   ['rg', { options: { flags: 'abcfhilnopqsuvwxFHINPSU0', valued: 'eABCEgjMmTtdr', long: '--column --count --files --files-with-matches --files-without-match --fixed-strings --heading --hidden --ignore-case --json --line-number --multiline --no-heading --no-ignore --no-line-number --no-messages --only-matching --smart-case --stats --trim --vimgrep --word-regexp', longValued: '--after-context --before-context --color --colors --context --glob --max-count --max-depth --regexp --replace --sort --type --type-not' } }],
 ])

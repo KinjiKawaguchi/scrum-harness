@@ -141,6 +141,9 @@ export function ansiQuoted(source: string, from: number): { readonly text: strin
 /** What the dollar of `$"…"` leaves in the word: nothing in bash, which looks for a translation of the text, and itself in zsh. */
 export const dollarOfQuote = (): string => (shellOr(['zsh']) === 'bash' ? '' : '$')
 
+/** Whether this is the reading with every backslash between double quotes taken out, for a check of what a program is given as written. */
+export const isWithoutBackslashes = (): boolean => reading.isEachBackslashOut
+
 /** A backslash between double quotes that the shell leaves there: whether it is in the text at this reading. */
 export function isBackslashKept(): boolean {
   if (!reading.isEachBackslashOut) need('backslashes', (from) => ({ ...from, isEachBackslashOut: true }))

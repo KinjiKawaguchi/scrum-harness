@@ -202,6 +202,39 @@ describe('a file of the store goes only to a program that is known to read it', 
     stopped(['find STORE/talk -exec yq -i .a=1 {} \\;', 'find STORE/talk -name config.json -execdir ted {} +', 'find STORE -fprint FILE', 'find STORE -fls FILE', 'find STORE -delete'])
   })
 
+  it('reads git config only where what reads stands in front of its key', () => {
+    through(['git -C STORE/talk config --get a.b', 'git -C STORE/talk config -l', 'git -C STORE/talk config -zl', 'git -C STORE/talk config get a.b', 'git -C STORE/talk config list'])
+    stopped(['git config -zf FILE a.b get', 'git config -f FILE a.b list', 'git -C STORE/talk config a.b -l'])
+  })
+
+  it('reads sed\'s script, which may only print, drop or change what it holds', () => {
+    through(['sed -n 1,5p FILE', 'sed -n \'/a/,/b/p\' FILE', 'sed -E \'s|a/b|c|g;s/x/y/2\' FILE', 'sed -n \'$!{N;p}\' FILE', 'sed -e 1d -e \'y/a/b/\' FILE', 'sed \':a;N;$!ba;s/\\n/ /g\' FILE', 'sed \'1a added\' FILE', 'sed -n \'$p\' FILE', 'sed "s/\\w*\\/x//" FILE'])
+    refused(['sed -n \'1e cp x y\' FILE', 'sed \'s/a/b/e\' FILE', 'sed \'s/a/b/ge\' FILE', 'sed -e p -e e FILE', 'sed -n "$x" FILE'])
+    stopped(['sed \'w /tmp/x\' FILE', 'sed \'s/a/b/w /tmp/x\' FILE'])
+  })
+
+  it('reads square brackets in a pattern of sed with the mark in them, and without', () => {
+    through(['sed \'s/[^/]*$//\' FILE', 'sed \'s/[]/]/b/\' FILE', 'sed \'s/[[:digit:]/]*$//\' FILE', 'sed \'s/[[:space:]]*$//\' FILE', 'sed -n \'/[/]/p\' FILE', 'sed \'s/[]w]/b/\' FILE', 'sed --expression=p FILE', 'sed -e \':loop\' -e \'$!{N;bloop}\' FILE'])
+    stopped(['sed \'s/[/]/a/w x\' FILE', 'sed \'s/[/]/#/w x\' FILE', 'sed -n \'/[/a]/w x\' FILE', 'sed \'s/[/]/a/e\' FILE', 'sed \'s/[^/]/a/w x\' FILE', 'sed \'s/[]/]/a/w x\' FILE', 'sed \'s|[|]|a|w x\' FILE'])
+    // The cost of two readings: brackets that hold the mark, and a letter that could write or run.
+    refused(['sed \'s/[^/]*$/new/\' FILE', 'sed \'s/[^/]*$/the/\' FILE', 'sed \'s/[^/]*$/W/\' FILE', 'sed -n --expression=\'w x\' -e p FILE', 'sed \':a;w x\' FILE'])
+  })
+
+  it('takes no script of sed that holds \\c, behind which a mark may not end the pattern', () => {
+    stopped(['sed \'/\\c/a/w x\' FILE', 'sed \'/\\c/a/e\' FILE', 'sed \'s/c\\c//a/w x\' FILE'])
+    refused(['sed \'s/\\cA//\' FILE'])
+  })
+
+  it('takes a value of less -x only as numbers', () => {
+    through(['less -x4 FILE', 'less -x 4,8 FILE', 'less -Nx4 FILE'])
+    stopped(['less \'-x4$oF\' FILE', 'less -x \'4$oF\' FILE', 'less \'-Nx4$oF\' FILE', 'less -x4@ FILE'])
+  })
+
+  it('takes a value stuck to a letter of tree or xxd only as a number', () => {
+    through(['tree -L2 STORE', 'xxd -c16 FILE', 'xxd -s0x10 -l 4 FILE', 'xxd -offset 3 FILE', 'less -p \'a$\' FILE'])
+    stopped(['tree -Lo 2 FILE', 'tree -Io x FILE', 'xxd -offset 3 /tmp/x FILE', 'xxd -name n /tmp/x FILE', 'xxd -cols16 5 /tmp/x FILE', 'xxd -seekx 1 /tmp/x FILE', 'less \'-px$oF\' FILE'])
+  })
+
   it('reads ssh\'s own options, and the words behind the host as a command', () => {
     through(['ssh host cat FILE', 'ssh -p 22 host grep a FILE', 'ssh host -- head FILE', 'ssh host "cat FILE"'])
     refused(['ssh -i FILE host true', 'ssh host acme FILE'])
@@ -250,6 +283,11 @@ describe('the list of readers holds by itself, where the rules in front of it wo
   it('refuses an interpreter whose code does more than read, in any of its code words', () => {
     refused(['python3 -c "frob(1)" S', "perl -e 1 -e 'frob(1)' S"])
     through(['python3 -c "print(1)" S', "perl -e 1 -e 'print 1' S"])
+  })
+
+  it('asks git config for what reads in front of the key', () => {
+    through(['git config -f S --get a.b', 'git config -lf S', 'git config -f S get a.b'])
+    refused(['git config -zf S a.b get', 'git config -f S a.b list', 'git config -f S a.b -l'])
   })
 
   it('judges what stands behind the host of ssh as a command of its own', () => {
