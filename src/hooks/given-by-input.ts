@@ -8,6 +8,7 @@ import { partsOfFind } from './find-tests.ts'
 import { allCommands, effective, nonOptions, readsItsInput, SHELLS, unwrap, WRITES_LAST, xargsMarks } from './command-reach.ts'
 import { checkTime, OutOfTime } from './judging-time.ts'
 import { linesOfParallel, PARALLELS, readBy } from './parallel-lines.ts'
+import { isInside, isPipedTo, pipeBefore } from './pipes.ts'
 import { textsPrinted } from './shell-escapes.ts'
 import { asFind, foldersSearched } from './search-operands.ts'
 import type { SimpleCommand } from './shell-words.ts'
@@ -24,8 +25,6 @@ import { isExpect, linesTypedBy } from './typed-lines.ts'
 
 /** The commands that hand on what they read, and how many words they take in front of the files they read: with no file they read their input. */
 const HANDS_ON: ReadonlyMap<string, number> = new Map([['cat', 0], ['tac', 0], ['sort', 0], ['uniq', 0], ['head', 0], ['tail', 0], ['cut', 0], ['tee', 9], ['tr', 9], ['sed', 1], ['grep', 1], ['awk', 1]])
-/** The words that end a part of a line whose commands all print into the same pipe, and no word at all (a redirection behind such a part). */
-const ENDS_A_PART = new Set(['}', 'done', 'fi', 'esac', 'end', ''])
 const LISTS_ITS_FILES = /^-[A-Za-z]*[lL]|^--files-with(?:out)?-match/
 
 /** The names of files that a command prints because they stand among its words: the folders of `find`, the files of `grep -l`. */
@@ -47,10 +46,6 @@ function textsOf(command: SimpleCommand): readonly string[] {
   const whole = nameOf(words[0] ?? '') === 'echo' ? textsPrinted(words.slice(1).join(' ')) : []
   return [...whole, ...printedBy(command), ...(command.inputs ?? []), ...(command.heredocs ?? []), ...namesPrinted(words)]
 }
-
-/** Whether a command stands in a substitution of another one: it does not print into the pipe of that one. */
-export const isInside = (inner: SimpleCommand, outer: SimpleCommand): boolean => /[sb]$/.test(inner.scope?.[outer.scope?.length ?? 0] ?? '')
-const isBeside = (one: SimpleCommand, other: SimpleCommand): boolean => (one.scope ?? []).join('/') === (other.scope ?? []).join('/')
 
 /** Whether a command is sure to read a pipe, a text or a file: one of its own redirections counts before the pipe in front of it, and a device is not told. */
 function isFed(commands: readonly SimpleCommand[], command: SimpleCommand): boolean {
@@ -78,20 +73,6 @@ function mayReadOn(command: SimpleCommand): boolean {
   const words = effective(command.words)
   const own = HANDS_ON.get(toolOf(words[0] ?? ''))
   return own !== undefined && command.inputs === undefined && command.heredocs === undefined && nonOptions(words.slice(1)).length <= own
-}
-
-/** The commands that print into the pipe that the command at a place reads, nearest first, and the place of the first command that is not one of them. */
-function pipeBefore(commands: readonly SimpleCommand[], at: number): { readonly pipe: readonly SimpleCommand[]; readonly before: number } {
-  const command = commands[at] as SimpleCommand
-  const pipe: SimpleCommand[] = []
-  let before = at - 1
-  for (; before >= 0; before -= 1) {
-    const one = commands[before] as SimpleCommand
-    if (isInside(one, command)) continue
-    if (one.isPiped !== true || !isBeside(one, command) || ENDS_A_PART.has(one.words[0] ?? '')) break
-    pipe.push(one)
-  }
-  return { pipe, before }
 }
 
 /** The texts that may stand on the input of the command at a place: of its own pipe, and of the whole line where the pipe is not told from the text (a group, a loop, a function, a shell in it, a file). */
@@ -159,9 +140,9 @@ function madeByParallel<T extends SimpleCommand>(commands: readonly T[], at: num
   if (!PARALLELS.has(name) || command.isGiven === true) return []
   const { files, isInputRead } = readBy(name, words.slice(1))
   const isWritten = (file: string): boolean => commands.some((one) => one !== command && [...one.words, ...one.redirects].some((word) => basename(word) === basename(file)))
-  // A text or a file of its own is all that it reads.
+  // With no pipe in front of it, a text or a file of its own is all that it reads.
   const own = [...(command.inputs ?? []), ...(command.heredocs ?? [])]
-  const isOwn = own.length > 0 && !own.some((text) => isWritten(text) || /^&|^\/dev\/|\(\)/.test(text))
+  const isOwn = own.length > 0 && !isPipedTo(commands, at) && !own.some((text) => isWritten(text) || /^&|^\/dev\/|\(\)/.test(text))
   const texts = [...(!isInputRead ? [] : isOwn ? own : inputOf(commands, at, textsOfLine, (one) => textsWithFolders(commands, one))), ...(files.some(isWritten) ? textsOfLine() : [])]
   if (texts.length === 0 && !isShown) return []
   const alone = { ...command, filled: undefined, expanding: undefined, inputs: undefined, heredocs: undefined, isPiped: undefined, definesFunction: undefined }
@@ -187,11 +168,13 @@ function readsCommandsFromInput(commands: readonly SimpleCommand[], at: number):
 function shellInput(commands: readonly SimpleCommand[], at: number, textsOfLine: () => readonly string[]): { readonly texts: readonly string[]; readonly isUntold: boolean } {
   const own = [...((commands[at] as SimpleCommand).heredocs ?? []), ...((commands[at] as SimpleCommand).inputs ?? [])]
   const isProcess = own.includes('()')
-  const piped = own.length === 0 ? inputOf(commands, at, textsOfLine) : isProcess ? textsOfLine() : []
-  const texts = [...own.filter((text) => text !== '()'), ...piped]
+  const isAlone = own.length > 0 && !isPipedTo(commands, at)
+  const piped = isProcess ? textsOfLine() : isAlone ? [] : inputOf(commands, at, textsOfLine)
+  // What is read from the pipe holds the texts of the command itself as well.
+  const texts = [...new Set([...own, ...piped])].filter((text) => text !== '()')
   // A here-string and a file that is redirected into the shell are written alike: a word with no blank in it may be a file.
   const mayBeFile = ((commands[at] as SimpleCommand).inputs ?? []).some((text) => text !== '()' && !/\s/.test(text))
-  const isOpaque = own.length === 0 && pipeBefore(commands, at).pipe.some((one) => textsOf(one).length === 0 && !HANDS_ON.has(toolOf(effective(one.words)[0] ?? '')))
+  const isOpaque = pipeBefore(commands, at).pipe.some((one) => textsOf(one).length === 0 && !HANDS_ON.has(toolOf(effective(one.words)[0] ?? '')))
   // A process that prints no text of its own, and a text that the shell expands when it runs it, is not told from the line.
   const isProcessOpaque = isProcess && commands.some((one) => /[sb]$/.test(one.scope?.at(-1) ?? '') && textsOf(one).length === 0)
   const isExpanded = texts.some((text) => /[$`]/.test(text))
@@ -239,14 +222,13 @@ function givenBySettings<T extends SimpleCommand>(commands: readonly T[], at: nu
   const own = [...(command.inputs ?? []), ...(command.heredocs ?? [])]
   const isInputRead = files.some((file) => file === '-' || /^\/dev\/(?:stdin|fd\/\d+)$/.test(file))
   // The settings may stand in a file that is redirected into `curl`, or that the pipe in front of it reads. zsh reads a pipe along with an input that is redirected.
-  const { pipe, before } = isInputRead ? pipeBefore(commands, at) : { pipe: [], before: -1 }
-  const isPiped = pipe.length > 0 || commands[before]?.isPiped === true
+  const pipe = isInputRead ? pipeBefore(commands, at).pipe : []
   const fed = [...(isInputRead ? own : []), ...pipe.flatMap((one) => [...one.words.slice(1), ...(one.inputs ?? [])])]
   const isWrittenBeside = (file: string, besides: readonly SimpleCommand[]): boolean => commands.some((one) => one !== command && !besides.includes(one) && [...one.words, ...one.redirects].some((word) => basename(word) === basename(file)))
   const isWritten = [...files, '.curlrc', 'curlrc'].some((file) => file.includes('()') || isWrittenBeside(file, [])) || fed.some((file) => isWrittenBeside(file, pipe))
   // Another descriptor than 0 (`/dev/fd/3`) may have been opened by a command in front, and `<&p` of zsh is the output of a coprocess, which the reader gives as `p`.
   const isOther = files.some((file) => /^\/dev\/fd\/0*[1-9]/.test(file))
-  const texts = [...(!isInputRead ? [] : own.length > 0 && !own.some((text) => text === '()' || text === 'p') && !isPiped && !isOther ? own : inputOf(commands, at, textsOfLine)), ...(isWritten ? textsOfLine() : [])]
+  const texts = [...(!isInputRead ? [] : own.length > 0 && !own.some((text) => text === '()' || text === 'p') && !isPipedTo(commands, at) && !isOther ? own : inputOf(commands, at, textsOfLine)), ...(isWritten ? textsOfLine() : [])]
   const options = fileOptionsOf(words.slice(1), [...new Set(texts)], shownByLine(commands))
   return options.length === 0 ? [] : [{ ...command, words: [...command.words, ...options], isGiven: true }]
 }

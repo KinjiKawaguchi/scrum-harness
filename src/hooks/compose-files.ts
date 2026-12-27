@@ -7,6 +7,7 @@ import { isRemote, withoutCwdScheme } from './compose-kinds.ts'
 import { frontWordsOf, type Setting } from './compose-line-words.ts'
 import { composeWords, filled, isUnspelled, listedFiles, optionsOf, variablesOfFile, variablesOfLine, type Options } from './compose-options.ts'
 import { givesVariablesByText, setsVariablesByBuiltin } from './compose-settings.ts'
+import { isPipedTo } from './pipes.ts'
 import { buildsReason, isSettingsFile, writesReason, REASON_WRITES } from './compose-writes.ts'
 import { hintOfName, type BakeHint } from './compose-bake-values.ts'
 import { MOST_PATHS, scanCompose } from './compose-yaml.ts'
@@ -282,7 +283,8 @@ function reasonWithVariables(context: FolderContext, command: SimpleCommand, opt
     const ofInput = (text: string): string => (options.kind === 'kube' ? withoutWebPathsOfInput(text) : text)
     const written = (text: string): string => (/[$`]/.test(text) ? text : ofInput(text))
     const own = (command.heredocs ?? []).map(written)
-    if (own.length === 0 && (command.inputs ?? []).length === 0) return REASON_PIPE
+    // What a pipe brings is not judged, so it may not be read along with a text of the command.
+    if (isPipedTo(context.commands, context.commands.indexOf(command)) || (own.length === 0 && (command.inputs ?? []).length === 0)) return REASON_PIPE
     for (const file of command.inputs ?? []) {
       const source = context.recording(absolute(file, folder))
       if (source === 'refused') return REASON_UNREAD
