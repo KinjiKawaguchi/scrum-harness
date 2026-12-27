@@ -1,7 +1,7 @@
 import { type Heredoc, readDelimiter, readHeredocs } from './here-documents.ts'
 import { backtickEnd, Reader, unescaped } from './line-reader.ts'
 import { BEFORE_A_COMMAND, endsBefore, endsInZsh, fromWith } from './loop-heads.ts'
-import { ansiQuoted, dollarOfQuote, isBackslashKept, isBraceOfZsh, readNextAt, settled } from './shell-escapes.ts'
+import { ansiQuoted, dollarOfQuote, isBackslashKept, isJoinedAsZsh, readNextAt, settled } from './shell-escapes.ts'
 import { isArithmetic, isLongArithmetic, isUnclearIndex, runsCommands, isUnclearArithmetic, closesBeforeBrace, isUnclearComment, redirectOperator, skipContinued } from './shell-unclear.ts'
 import { isBalanced, withNamesEnded } from './written-part.ts'
 /**
@@ -460,7 +460,7 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
     const next = source[behind] ?? ''
     if (brace === '{') {
       const isCommandStart = (): boolean => isHeadEnded || endsBefore({ words, from, quoted }, brace, false) || mayBeArithmetic()
-      if (!hasWord && target === 'word' && !BEHIND_A_WORD.test(next) && isCommandStart() && isBraceOfZsh()) {
+      if (!hasWord && target === 'word' && !BEHIND_A_WORD.test(next) && isCommandStart() && isJoinedAsZsh('brace')) {
         word = brace
         hasWord = true
         reader.index += 1
@@ -469,7 +469,7 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
       }
       braces += 1
     } else if (braces > 0) braces -= 1
-    else if ((hasWord || words.length > 0) && (BEHIND_A_WORD.test(next) || isTwoEnds(behind)) && isBraceOfZsh()) endCommand()
+    else if ((hasWord || words.length > 0) && (BEHIND_A_WORD.test(next) || isTwoEnds(behind)) && isJoinedAsZsh('brace')) endCommand()
     word += brace
     hasWord = true
     reader.index += 1
@@ -574,12 +574,16 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
       }
       // `a=()` is an empty list, not a function.
       if (c === '(' && (isWordQuoted || !/^[A-Za-z_]\w*\+?=$/.test(word)) && closesAtOnce(source, reader.index + 1)) isDefinition = true
+      // Whether the sign goes on with the operator in front of it. A sign that ends a word stands behind that word, whatever its last sign is (`\;`).
+      const isInOperator = !hasWord && /[&|;]/.test(source[reader.index - 1] ?? '')
       // A subshell behind a head reads what comes through the pipe in front of the head.
       endCommand((c === '|' && next !== '|' && source[reader.index - 1] !== '|') || (c === '(' && whole !== null && isBehindPipe))
       if (c === '(') {
         open += 1
         reader.scope = [...reader.scope, `${(reader.count += 1)}g`]
       }
+      // zsh reads `&!`, which sends a command to the background and lets go of it, as one operator; bash reads the `!` as the start of the next word. Behind `&`, `|` or `;` neither does.
+      if (c === '&' && !isInOperator && next === '!' && isJoinedAsZsh('bang')) reader.index += 1
       reader.index += 1
     } else if (c === '\n') {
       endCommand()
