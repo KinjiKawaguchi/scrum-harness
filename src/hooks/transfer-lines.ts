@@ -9,13 +9,13 @@ import { toolOf } from './tool-names.ts'
  */
 
 /** The programs with commands of this kind, and the options that hold some of them. */
-export const TRANSFER_PROGRAMS: ReadonlyMap<string, readonly string[]> = new Map([['sftp', []], ['ftp', []], ['tnftp', []], ['lftp', ['-c', '-e']], ['smbclient', ['-c', '--command']]])
+export const TRANSFER_PROGRAMS: ReadonlyMap<string, readonly string[]> = new Map([['sftp', []], ['ftp', []], ['tnftp', []], ['lftp', ['-c', '-e']], ['smbclient', ['-c', '--command']], ['tftp', []]])
 /** Whether a program takes commands of this kind on its input. */
 export const isTransferProgram = (word: string): boolean => TRANSFER_PROGRAMS.has(toolOf(word))
 
 /** The commands, also by the short names that some of the programs take. */
 const SENDS = /^(?:pu|put|mp|mput|rep|reput|se|send|app|append)$/
-const FETCHES = /^(?:ge|get|mg|mget|reg|reget|rec|recv|newer|pget)$/
+const FETCHES = /^(?:ge?|get|mg|mget|reg|reget|rec|recv|newer|pget)$/
 const GOES_TO = /^lcd?$/
 /** The options of the commands of `lftp` whose value is the next word. The commands of the other programs have none: a `-P` of `sftp` stands alone. */
 const VALUED = new Set(['-O', '-o', '-P', '-x', '-X', '-i', '-I', '-N', '--exclude', '--include', '--exclude-glob', '--include-glob', '--parallel', '--newer-than', '--older-than', '--size-range', '--target-directory'])
@@ -32,8 +32,8 @@ function commandsOf(program: string, text: string): readonly (readonly string[])
   return commands.filter((words) => words.length > 0)
 }
 
-/** The place of a file that is fetched without a name: its own name, in the folder that the program is in. What a pattern fetches is named by the other machine. */
-const ownPlace = (path: string): string => (/[*?[{]/.test(basename(path)) ? '.' : basename(path))
+/** The place of a file that is fetched without a name: its own name, in the folder that the program is in. What a pattern fetches is named by the other machine; `tftp` has no patterns, and takes the host in front of the path. */
+const ownPlace = (program: string, path: string): string => (program === 'tftp' ? basename(path.replace(/^(?:\[[^\]]*\]|[^:/]*):/, '')) : /[*?[{]/.test(basename(path)) ? '.' : basename(path))
 
 /** What one command does to this machine. */
 function linesOfCommand(program: string, words: readonly string[]): readonly string[] {
@@ -45,7 +45,7 @@ function linesOfCommand(program: string, words: readonly string[]): readonly str
   const plain = behind.filter((word) => !word.startsWith('-'))
   const places = behind.filter((_, at) => isBehind(at, NAMES_THE_PLACE))
   // To `sftp` the names with an `m` are the same commands; the other programs take each of the words.
-  const takesMany = command.startsWith('m') && program !== 'sftp'
+  const takesMany = (command.startsWith('m') && program !== 'sftp') || (program === 'tftp' && files.length > 2)
   const written = (paths: readonly string[]): readonly string[] => paths.filter((path) => !isDecidedLater(path)).map(asFetched)
   // `mirror -R` sends the first folder to the second, and `mirror` fetches it.
   if (command === 'mirror') return behind.some((word) => /^-[A-Za-z]*R|^--reverse$/.test(word)) ? [files[0] ?? '.', ...plain.slice(0, 1)].map(asCopy) : written([files[1] ?? '.', ...places, ...plain.slice(1, 2)])
@@ -53,7 +53,7 @@ function linesOfCommand(program: string, words: readonly string[]): readonly str
   if (SENDS.test(command)) return (takesMany || program === 'lftp' ? plain : plain.slice(0, 1)).map(asCopy)
   if (!FETCHES.test(command)) return []
   // What is fetched without a name goes by its own.
-  return written([...(takesMany || files.length < 2 ? files.map(ownPlace) : files.slice(1, 2)), ...places, ...plain.slice(1, 2)])
+  return written([...(takesMany || files.length < 2 ? files.map((path) => ownPlace(program, path)) : files.slice(1, 2)), ...places, ...(program === 'tftp' ? [] : plain.slice(1, 2))])
 }
 
 /** A line for the shell of this machine: all that stands behind a `!` at the start of a command. In a batch a `-` or a `@` may stand in front. */
@@ -80,6 +80,9 @@ function linesOfText(program: string, text: string): readonly string[] {
 
 /** The commands in the words of a transfer program (`lftp -c 'put a'`). */
 export function transferTexts(name: string, words: readonly string[]): readonly string[] {
+  // To `tftp` all the words behind `-c` are one command.
+  const told = toolOf(name) === 'tftp' ? words.findIndex((word) => /^-[46lvV]*c$/.test(word)) : -1
+  if (told !== -1) return [words.slice(told + 1).map(quoted).join(' ')]
   const options = TRANSFER_PROGRAMS.get(toolOf(name)) ?? []
   return words.flatMap((word, at) => (options.includes(words[at - 1] ?? '') ? [word] : options.flatMap((option) => (option.startsWith('--') && word.startsWith(`${option}=`) ? [word.slice(option.length + 1)] : []))))
 }

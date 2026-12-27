@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { isUnreadable, SHELLS, WRAPPERS } from '../src/hooks/command-reach.ts'
+import { NAMES_OUTPUT } from '../src/hooks/download-outputs.ts'
 import { HANDS_OVER as TABLE } from '../src/hooks/hand-over-table.ts'
 import { LINE_EDITORS } from '../src/hooks/editor-lines.ts'
 import { TAKERS } from '../src/hooks/folders-taken.ts'
@@ -52,7 +53,7 @@ describe('the names that bin/scrum asks node about because they write files that
 
   it('hold every tool of the guard\'s lists, wherever it stands in a line, by its path, and in capital letters', () => {
     assert.ok(UNPACKERS.length > 30 && ofGit.length > 12)
-    assert.deepEqual(notFound([...UNPACKERS, 'ptar5.34', 'bsdtar-3.5', 'wget', 'wget2'].flatMap(inEachPlace), WRITES_UNNAMED), [])
+    assert.deepEqual(notFound([...UNPACKERS, 'ptar5.34', 'bsdtar-3.5', 'wget2', ...[...NAMES_OUTPUT.keys()].filter((name) => !['curl', 'gh', 'rclone'].includes(name))].flatMap(inEachPlace), WRITES_UNNAMED), [])
     assert.deepEqual(notFound([...UNPACKS].flatMap((name) => [`pypy -m ${name} -e a b`, `pypy -m${name} -e a b`]), WRITES_UNNAMED), [])
   })
 
@@ -67,7 +68,7 @@ describe('the names that bin/scrum asks node about because they write files that
   })
 
   it('leave ordinary lines alone', () => {
-    const lines = ['ls -la', 'pnpm test', 'git status', 'git push origin main', 'git add .', 'git commit -m "fix: a thing"', 'git log --oneline', 'git diff --stat', 'git fetch', 'git log --cherry-pick a', 'ls a.tar b.zip', 'cat fix.patch', 'ls out/a.jar', 'gh pr checkout 5', 'gh run list', 'gh release view v1', 'gh run view 1 --log', 'npm run download','cat .gitignore','grep -rn dispatch src', 'mkdir -p a/b', 'ls clean']
+    const lines = ['curl https://h/a', 'git clone https://h/a', 'python3 -m http.server', 'cat src/http.ts', 'ls -la', 'pnpm test', 'git status', 'git push origin main', 'git add .', 'git commit -m "fix: a thing"', 'git log --oneline', 'git diff --stat', 'git fetch', 'git log --cherry-pick a', 'ls a.tar b.zip', 'cat fix.patch', 'ls out/a.jar', 'gh pr checkout 5', 'gh run list', 'gh release view v1', 'gh run view 1 --log', 'npm run download','cat .gitignore','grep -rn dispatch src', 'mkdir -p a/b', 'ls clean']
     assert.deepEqual(notFound(lines, WRITES_UNNAMED), lines.map((line) => JSON.stringify(line).slice(1, -1)))
   })
 })
