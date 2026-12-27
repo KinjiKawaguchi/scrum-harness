@@ -39,7 +39,7 @@ type Expanding = (index: number) => boolean
  * Whether the shell expands a word that is written so, somewhere in the line. A command that is cut out of another one (`find -exec`, an alias, a program that runs the words behind it) has the words
  * of the line but not the places of those that stand outside quotes.
  */
-type ExpandedInLine = (word: string) => boolean
+export type ExpandedInLine = (word: string) => boolean
 /** A group in a pattern (`@(a|b)`, `a*(N)`) as the reader gives it: what is in the parentheses stands apart. */
 const GROUP = /[@?+*!]?\(\)/g
 /** The two stars and a slash in front of a pattern, which stand for no folder too. */
@@ -171,6 +171,8 @@ function printsOnlyItsHelp(rest: readonly string[]): boolean {
 const isExpandedUpTo = (rest: readonly string[], last: number, from: number, isExpanding: Expanding): boolean =>
   rest.some((_, index) => (last < 0 || index <= last) && isExpanding(from + index))
 
+export const RENAMED_REASON = 'the line may give a name another meaning, and what stands behind this one may then be run: a program the guard keeps from agents, named there or in a way that does not show it'
+export const RUNTIME_REASON = "it calls the harness's runtime command, which the node alone uses"
 const SIGNS_REASON = 'it signs with a key kept in a file, which would make the words of the owner appear'
 const SUBSTITUTED_REASON = 'a word that names agency, or may name it, is followed by an argument that is decided when the line runs, so it cannot be told whether this signs: write the argument out'
 
@@ -215,6 +217,8 @@ const DOES_NOT_SHOW = /[$`\\*?[]/
 const READ_BY_NAME = new Set(['git', 'cd', 'pushd', 'popd'])
 /** What stands between the words of a string that is given to a shell. */
 const BETWEEN_WORDS = /[\s;&|()'"`]+/
+/** A group in parentheses that is a part of a word: zsh reads it as a pattern. */
+const GROUP_IN_WORD = /(?<=[^\s;&|(])\([^()\s]*\)|\([^()\s]*\)(?=[^\s;&|)])/g
 /** How many words behind a program are looked at for its subcommand: the options in front of it are few. */
 const MOST_WORDS_BEHIND = 64
 const GUARDED_SUBCOMMANDS = [...RUNTIME_COMMANDS, ...SIGNING_COMMANDS]
@@ -313,6 +317,10 @@ export function mayCallBehindAName(words: readonly string[], set: SetInLine): bo
   if (![TEXT_TOOLS, WRITES_ANY, WRITES_LAST, READ_BY_NAME].some((names) => names.has(name))) return false
   if (mayRunAKeptProgram(rest)) return true
   const atShell = rest.findIndex((word) => SHELLS.has(nameOf(word)))
-  const inStrings = atShell === -1 ? [] : rest.slice(atShell + 1).flatMap((word) => word.split(BETWEEN_WORDS)).filter((word) => word !== '')
-  return isGuardedCall(['a-shell', ...inStrings]) || callsWhatIsNotShown(inStrings, set)
+  if (atShell === -1) return false
+  const strings = rest.slice(atShell + 1)
+  return [strings, strings.map((word) => word.replace(GROUP_IN_WORD, '*'))].some((given) => {
+    const inStrings = given.flatMap((word) => word.split(BETWEEN_WORDS)).filter((word) => word !== '')
+    return isGuardedCall(['a-shell', ...inStrings]) || callsWhatIsNotShown(inStrings, set)
+  })
 }

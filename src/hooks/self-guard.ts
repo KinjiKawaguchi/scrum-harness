@@ -24,7 +24,8 @@ import { foldersAbove, movesUnseen, withMovesShown } from './hidden-moves.ts'
 import { runsInTurn } from './in-turn.ts'
 import { fromSureFolder } from './sure-folder.ts'
 import { foldersOfOptions, hasGroupBeforeDots, hasPatternBeforeDots, isLaterPattern, readingsOf, resolved, wordsExpanded } from './folder-paths.ts'
-import { agencySubcommand, isTextTool, mayCallBehindAName, runsRuntime, setIn, signingReason } from './guarded-calls.ts'
+import { groupedCallReason, withoutGroupMarks } from './group-calls.ts'
+import { agencySubcommand, isTextTool, mayCallBehindAName, RENAMED_REASON, RUNTIME_REASON, runsRuntime, setIn, signingReason } from './guarded-calls.ts'
 import { asUnknownProgram, givenNames, linkedProgramNamed, redefinesTrustedTool, renamesGuardedProgram } from './renamed-programs.ts'
 import { hasUntoldShellInput, withInputGiven } from './given-by-input.ts'
 import { inOwnPaths } from './own-paths.ts'
@@ -659,6 +660,8 @@ function bashReason(source: string, commands: readonly (PlacedCommand & ShownCom
   const composeFolders = new Map<SimpleCommand, readonly (string | null)[]>()
   const expandedInLine = new Set(commands.flatMap((command) => [...wordsExpanded(command)]))
   const isExpanded = (word: string): boolean => expandedInLine.has(word)
+  const grouped = groupedCallReason(commands, { isRuntimeGuarded, isStoreGuarded: judgesNames && scope.isStoreGuarded, isExpandedInLine: isExpanded, setInLine: setInLine !== null && canRenameTools(source, commands.map(withoutGroupMarks)) ? setInLine : null })
+  if (grouped !== null) return grouped
   for (const [at, command] of commands.entries()) {
     // Each command after the first looks at the time, so that a line of many commands that each take a little is stopped, not only a word that takes long.
     if (at > 0) checkTime()
@@ -736,8 +739,8 @@ function bashReason(source: string, commands: readonly (PlacedCommand & ShownCom
     if (isGuardedSession && takesSubcommandFromInput(command.words)) return "its subcommand comes from its input, so it may be the runtime's or a signing call, which are refused"
     const judged = readings.map((reading) => (isRenaming ? asUnknownProgram(reading) : reading))
     const runs = judged.map((reading) => programWords(reading, isGitItself))
-    if (setInLine !== null && readings.some((reading) => mayCallBehindAName(reading, setInLine))) return 'the line may give a name another meaning, and what stands behind this one may then be run: a program the guard keeps from agents, named there or in a way that does not show it'
-    if (isRuntimeGuarded && runs.some((reading) => runsRuntime(reading, isExpanding, isExpanded))) return "it calls the harness's runtime command, which the node alone uses"
+    if (setInLine !== null && readings.some((reading) => mayCallBehindAName(reading, setInLine))) return RENAMED_REASON
+    if (isRuntimeGuarded && runs.some((reading) => runsRuntime(reading, isExpanding, isExpanded))) return RUNTIME_REASON
     if (isRuntimeGuarded && !isTextTool(words) && words.some((word) => SOCKET_TOOLS.has(toolOf(word))) && words.some((word) => includesOnDisk(word, '.runtime.so'))) return "it talks to the harness's runtime socket, which the node alone uses"
     if (!scope.isStoreGuarded) continue
     const signing = !judgesNames ? null : runs.map((reading) => signingReason(reading, isExpanding, isExpanded)).find((reason) => reason !== null) ?? null
