@@ -11,6 +11,7 @@ import { handsOverItsWords, optionCommandLines } from './option-programs.ts'
 import { opensPackageShell, packageLines } from './package-runners.ts'
 import { fedAt, setsInput } from './fed-input.ts'
 import { isOver, OutOfTime } from './judging-time.ts'
+import { hasNumbers, inNumberPlaces, worksOutNumbers } from './number-places.ts'
 import { type Aliases, aliasesOf, behindAlias, NO_ALIASES } from './line-aliases.ts'
 import { linesOfParallel, PARALLELS, readBy, templateOf, UNTOLD } from './parallel-lines.ts'
 import { commandStrings, scriptWords } from './script-words.ts'
@@ -596,8 +597,16 @@ export function allCommands(source: string, depth = 0, outer: Aliases = NO_ALIAS
     return depth === 0 ? onlyNamed(found) : unreadIfRenamed(found)
   }
   const givesInput = (command: SimpleCommand, at: number): boolean => fedAt(commands, at).atAll && !readsInputItself(command)
+  // The commands that stand in a text where the shell works out a number or the name of an element are run by it there.
+  const isWorkedOutLater = hasNumbers(source) || commands.some((command) => worksOutNumbers(command.words))
+  const ofNumbers = (command: SimpleCommand): readonly SimpleCommand[] => {
+    const { bodies, isUnread } = inNumberPlaces([...command.words, ...command.redirects, ...(command.inputs ?? [])], isWorkedOutLater)
+    if (bodies.length === 0 && !isUnread) return []
+    if (depth >= MOST_SHELL_DEPTH) return [UNREAD]
+    return [...bodies.flatMap((body) => allCommands(body, depth + 1, aliases)), ...(isUnread ? [UNREAD] : [])]
+  }
   return [...commands, ...commands.flatMap((command, at) => {
-    const found = startedFrom(command, at, handed(command), inWindows(command.words))
+    const found = startedFrom(command, at, [...handed(command), ...ofNumbers(command)], inWindows(command.words))
     const onInput = fedAt(commands, at).atAll ? startedFrom(command, at, startedOnInput(command, depth)) : []
     const asFed = (one: SimpleCommand): SimpleCommand => ({ ...one, isFed: true })
     return [...(found.length > 0 && givesInput(command, at) ? found.map(asFed) : found), ...onInput.map(asFed)]
