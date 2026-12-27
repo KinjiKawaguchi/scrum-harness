@@ -6,11 +6,11 @@ import { isOwn } from '../board/team-scope.ts'
 import type { BoardItem } from '../board/types.ts'
 import type { Config } from '../config.ts'
 import { createTicketOf } from './config.ts'
+import { assigneesOf, canChangeAssignee, canChangeStatus, isSeenName, statusOf } from './task-state.ts'
 import type { RuntimeDeps } from './handle.ts'
 import { isTarget } from './request.ts'
 import type { Epic } from './bindings/Epic.js'
-import type { RuntimeError, Ticket, Tickets, TicketsRequest, WorkStatus } from './types.ts'
-import { workStatusOf } from './work.ts'
+import type { RuntimeError, Ticket, Tickets, TicketsRequest } from './types.ts'
 
 /** The place for a ticket in no epic, as `Tickets.createWith` gives it. An epic's is its own reference, which always holds a `#`, so the two never meet. */
 export const NEW_TICKET_TARGET = 'new'
@@ -44,11 +44,6 @@ const compareRefs = (a: string, b: string): number => a.localeCompare(b, 'en', {
 /** An item of the board that is a ticket: an issue (not a pull request or a draft) that the team's configuration does not leave out. */
 const isTicket = (item: BoardItem, config: Config): boolean => item.kind === 'issue' && item.number !== null && !config.excludeAuthors.includes(item.author ?? '')
 
-function statusOf(item: BoardItem, config: Config): WorkStatus {
-  if (item.state === 'CLOSED') return 'done'
-  return workStatusOf(item, config) ?? 'backlog'
-}
-
 /** The open pull requests that name the ticket as the issue they close, as GitHub names them. */
 function pullRequestsOf(ref: string, openByIssue: ReadonlyMap<string, readonly BoardItem[]>): Ticket['pullRequests'] {
   return (openByIssue.get(ref) ?? [])
@@ -72,7 +67,7 @@ function isListedWithoutEpic(item: BoardItem, config: Config, now: Date): boolea
  * The tickets the team answers for (with `prioritizeWith` when `canPrioritize`, and `moveWith` when `canMove`), from the whole board (every team's items): the epics whose Team is the team's with every child, and the team's open tickets in no epic, with the done ones that closed in the last `DONE_WITHOUT_EPIC_DAYS` days.
  * `now` is the time of the request, which the age of a done ticket is counted to.
  */
-export function ticketsOf(items: readonly BoardItem[], config: Config, org: string, team: string, generatedAt: string, canPrioritize = false, now: Date = new Date(generatedAt), canCreate = false, canMove = false): TicketsAnswer | RuntimeError {
+export function ticketsOf(items: readonly BoardItem[], config: Config, org: string, team: string, generatedAt: string, canPrioritize = false, now: Date = new Date(generatedAt), canCreate = false, canMove = false, changes: { readonly status?: boolean; readonly assign?: boolean } = {}): TicketsAnswer | RuntimeError {
   const itemOf = itemsByRef(items)
   const tickets = items.filter((item) => isTicket(item, config))
   const refs = new Set(tickets.map(label))
@@ -92,6 +87,8 @@ export function ticketsOf(items: readonly BoardItem[], config: Config, org: stri
     const ref = label(item)
     const priority = item.priority ?? undefined
     const effective = effectivePriority(item, itemOf) ?? undefined
+    // `setStatus` and `assign` are for an open task the team owns (another team's is changed by that team's owner), with a holder `seen` can carry.
+    const isChangeable = item.state === 'OPEN' && owns(item) && isTarget(ref) && !shared.has(ref) && (item.assignee === null || item.assignee === '' || isSeenName(item.assignee))
     return {
       ref,
       title: clip(item.title),
@@ -103,6 +100,8 @@ export function ticketsOf(items: readonly BoardItem[], config: Config, org: stri
       ...(effective === undefined ? {} : { effectivePriority: effective }),
       ...(canPrioritize && isTarget(ref) && !shared.has(ref) ? { prioritizeWith: ref } : {}),
       ...(canMove && isTarget(ref) && !shared.has(ref) ? { moveWith: ref } : {}),
+      ...(changes.status === true && isChangeable ? { statusWith: ref } : {}),
+      ...(changes.assign === true && isChangeable ? { assignWith: ref } : {}),
       pullRequests: pullRequestsOf(ref, openByIssue),
     }
   }
@@ -127,7 +126,7 @@ export function ticketsOf(items: readonly BoardItem[], config: Config, org: stri
   const count = epics.reduce((sum, epic) => sum + 1 + epic.children.length, withoutEpic.length)
   if (epics.length > MOST_EPICS) return { status: 503, message: `the team has ${epics.length} epics, more than the ${MOST_EPICS} an answer may list` }
   if (count > MOST_TICKETS) return { status: 503, message: `the team has ${count} tickets, more than the ${MOST_TICKETS} an answer may list` }
-  return { org, team, generatedAt, epics, withoutEpic, ...(canCreate ? { createWith: NEW_TICKET_TARGET } : {}) }
+  return { org, team, generatedAt, epics, withoutEpic, ...(canCreate ? { createWith: NEW_TICKET_TARGET } : {}), ...(changes.assign === true ? { assignees: [...assigneesOf(config)] } : {}) }
 }
 
 /** The board as the team's tickets are read from it, and the answer made from it; an error when the board has not been read. */
@@ -141,7 +140,7 @@ export function readTickets(deps: RuntimeDeps, org: string, team: string): { rea
   const items = whole === null ? (snapshot?.items ?? []) : whole.board.items
   const generatedAt = new Date(whole === null ? (snapshot?.fetchedAt ?? now.toISOString()) : whole.fetchedAt).toISOString()
   const canCreate = createTicketOf(config) !== null && ports.ticketMaker !== null
-  const answer = ticketsOf(items, config, org, team, generatedAt, ports.writer.setPriority !== undefined, now, canCreate, ports.writer.canSetStatus === true)
+  const answer = ticketsOf(items, config, org, team, generatedAt, ports.writer.setPriority !== undefined, now, canCreate, ports.writer.canSetStatus === true, { status: canChangeStatus(deps), assign: canChangeAssignee(deps) })
   return 'status' in answer ? { error: answer } : { items, answer }
 }
 

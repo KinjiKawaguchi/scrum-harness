@@ -26,6 +26,8 @@ import { needsMembersOf, noteNeedsBelow } from './needs-members.ts'
 import { noteTicketsElsewhere } from './tickets-elsewhere.ts'
 import { agentMessage } from './agent-message.ts'
 import { createTicket } from './create-ticket.ts'
+import { changeTask } from './task-change.ts'
+import { canChangeAssignee, canChangeStatus } from './task-state.ts'
 import { talkReply } from './talk-reply.ts'
 import { writeOnce } from './write-id.ts'
 import { agentCheckOf, createTicketOf, talkOf } from './config.ts'
@@ -74,6 +76,8 @@ const opsOf = (deps: RuntimeDeps): string[] => [
   ...(agentCheckOf(deps.config) === null ? [] : ['agentMessage']),
   // `createTicket` only where the runtime can keep its promises: it is set to make tickets in one of the team's repositories, and the tracker can make one.
   ...(canCreateTicket(deps.config, deps.ports) ? ['createTicket'] : []),
+  ...(canChangeStatus(deps) ? ['setStatus'] : []),
+  ...(canChangeAssignee(deps) ? ['assign'] : []),
 ]
 const fail = (status: number, message: string): { readonly error: RuntimeError } => ({ error: { status, message } })
 
@@ -144,6 +148,7 @@ function handle(request: RuntimeInput, deps: RuntimeDeps, trust: FiguresTrust): 
   if (request.op === 'agentMessage') return serving(agentMessage(request, deps), deps)
   if (request.op === 'applySettings') return applySettings(request, deps)
   if (request.op === 'createTicket') return createTicket(request, deps)
+  if (request.op === 'setStatus' || request.op === 'assign') return changeTask(request, deps)
   const error = decide(deps, request.decision)
   return error === null ? { result: {} } : { error }
 }

@@ -21,7 +21,7 @@ export function lintNodeProof(config: Config, unsigned: UnsignedRecord | null, n
         rule: 'M-NODE-PROOF-CONFIG',
         subject: 'runtime.nodeProof',
         severity: 'high',
-        message: 'runtime.nodeProof cannot be read, so the calls that change work (prioritize, moveTicket, createTicket) are refused',
+        message: 'runtime.nodeProof cannot be read, so the calls that change work (prioritize, moveTicket, createTicket, setStatus, assign) are refused',
         fix: 'Set it to { "mode": "off" | "warn" | "require", "key": "<the node\'s public key>" }: the key is the node\'s own, as the protocol writes a public key, and nothing else is in it',
       }),
     ]

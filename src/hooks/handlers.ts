@@ -29,6 +29,7 @@ import { MOST_COMMAND_CHARACTERS } from './shell-words.ts'
 import { inTime } from './judging-time.ts'
 import { selfGuardReason, TOO_LONG } from './self-guard.ts'
 import { takeNotices } from '../notices/mailbox.ts'
+import { takeTaken, takenDirOf } from '../notices/task-taken.ts'
 import { readReaderRecord } from '../readergate/record.ts'
 import { isReader } from '../readergate/rules.ts'
 import { owedReviewsText, ownItemsText } from './own-work.ts'
@@ -241,6 +242,23 @@ function withMessages(result: HookResult, event: string, identity: Identity, dep
 }
 
 /**
+ * Puts the notices of a task that was taken (agency#5607) into the context of the session they are for: the holder, the new holder and the lead, members or ticket
+ * sessions. No section of the configuration is needed. Never fails the hook.
+ */
+function withTaskNotices(result: HookResult, event: string, identity: Identity, deps: HookDeps): HookResult {
+  if (!DELIVERS_ON.has(event)) return result
+  try {
+    const frame = takeTaken(takenDirOf(deps.p.dir), baseName(identity.name), deps.now)
+    if (frame === null) return result
+    const before = contextOf(result)
+    return inject(event, before === '' ? frame : `${before}\n\n${frame}`)
+  } catch (error) {
+    logError(deps.p, 'task notice delivery', error)
+    return result
+  }
+}
+
+/**
  * Puts the notices that wait for this session's member (a pull request of its own that lost the handoff label) into the context it reads, in the fixed frame the mailbox builds.
  * It is for a member of the team only, and only when the team has a `mergeNotice` section. Never fails the hook.
  */
@@ -424,9 +442,10 @@ function handleEvent(event: string, input: HookInput, deps: HookDeps): HookResul
   if (identity === null) return NOTHING
   const role = roleOf(identity.name, deps.config)
   // A reader that is no member of the team reads its reviews at its start, and nothing else of the team's.
-  if (role === null) return withOwnWork(NOTHING, event, identity, null, deps)
+  if (role === null) return withTaskNotices(withOwnWork(NOTHING, event, identity, null, deps), event, identity, deps)
   noteSession(event, input, identity, deps)
-  const result = withNotices(withMessages(withOwnWork(role === 'techlead' ? techlead(event, input, deps) : NOTHING, event, identity, role, deps), event, identity, deps), event, identity, deps)
+  const own = withOwnWork(role === 'techlead' ? techlead(event, input, deps) : NOTHING, event, identity, role, deps)
+  const result = withTaskNotices(withNotices(withMessages(own, event, identity, deps), event, identity, deps), event, identity, deps)
   if (event === 'Stop') withReply(result, input, identity, deps)
   return result
 }

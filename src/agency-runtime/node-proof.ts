@@ -9,8 +9,8 @@ import { runtimeOf } from './config.ts'
 import type { RuntimeError } from './types.ts'
 
 /**
- * The proof of the node on a call that changes a team's work. With `runtime.nodeProof` set to `warn` or `require`, a call of `prioritize`, `moveTicket` or
- * `createTicket` carries `proof: { at, id, sig }`: the node key's signature of the text below, which names the whole body of that one call. The harness holds only
+ * The proof of the node on a call that changes a team's work. With `runtime.nodeProof` set to `warn` or `require`, a call of `prioritize`, `moveTicket`,
+ * `createTicket`, `setStatus` or `assign` carries `proof: { at, id, sig }`: the node key's signature of the text below, which names the whole body of that one call. The harness holds only
  * the node's public key (`runtime.nodeProof.key`), never a secret, and the key is the node's own, not the org's root key.
  *
  *   agency-runtime-op/v1 \n <at> \n <id> \n <lower-case hexadecimal SHA-256 of the canonical JSON of the body without `proof`>
@@ -20,7 +20,7 @@ import type { RuntimeError } from './types.ts'
  * for as long as `at` can still pass, and at most `MAX_KEPT_PROOFS` of them, so the record does not grow without bound.
  */
 export const PROOF_DOMAIN = 'agency-runtime-op/v1'
-export const WORK_OPS: readonly string[] = ['prioritize', 'moveTicket', 'createTicket']
+export const WORK_OPS: readonly string[] = ['prioritize', 'moveTicket', 'createTicket', 'setStatus', 'assign']
 export const PROOF_WINDOW_MS = 120_000
 export const MAX_KEPT_PROOFS = 2000
 

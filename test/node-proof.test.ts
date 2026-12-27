@@ -20,6 +20,8 @@ const BODIES: Record<string, Record<string, unknown>> = {
   prioritize: { runtime: 'agency-runtime/1', org: 'acme', team: 'app', op: 'prioritize', target: 'app#12', priority: 'high', by: 'alice' },
   moveTicket: { runtime: 'agency-runtime/1', org: 'acme', team: 'app', op: 'moveTicket', target: 'app#12', status: 'next', from: 'backlog' },
   createTicket: { runtime: 'agency-runtime/1', org: 'acme', team: 'app', op: 'createTicket', title: 'A ticket', body: 'Why' },
+  setStatus: { runtime: 'agency-runtime/1', org: 'acme', team: 'app', op: 'setStatus', target: 'app#12', status: 'next', seen: { status: 'backlog' }, by: 'owner' },
+  assign: { runtime: 'agency-runtime/1', org: 'acme', team: 'app', op: 'assign', target: 'app#12', assignee: 'SWE1', seen: { status: 'backlog' }, by: 'owner' },
 }
 const idOf = (): string => randomBytes(16).toString('hex')
 const atOf = (now: Date): string => `${now.toISOString().slice(0, 19)}Z`

@@ -2,6 +2,7 @@ import { isRequestId } from '../requests/model.ts'
 import { PRIORITIES } from '../board/priority.ts'
 import { isMessageId } from '../talk/store.ts'
 import { hasHiddenCharacter } from '../talk/text-rule.ts'
+import { isSeenName } from './task-state.ts'
 import type { PriorityChoice } from './bindings/PriorityChoice.js'
 import type { WorkStatus } from './bindings/WorkStatus.js'
 import { MAX_ACTIVITY_LIMIT, MAX_CONVERSATION_LIMIT, MAX_USAGE_DAYS, MAX_UTC_OFFSET_MINUTES, MIN_UTC_OFFSET_MINUTES, MOVE_STATUSES, RUNTIME_VERSION, type RuntimeDecision, type RuntimeError, type RuntimeInput } from './types.ts'
@@ -56,6 +57,22 @@ function parseDecision(raw: unknown): RuntimeDecision | RuntimeError {
   return { kind, target, by, ...(byParticipant === undefined ? {} : { byParticipant }), payload: { text: payload.text, ...(choice === undefined ? {} : { choice }) } }
 }
 
+/** The fields of `setStatus` and `assign`, beside those of every request. */
+function parseTaskChange(raw: Obj, base: { readonly runtime: string; readonly org: string; readonly team: string }): RuntimeInput | RuntimeError {
+  const { op, id, target, status, assignee, seen, by, byParticipant } = raw
+  const isStatus = (value: unknown): value is WorkStatus => typeof value === 'string' && (MOVE_STATUSES as readonly string[]).includes(value)
+  if (!isMessageId(id)) return malformed('id must be the 32 hexadecimal characters of an envelope id')
+  if (!isTarget(target)) return malformed('target must be 1 to 120 ASCII letters, digits, ".", "_", "#", or "-"')
+  if (!isObj(seen) || !isStatus(seen.status)) return malformed('seen must be the status and the assignee as they were seen')
+  if (seen.assignee !== undefined && !(typeof seen.assignee === 'string' && isSeenName(seen.assignee))) return malformed('seen.assignee must be a name')
+  if (typeof by !== 'string' || !ID.test(by)) return malformed('by must be an id')
+  if (byParticipant !== undefined && !isName(byParticipant)) return malformed('byParticipant must be a name')
+  const common = { ...base, id, target, seen: { status: seen.status, ...(typeof seen.assignee === 'string' ? { assignee: seen.assignee } : {}) }, by, ...(byParticipant === undefined ? {} : { byParticipant }) }
+  if (op === 'setStatus') return isStatus(status) ? { ...common, op, status } : malformed(`status must be one of ${MOVE_STATUSES.join(', ')}`)
+  if (assignee !== undefined && !(typeof assignee === 'string' && isSeenName(assignee))) return malformed('assignee must be a name, or left out')
+  return { ...common, op: 'assign', ...(typeof assignee === 'string' ? { assignee } : {}) }
+}
+
 /** Reads the one JSON request the node writes to stdin. Anything that does not fit is a 400. */
 export function parseRuntimeRequest(input: string): RuntimeInput | RuntimeError {
   let raw: unknown
@@ -107,6 +124,7 @@ export function parseRuntimeRequest(input: string): RuntimeInput | RuntimeError 
     if (!isName(from)) return malformed('from must be the name of a participant')
     return { ...base, op: 'moveTicket', target, status: status as WorkStatus, from }
   }
+  if (raw.op === 'setStatus' || raw.op === 'assign') return parseTaskChange(raw, base)
   if (raw.op === 'createTicket') {
     const { id, target, title, priority, by, byParticipant } = raw
     if (!isMessageId(id)) return malformed('id must be the 32 hexadecimal characters of an envelope id')
@@ -176,7 +194,7 @@ export function parseRuntimeRequest(input: string): RuntimeInput | RuntimeError 
     if ('status' in key) return key
     return typeof text === 'string' ? { ...base, op: 'talkReply', inReplyTo, from, text, ...key } : malformed('text must be a string')
   }
-  if (raw.op !== 'decide') return malformed('op must be "describe", "view", "decide", "tokenUsage", "activity", "participantMetrics", "tickets", "prioritize", "moveTicket", "message", "conversation", "talkSettings", "ask", "reply", "close", "talkReply", "agentMessage", "applySettings", or "createTicket"')
+  if (raw.op !== 'decide') return malformed('op must be "describe", "view", "decide", "tokenUsage", "activity", "participantMetrics", "tickets", "prioritize", "moveTicket", "message", "conversation", "talkSettings", "ask", "reply", "close", "talkReply", "agentMessage", "applySettings", "createTicket", "setStatus", or "assign"')
   const decision = parseDecision(raw.decision)
   return 'status' in decision ? decision : { ...base, op: 'decide', decision }
 }

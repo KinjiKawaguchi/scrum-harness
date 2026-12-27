@@ -20,4 +20,8 @@ epics: Array<Epic>,
 /**
  * The team's tickets that belong to no epic.
  */
-withoutEpic: Array<Ticket>, };
+withoutEpic: Array<Ticket>, 
+/**
+ * The names the board takes and the team may give work to: the choices of an `assign`.
+ */
+assignees?: Array<string>, };

@@ -43,6 +43,15 @@ prioritizeWith?: string,
  */
 moveWith?: string, 
 /**
+ * The target a `setStatus` decision names, under an envelope target's rule. Given only when the runtime can
+ * write the status of the ticket; a client offers the change only then and never derives it.
+ */
+statusWith?: string, 
+/**
+ * The target an `assign` decision names, under the same rule.
+ */
+assignWith?: string, 
+/**
  * Its open pull requests.
  */
 pullRequests: Array<OpenPullRequest>, };
