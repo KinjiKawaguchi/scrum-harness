@@ -55,6 +55,13 @@ const NAMED = [
   'xargs -a up.txt -I{} cat src/{}', 'rsync -a --files-from=up.txt src /tmp/out',
   // The names that are printed again go to the command behind.
   'cat bad.txt | xargs echo | xargs rm', 'cat bad.txt | xargs -n1 echo | xargs cat',
+  // A word of the command that `parallel` gives to a shell does more than print.
+  'cat bad.txt | parallel echo x ">" {}', 'cat bad.txt | parallel printf x ">" {}',
+  // The files of a folder that the command does not run in are read by what `parallel` gives its words to.
+  'git ls-files ../above | parallel basename x "<" {}',
+  // Behind an option that takes a value the letters are that value: these print lines of the file.
+  'grep -ec bad.txt | xargs cat', 'grep -iec bad.txt | xargs cat', 'grep -el bad.txt | xargs cat', 'grep -eo bad.txt | xargs cat', 'grep -er bad.txt | xargs cat', 'grep -fc bad.txt | xargs cat',
+  ...[...'mABCdD'].map((letter) => `grep -${letter}c one bad.txt | xargs cat`),
 ]
 
 /** Names that are the files of a folder. */
@@ -63,6 +70,7 @@ const OF_A_FOLDER = [
   'git ls-files | grep ts | sort | xargs cat', 'git diff --name-only | xargs cat', 'grep -rl foo . | xargs cat', 'git grep -l foo | xargs cat', 'find . -type f | cpio -o', 'ls | xargs -I{} cp {} /tmp/out',
   // The names that are printed of another folder are read from the working folder.
   'ls src | xargs cat', 'git -C src ls-files | xargs cat', 'git -C src ls-files a.ts | xargs cat', 'git ls-files --full-name src | xargs cat','git -C src grep -l foo | xargs cat', 'ls | sed "s#^#./#" | xargs cat', 'find . -type f | parallel cat',
+  'ls | parallel echo x "<" {}', 'ls | parallel basename x "<" {}',
 ]
 
 /** Lists whose names are not seen: by themselves they refuse nothing, whatever takes them. */
@@ -147,7 +155,7 @@ describe('the names that a program takes from a list', () => {
 
   it('are not in the count of one file, and are where the count stands behind the name of its file', () => {
     const names = (line: string) => namesOnInput({ commands: simpleCommands(line), folder: away, form: 'words', isNul: false }, 1)
-    for (const line of ['grep -c one ok.txt', 'egrep --count one', 'grep -ic one']) assert.deepEqual(names(`${line} | xargs cat`), { literal: [], finds: [] }, line)
+    for (const line of ['grep -c one ok.txt', 'egrep --count one', 'grep -ic one', 'grep -c -eHr ok.txt']) assert.deepEqual(names(`${line} | xargs cat`), { literal: [], finds: [] }, line)
     for (const line of ['grep -cH one ok.txt', 'grep -c --with-filename one ok.txt', 'grep -rc one src', 'grep -c --recursive one src', 'grep -c one ok.txt env.txt', 'git grep -c one']) {
       assert.ok((names(`${line} | xargs cat`)?.finds.length ?? 0) > 0, line)
     }
