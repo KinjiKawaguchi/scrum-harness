@@ -35,6 +35,26 @@ export const isFinished = (status: WorkStatus | null): boolean => status === 're
 export const blockedSince = (item: BoardItem, fetchedAt: string): string =>
   item.since !== null && /^\d{4}-\d{2}-\d{2}$/.test(item.since) ? item.since : fetchedAt.slice(0, 10)
 
+/**
+ * A parent of a work item, with what the board says of it: a field the board does not have for it is left out. The children are the tracker's own counts of the
+ * parent's sub-issues (the done ones are the closed ones), so that children which are not on the board are counted too.
+ */
+function parentOf(parent: BoardItem, config: Config, itemOf: (ref: string) => BoardItem | undefined): NonNullable<WorkItem['parents']>[number] {
+  const status = parent.state === 'CLOSED' ? 'done' : workStatusOf(parent, config)
+  const priority = parent.priority ?? null
+  const effective = effectivePriority(parent, itemOf)
+  const { assignee, subIssues, subIssuesCompleted } = parent
+  return {
+    ref: label(parent),
+    title: parent.title,
+    ...(status === null ? {} : { status }),
+    ...(assignee === null || assignee === '' ? {} : { assignee }),
+    ...(priority === null ? {} : { priority }),
+    ...(effective === null ? {} : { effectivePriority: effective }),
+    ...(subIssues === undefined || subIssuesCompleted === undefined ? {} : { children: { total: subIssues, done: subIssuesCompleted } }),
+  }
+}
+
 /** Open issues of the team, without the parents of other items (those are reported as epics). */
 export function workItems(items: readonly BoardItem[], config: Config, fetchedAt: string, epicRefs: ReadonlySet<string>, times: DoneTimes = EMPTY_DONE_TIMES, itemOf: (ref: string) => BoardItem | undefined = () => undefined): WorkItem[] {
   return items
@@ -44,7 +64,7 @@ export function workItems(items: readonly BoardItem[], config: Config, fetchedAt
       if (status === null) return []
       const reason = blockedReasonOf(item, config)
       const doneAt = doneAtOf(item, times, config)
-      const parents = parentChain(item, itemOf).map((parent) => ({ ref: label(parent), title: parent.title }))
+      const parents = parentChain(item, itemOf).map((parent) => parentOf(parent, config, itemOf))
       const effective = effectivePriority(item, itemOf)
       const hasPoints = typeof item.points === 'number' && Number.isInteger(item.points) && item.points >= 0
       return [

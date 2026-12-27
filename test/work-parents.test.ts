@@ -47,8 +47,29 @@ describe('a work item of the view', () => {
   const work = workOf(items, [2, 3].map(refOf))
 
   it('names its parents with their titles, nearest first, and leaves the field out when it has none', () => {
-    assert.deepEqual(work.find((one) => one.ref === refOf(1))?.parents, [{ ref: refOf(2), title: 'the middle' }, { ref: refOf(3), title: 'the top' }])
+    assert.deepEqual(work.find((one) => one.ref === refOf(1))?.parents?.map(({ ref, title }) => ({ ref, title })), [{ ref: refOf(2), title: 'the middle' }, { ref: refOf(3), title: 'the top' }])
     assert.equal('parents' in (work.find((one) => one.ref === refOf(4)) ?? {}), false)
+  })
+
+  it('says of each parent of a chain of three what the board says of it', () => {
+    const chain = [
+      issue(1, { epic: refOf(2) }),
+      issue(2, { epic: refOf(3), title: 'the nearest', status: 'In Progress', assignee: 'alice', priority: 'low', subIssues: 3, subIssuesCompleted: 1 }),
+      issue(3, { epic: refOf(4), title: 'the middle', status: 'Next', subIssues: 1, subIssuesCompleted: 0 }),
+      issue(4, { title: 'the top', state: 'CLOSED', status: 'In Progress', priority: 'high', subIssues: 1, subIssuesCompleted: 1 }),
+    ]
+    assert.deepEqual(workOf(chain, [2, 3, 4].map(refOf)).find((one) => one.ref === refOf(1))?.parents, [
+      { ref: refOf(2), title: 'the nearest', status: 'inProgress', assignee: 'alice', priority: 'low', effectivePriority: 'low', children: { total: 3, done: 1 } },
+      { ref: refOf(3), title: 'the middle', status: 'next', effectivePriority: 'high', children: { total: 1, done: 0 } },
+      { ref: refOf(4), title: 'the top', status: 'done', priority: 'high', effectivePriority: 'high', children: { total: 1, done: 1 } },
+    ])
+  })
+
+  it('leaves out of a parent each field the board does not have for it', () => {
+    const chain = [issue(1, { epic: refOf(2) }), issue(2, { title: 'bare', status: null, assignee: '' }), issue(3, { epic: refOf(4) }), issue(4, { title: 'half', status: 'Elsewhere', subIssues: 2 })]
+    const found = workOf(chain, [2, 4].map(refOf))
+    assert.deepEqual(found.find((one) => one.ref === refOf(1))?.parents, [{ ref: refOf(2), title: 'bare' }])
+    assert.deepEqual(found.find((one) => one.ref === refOf(3))?.parents, [{ ref: refOf(4), title: 'half' }])
   })
 
   it('gives its own priority, and the priority it is ordered by, and leaves each out when there is none', () => {
