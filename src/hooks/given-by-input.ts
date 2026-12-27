@@ -1,5 +1,6 @@
 import { basename } from 'node:path'
 import { foldersItStartsIn } from './folder-paths.ts'
+import { configsOf, fileOptionsOf } from './curl-settings.ts'
 import { nameOf } from './disk-names.ts'
 import { fedAt } from './fed-input.ts'
 import { linesOfEditor, runsCode } from './editor-lines.ts'
@@ -11,7 +12,7 @@ import { textsPrinted } from './shell-escapes.ts'
 import { asFind, foldersSearched } from './search-operands.ts'
 import type { SimpleCommand } from './shell-words.ts'
 import { startsShellOnFedInput, startsShellOnInput } from './shell-starters.ts'
-import { printedBy } from './shown-values.ts'
+import { printedBy, shownByLine } from './shown-values.ts'
 import { toolOf } from './tool-names.ts'
 import { isTransferProgram, transferLines } from './transfer-lines.ts'
 import { isExpect, linesTypedBy } from './typed-lines.ts'
@@ -223,14 +224,36 @@ export function hasUntoldShellInput(commands: readonly SimpleCommand[]): boolean
   return commands.some((command, at) => command.isGiven !== true && readsCommandsFromInput(commands, at) && shellInput(commands, at, textsOfLine).isUntold)
 }
 
+/**
+ * `curl` takes options from files of settings, and the line shows one where it is its input or a file that the line writes, one that `curl` reads without being told included. The command is
+ * then judged once more with the options of the settings that name a file, and with those that have its variables put in, as if they stood in the line.
+ */
+function givenBySettings<T extends SimpleCommand>(commands: readonly T[], at: number, textsOfLine: () => readonly string[]): readonly T[] {
+  const command = commands[at] as T
+  const words = effective(command.words)
+  if (toolOf(words[0] ?? '') !== 'curl') return []
+  const files = configsOf(words.slice(1))
+  const own = [...(command.inputs ?? []), ...(command.heredocs ?? [])]
+  const isInputRead = files.some((file) => file === '-' || /^\/dev\/(?:stdin|fd\/\d+)$/.test(file))
+  // The settings may stand in a file that is redirected into `curl`, or that the pipe in front of it reads. zsh reads a pipe along with an input that is redirected.
+  const { pipe, before } = isInputRead ? pipeBefore(commands, at) : { pipe: [], before: -1 }
+  const isPiped = pipe.length > 0 || commands[before]?.isPiped === true
+  const fed = [...(isInputRead ? own : []), ...pipe.flatMap((one) => [...one.words.slice(1), ...(one.inputs ?? [])])]
+  const isWrittenBeside = (file: string, besides: readonly SimpleCommand[]): boolean => commands.some((one) => one !== command && !besides.includes(one) && [...one.words, ...one.redirects].some((word) => basename(word) === basename(file)))
+  const isWritten = [...files, '.curlrc', 'curlrc'].some((file) => file.includes('()') || isWrittenBeside(file, [])) || fed.some((file) => isWrittenBeside(file, pipe))
+  const texts = [...(!isInputRead ? [] : own.length > 0 && !own.includes('()') && !isPiped ? own : inputOf(commands, at, textsOfLine)), ...(isWritten ? textsOfLine() : [])]
+  const options = fileOptionsOf(words.slice(1), [...new Set(texts)], shownByLine(commands))
+  return options.length === 0 ? [] : [{ ...command, words: [...command.words, ...options], isGiven: true }]
+}
+
 /** The commands of a line, with each that `xargs` or `parallel` runs once more with the words that the line shows on its input. */
 export function withInputGiven<T extends SimpleCommand>(commands: readonly T[], isShown = false): readonly T[] {
-  const isOfInterest = ({ words }: SimpleCommand): boolean => words.some((word) => nameOf(word).endsWith('xargs') || PARALLELS.has(nameOf(word)) || SHELLS.has(toolOf(word)) || runsCode(word) || isTransferProgram(word) || nameOf(word) === 'expect') || startsShellOnInput(words, unwrap(words).rest, unwrap(words).wrappers)
+  const isOfInterest = ({ words }: SimpleCommand): boolean => words.some((word) => toolOf(word) === 'curl' || nameOf(word).endsWith('xargs') || PARALLELS.has(nameOf(word)) || SHELLS.has(toolOf(word)) || runsCode(word) || isTransferProgram(word) || nameOf(word) === 'expect') || startsShellOnInput(words, unwrap(words).rest, unwrap(words).wrappers)
   if (!commands.some(isOfInterest)) return commands
   let texts: readonly string[] | null = null
   const textsOfLine = (): readonly string[] => (texts ??= [...new Set(commands.flatMap(textsOf))])
   const withFolders = (one: SimpleCommand): readonly string[] => textsWithFolders(commands, one)
   let given: readonly string[] | null = null
   const givenInLine = (): readonly string[] => (given ??= [...new Set(commands.flatMap(withFolders))])
-  return commands.flatMap((command, at) => [command, ...(command.isGiven !== true && unwrap(command.words).wrappers.has('xargs') ? givenTo(command, inputOf(commands, at, givenInLine, withFolders)) : []), ...madeByParallel(commands, at, givenInLine, isShown), ...runByShell(commands, at, textsOfLine)])
+  return commands.flatMap((command, at) => [command, ...(command.isGiven !== true && unwrap(command.words).wrappers.has('xargs') ? givenTo(command, inputOf(commands, at, givenInLine, withFolders)) : []), ...madeByParallel(commands, at, givenInLine, isShown), ...runByShell(commands, at, textsOfLine), ...givenBySettings(commands, at, textsOfLine)])
 }

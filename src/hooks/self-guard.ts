@@ -27,7 +27,7 @@ import { foldersOfOptions, hasGroupBeforeDots, hasPatternBeforeDots, isLaterPatt
 import { agencySubcommand, isTextTool, mayCallBehindAName, runsRuntime, setIn, signingReason } from './guarded-calls.ts'
 import { asUnknownProgram, givenNames, linkedProgramNamed, redefinesTrustedTool, renamesGuardedProgram } from './renamed-programs.ts'
 import { hasUntoldShellInput, withInputGiven } from './given-by-input.ts'
-import { inShownReading, type ShownCommand } from './shown-values.ts'
+import { inShownReading, shownByLine, type ShownCommand } from './shown-values.ts'
 import { linkScan, makesAndRunsUnclear, REASON_MAKES_AND_RUNS, unclearLinkReason } from './link-unclear.ts'
 import { setsCodeLoading } from './loading-variables.ts'
 import { inEitherReading } from './shell-escapes.ts'
@@ -624,7 +624,8 @@ function bashReason(source: string, commands: readonly (PlacedCommand & ShownCom
   const namesStoreFolder = (): boolean => includesOnDisk(source, p.dir.split(sep).slice(-2).join(sep))
   const inputNamesFile = (): boolean =>
     (namesFileByInput ??= lineNamesStore() && isCodeOnInputBeyondReading(codeOnInput(commands)))
-  const toolsWith = (spell: (word: string) => string): KeyTools => ({ expand: (word) => { const path = spell(word); return path.includes('$') ? null : path }, written: (word) => writtenPart(spell(word)), canonical, subcommand: agencySubcommand, line: source })
+  const lineShows = shownByLine(commands)
+  const toolsWith = (spell: (word: string) => string): KeyTools => ({ expand: (word) => { const path = spell(word); return path.includes('$') ? null : path }, written: (word) => writtenPart(spell(word)), canonical, subcommand: agencySubcommand, shown: lineShows })
   /** A word as a path, with what HOME and PWD are where the line does not set them; where it does, it may do so for another command only, so what they were is read. */
   const spelledOut = (word: string, folder: string | null): string => {
     const path = expanded(word, p, folder, reassigned)

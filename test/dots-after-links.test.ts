@@ -216,7 +216,7 @@ describe('a path with `..` behind a link to a folder', () => {
 
 describe('the guard of the keys, on its own', () => {
   /** Tools that do not look at the disk: only the path of the word decides. */
-  const tools = { expand: (word: string) => word, written: writtenPart, canonical: (path: string) => path, subcommand: (rest: readonly string[]) => rest[0] ?? '', line: '' }
+  const tools = { expand: (word: string) => word, written: writtenPart, canonical: (path: string) => path, subcommand: (rest: readonly string[]) => rest[0] ?? '', shown: { textsOf: () => [], onInputs: () => [] } }
   const keysIn = (words: readonly string[]): string | null => keysReason({ words, redirects: [] } as unknown as SimpleCommand, words, scope, work, tools)
 
   it('reaches a key by a relative path or by an absolute one, with `..` behind a link to a folder', () => {

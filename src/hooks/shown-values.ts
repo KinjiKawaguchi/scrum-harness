@@ -289,6 +289,16 @@ function valuesSet(commands: readonly (readonly SimpleCommand[])[]): Values {
   return values
 }
 
+/** What a line shows of one variable, as the readings of `${name}` (which stays where the line does not set it), and the texts that it prints or puts on an input. */
+export function shownByLine(commands: readonly SimpleCommand[]): { readonly textsOf: (name: string) => readonly string[]; readonly onInputs: () => readonly string[] } {
+  let values: Values | null = null
+  let onInputs: readonly string[] | null = null
+  return {
+    textsOf: (name) => shownIn(`\${${name}}`, (values ??= valuesSet(withPrintedText(commands)))),
+    onInputs: () => (onInputs ??= unique(commands.flatMap((command) => [...(command.heredocs ?? []), ...(command.inputs ?? []), ...printedBy(command)]))),
+  }
+}
+
 /** A command of a line with the shown texts in it; and where it has more readings than one, which of them it is: the readings do not run one after the other. */
 export type ShownCommand = SimpleCommand & { readonly reading?: number }
 

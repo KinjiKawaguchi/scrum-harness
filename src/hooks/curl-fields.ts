@@ -1,3 +1,4 @@
+import { asValue, expanded, NOTHING_SHOWN, TooMany, variablesOf, type Option, type ShownText } from './curl-variables.ts'
 import { checkTime } from './judging-time.ts'
 
 /*
@@ -16,20 +17,7 @@ const QUOTED = /"((?:\\[\\"]|\\(?![\\"])|[^"\\])*)"/y
 const ESCAPES: Readonly<Record<string, string>> = { t: '\t', n: '\n', r: '\r', v: '\v' }
 /** The type of a content as curl 8.7 takes it: up to the first `/`, a `;`, a `,` and a quote are part of it. Newer ones end it at any of those, which the reading to the next `;` takes in. */
 const TYPE = /[^/ ]{1,127}\/[^;, \n]{1,127}/y
-/** A variable put into a value, with the functions that are applied to it; behind a backslash the letters stay. */
-const USE = /(\\?)\{\{([A-Za-z0-9_]+)((?::(?:trim|json|url|b64|64dec))*)\}\}/g
-const FUNCTIONS: Readonly<Record<string, (value: string) => string>> = {
-  trim: (value) => value.trim(), json: (value) => JSON.stringify(value).slice(1, -1), url: encodeURIComponent,
-  b64: (value) => Buffer.from(value).toString('base64'), '64dec': (value) => Buffer.from(value, 'base64').toString(),
-}
-/** A definition of a variable: `%` for one of the environment, the name, the bytes that are taken of it, and its content behind `=` or a file behind `@`. */
-const DEFINITION = /^(%?)([A-Za-z0-9_]+)(?:\[(\d+)-(\d*)\])?(?:=([\s\S]*)|@[\s\S]*)?$/
-/** The most texts of one value that are read, where its variables have more than one. */
-const MOST_OF_A_VALUE = 16
 
-type Option = { readonly isVariable: boolean; readonly isExpanded: boolean; readonly value: string }
-/** What each variable of `curl` may stand for; null where the line does not show it. */
-type Variables = ReadonlyMap<string, readonly (string | null)[]>
 /** A part of a value: the word that is read, and where the sign that ends it stands. */
 type Word = { readonly word: string; readonly end: number }
 type Part = { readonly word: string; readonly headers: readonly string[]; readonly end: number }
@@ -113,7 +101,7 @@ function readField(field: string, isToSlash: boolean): readonly string[] {
 
 const filesOfField = (field: string): readonly string[] => [...readField(field, true), ...(/;\s*type=/i.test(field) ? readField(field, false) : [])]
 
-const optionsOfWords = (words: readonly string[]): readonly Option[] =>
+export const optionsOfWords = (words: readonly string[]): readonly Option[] =>
   words.flatMap((word, index) => {
     const found = OPTION.exec(word)
     if (found === null) return []
@@ -132,52 +120,17 @@ const settingsAsWritten = (text: string): readonly Option[] =>
 /** The options in the lines of a text of settings, as it is written, and with the letters that `printf` and `echo -e` take for the end of a line. */
 const optionsOfSettings = (text: string): readonly Option[] => [...settingsAsWritten(text), ...(text.includes('\\n') ? settingsAsWritten(text.replace(/\\n/g, '\n')) : [])]
 
-/** The texts that the line gives the variable `name` of the environment, as it is written. */
-function setInLine(name: string, line: string): readonly string[] {
-  const assigned = new RegExp(`(?<![A-Za-z0-9_$%])${name}=(?:'([^']*)'|"((?:\\\\.|[^"\\\\])*)"|([^\\s;&|()<>'"]*))`, 'g')
-  return [...line.matchAll(assigned)].map((found) => found[1] ?? found[2]?.replace(/\\(["\\$`])/g, '$1') ?? (found[3] as string))
-}
-
-/** The value with its variables put in, in each way that the line shows: one that it does not show stays as it is written. */
-function expanded(text: string, variables: Variables): readonly string[] {
-  let readings: readonly string[] = ['']
-  let from = 0
-  for (const found of text.matchAll(USE)) {
-    checkTime()
-    const [whole, backslash, name, functions] = found as unknown as [string, string, string, string]
-    const values = backslash !== '' ? [whole.slice(1)] : (variables.get(name) ?? [null]).map((value) => (value === null ? whole : functions.split(':').slice(1).reduce((one, call) => (FUNCTIONS[call] as (value: string) => string)(one), value)))
-    const front = text.slice(from, found.index)
-    readings = readings.flatMap((one) => values.map((value) => `${one}${front}${value}`)).slice(0, MOST_OF_A_VALUE)
-    from = found.index + whole.length
-  }
-  return readings.map((one) => `${one}${text.slice(from)}`)
-}
-
-/** The variables that the options define, each with every content that the line shows for it. */
-function variablesOf(options: readonly Option[], line: string): Variables {
-  const variables = new Map<string, readonly (string | null)[]>()
-  for (const { isVariable, isExpanded, value } of options) {
-    const [, imported, name, start, end, content] = (isVariable ? DEFINITION.exec(value) : null) ?? []
-    if (name === undefined) continue
-    checkTime()
-    const written = content === undefined ? [] : isExpanded ? expanded(content, variables) : [content]
-    const shown = [...(imported === '%' ? setInLine(name, line) : []), ...written]
-    const taken = start === undefined ? shown : shown.map((one) => one.slice(Number(start), end === '' ? undefined : Number(end) + 1))
-    variables.set(name, [...new Set([...(variables.get(name) ?? []), ...(taken.length === 0 ? [null] : taken)])].slice(-MOST_OF_A_VALUE))
-  }
-  return variables
-}
-
-/** A variable that is left in a name: a value that the name does not show, as a variable of the shell is one. */
-const asValue = (file: string): string => file.replace(/\{\{[^{}]*\}\}/g, '$value')
-
 /**
- * The files that `curl` is made to read for a form: by the words that are its own options, and by the texts that may be its settings. `line` is the whole line, in which a variable that
- * `curl` takes from the environment may be set.
+ * The files that `curl` is made to read for a form: by the words that are its own options, and by the texts that may be its settings. Null where a value has more texts than are read.
  */
-export function formFiles(words: readonly string[], settings: readonly string[], line = ''): readonly string[] {
+export function formFiles(words: readonly string[], settings: readonly string[], shown: ShownText = NOTHING_SHOWN): readonly string[] | null {
   const options = [...optionsOfWords(words), ...settings.flatMap(optionsOfSettings)]
-  const variables = variablesOf(options, line)
-  const fields = options.filter((option) => !option.isVariable).flatMap(({ isExpanded, value }) => (isExpanded ? expanded(value, variables) : [value]))
-  return [...new Set(fields.flatMap(filesOfField))].filter((file) => file !== '' && file !== '-').map(asValue)
+  try {
+    const variables = variablesOf(options, shown)
+    const fields = options.filter((option) => !option.isVariable).flatMap(({ isExpanded, value }) => (isExpanded ? expanded(value, variables) : [value]))
+    return [...new Set(fields.flatMap(filesOfField))].filter((file) => file !== '' && file !== '-').map(asValue)
+  } catch (error) {
+    if (error instanceof TooMany) return null
+    throw error
+  }
 }
