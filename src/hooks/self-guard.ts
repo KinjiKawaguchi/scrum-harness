@@ -384,7 +384,7 @@ function bashReason(source: string, commands: readonly (PlacedCommand & ShownCom
     if ((isStartedByOption ? judgedIn : inTurn ?? [cwd, ...every]).some((folder) => unpacksIntoStore(unpacked, p, folder, reassigned)) || above.some((folder) => unpacksIntoStore(unpacked.filter(({ place }) => place !== '.'), p, folder, reassigned))) return "it writes in a folder of the harness by a tool that takes the names of the files from an archive, a patch, a commit or what it downloads: to write elsewhere, name that folder first with the tool's own option, or go there with `cd` and join every part of the line with `&&`"
     if (scope.refusesUnknownTargets === true && command.isGiven !== true && judgedIn.some((folder) => writesStore(command, written, p, folder, true, reassigned, filled))) return 'it writes to a path that a variable or a substitution decides, which can be any file: write the path out'
   }
-  return composeReason(commands, composeFolders, (line) => judged({ tool_name: 'Bash', cwd: '/', tool_input: { command: line } }, p, scope))
+  return composeReason(commands, composeFolders, (text) => judged({ tool_name: 'Bash', cwd: '/', tool_input: { command: text } }, p, scope), undefined, source)
 }
 
 /** Why a file tool is refused on account of a key folder, or null: a path in one, as written and as the file it really is, or a search that prints what is in the files below a folder that holds one. */

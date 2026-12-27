@@ -8,6 +8,7 @@ import { frontWordsOf, type Setting } from './compose-line-words.ts'
 import { composeWords, filled, isUnspelled, listedFiles, optionsOf, variablesOfFile, variablesOfLine, type Options } from './compose-options.ts'
 import { givesVariablesByText, setsVariablesByBuiltin } from './compose-settings.ts'
 import { isPipedTo } from './pipes.ts'
+import { namesIn, namesInFiles, statesFor, type Plan } from './compose-states.ts'
 import { buildsReason, isSettingsFile, writesReason, REASON_WRITES } from './compose-writes.ts'
 import { hintOfName, type BakeHint } from './compose-bake-values.ts'
 import { MOST_PATHS, scanCompose } from './compose-yaml.ts'
@@ -15,7 +16,7 @@ import { asCopy } from './handed-paths.ts'
 import { temporaryFolder } from './home-values.ts'
 import { checkTime } from './judging-time.ts'
 import { withoutWebPaths, withoutWebPathsOfInput } from './pod-web-paths.ts'
-import type { SimpleCommand } from './shell-words.ts'
+import { simpleCommands, type SimpleCommand } from './shell-words.ts'
 
 /**
  * The mounts that a command of a container program gets from a file of services (`docker compose up`) stand in that file, and not in the line. The file is read where the line names it, or
@@ -296,43 +297,84 @@ function reasonWithVariables(context: FolderContext, command: SimpleCommand, opt
   return null
 }
 
+/** The variables that the programs themselves read. */
+const OF_PROGRAMS = /^(?:COMPOSE_|DOCKER_|BUILDX_|BUILDKIT_|PODMAN_)/
+/** The most times the judging is made again because a file that was read uses variables that were left out. */
+const MOST_ROUNDS = 8
+
 /** The reason a line that runs a compose command is refused for what its files of services name, or null. `judge` is the guard's judgement of a line of shell. */
-export function composeReason(commands: readonly SimpleCommand[], foldersOf: ReadonlyMap<SimpleCommand, readonly (string | null)[]>, judge: (line: string) => string | null, read: Reader = readFromDisk): string | null {
+export function composeReason(commands: readonly SimpleCommand[], foldersOf: ReadonlyMap<SimpleCommand, readonly (string | null)[]>, judge: (line: string) => string | null, read: Reader = readFromDisk, line = ''): string | null {
   const composed = commands.map((command, at) => ({ command, at, words: composeWords(command) })).flatMap(({ command, at, words }) => (words === null ? [] : [{ command, at, words, options: optionsOf(words) }])).filter(({ options }) => options.isReading)
   if (commands.some(givesVariablesByText) || setsVariablesByBuiltin(commands)) return REASON_VARIABLES
   if (composed.length === 0) return null
   const names = new Set<string>(['.env'])
   const readFolders = new Set<string>()
+  const texts = new Map<string, string>()
+  // Every text that is read is kept for the variables that it uses, also that of a file that is read only where it can be.
+  const noting: Reader = (path) => {
+    const source = read(path)
+    if (source !== 'missing' && source !== 'refused') texts.set(path, source.text)
+    return source
+  }
   const recording: Reader = (path) => {
     names.add(basename(path))
     readFolders.add(dirname(path))
-    return read(path)
+    return noting(path)
   }
   const builds = buildsReason(commands)
   if (builds !== null) return builds
-  const fromLine = variablesOfLine(commands)
+  const lastOfLine = variablesOfLine(commands)
   const placesFor = new Map(composed.map(({ command, at }) => [command, placesOf(commands, at, foldersOf.get(command) ?? [null])] as const))
   const folders = [...new Set([...placesFor.values()].flat())]
   if (folders.includes(null) || isRunPerFolder(commands, composed.map(({ command }) => command))) return REASON_UNKNOWN_FOLDER
   if (folders.length > MOST_FOLDERS) return REASON_UNREAD
   const cwd = (folders[0] as string | undefined) ?? null
   const lines = new Set<string>()
-  const context: FolderContext = { commands, fromLine, recording, read, lines }
-  for (const { command, options } of composed) {
-    for (const folder of (placesFor.get(command) ?? []) as readonly string[]) {
-      checkTime()
-      for (const judging of judgingsOf(options)) {
-        const reason = reasonInFolder(context, command, options, folder, judging)
-        if (reason !== null) return reason
+  // The variables that the judging looks at are those of the programs, those that the line names and those that the files read use: a variable that none of them uses cannot change the answer, so
+  // the ways it may stand are left out, and the judging is made again where a file that was read first uses more of them.
+  // A text that stands in the line (a here-document, a here-string) is read as a file is, so the variables that it names count as well.
+  const lineNames = new Set([...namesIn(commands.flatMap(({ words }) => words).join('\n')), ...namesInFiles(commands.flatMap(({ heredocs, inputs }) => [...(heredocs ?? []), ...(inputs ?? [])]).join('\n'))])
+  let used: ReadonlySet<string> = new Set()
+  const directCount = simpleCommands(line).length
+  /** The states that each command may run in, weighing the variables of the programs and those that are given. */
+  const plansWith = (weighed: ReadonlySet<string>) => {
+    const isTaken = (name: string): boolean => OF_PROGRAMS.test(name) || weighed.has(name)
+    return composed.map(({ command, at, options }) => ({ command, options, plan: statesFor(commands, at, line, directCount, isTaken, (name) => lineNames.has(name)) }))
+  }
+  for (let round = 0; ; round += 1) {
+    const plans = plansWith(used)
+    if (plans.some(({ plan }) => plan === null)) return REASON_VARIABLES
+    for (const { command, options, plan } of plans) {
+      for (const fromLine of (plan as Plan).states) {
+        const context: FolderContext = { commands, fromLine, recording, read: noting, lines }
+        for (const folder of (placesFor.get(command) ?? []) as readonly string[]) {
+          checkTime()
+          for (const judging of judgingsOf(options)) {
+            const reason = reasonInFolder(context, command, options, folder, judging)
+            if (reason !== null) return reason
+          }
+        }
       }
     }
+    const grown = new Set([...used, ...namesInFiles([...texts.values()].join('\n'))])
+    if (!plans.some(({ plan }) => (plan as Plan).hasLeftOut) || grown.size === used.size) break
+    if (round >= MOST_ROUNDS) return REASON_UNREAD
+    used = grown
   }
   names.delete('-')
   for (const name of [...DEFAULT_NAMES, ...OVERRIDE_NAMES]) names.add(name)
   for (const folder of folders as readonly string[]) readFolders.add(folder)
   const written = writesReason(commands, names, readFolders, folders as readonly string[], recording, cwd)
   if (written.reason !== null) return written.reason
-  for (const text of written.settings) for (const path of scanCompose(text, fromLine).paths) lines.add(asCopy(/^[/~$]/.test(path) ? path : resolve(cwd ?? '/', path)))
+  if (written.settings.length > 0) {
+    // The program fills in the settings with the variables that it runs with, in any state that the line leaves them in.
+    const plans = plansWith(namesInFiles(written.settings.join('\n')))
+    if (plans.some(({ plan }) => plan === null)) return REASON_VARIABLES
+    for (const variables of [lastOfLine, ...plans.flatMap(({ plan }) => (plan as Plan).states)]) {
+      checkTime()
+      for (const path of written.settings.flatMap((text) => scanCompose(text, variables).paths)) lines.add(asCopy(/^[/~$]/.test(path) ? path : resolve(cwd ?? '/', path)))
+    }
+  }
   return lines.size === 0 ? null : judge([...lines].join('\n'))
 }
 
