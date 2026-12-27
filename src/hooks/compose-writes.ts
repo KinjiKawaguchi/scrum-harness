@@ -84,16 +84,17 @@ function targetsOf(command: SimpleCommand, cwd: string | null): { readonly files
 function textOf(commands: readonly SimpleCommand[], at: number, read: Reader, cwd: string | null): readonly string[] | null {
   const command = commands[at] as SimpleCommand
   if (!SHOWS_ITS_TEXT.has(programOf(command)) && !WRITE_THE_LAST.has(programOf(command))) return null
-  if (at > 0 && (commands[at - 1] as SimpleCommand).isPiped === true) {
-    const before = commands[at - 1] as SimpleCommand
-    if (!['echo', 'printf', 'cat'].includes(programOf(before))) return null
-  }
+  // What the command before a pipe says goes into the file too.
+  const before = at > 0 ? (commands[at - 1] as SimpleCommand) : undefined
+  const piped = before?.isPiped === true ? (['echo', 'printf', 'cat'].includes(programOf(before)) ? textOf(commands, at - 1, read, cwd) : null) : []
+  if (piped === null) return null
   const files = [...unwrap(command.words).rest.slice(1), ...(command.inputs ?? [])]
-  const texts = [...unwrap(command.words).rest, ...(command.heredocs ?? [])]
+  const texts = [...piped, ...unwrap(command.words).rest, ...(command.heredocs ?? [])]
   for (const word of files) {
     const source = read(resolve(cwd ?? '/', word))
     if (source === 'refused') return null
-    if (source !== 'missing') texts.push(source.text)
+    // A here-string is an input whose name is its text.
+    texts.push(source === 'missing' ? word : source.text)
   }
   return texts
 }
