@@ -48,7 +48,19 @@ const GIT_OPTIONS: Listed = {
   longStuck: '--abbrev --abbrev-ref --color --decorate --find-renames --porcelain --pretty --short --stat --word-diff',
   longValued: '--author --date --diff-filter --format --grep --max-count --message --since --type --unified --until',
 }
-const GIT_CONFIG_READ = /^(?:--get(?:-all|-regexp|-urlmatch)?|--list|-l|get|list)$/
+const GIT_CONFIG_READ = /^(?:--get(?:-all|-regexp|-urlmatch)?|--list|-z*l[lz]*f?)$/
+const GIT_CONFIG_OPTIONS: Listed = { flags: 'lz', valued: 'f', long: '--get --get-all --get-regexp --get-urlmatch --list --name-only --show-origin', longValued: '--type' }
+
+/**
+ * `git config` reads where an option that reads stands in front of its first operand, or that operand is `get` or `list`: behind a key, such a word is a value that
+ * is written.
+ */
+function configReads(after: readonly string[]): boolean {
+  const read = readOptions(after, GIT_CONFIG_OPTIONS, true)
+  if (read === null) return false
+  const front = after.slice(0, after.length - read.behind.length - read.operands.length)
+  return front.some((word) => GIT_CONFIG_READ.test(word)) || /^(?:get|list)$/.test(read.operands[0] ?? '')
+}
 
 /** The options `git` may have before its subcommand: any other one can set what git runs. */
 const GIT_PLACE = /^(?:-C|--git-dir|--work-tree|--namespace)$/
@@ -120,7 +132,7 @@ function gitReads(rest: readonly string[]): boolean {
   const sub = gitSubcommand(rest)
   if (sub === null || !GIT_READS.has(sub.name) || readOptions(sub.after, GIT_OPTIONS) === null) return false
   if (!isPlainGit(rest.slice(0, rest.length - sub.after.length - 1))) return false
-  return sub.name !== 'config' || sub.after.some((word) => GIT_CONFIG_READ.test(word))
+  return sub.name !== 'config' || configReads(sub.after)
 }
 
 /** Whether each word of `find` outside the commands it runs is a test or an action that only looks. */
@@ -164,7 +176,7 @@ function isReading(name: string, found: readonly string[], command: SimpleComman
   const conditional = CONDITIONAL.get(name)
   if (conditional !== undefined) {
     const read = readOptions(rest, conditional.options)
-    return read !== null && (conditional.isStillReading?.(read, line.isStore, rest) ?? true)
+    return read !== null && (conditional.isStillReading?.(read, line.isStore, rest, line.filled) ?? true)
   }
   if (name === 'git') return gitReads(rest)
   if (name === 'find' || name === 'gfind') return findReads(found, line)
