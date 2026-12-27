@@ -52,7 +52,7 @@ describe('the names that bin/scrum asks node about because they write files that
 
   it('hold every tool of the guard\'s lists, wherever it stands in a line, by its path, and in capital letters', () => {
     assert.ok(UNPACKERS.length > 30 && ofGit.length > 12)
-    assert.deepEqual(notFound([...UNPACKERS, 'ptar5.34', 'bsdtar-3.5'].flatMap(inEachPlace), WRITES_UNNAMED), [])
+    assert.deepEqual(notFound([...UNPACKERS, 'ptar5.34', 'bsdtar-3.5', 'wget', 'wget2'].flatMap(inEachPlace), WRITES_UNNAMED), [])
     assert.deepEqual(notFound([...UNPACKS].flatMap((name) => [`pypy -m ${name} -e a b`, `pypy -m${name} -e a b`]), WRITES_UNNAMED), [])
   })
 

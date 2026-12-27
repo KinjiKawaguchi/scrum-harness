@@ -22,7 +22,7 @@ const WRITTEN_OUT = /^[\w./,:@%+-]+$/
 const BEHIND_A_FOLDER = /^(?:~?\/|\.\.?\/)*(?!\.\.?\/)[\w.@%+-]+\/(?:[\w./,:@%+-]|\$\w|\$\{\w+\})*$/
 const ENDS_IN_A_NAME = /^[\w./,:@%+${}~-]*\/(?!\.\.?$)[\w.@%+-]+$/
 /** Whether a value is a place of its own: the shell may turn any other word into nothing, and `gh` then takes the folder the line is in. */
-const isWrittenOut = (value: string): boolean => WRITTEN_OUT.test(value) || BEHIND_A_FOLDER.test(value) || ENDS_IN_A_NAME.test(value.replace(/\/$/, ''))
+export const isWrittenOut = (value: string): boolean => WRITTEN_OUT.test(value) || BEHIND_A_FOLDER.test(value) || ENDS_IN_A_NAME.test(value.replace(/\/$/, ''))
 
 /** The folders that a download writes in: the one that an option names, of which the last counts, and the one the line is in unless the options say another place and all of them are known. */
 function foldersNamed(options: Options, words: readonly string[]): readonly string[] {
