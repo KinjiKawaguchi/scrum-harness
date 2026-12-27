@@ -1,7 +1,7 @@
 import { type Heredoc, readDelimiter, readHeredocs } from './here-documents.ts'
 import { backtickEnd, Reader, unescaped } from './line-reader.ts'
 import { BEFORE_A_COMMAND, endsBefore, endsInZsh, fromWith } from './loop-heads.ts'
-import { type CutIn, declares, isHead, WordsWithGroups } from './word-groups.ts'
+import { declares, isHead, WordsWithGroups } from './word-groups.ts'
 import { ansiQuoted, dollarOfQuote, isBackslashKept, isJoinedAsZsh, readNextAt, settled } from './shell-escapes.ts'
 import { isArithmetic, isLongArithmetic, isUnclearIndex, runsCommands, isUnclearArithmetic, closesBeforeBrace, isUnclearComment, redirectOperator, skipContinued } from './shell-unclear.ts'
 import { isBalanced, withNamesEnded } from './written-part.ts'
@@ -11,7 +11,7 @@ import { isBalanced, withNamesEnded } from './written-part.ts'
  * `$(`, but not inside quotes, a here-document's body is not read as commands, and a command substitution is a command of its own and leaves `$()` in the word it
  * stood in. It is not a shell: it reads enough to tell what a command starts with, which is all the guard needs, and it never runs anything.
  */
-export type SimpleCommand = { readonly words: readonly string[]; /** What follows where a group in parentheses ends the command: its words from the one at `at` on, which the group stands in, or from behind the redirection whose file it stands in */ readonly goesOn?: { readonly at: number; readonly isInWord: boolean; readonly read: WordsWithGroups }; /** Whether its last word ends with a `()` that stands for a group in parentheses */ readonly endsInGroup?: true; readonly redirects: readonly string[]; /** The places of the words the shell puts the value of a variable or the output of a command into, in quotes or not */ readonly filled?: readonly number[]; /** Whether its output goes into the next command (`|`) */ readonly isPiped?: true; /** Whether it is one that `xargs` runs with words of its input: what the line does not show of them is not held against it */ readonly isGiven?: true; /** Whether those words stand behind the command although `xargs` is told to put each in the place of a mark: where it takes a mark, it puts none there */ readonly isGivenBehind?: true; /** The files its input is read from (`< file`) */ readonly inputs?: readonly string[]; /** The bodies of the here-documents it opens, in order, each up to the line that is its delimiter word as the shell reads it */ readonly heredocs?: readonly string[]; /** The places in `words` of the words the shell goes on to expand into other words when it runs the command: a substitution, a glob or a brace that is not in quotes, or all of an array in quotes (what such a word is, is not in the text) */ readonly expanding?: readonly number[]; /** Which subshells, command substitutions and backticks it runs in, outermost first (the ids are unique in the line); none when it runs at the top. What it changes in its shell, such as the working folder, does not reach the shell around it */ readonly scope?: readonly string[]; /** Whether it is only an argument of a command that runs none of its words (the folder a `cd` names, a file that `stat` is given), read as a command in case the name of that command has another meaning */ readonly isOnlyNamed?: true; /** Whether it was read out of the words of a command that is given text on its input, which it then reads */ readonly isFed?: true; /** Whether that command reads a pipe, which may come along with an input of its own */ readonly isFedByPipe?: true; /** Whether the shell reads its input from elsewhere behind it, by an `exec` in a text that it reads itself (`eval`, `trap`, an alias) */ readonly isInputSet?: true; /** Whether it is the name in front of a `()`, which makes a function of what follows */ readonly definesFunction?: true; /** Set where one command of the shell is read as more than one: `head` is a part that the next one stands behind in the same words (`repeat 2`, `for x`), and `whole` all of the words as one command, in front of the parts */ readonly piece?: 'head' | 'whole' }
+export type SimpleCommand = { readonly words: readonly string[]; /** What follows where a group in a word of the command ends it: the words from the one at `at` on, which the group stands in */ readonly goesOn?: { readonly at: number; readonly read: WordsWithGroups }; /** Whether its last word ends with a `()` that stands for a group in parentheses */ readonly endsInGroup?: true; readonly redirects: readonly string[]; /** The places of the words the shell puts the value of a variable or the output of a command into, in quotes or not */ readonly filled?: readonly number[]; /** Whether its output goes into the next command (`|`) */ readonly isPiped?: true; /** Whether it is one that `xargs` runs with words of its input: what the line does not show of them is not held against it */ readonly isGiven?: true; /** Whether those words stand behind the command although `xargs` is told to put each in the place of a mark: where it takes a mark, it puts none there */ readonly isGivenBehind?: true; /** The files its input is read from (`< file`) */ readonly inputs?: readonly string[]; /** The bodies of the here-documents it opens, in order, each up to the line that is its delimiter word as the shell reads it */ readonly heredocs?: readonly string[]; /** The places in `words` of the words the shell goes on to expand into other words when it runs the command: a substitution, a glob or a brace that is not in quotes, or all of an array in quotes (what such a word is, is not in the text) */ readonly expanding?: readonly number[]; /** Which subshells, command substitutions and backticks it runs in, outermost first (the ids are unique in the line); none when it runs at the top. What it changes in its shell, such as the working folder, does not reach the shell around it */ readonly scope?: readonly string[]; /** Whether it is only an argument of a command that runs none of its words (the folder a `cd` names, a file that `stat` is given), read as a command in case the name of that command has another meaning */ readonly isOnlyNamed?: true; /** Whether it was read out of the words of a command that is given text on its input, which it then reads */ readonly isFed?: true; /** Whether that command reads a pipe, which may come along with an input of its own */ readonly isFedByPipe?: true; /** Whether the shell reads its input from elsewhere behind it, by an `exec` in a text that it reads itself (`eval`, `trap`, an alias) */ readonly isInputSet?: true; /** Whether it is the name in front of a `()`, which makes a function of what follows */ readonly definesFunction?: true; /** Set where one command of the shell is read as more than one: `head` is a part that the next one stands behind in the same words (`repeat 2`, `for x`), and `whole` all of the words as one command, in front of the parts */ readonly piece?: 'head' | 'whole' }
 
 const SUBSTITUTION = '$()'
 /** `[(r)a]` with nothing in it that the shell would end a word at, or read as a command. */
@@ -84,7 +84,7 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
   let braces = 0
   // The parentheses opened here and not closed yet, and for each what goes on behind it: null for one that is no group of a word.
   let open = 0
-  const cuts: ({ readonly read: WordsWithGroups; readonly from: number; readonly cutIn: CutIn } | null)[] = []
+  const cuts: ({ readonly read: WordsWithGroups; readonly from: number } | null)[] = []
   /** The words from the first group on, where what is read goes on behind one. */
   let goingOn: WordsWithGroups | null = null
   // Whether what is read stands between `[[` and `]]` (a `]]` in a parenthesis of the pattern does not end it), where zsh takes a `#` for a part of a pattern.
@@ -171,16 +171,15 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
   /** Whether a parenthesis here starts a list that is given to a name (`a=(b c)`). */
   const isList = (): boolean => target === 'word' && !isWordQuoted && /^[A-Za-z_]\w*\+?=$/.test(word) && (isAtCommand() || declares(words))
   /** The words of the command for the ones that go on behind a group, and what the command ends with where it is cut there. */
-  const goOn = (cutIn: CutIn | null): Pick<SimpleCommand, 'goesOn'> => {
-    const isInWord = cutIn === 'word'
+  const goOn = (isCut: boolean): Pick<SimpleCommand, 'goesOn'> => {
     if (goingOn !== null) {
-      goingOn.read(words, isInWord)
+      goingOn.read(words, isCut)
       return {}
     }
-    if (cutIn === null || isHead(words, quoted)) return {}
+    if (!isCut || isHead(words, quoted)) return {}
     goingOn = new WordsWithGroups()
-    goingOn.read(isInWord ? words.slice(-1) : [], isInWord)
-    return { goesOn: { at: words.length - (isInWord ? 1 : 0), isInWord, read: goingOn } }
+    goingOn.read(words.slice(-1), true)
+    return { goesOn: { at: words.length - 1, read: goingOn } }
   }
   /** What a command has besides its words, as it is read so far. */
   const restOf = (isPiped: boolean, marked: { readonly expanding: readonly number[]; readonly filled: readonly number[] }): Omit<SimpleCommand, 'words'> => ({ redirects, ...(isPiped ? { isPiped } : {}), ...(inputs.length === 0 ? {} : { inputs }), ...(opened === null ? {} : { heredocs: opened }), ...(marked.expanding.length === 0 ? {} : { expanding: marked.expanding }), ...(marked.filled.length === 0 ? {} : { filled: marked.filled }), ...(reader.scope.length === 0 ? {} : { scope: reader.scope }) })
@@ -202,17 +201,17 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
     pushCommand(isBehindPipe, 'head')
     ;({ redirects, inputs, opened, isDefinition } = kept)
   }
-  const endCommand = (isPiped = false, cutIn: CutIn | null = null): void => {
+  const endCommand = (isPiped = false, isCut = false): void => {
     endWord()
-    const goesOn = goOn(cutIn)
-    if (cutIn === null) goingOn = null
+    const goesOn = goOn(isCut)
+    if (!isCut) goingOn = null
     isBehindParenthesis = false
     if (whole !== null) {
       addToWhole()
       reader.out.splice(whole.at, 0, { words: whole.words, ...restOf(isPiped || whole.isBehindPipe, whole), piece: 'whole' })
     }
     whole = null
-    pushCommand(isPiped, undefined, { ...goesOn, ...(cutIn === 'word' ? { endsInGroup: true as const } : {}) })
+    pushCommand(isPiped, undefined, { ...goesOn, ...(isCut ? { endsInGroup: true as const } : {}) })
   }
   /** Puts the command that is read so far among the commands, and starts the next one. */
   const pushCommand = (isPiped: boolean, piece?: 'head', group: Pick<SimpleCommand, 'goesOn' | 'endsInGroup'> = {}): void => {
@@ -572,7 +571,7 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
       reader.index += 1
       const cut = cuts.pop()
       if (cut != null) {
-        cut.read.close(source.slice(cut.from, reader.index - 1), cut.cutIn, !/^[\s;&|)<>]?$/.test(source[skipContinued(source, reader.index)] ?? ''))
+        cut.read.close(source.slice(cut.from, reader.index - 1), !/^[\s;&|)<>]?$/.test(source[skipContinued(source, reader.index)] ?? ''))
         goingOn = cut.read
       }
       isBehindParenthesis = true
@@ -581,10 +580,10 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
         if (open < testOpen) isSureTest = false
         reader.scope = reader.scope.slice(0, -1)
       } else if (nested) return
-    } else if (c === '(' && isProcessSubstitution()) {
-      // A process substitution is a word of the command: the commands in it are read as commands of their own, and the words of this command go on behind it.
+    } else if (c === '(' && (target !== 'word' || isProcessSubstitution())) {
+      // A process substitution, and a group in the file of a redirection (`> f(N)`, `< (a|b)c`), is a part of a word: the commands in it are read as commands of their own, and the words of this command go on behind it.
       // Behind a redirection (`> >(x)`) it is the file of that one, not a word of the command.
-      if (!hasWord) target = waited
+      if (!hasWord && isProcessSubstitution()) target = waited
       reader.index += 1
       const outer = reader.scope
       reader.scope = [...outer, `${(reader.count += 1)}s`]
@@ -601,11 +600,9 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
     } else if (c === '(' || c === ';' || c === '|' || (c === '&' && !isAmpersandRedirect)) {
       // A parenthesis after a word of a command is a pattern of zsh or a process substitution: the words of the command go on behind it, where they are not read.
       const isBehindGroup = c === '(' && goingOn !== null && target === 'word' && words.length === 0
-      const place: CutIn = target !== 'word' || (isBehindGroup && goingOn?.isInFile === true) ? 'file' : 'word'
-      let cutIn: CutIn | null = isBehindGroup && !hasWord ? place : null
-      if (c === '(' && next !== ')' && !isList() && (hasWord || target !== 'word' || whole !== null || words.some((one) => !BEFORE_A_COMMAND.has(one)))) {
-        // A pattern that stands where a file is written or read (`> (name).json`, `&>(name)`, `>>(name)`, `<>(name)`) names that file.
-        cutIn = isInTest && isSureTest ? null : place
+      let isCut = isBehindGroup && !hasWord
+      if (c === '(' && next !== ')' && !isList() && (hasWord || whole !== null || words.some((one) => !BEFORE_A_COMMAND.has(one)))) {
+        isCut = !(isInTest && isSureTest)
         word += '()'
         hasWord = true
         isWordExpanding = true
@@ -615,9 +612,9 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
       // Whether the sign goes on with the operator in front of it. A sign that ends a word stands behind that word, whatever its last sign is (`\;`).
       const isInOperator = !hasWord && /[&|;]/.test(source[reader.index - 1] ?? '')
       // A subshell behind a head reads what comes through the pipe in front of the head.
-      endCommand((c === '|' && next !== '|' && source[reader.index - 1] !== '|') || (c === '(' && whole !== null && isBehindPipe), cutIn)
+      endCommand((c === '|' && next !== '|' && source[reader.index - 1] !== '|') || (c === '(' && whole !== null && isBehindPipe), isCut)
       if (c === '(') {
-        cuts.push(goingOn === null || cutIn === null ? null : { read: goingOn, from: reader.index + 1, cutIn })
+        cuts.push(goingOn === null || !isCut ? null : { read: goingOn, from: reader.index + 1 })
         goingOn = null
         open += 1
         reader.scope = [...reader.scope, `${(reader.count += 1)}g`]

@@ -9,20 +9,13 @@ export interface GroupedWord {
   readonly texts: readonly string[]
   readonly groups: readonly string[]
 }
-/** What a group stands in: a word of the command, or the file of a redirection. */
-export type CutIn = 'word' | 'file'
 
 const withLast = (words: readonly GroupedWord[], change: (last: GroupedWord) => GroupedWord): readonly GroupedWord[] => [...words.slice(0, -1), ...words.slice(-1).map(change)]
 
 export class WordsWithGroups {
   words: readonly GroupedWord[] = []
-  /** What the text directly behind the last group belongs to: none is read yet, or the group ended its word (`apart`). */
-  private behind: CutIn | 'apart' = 'apart'
-
-  /** Whether what stands directly behind the last group still belongs to the file of a redirection. */
-  get isInFile(): boolean {
-    return this.behind === 'file'
-  }
+  /** Whether the text directly behind the last group belongs to its word, or none is read yet, or the group ended its word (`apart`). */
+  private behind: 'word' | 'apart' = 'apart'
 
   /** Adds the words read up to the next group, or to the end. The last one is the start of the word that the group stands in (`isCut`), and has the `()` of the reader for it. */
   read(read: readonly string[], isCut: boolean): void {
@@ -42,10 +35,10 @@ export class WordsWithGroups {
     return made
   }
 
-  /** Adds the group that ended: what stands in it, what it stands in, and whether text follows it directly. */
-  close(group: string, cutIn: CutIn, isFollowed: boolean): void {
-    if (cutIn === 'word') this.words = withLast(this.words, ({ texts, groups }) => ({ texts: [...texts, ''], groups: [...groups, group] }))
-    this.behind = isFollowed ? cutIn : 'apart'
+  /** Adds the group that ended: what stands in it, and whether text follows it directly. */
+  close(group: string, isFollowed: boolean): void {
+    this.words = withLast(this.words, ({ texts, groups }) => ({ texts: [...texts, ''], groups: [...groups, group] }))
+    this.behind = isFollowed ? 'word' : 'apart'
   }
 }
 

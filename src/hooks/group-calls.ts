@@ -54,9 +54,8 @@ export const withoutGroupMarks = (command: SimpleCommand): SimpleCommand =>
 /** What the words of a command are, for each name that its groups can make. What `xargs` puts behind the words stands behind all of them. */
 function readings({ words, goesOn }: SimpleCommand): readonly Words[] {
   if (goesOn === undefined) return []
-  const { at, isInWord, read } = goesOn
+  const { at, read } = goesOn
   const most = Math.min(MOST_READINGS, Math.ceil(MOST_WORDS_READ / read.words.length))
-  if (!isInWord) return readingsOf(words.slice(0, at), read.words, words.slice(at), most)
   // Braces in the word that is cut make more than one word with the group, and one that finds no file may leave none: each is judged without the others.
   const [cut, ...rest] = read.words
   const places = words.flatMap((word, index) => (index >= at && isCut(word) ? [index] : []))
