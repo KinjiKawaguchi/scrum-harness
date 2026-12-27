@@ -6,6 +6,7 @@ import { configPath } from '../src/config.ts'
 import { includesOnDisk, isInsideOnDisk, isSameOnDisk, onDisk } from '../src/hooks/disk-names.ts'
 import { isUnreadable } from '../src/hooks/command-reach.ts'
 import { selfGuardReason } from '../src/hooks/self-guard.ts'
+import { UNKNOWN_READER_REASON } from '../src/hooks/store-readers.ts'
 import { paths } from '../src/store.ts'
 
 const realPlatform = process.platform
@@ -202,7 +203,11 @@ describe('the names of the programs the guard knows, on a disk that does not tel
   it('are told apart where the disk tells them apart, so that the other programs are not taken for them', () => {
     onPlatform('linux')
     for (const [name, line] of PROGRAM_LINES.filter(([program]) => ['agency', 'scrum', 'tee', 'cp', 'dd', 'rm'].includes(program))) {
-      assert.equal(isRefused(line(name.toUpperCase())), false, line(name.toUpperCase()))
+      // Another program is not judged as the one it looks like. Given a file of the store, it is one that is not known to only read.
+      const command = line(name.toUpperCase())
+      assert.equal(guarded(command), command.includes(configPath(state)) ? UNKNOWN_READER_REASON : null, command)
+      assert.equal(isUnreadable(command), false, command)
+      assert.equal(isRefused(command.replace(configPath(state), '/work/app/config.json')), false, command)
     }
   })
 

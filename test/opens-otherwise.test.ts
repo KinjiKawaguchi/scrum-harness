@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { describe, it } from 'node:test'
 import { opensOtherwise } from '../src/hooks/opens-otherwise.ts'
 import { selfGuardReason } from '../src/hooks/self-guard.ts'
+import { UNKNOWN_READER_REASON } from '../src/hooks/store-readers.ts'
 import { paths } from '../src/store.ts'
 
 /** The folder below is only a name: nothing is made or read in it. `C` is the harness's configuration in it. */
@@ -16,6 +17,9 @@ const areRefused = (lines: readonly string[]): void => {
 }
 const areLeftAlone = (lines: readonly string[]): void => {
   for (const line of lines) assert.equal(judged(line), null, line)
+}
+const areUnlisted = (lines: readonly string[]): void => {
+  for (const line of lines) assert.equal(judged(line), UNKNOWN_READER_REASON, line)
 }
 /** The code as an argument of the program, and on its input. */
 const given = (program: string, codes: readonly string[]): readonly string[] => codes.flatMap((code) => [`${program} -${program.startsWith('python') ? 'c' : 'e'} '${code}'`, `${program} - <<'E'\n${code}\nE`])
@@ -72,7 +76,10 @@ describe('code that is long', () => {
 
 describe('code that only reads a file of the harness', () => {
   it('goes through where a word that opens a file elsewhere is a key, or what is looked for', () => {
-    areLeftAlone(["perl -ne 'print if /new/' C", "perl -MJSON -0777 -ne 'print JSON->new->decode($_)->{new}' C", `perl -e 'my ($f) = @ARGV; open(F, "<", $f); print <F>' C`])
+    areLeftAlone(["perl -ne 'print if /new/' C", `perl -e 'my ($f) = @ARGV; open(F, "<", $f); print <F>' C`])
+    // A module that an option loads is code that is not in the line, so the program is not known to only read the file it is given. Its own code is still not taken for an opening.
+    areUnlisted(["perl -MJSON -0777 -ne 'print JSON->new->decode($_)->{new}' C"])
+    areLeftAlone(["cat C | perl -MJSON -0777 -ne 'print JSON->new->decode($_)->{new}'", "perl -MJSON -0777 -ne 'print JSON->new->decode($_)->{new}' /work/app/a.json"])
     areLeftAlone(['puts JSON.parse(File.read("C"))["mode"]', 'h = JSON.parse(File.read("C")); puts h[:mode]', 'puts File.read("C").split("\\0")', 'puts JSON.parse(File.read("C"), :a => 1, "b" => 2, 3 => 4)'].map((code) => `ruby -rjson -e '${code}'`))
     areLeftAlone([`python3 - <<'E'\nimport json\nnew = json.load(open("C"))\nprint(new["mode"])\nE\nruby -v; perl -v`, `node -e 'console.log(require("C").flag, require("C")["flag"])'`])
   })
@@ -80,7 +87,9 @@ describe('code that only reads a file of the harness', () => {
     areLeftAlone(given('perl', ['open(F, "<", "C"); while (<F>) { print }', 'open (F, "<", "C"); print <F>', 'open(my $f, "<", "C"); print JSON::PP->new->decode(join "", <$f>)', 'my $x = "C"; print $x', 'my $x = "C"; print "$new $x"', 'print "$ARGV[0] C"']))
     areLeftAlone(["perl -ne 'print if 1' C", "perl -ne 'print 1' a '<C'"])
     areLeftAlone(given('ruby', ['puts File.read("C")', 'puts File.read("C", mode: "r")', 'puts File.read("C", mode: "rb:utf-8")', 'puts JSON.parse(File.read("C"))["a"]', 'puts File.read("C") || "none"', 'puts Array.new(3), "C"', 'new = File.read("C"); puts new']))
-    areLeftAlone(["ruby -ne 'puts 1' C", "ruby -rfileutils -e 'puts 1' C"])
+    areLeftAlone(["ruby -ne 'puts 1' C"])
+    areUnlisted(["ruby -rfileutils -e 'puts 1' C"])
+    areLeftAlone(["cat C | ruby -rfileutils -e 'puts 1'", "ruby -rfileutils -e 'puts 1' /work/app/a.json"])
     areLeftAlone(given('python3', ['import json; print(json.load(open("C"))["a"])', 'new = open("C").read(); print(new)', 'print({"mode": 1}, open("C").read())', 'import json; print(*json.load(open("C")))', 'import json; print(json.__version__, open("C").read())']))
     areLeftAlone(['python3 -m json.tool C', 'python3 -m json.tool --indent 2 C', 'python3 -mjson.tool C a', 'python3 -m json.tool --sort-keys C -', 'python3 -m json.tool --no-ensure-ascii C', 'python3 -m zipfile -l C', 'python3 -m pytest $x'])
     areLeftAlone(given('node', ['const n = new Array(3); console.log(n, require("C"))', 'console.log({ mode: 1 }, fs.readFileSync("C", "utf8"))']).map((line) => line.replace(/^node - /, 'node - ')))
