@@ -2,6 +2,7 @@ import { basename } from 'node:path'
 import { foldersItStartsIn } from './folder-paths.ts'
 import { addressOptionsOf } from './curl-addresses.ts'
 import { configsOf, fileOptionsOf, withValueApart } from './curl-settings.ts'
+import { ARIA2C, YT_DLP } from './download-settings.ts'
 import { nameOf } from './disk-names.ts'
 import { fedAt } from './fed-input.ts'
 import { linesOfEditor, runsCode } from './editor-lines.ts'
@@ -243,7 +244,7 @@ const OF_WGET: SettingsReader = {
     return readings.map((settings) => [...settings, ...namedByAddress([...settings, ...words])])
   },
 }
-const SETTINGS: ReadonlyMap<string, SettingsReader> = new Map([['curl', OF_CURL], ['wget', OF_WGET]])
+const SETTINGS: ReadonlyMap<string, SettingsReader> = new Map([['aria2c', ARIA2C], ['curl', OF_CURL], ['wget', OF_WGET], ['yt-dlp', YT_DLP]])
 
 /**
  * The line shows the settings of such a program where they are its input or a file that the line writes, one that it reads without being told included. The command is then judged once more with

@@ -1,3 +1,4 @@
+import { foldersOfTool } from './download-outputs.ts'
 import { foldersOfDownload } from './gh-downloads.ts'
 import { nameOf } from './disk-names.ts'
 import { gitSubcommand } from './git-commands.ts'
@@ -183,6 +184,7 @@ export function foldersUnpacked(words: readonly string[], all: readonly string[]
   const rest = words.slice(1)
   const tool = TOOLS.get(name)
   const unpacks = NAMES_ITS_FOLDER.get(name)
+  const isMoreGiven = all.slice(0, all.length - words.length).some((word) => nameOf(word).endsWith('xargs'))
   const places = tool !== undefined ? byTool(tool, rest) : unpacks !== undefined && rest.some((word) => unpacks.test(word)) ? rest.slice(-1) : unpackedByPython(words).map(({ place }) => place)
-  return [...[...places, ...(name === 'pax' ? renamedByPax(rest) : [])].map((place) => ({ place, isBelowToo: true })), ...(name === 'git' ? byGit(rest) : []), ...(name === 'gh' ? foldersOfDownload(rest) : []), ...(name === 'wget' ? foldersOfWget(rest, all.slice(0, all.length - words.length).some((word) => nameOf(word).endsWith('xargs'))) : []), ...all.flatMap((word, at) => bySetting(word, all[at + 1]))]
+  return [...[...places, ...(name === 'pax' ? renamedByPax(rest) : [])].map((place) => ({ place, isBelowToo: true })), ...(name === 'git' ? byGit(rest) : []), ...(name === 'gh' ? foldersOfDownload(rest) : []), ...(name === 'wget' ? foldersOfWget(rest, isMoreGiven) : []), ...foldersOfTool(name, rest, isMoreGiven), ...all.flatMap((word, at) => bySetting(word, all[at + 1]))]
 }

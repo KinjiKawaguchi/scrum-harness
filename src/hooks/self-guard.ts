@@ -47,6 +47,7 @@ import { valuesReadBack } from './values-read-back.ts'
 import { STORE_NAMES, isProtected, guardedTargets, CONFIGURATION_FILES, expanded, UNTRACED, reassignedIn, storeFileIn, storeFolderIn, storeHandedBy, PROTECTED_NAMES, storeSpellings, storeFolders } from './kept-paths.ts'
 import { unseenPlaceReason } from './unseen-places.ts'
 import { movesFolderUntraceably, MOVERS, movedTo, ledTo } from './folder-moves.ts'
+import { NAMES_OUTPUT } from './download-outputs.ts'
 import { CODE_PATTERNS, hasCodeBeyondReading, writesStore, unpacksIntoStore, type ProjectFiles, projectTarget, writesProject, writesFound } from './kept-writes.ts'
 
 /**
@@ -62,6 +63,8 @@ import { CODE_PATTERNS, hasCodeBeyondReading, writesStore, unpacksIntoStore, typ
  * path that exists, the file it really is after symlinks.
  */
 
+/** How a line names the output of a download tool, for the reason. */
+const wayOf = (program: string): string => (NAMES_OUTPUT.has(program) ? ` (${NAMES_OUTPUT.get(program)})` : '')
 const PROJECT_REASON = "it writes a file of the worktree that runs code the next time a session starts there (the project's hooks, settings or MCP servers), which a ticket session leaves to a person"
 const UNREAD_PATCH_REASON = 'it is a patch whose files the guard cannot read: give each file a line of its own (`*** Add File: `, `*** Update File: ` or `*** Delete File: `, and `*** Move to: ` for a move)'
 
@@ -389,7 +392,7 @@ function bashReason(source: string, commands: readonly (PlacedCommand & ShownCom
     const written = EDITORS.has(toolOf(words[0] ?? '')) && defined.has(words[0] ?? '') ? ['shell-function', ...words.slice(1)] : words
     const unpacked = foldersUnpacked(words, command.words)
     // Where the line may have moved unseen, a folder that it names is looked for from each folder above a guarded one too.
-    if ((isStartedByOption ? judgedIn : inTurn ?? [cwd, ...every]).some((folder) => unpacksIntoStore(unpacked, p, folder, reassigned)) || above.some((folder) => unpacksIntoStore(unpacked.filter(({ place }) => place !== '.'), p, folder, reassigned))) return "it writes in a folder of the harness by a tool that takes the names of the files from an archive, a patch, a commit or what it downloads: to write elsewhere, name that folder first with the tool's own option, or go there with `cd` and join every part of the line with `&&`"
+    if ((isStartedByOption ? judgedIn : inTurn ?? [cwd, ...every]).some((folder) => unpacksIntoStore(unpacked, p, folder, reassigned)) || above.some((folder) => unpacksIntoStore(unpacked.filter(({ place }) => place !== '.'), p, folder, reassigned))) return `it writes in a folder of the harness by a tool that takes the names of the files from an archive, a patch, a commit or what it downloads: to write elsewhere, name that folder first with the tool's own option${wayOf(toolOf(words[0] ?? ''))}, or go there with \`cd\` and join every part of the line with \`&&\``
     if (scope.refusesUnknownTargets === true && command.isGiven !== true && judgedIn.some((folder) => writesStore(command, written, p, folder, true, reassigned, filled))) return 'it writes to a path that a variable or a substitution decides, which can be any file: write the path out'
     const seeing = { ...seenIn, expand: (word: string): string => expanded(word, p, places.find((one) => one !== null) ?? null, reassigned) }
     const unseen = scope.refusesUnknownTargets === true && command.isGiven !== true ? unseenPlaceReason(command, words, { folders: places, kept: [...(keys?.dirs ?? []), ...storeFolders(p)] }, seeing) : null
