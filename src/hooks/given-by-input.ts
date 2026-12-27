@@ -18,6 +18,8 @@ import { printedBy, shownByLine } from './shown-values.ts'
 import { toolOf } from './tool-names.ts'
 import { isTransferProgram, transferLines } from './transfer-lines.ts'
 import { isExpect, linesTypedBy } from './typed-lines.ts'
+import { executedIn, NAMES_SETTINGS, OPEN_NAMES, OWN_SETTINGS, settingsAsWords, settingsFilesOf, withOutputsKept } from './wget-settings.ts'
+import { namedByAddress } from './wget-outputs.ts'
 
 /**
  * The words that `xargs` gives to a command: it makes them from its input by rules of its own, which are not those of a shell. The line shows them where it shows what is printed into the
@@ -211,35 +213,65 @@ export function hasUntoldShellInput(commands: readonly SimpleCommand[]): boolean
   return commands.some((command, at) => command.isGiven !== true && readsCommandsFromInput(commands, at) && shellInput(commands, at, textsOfLine).isUntold)
 }
 
+/** What a program that takes options from files of settings makes of its words: the files that they name, those that it reads without being told, and the options that they and the texts of its settings give, once for each way to read them. */
+type SettingsReader = {
+  readonly files: (words: readonly string[], commands: readonly SimpleCommand[]) => readonly string[]
+  readonly own: readonly string[]
+  readonly options: (words: readonly string[], texts: readonly string[], commands: readonly SimpleCommand[]) => readonly (readonly string[])[]
+}
+
+const OF_CURL: SettingsReader = {
+  files: (words) => configsOf([...words, ...withValueApart(words)]),
+  own: ['.curlrc', 'curlrc'],
+  options: (words, texts, commands) => {
+    const apart = withValueApart(words)
+    const given = [...words, ...apart]
+    const shown = shownByLine(commands)
+    return [[...apart, ...fileOptionsOf(given, texts, shown), ...addressOptionsOf(given, texts, shown)]]
+  },
+}
+const OF_WGET: SettingsReader = {
+  // A variable names the file too, set in front of the program or by a command before it.
+  files: (words, commands) => [...settingsFilesOf(words), ...commands.flatMap((one) => one.words.flatMap((word) => NAMES_SETTINGS.exec(word)?.[1] ?? []))],
+  own: OWN_SETTINGS,
+  options: (words, texts) => {
+    const each = [...new Set([...executedIn(words), ...texts])].map(settingsAsWords).filter((settings) => settings.length > 0)
+    // Which text holds the settings is not known: none counts, all do, and of several texts any may be one that the program does not read.
+    const all = each.flat()
+    const kept = withOutputsKept(all, words)
+    const readings = [[], all, ...(each.length > 1 ? [kept, [...kept, ...OPEN_NAMES]] : [])]
+    return readings.map((settings) => [...settings, ...namedByAddress([...settings, ...words])])
+  },
+}
+const SETTINGS: ReadonlyMap<string, SettingsReader> = new Map([['curl', OF_CURL], ['wget', OF_WGET]])
+
 /**
- * `curl` takes options from files of settings, and the line shows one where it is its input or a file that the line writes, one that `curl` reads without being told included. The command is
- * then judged once more with the options of the settings that name a file, and with those that have its variables put in, as if they stood in the line.
+ * The line shows the settings of such a program where they are its input or a file that the line writes, one that it reads without being told included. The command is then judged once more with
+ * the options that the settings give and those that its words stand for, as if they stood in the line.
  */
 function givenBySettings<T extends SimpleCommand>(commands: readonly T[], at: number, textsOfLine: () => readonly string[]): readonly T[] {
   const command = commands[at] as T
   const words = effective(command.words)
-  if (toolOf(words[0] ?? '') !== 'curl') return []
-  const apart = withValueApart(words.slice(1))
-  const given = [...words.slice(1), ...apart]
-  const files = configsOf(given)
+  const reader = SETTINGS.get(toolOf(words[0] ?? ''))
+  if (reader === undefined) return []
+  const files = reader.files(words.slice(1), commands)
   const own = [...(command.inputs ?? []), ...(command.heredocs ?? [])]
   const isInputRead = files.some((file) => file === '-' || /^\/dev\/(?:stdin|fd\/\d+)$/.test(file))
-  // The settings may stand in a file that is redirected into `curl`, or that the pipe in front of it reads. zsh reads a pipe along with an input that is redirected.
+  // The settings may stand in a file that is redirected into the program, or that the pipe in front of it reads. zsh reads a pipe along with an input that is redirected.
   const pipe = isInputRead ? pipeBefore(commands, at).pipe : []
   const fed = [...(isInputRead ? own : []), ...pipe.flatMap((one) => [...one.words.slice(1), ...(one.inputs ?? [])])]
   const isWrittenBeside = (file: string, besides: readonly SimpleCommand[]): boolean => commands.some((one) => one !== command && !besides.includes(one) && [...one.words, ...one.redirects].some((word) => basename(word) === basename(file)))
-  const isWritten = [...files, '.curlrc', 'curlrc'].some((file) => file.includes('()') || isWrittenBeside(file, [])) || fed.some((file) => isWrittenBeside(file, pipe))
+  const isWritten = [...files, ...reader.own].some((file) => file.includes('()') || isWrittenBeside(file, [])) || fed.some((file) => isWrittenBeside(file, pipe))
   // Another descriptor than 0 (`/dev/fd/3`) may have been opened by a command in front, and `<&p` of zsh is the output of a coprocess, which the reader gives as `p`.
   const isOther = files.some((file) => /^\/dev\/fd\/0*[1-9]/.test(file))
   const texts = [...(!isInputRead ? [] : own.length > 0 && !own.some((text) => text === '()' || text === 'p') && !isPipedTo(commands, at) && !isOther ? own : inputOf(commands, at, textsOfLine)), ...(isWritten ? textsOfLine() : [])]
-  const shown = shownByLine(commands)
-  const options = [...apart, ...fileOptionsOf(given, [...new Set(texts)], shown), ...addressOptionsOf(given, [...new Set(texts)], shown)]
-  return options.length === 0 ? [] : [{ ...command, words: [...command.words, ...options], isGiven: true }]
+  const options = reader.options(words.slice(1), [...new Set(texts)], commands)
+  return options.filter((words) => words.length > 0).map((given) => ({ ...command, words: [...command.words, ...given], isGiven: true }))
 }
 
 /** The commands of a line, with each that `xargs` or `parallel` runs once more with the words that the line shows on its input. */
 export function withInputGiven<T extends SimpleCommand>(commands: readonly T[], isShown = false): readonly T[] {
-  const isOfInterest = ({ words }: SimpleCommand): boolean => words.some((word) => toolOf(word) === 'curl' || nameOf(word).endsWith('xargs') || PARALLELS.has(nameOf(word)) || SHELLS.has(toolOf(word)) || runsCode(word) || isTransferProgram(word) || nameOf(word) === 'expect') || startsShellOnInput(words, unwrap(words).rest, unwrap(words).wrappers)
+  const isOfInterest = ({ words }: SimpleCommand): boolean => words.some((word) => SETTINGS.has(toolOf(word)) || nameOf(word).endsWith('xargs') || PARALLELS.has(nameOf(word)) || SHELLS.has(toolOf(word)) || runsCode(word) || isTransferProgram(word) || nameOf(word) === 'expect') || startsShellOnInput(words, unwrap(words).rest, unwrap(words).wrappers)
   if (!commands.some(isOfInterest)) return commands
   let texts: readonly string[] | null = null
   const textsOfLine = (): readonly string[] => (texts ??= [...new Set(commands.flatMap(textsOf))])
