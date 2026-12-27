@@ -74,11 +74,11 @@ function withoutEscapes(text: string, isZsh: boolean): string {
 }
 
 /**
- * One reading of a line: the shell that reads it and each line in it, by how deep it stands (bash where none is said), whether every backslash between double quotes is taken out, and at which
- * depths a brace that is joined to a word is syntax, as zsh takes it.
+ * One reading of a line: the shell that reads it and each line in it, by how deep it stands (bash where none is said), whether every backslash between double quotes is taken out, and which
+ * signs that are joined to a word are syntax at which depths, as zsh takes them.
  */
-type Reading = { readonly shells: ReadonlyMap<number, Shell>; readonly isEachBackslashOut: boolean; readonly braces: ReadonlySet<number> }
-const FIRST: Reading = { shells: new Map(), isEachBackslashOut: false, braces: new Set() }
+type Reading = { readonly shells: ReadonlyMap<number, Shell>; readonly isEachBackslashOut: boolean; readonly joined: ReadonlySet<string> }
+const FIRST: Reading = { shells: new Map(), isEachBackslashOut: false, joined: new Set() }
 /** The most readings of one line: a line that needs more is not judged. */
 const MOST_READINGS = 24
 
@@ -108,13 +108,13 @@ function shellOr(different: readonly Shell[]): Shell {
 }
 
 /**
- * Whether the brace that is read, which is joined to a word, is read as zsh does (the end or the start of a group) and not as bash does (a part of the word). Where it is not, one more
- * reading is asked for. It is a reading of its own beside those of the shells, so that each of theirs is still made.
+ * Whether the sign that is read, which is joined to a word, is read as zsh does (a brace as the end or the start of a group, the `!` of `&!` as a part of the operator) and not as bash does (a
+ * part of the word). Where it is not, one more reading is asked for. It is a reading of its own beside those of the shells and of the other sign, so that each of theirs is still made.
  */
-export function isBraceOfZsh(): boolean {
-  const at = level
-  if (reading.braces.has(at)) return true
-  need(`${at} braces`, (from) => ({ ...from, braces: new Set([...from.braces, at]) }))
+export function isJoinedAsZsh(sign: 'brace' | 'bang'): boolean {
+  const asked = `${level} ${sign}`
+  if (reading.joined.has(asked)) return true
+  need(asked, (from) => ({ ...from, joined: new Set([...from.joined, asked]) }))
   return false
 }
 
@@ -159,7 +159,7 @@ export function settled(word: string): string {
  * ruby or perl, the input of xargs or `read`, a pattern of find). The file it opens is then the one without it.
  */
 export function inEitherReading<T>(find: () => T, isFound: (found: T) => boolean): T {
-  const nameOf = ({ shells, isEachBackslashOut, braces }: Reading): string => JSON.stringify([[...shells].sort(([a], [b]) => a - b), isEachBackslashOut, [...braces].sort((a, b) => a - b)])
+  const nameOf = ({ shells, isEachBackslashOut, joined }: Reading): string => JSON.stringify([[...shells].sort(([a], [b]) => a - b), isEachBackslashOut, [...joined].sort()])
   const known = new Set([nameOf(FIRST)])
   const open = [FIRST]
   try {
