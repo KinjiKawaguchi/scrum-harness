@@ -624,7 +624,7 @@ function bashReason(source: string, commands: readonly (PlacedCommand & ShownCom
   const namesStoreFolder = (): boolean => includesOnDisk(source, p.dir.split(sep).slice(-2).join(sep))
   const inputNamesFile = (): boolean =>
     (namesFileByInput ??= lineNamesStore() && isCodeOnInputBeyondReading(codeOnInput(commands)))
-  const toolsWith = (spell: (word: string) => string): KeyTools => ({ expand: (word) => { const path = spell(word); return path.includes('$') ? null : path }, written: (word) => writtenPart(spell(word)), canonical, subcommand: agencySubcommand })
+  const toolsWith = (spell: (word: string) => string): KeyTools => ({ expand: (word) => { const path = spell(word); return path.includes('$') ? null : path }, written: (word) => writtenPart(spell(word)), canonical, subcommand: agencySubcommand, line: source })
   /** A word as a path, with what HOME and PWD are where the line does not set them; where it does, it may do so for another command only, so what they were is read. */
   const spelledOut = (word: string, folder: string | null): string => {
     const path = expanded(word, p, folder, reassigned)

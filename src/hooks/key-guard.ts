@@ -4,6 +4,8 @@ import { fileOfAddress, readingsOf, wordsExpanded } from './folder-paths.ts'
 import { bracketReadings, patternReaches } from './pattern-reach.ts'
 import { SETS_A_VALUE } from './values-read-back.ts'
 import { bracesExpanded, MOST_WORDS } from './spelled-names.ts'
+import { formFiles } from './curl-fields.ts'
+import { printedBy } from './shown-values.ts'
 import { isInsideOnDisk, isSameOnDisk, nameOf, onDisk } from './disk-names.ts'
 import { throughLinks } from './link-patterns.ts'
 import { AROUND_A_VALUE, pathsInCode, runsCode } from './code-paths.ts'
@@ -29,6 +31,8 @@ export type KeyTools = {
   readonly canonical: (path: string) => string
   /** The first non-option word after `agency` */
   readonly subcommand: (rest: readonly string[]) => string
+  /** The whole line, in which a value that `curl` takes from the environment may be set */
+  readonly line: string
 }
 
 export const KEY_REASON = 'it reaches a key the harness keeps from the session (a Worker\'s, or the one the merge train comments with), which the session\'s tools do not touch'
@@ -173,7 +177,10 @@ export function keysReason(command: SimpleCommand, words: readonly string[], sco
   const taken = wordsInFront(command.words)
   // A root folder in front (`chroot /`) is where the command starts, and no folder that it reads: what is handed to a sandbox is judged by the line that stands for it.
   const front = taken.length === 0 ? [] : [...taken.flatMap(pathsIn).filter((path) => join(path) !== sep), ...words.slice(0, 1)]
-  const written = [...rest, ...command.redirects, ...(command.inputs ?? []), ...implied, ...front, ...[...namedForOutput(words, command.words), ...namedByOption(words)].map(({ place }) => place), ...foldersUnpacked(words, command.words).map(({ place }) => place).filter((place) => place !== '.')]
+  // The settings of `curl` are on its input, or in a text of another command that may reach it, as that command is given it or as it prints it.
+  const settings = name === 'curl' || isHandedOn ? [...(command.heredocs ?? []), ...(command.inputs ?? []), ...(isHandedOn ? [...rest, rest.join(' '), ...printedBy(command)] : [])] : []
+  const fields = formFiles(name === 'curl' ? rest : [], settings, tools.line)
+  const written = [...rest, ...command.redirects, ...(command.inputs ?? []), ...implied, ...front, ...[...namedForOutput(words, command.words), ...namedByOption(words)].map(({ place }) => place), ...foldersUnpacked(words, command.words).map(({ place }) => place).filter((place) => place !== '.'), ...fields]
   // The braces come first, as in the shell: each word they make is a path of its own, and braces that make more words than are read leave the line unjudged.
   if (written.some((word) => bracesExpanded(word).length >= MOST_WORDS)) return KEY_REASON
   const isReached = (some: readonly string[], isRead: boolean, reading: Reading, isSought: boolean): boolean => {
