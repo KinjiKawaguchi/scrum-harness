@@ -1,5 +1,6 @@
 import { unwrap } from './command-reach.ts'
-import { BUILDX_PROGRAMS, CONTAINER_PROGRAMS, givenOf, kindOf, type Kind } from './compose-kinds.ts'
+import { BUILDX_PROGRAMS, CONTAINER_PROGRAMS, GLOBAL_LETTERS, givenOf, kindOf, type Kind } from './compose-kinds.ts'
+import { optionOf } from './compose-words.ts'
 import { interpolated } from './compose-yaml.ts'
 import type { SimpleCommand } from './shell-words.ts'
 import { toolOf } from './tool-names.ts'
@@ -11,6 +12,9 @@ const READING = new Set(['up', 'run', 'scale', 'create', 'start', 'restart', 'bu
 /** The options in front of the subcommand that take the next word as their value. */
 const VALUED = new Set(['-f', '--file', '-p', '--project-name', '--profile', '--project-directory', '--workdir', '--env-file', '--ansi', '--parallel', '--progress', '-c', '--context', '-H', '--host', '--log-level', '--compatibility-mode', '--tlscacert', '--tlscert', '--tlskey'])
 
+/** The letters of the options of `compose` and of a stack that take a value. */
+const LETTERS = 'fpcH'
+
 /** The options in front of the subcommand of `docker` that take the next word as their value. */
 const DOCKER_VALUED = new Set(['--config', '-H', '--host', '-c', '--context', '-l', '--log-level', '--tlscacert', '--tlscert', '--tlskey'])
 
@@ -18,7 +22,8 @@ const DOCKER_VALUED = new Set(['--config', '-H', '--host', '-c', '--context', '-
 function afterSubcommand(rest: readonly string[]): number {
   for (let at = 1; at < rest.length; at += 1) {
     const word = rest[at] as string
-    if (DOCKER_VALUED.has(word)) at += 1
+    const { name, value } = optionOf(word, GLOBAL_LETTERS)
+    if (DOCKER_VALUED.has(name) && value === null) at += 1
     else if (!word.startsWith('-')) return word === 'compose' || word === 'stack' ? at + 1 : -1
   }
   return -1
@@ -61,12 +66,10 @@ export function optionsOf(all: readonly string[]): Options {
   let subcommand: string | null = null
   for (let at = start; at < all.length; at += 1) {
     const word = all[at] as string
-    const joined = /^(--[\w-]+|-[a-zA-Z])=(.*)$/s.exec(word)
-    const name = joined?.[1] ?? word
-    const value = joined === null ? all[at + 1] ?? '' : joined[2] as string
+    const { name, value: joined } = optionOf(word, LETTERS)
+    const value = joined ?? all[at + 1] ?? ''
     if (stack && (name === '-c' || name === '--compose-file')) files.push(value)
     if (name === '-f' || name === '--file') files.push(value)
-    else if (/^-f[^-=]/.test(word)) files.push(word.slice(2))
     else if (name === '--project-directory' || name === '--workdir') projectDirectory = value
     else if (name === '--env-file') envFiles.push(value)
     if (VALUED.has(name) && joined === null) at += 1

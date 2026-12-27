@@ -7,7 +7,7 @@ import { isRemote, withoutCwdScheme } from './compose-kinds.ts'
 import { frontWordsOf, type Setting } from './compose-line-words.ts'
 import { composeWords, filled, isUnspelled, listedFiles, optionsOf, variablesOfFile, variablesOfLine, type Options } from './compose-options.ts'
 import { givesVariablesByText, setsVariablesByBuiltin } from './compose-settings.ts'
-import { isPipedTo } from './pipes.ts'
+import { isInside, isPipedTo } from './pipes.ts'
 import { namesIn, namesInFiles, statesFor, type Plan } from './compose-states.ts'
 import { buildsReason, isSettingsFile, writesReason, REASON_WRITES } from './compose-writes.ts'
 import { hintOfName, type BakeHint } from './compose-bake-values.ts'
@@ -15,7 +15,8 @@ import { MOST_PATHS, scanCompose } from './compose-yaml.ts'
 import { asCopy } from './handed-paths.ts'
 import { temporaryFolder } from './home-values.ts'
 import { checkTime } from './judging-time.ts'
-import { withoutWebPaths, withoutWebPathsOfInput } from './pod-web-paths.ts'
+import { BEFORE_A_COMMAND } from './loop-heads.ts'
+import { withoutWebPaths } from './pod-web-paths.ts'
 import { simpleCommands, type SimpleCommand } from './shell-words.ts'
 
 /**
@@ -52,6 +53,7 @@ const DEFAULT_NAMES = ['compose.yaml', 'compose.yml', 'docker-compose.yaml', 'do
 const OVERRIDE_NAMES = ['compose.override.yaml', 'compose.override.yml', 'docker-compose.override.yaml', 'docker-compose.override.yml']
 
 const REASON_PIPE = 'a command that is given its file of services by a pipe cannot be read: write the file first and name it'
+const REASON_INPUT = 'a command reads a file of services from its input, and the line does not show which one (a name or a text made by a pattern, a variable or a command, a copied descriptor, or more than one input): write the name of the file out'
 const REASON_UNKNOWN_FOLDER = 'a command that reads a file of services runs in a folder that the guard cannot tell (a name made by a pattern, a variable or a command): name the folder in full'
 const REASON_VARIABLES = 'a command that reads a file of services is given variables or options by a word that the shell makes (a substitution, a variable, a pattern): write it out'
 const REASON_UNREAD = 'a file of services that a command reads is too large, too deep, too long, or cannot be read, or its name is not in the line: name a smaller one that can'
@@ -104,7 +106,7 @@ function placeIn(folder: string, options: Options, fromLine: ReadonlyMap<string,
   if (named.length > 0) return { files: named.map((file) => (file === '-' ? file : absolute(file, folder))), project, variables }
   const listed = listedFiles(variables)
   if (listed.some(isUnspelled)) return 'refused'
-  if (listed.length > 0) return { files: listed.map((file) => absolute(file, project)), project, variables }
+  if (listed.length > 0) return { files: listed.map((file) => (file === '-' ? file : absolute(file, project))), project, variables }
   for (let dir = project; ; dir = dirname(dir)) {
     checkTime()
     const name = DEFAULT_NAMES.find((one) => read(resolve(dir, one)) !== 'missing')
@@ -216,7 +218,56 @@ function isRunPerFolder(commands: readonly SimpleCommand[], composed: readonly S
   return commands.some(({ words }) => (words.includes('-execdir') || words.includes('-okdir')) && (words.some((word) => word.includes('compose')) || composed.some((command) => words.join('\u0000').includes(command.words.join('\u0000')))))
 }
 
+/** A line of a text that is nothing but what the shell makes of it (quotes and a comment aside), or that starts with a command of its own: a whole file may stand in its place. */
+const MADE_BY_SHELL = /^["' \t]*(?:(?:(?:\$(?:\w+|[@*])|\$\{(?:[^{}\n]|\$\{[^{}\n]*\})*\})["' \t]*)+(?:#.*)?$|\$\(|`)/m
+
 type FolderContext = { readonly commands: readonly SimpleCommand[]; readonly fromLine: ReadonlyMap<string, string>; readonly recording: Reader; readonly read: Reader; readonly lines: Set<string> }
+
+/** The loops whose words stand in parentheses (`for x (a b) program`) and `case`, whose patterns do: the shell gives the program behind them no input that comes to the whole. */
+const GIVES_ITS_WORDS = new Set(['for', 'foreach', 'select', 'case'])
+/** Whether the command is the head of such a loop. The word is one of the shell only where a command starts: as a word of another program (`env -u for x=a(b) program`) it is any text. */
+const givesItsWords = ({ words }: SimpleCommand): boolean => GIVES_ITS_WORDS.has(words.find((word) => !BEFORE_A_COMMAND.has(word) && word !== 'coproc') ?? '')
+/**
+ * What stands in front of a command: whether a pipe does, and the parts of the command that end in a parenthesis (`x=(a b) program`, `x=a(b) program`, `> a(b) program`). The reader takes such a
+ * part for a command of its own, but the shell gives the program behind it the input of all of them.
+ */
+function inFront(commands: readonly SimpleCommand[], command: SimpleCommand): { readonly isPiped: boolean; readonly parts: readonly SimpleCommand[] } {
+  const depth = command.scope?.length ?? 0
+  const before = (one: SimpleCommand): SimpleCommand | undefined => commands.slice(0, commands.indexOf(one)).findLast((other) => !isInside(other, one))
+  const parts: SimpleCommand[] = []
+  let first = command
+  while (first.isBehindParenthesis === true) {
+    let part = before(first)
+    // One group may stand right behind another (`x=a(b)(c)`), with no part of the command between.
+    for (let group = part?.scope?.[depth]; group !== undefined; group = part?.scope?.[depth]) {
+      const inside = group
+      part = commands[commands.findIndex(({ scope }) => scope?.[depth] === inside) - 1]
+    }
+    if (part === undefined || givesItsWords(part)) return { isPiped: false, parts }
+    parts.push(part)
+    first = part
+  }
+  return { isPiped: before(first)?.isPiped === true, parts }
+}
+
+type Given = { /** Null where there is no such file */ readonly text: string | null; /** Whether the text stands in the line, and not in a file */ readonly isInLine: boolean }
+/**
+ * What the command reads from its input, a file there being read as one that is named on the line, or the reason to refuse where the line does not show what it is. zsh gives a command all of its
+ * inputs, one after the other, and a pipe is one of them, as is the one that `coproc` makes.
+ */
+function givenByInput({ commands, recording }: FolderContext, command: SimpleCommand, folder: string, variables: ReadonlyMap<string, string>): Given | string {
+  const { inputs = [], heredocs = [] } = command
+  const front = inFront(commands, command)
+  const isCoprocess = [...front.parts.flatMap((part) => part.words), ...command.words.slice(0, command.words.length - unwrap(command.words).rest.length)].includes('coproc')
+  if (front.isPiped || isPipedTo(commands, commands.indexOf(command)) || isCoprocess || inputs.length + heredocs.length === 0) return REASON_PIPE
+  if (command.isInputCopied === true || front.parts.some((part) => part.isInputCopied === true || [...(part.inputs ?? []), ...(part.heredocs ?? [])].length > 0) || inputs.length + heredocs.length > 1) return REASON_INPUT
+  const given = [...inputs, ...heredocs][0] as string
+  if (command.isInputText === true || heredocs.length > 0) return MADE_BY_SHELL.test(given) ? REASON_INPUT : { text: given, isInLine: true }
+  const name = filled(given, variables)
+  if (isUnspelled(name)) return REASON_INPUT
+  const source = recording(absolute(name, folder))
+  return source === 'refused' ? REASON_UNREAD : { text: source === 'missing' ? null : source.text, isInLine: false }
+}
 
 /** The settings that the programs in front of the command give it, and those that the programs in front of a shell that the line runs give (the command may be run by it): the variables they set and those of the files they name. 'refused' where a file is not spelled, cannot be read or is read as a script. */
 function frontSettings(context: FolderContext, command: SimpleCommand, folder: string): readonly Setting[] | 'refused' {
@@ -280,19 +331,11 @@ function reasonWithVariables(context: FolderContext, command: SimpleCommand, opt
   for (const one of handed) context.lines.add(asCopy(one))
   if (options.texts.some((text) => walk(text, folder, 0, w) === 'refused')) return REASON_UNREAD
   if (place.files.includes('-')) {
+    const given = givenByInput(context, command, folder, here)
+    if (typeof given === 'string') return given
     // The shell may put other lines in the place of a variable or a command of a text in the line, so such a text is judged as it is written.
-    const ofInput = (text: string): string => (options.kind === 'kube' ? withoutWebPathsOfInput(text) : text)
-    const written = (text: string): string => (/[$`]/.test(text) ? text : ofInput(text))
-    const own = (command.heredocs ?? []).map(written)
-    // What a pipe brings is not judged, so it may not be read along with a text of the command.
-    if (isPipedTo(context.commands, context.commands.indexOf(command)) || (own.length === 0 && (command.inputs ?? []).length === 0)) return REASON_PIPE
-    for (const file of command.inputs ?? []) {
-      const source = context.recording(absolute(file, folder))
-      if (source === 'refused') return REASON_UNREAD
-      // A here-string reaches the command as an input whose name is its text.
-      own.push(source === 'missing' ? written(file) : ofInput(source.text))
-    }
-    if (own.some((text) => walk(text, folder, 0, w, false, options.kind === 'bake' ? 'sniff' : 'none') === 'refused')) return REASON_UNREAD
+    const isAsWritten = given.isInLine && /[$`]/.test(given.text ?? '')
+    if (given.text !== null && walk(isAsWritten ? given.text : ofPods(given.text), folder, 0, w, false, options.kind === 'bake' ? 'sniff' : 'none') === 'refused') return REASON_UNREAD
   }
   return null
 }

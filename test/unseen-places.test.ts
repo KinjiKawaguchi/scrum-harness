@@ -42,6 +42,9 @@ const UNSEEN = [
   'cat list.txt | xargs cat "$X"', 'cat list.txt | parallel cat "$X"', 'for d in notes "$Y"; do find "$d" -type f | xargs cat; done',
   // The words behind a call are seen only where the line shows them.
   'f() { cat "$1"; }', 'f() { cat "$1"; }; f "$Y"', 'f() { cat "$1"; }; f notes/a; f "$(date)"', 'ls notes/a; cat "$1"', 'N=$D/x; cat "$N"',
+  // The values of a loop and of a list reach the words behind a call too.
+  'f() { cat "$1"; }; for n in a "$Y"; do f "notes/$n"; done', 'f() { cat "$1"; }; for a b in notes/a "$Y"; do f "$b"; done',
+  'f() { cat "$1"; }; a=(\nnotes/a\n"$Y"\n)\nfor x in "${a[@]}"; do f "$x"; done', 'f() { for x in "$@"; do cat "$x"; done; }; f notes/a "$Y"',
 ]
 
 /** A value that the line or the session gives, or a word that only says how a program is to work, names no place; nor does one behind a folder with nothing kept below. */
@@ -58,6 +61,10 @@ const SEEN = [
   // A line that stands for what takes the names of a list is judged with the values of the line it comes from.
   'for d in notes; do find "$d" -type f | xargs cat; done', 'D=notes; find "$D" -type f | xargs cat', 'X=$(mktemp); cat list.txt | xargs cat "$X"',
   'X=$(mktemp -d "$TMPDIR/x-XXXXXX"); cat "$X/a"', 'X=$(mktemp -q notes/x-XXXXXX); cat "$X"', 'n=1; X=$(mktemp); Y=$n; cat "$X"', 'grep foo <<< "$X"', 'wc -l <<< "$out"', 'cat notes/a > /dev/null; echo $?', 'cat notes/a', 'ls', 'git status', 'git commit -m "$msg"', 'kill "$pid"', 'sleep "$n"',
+  // The values of a loop and of a list reach the words behind a call, and those reach a loop and a list again.
+  'f() { cat "$1"; }; for a b in notes/a notes/b; do f "$a"; f "$b"; done', 'f() { cat "$1"; }\nfor n in a\n  b; do f "notes/$n"; done',
+  'f() { cat "$1"; }; a=(\nnotes/a\nnotes/b\n)\nfor x in "${a[@]}"; do f "$x"; done', 'a=(\nnotes/a\n)\nfor x in "${a[@]}"; do cat "$x"; done',
+  'f() { for x in "$@"; do cat "$x"; done; }; f notes/a notes/b', 'f() { for x in "$1" notes/b; do cat "$x"; done; }; f notes/a', 'f() { a=(\n"$1"\n); cat "${a[@]}"; }; f notes/a',
 ]
 
 describe('a place that a value not shown names', () => {
