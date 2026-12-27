@@ -64,6 +64,16 @@ describe('a file that an option of a program names to write to', () => {
     }
   })
 
+  it('is found where the option of `wget` for its folder is cut short', () => {
+    const lines = ['--directory-prefix', '--directory-pre', '--directory-', '--directory'].flatMap((option) => [`wget ${option} @D http://h/x`, `wget ${option}=@D http://h/x`])
+    for (const line of lines) {
+      assert.notEqual(judged(at(line, `${TOP}/scrum`, '')), null, line)
+      assert.equal(judged(at(line, '/work/app/out', '')), null, line)
+    }
+    // Another option, and one of another program, name no folder to write in.
+    for (const line of ['wget --director=@D http://h/x', 'wget --directories @D', 'wget --directory-prefixes=@D http://h/x', 'curl --directory=@D http://h/x']) assert.equal(judged(at(line, `${TOP}/scrum`, '')), null, line)
+  })
+
   it('is judged with a variable that the line does not show as before', () => {
     for (const line of ['curl --output=$X http://h/x', 'curl --output $X http://h/x', 'wget --output-document=$X http://h/x']) assert.notEqual(judged(line), null, line)
     for (const line of ['npm --userconfig=$X config list', 'npm --prefix $DIR test', 'curl --cookie-jar=$JAR http://h/x', 'acme --log-file=$LOG', 'acme --output-format=$F', 'acme -o $X', 'gh api x --cache $T']) assert.equal(judged(line), null, line)

@@ -28,9 +28,9 @@ const SEPARATORS = new Set([' ', '\t', '\n', '\r', '\u0085', '\u2028', '\u2029',
 const isYaml = (piece: string): boolean => /\.ya?ml$/i.test(piece)
 
 const ESCAPES: Readonly<Record<string, string>> = { n: '\n', t: '\t', r: '\r', '0': '\u0000', '/': '/', '\\': '\\', '"': '"', "'": "'", ' ': ' ' }
-/** The text with the escapes of a quoted string undone, and the line that ends in a backslash joined to the next. */
-const decoded = (text: string): string =>
-  text.replace(/\\(?:\r?\n|x([0-9a-fA-F]{2})|u([0-9a-fA-F]{4})|U([0-9a-fA-F]{8})|([\s\S]))/g, (_all, hex: string | undefined, unicode: string | undefined, wide: string | undefined, other: string | undefined) => {
+/** The text with the escapes of a quoted string undone, and the line that ends in a backslash joined to the next, without the blanks in front of that one. */
+export const decoded = (text: string): string =>
+  text.replace(/\\(?:\r?\n[ \t]*|x([0-9a-fA-F]{2})|u([0-9a-fA-F]{4})|U([0-9a-fA-F]{8})|([\s\S]))/g, (_all, hex: string | undefined, unicode: string | undefined, wide: string | undefined, other: string | undefined) => {
     if (hex !== undefined) return String.fromCharCode(parseInt(hex, 16))
     if (unicode !== undefined) return String.fromCharCode(parseInt(unicode, 16))
     if (wide !== undefined) return parseInt(wide, 16) > 0x10ffff ? '' : String.fromCodePoint(parseInt(wide, 16))

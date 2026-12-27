@@ -163,7 +163,7 @@ describe('a double parenthesis', () => {
       const commands = simpleCommands(`${keyword} ((a=1)); do echo x; done`)
       assert.equal(commands.some((command) => command.words.includes('()') || command.redirects.includes('()')), false, keyword)
     }
-    assert.equal(simpleCommands('echo x > ((a)).json').some((command) => command.redirects.includes('()')), true)
+    assert.equal(simpleCommands('echo x > ((a)).json').some((command) => command.redirects.includes('().json')), true)
     assert.equal(simpleCommands('tee ((a)).json').some((command) => command.words.includes('()')), true)
   })
 })

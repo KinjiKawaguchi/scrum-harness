@@ -70,8 +70,18 @@ describe('the lines that parallel makes', () => {
     assert.equal(linesOfParallel('parallel', ['echo', ':::', '{1..99}', ':::', '{1..99}', ':::', 'a', 'b'], []), null)
     assert.equal(linesOfParallel('parallel', ['echo', 'x'.repeat(200_000), ':::', '{1..9}'], []), null)
     assert.equal(isRefused('parallel echo ::: {1..99} ::: {1..99} ::: a b'), true)
-    assert.equal(isRefused(`parallel echo ::: {1..30} ::: {1..9} :::: - <<E\na\nb\nc\nE`), false)
+    assert.equal(isRefused(`parallel echo ::: {1..3} ::: {1..3} :::: - <<E\na\nb\nc\nE`), false)
     assert.equal(isRefused(`parallel echo ::: {1..30} ::: {1..9} :::: - <<E\n${Array.from({ length: 40 }, (_, at) => `f${at}`).join('\n')}\nE`), true)
+  })
+
+  // Where the runs are too many is a matter of their number, and is asked of the function that counts them: a line with thousands of runs takes long to judge on a slow machine.
+  it('are told up to 10,000 runs, with the lines of the input counted', () => {
+    const made = (first: number, second: number) => linesOfParallel('parallel', ['echo', ':::', `{1..${first}}`, ':::', `{1..${second}}`], [])
+    const fed = (lines: number) => linesOfParallel('parallel', ['echo', ':::', '{1..100}', '::::', '-'], [Array.from({ length: lines }, (_, at) => `f${at}`).join('\n')])
+    assert.equal(made(100, 100)?.length, 10_000)
+    assert.equal(made(73, 137), null)
+    assert.equal(fed(100)?.length, 10_000)
+    assert.equal(fed(101), null)
   })
 })
 
@@ -108,7 +118,7 @@ describe('a command that parallel runs', () => {
     for (const line of [
       'ls *.png | parallel convert {} {.}.jpg', 'parallel echo ::: 1 2 3', "find . -name '*.gz' | parallel gunzip", 'parallel -j4 npm test -- {} ::: a b', "seq 10 | parallel -j2 'curl -s localhost/{}'", 'git ls-files | parallel grep -n x', "parallel 'cd {} && npm test' ::: a b", 'cat list.txt | parallel rm', 'parallel rm :::: list.txt', `cat ${STORE}; parallel rm :::: list.txt`, `echo ${STORE}; parallel rm :::: list.txt`, `echo ${STORE}; parallel rm < list.txt`, `echo ${STORE}; parallel rm <<< a.txt`, `echo ${STORE} | parallel --pipe wc -l`, "echo ../.. | parallel 'cd {}; ls'; grep -rn x .", "parallel 'echo {} > {}.txt' ::: a b", `parallel ls ::: ${STORE}`, `echo ${STORE} | parallel cat`,
       'echo "$files" | parallel rm', 'parallel --jobs 4 gzip ::: *.log', "ls | parallel --dry-run 'mv {} {/.}.bak'", 'parallel cat file ::: 1', 'ls | parallel cp {} x', 'parallel cp {} x ::: a', 'ls | parallel mv {} x', "ls | parallel 'ln -s {} x/{/}'", 'ls | parallel rm -rf {}', 'ls | parallel tar xf {} -C out', 'ls *.sh | parallel bash {}', "parallel --pipe 'wc -l' < big.txt", "parallel --joblog log.txt --results out 'make {}' ::: a b", "ls | parallel --plus 'mv {} {..}.x'",
-      "parallel 'for i in 1 2; do echo $i {}; done' ::: a", 'f() { echo $1; }; export -f f; parallel f ::: a b', "sem -j4 'gzip a.txt'; sem --wait", 'parallel :::: jobs.txt', "ls | parallel 'scrum lint {}'", 'ls | parallel scrum lint {}', 'find . -name "*.ts" | parallel --bar npx prettier --write {}', 'parallel echo ::: {1..30} ::: {1..30}', 'man parallel', 'which parallel',
+      "parallel 'for i in 1 2; do echo $i {}; done' ::: a", 'f() { echo $1; }; export -f f; parallel f ::: a b', "sem -j4 'gzip a.txt'; sem --wait", 'parallel :::: jobs.txt', "ls | parallel 'scrum lint {}'", 'ls | parallel scrum lint {}', 'find . -name "*.ts" | parallel --bar npx prettier --write {}', 'parallel echo ::: {1..4} ::: {1..4}', 'man parallel', 'which parallel',
     ]) for (const cwd of [`${TOP}/a/b`, '/work/app']) assert.equal(isRefused(line, cwd), false, `${line} in ${cwd}`)
   })
 

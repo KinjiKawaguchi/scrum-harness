@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
 import { selfGuardReason } from '../src/hooks/self-guard.ts'
-import { inEitherReading } from '../src/hooks/shell-escapes.ts'
+import { inEitherReading, isJoinedAsZsh, readNextAt } from '../src/hooks/shell-escapes.ts'
 import { simpleCommands } from '../src/hooks/shell-words.ts'
 import { paths } from '../src/store.ts'
 
@@ -136,5 +136,19 @@ describe('a brace that bash and zsh read differently', () => {
 
   it('ends a group at the last of two `}` that are joined to a word', () => {
     assert.deepEqual(readingsOfLine('echo a}}'), [JSON.stringify([['echo', 'a}}']]), JSON.stringify([['echo', 'a}'], ['}']])])
+  })
+
+  it('judges a line that is built from another in the same readings as the outer one', () => {
+    const outer: (readonly boolean[])[] = []
+    inEitherReading(() => {
+      // Signs one line down, whose readings are asked for by how deep that line stands. The first is asked for in front of the inner line only.
+      readNextAt(1)
+      const bang = isJoinedAsZsh('bang')
+      const before = isJoinedAsZsh('brace')
+      inEitherReading(() => readNextAt(0), () => false)
+      outer.push([bang, before, isJoinedAsZsh('brace')])
+    }, () => false)
+    // Each reading of the outer line is made, and stays the one at hand, at its depth, behind the inner line.
+    assert.deepEqual(outer, [[false, false, false], [true, false, false], [false, true, true], [true, true, true]])
   })
 })

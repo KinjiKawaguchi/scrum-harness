@@ -40,6 +40,9 @@ const saysIt = (option: string): boolean => {
   return parts.some((part) => WRITES.has(part) || /^outpu?$/.test(part)) || WRITES_AS_A_WHOLE.has(parts.join('-')) || /^--ou?$/.test(option)
 }
 
+/** Whether an option is the one of `wget` that names the folder of what it fetches, cut short: `wget` takes it down to `--directory`. */
+const isFolderCutShort = (program: string, option: string): boolean => program === 'wget' && option.startsWith('--directory') && '--directory-prefix'.startsWith(option)
+
 /** The letters of the program that name a file to write. */
 const lettersOf = (program: string): string => `${LETTERS.get(program) ?? ''}${TAKES_NOTHING_AT_O.test(program) ? '' : 'o'}`
 
@@ -64,7 +67,8 @@ function sayingSo(program: string, words: readonly string[]): readonly string[] 
     const next = words[index + 1] ?? ''
     const at = word.indexOf('=')
     const value = at === -1 ? next : word.slice(at + 1)
-    return [...(saysIt(at === -1 ? word : word.slice(0, at)) || (program === 'aria2c' && /^--dir(?:=|$)/.test(word)) ? placesIn(value) : []), ...placesIn(behindLetter(letters, word, next) ?? '')]
+    const option = at === -1 ? word : word.slice(0, at)
+    return [...(saysIt(option) || isFolderCutShort(program, option) || (program === 'aria2c' && /^--dir(?:=|$)/.test(word)) ? placesIn(value) : []), ...placesIn(behindLetter(letters, word, next) ?? '')]
   })
 }
 

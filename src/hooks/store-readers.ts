@@ -5,7 +5,7 @@
  */
 import { homedir } from 'node:os'
 import { fileURLToPath } from 'node:url'
-import { executedByFind } from './command-reach.ts'
+import { effective, executedByFind, isAssignment } from './command-reach.ts'
 import { partsOfFind } from './find-tests.ts'
 import { gitSubcommand } from './git-commands.ts'
 import { codeWordsAt, interpreterReads } from './interpreter-readers.ts'
@@ -29,7 +29,7 @@ export function otherMeanings(commands: readonly SimpleCommand[], defined: Reado
 }
 
 /** What a command of a line is judged by. */
-export type Line = { readonly isStore: IsStoreFile; readonly isOther: IsOtherMeaning; /** The words that the shell puts a value in. */ readonly filled: ReadonlySet<string> }
+export type Line = { readonly isStore: IsStoreFile; /** The state folder or one in it. */ readonly isStoreFolder: IsStoreFile; readonly isOther: IsOtherMeaning; /** The words that the shell puts a value in. */ readonly filled: ReadonlySet<string> }
 
 export const UNKNOWN_READER_REASON = "a program that is not known to only read is given a file of the harness's store: read the file with cat, head, grep or jq and hand what they print on through a pipe, or copy it elsewhere with cp and work on the copy; the harness's configuration and messages are written by its own commands"
 
@@ -48,7 +48,19 @@ const GIT_OPTIONS: Listed = {
   longStuck: '--abbrev --abbrev-ref --color --decorate --find-renames --porcelain --pretty --short --stat --word-diff',
   longValued: '--author --date --diff-filter --format --grep --max-count --message --since --type --unified --until',
 }
-const GIT_CONFIG_READ = /^(?:--get(?:-all|-regexp|-urlmatch)?|--list|-l|get|list)$/
+const GIT_CONFIG_READ = /^(?:--get(?:-all|-regexp|-urlmatch)?|--list|-z*l[lz]*f?)$/
+const GIT_CONFIG_OPTIONS: Listed = { flags: 'lz', valued: 'f', long: '--get --get-all --get-regexp --get-urlmatch --list --name-only --show-origin', longValued: '--type' }
+
+/**
+ * `git config` reads where an option that reads stands in front of its first operand, or that operand is `get` or `list`: behind a key, such a word is a value that
+ * is written.
+ */
+function configReads(after: readonly string[]): boolean {
+  const read = readOptions(after, GIT_CONFIG_OPTIONS, true)
+  if (read === null) return false
+  const front = after.slice(0, after.length - read.behind.length - read.operands.length)
+  return front.some((word) => GIT_CONFIG_READ.test(word)) || /^(?:get|list)$/.test(read.operands[0] ?? '')
+}
 
 /** The options `git` may have before its subcommand: any other one can set what git runs. */
 const GIT_PLACE = /^(?:-C|--git-dir|--work-tree|--namespace)$/
@@ -120,7 +132,7 @@ function gitReads(rest: readonly string[]): boolean {
   const sub = gitSubcommand(rest)
   if (sub === null || !GIT_READS.has(sub.name) || readOptions(sub.after, GIT_OPTIONS) === null) return false
   if (!isPlainGit(rest.slice(0, rest.length - sub.after.length - 1))) return false
-  return sub.name !== 'config' || sub.after.some((word) => GIT_CONFIG_READ.test(word))
+  return sub.name !== 'config' || configReads(sub.after)
 }
 
 /** Whether each word of `find` outside the commands it runs is a test or an action that only looks. */
@@ -138,10 +150,13 @@ function onlyLooks(rest: readonly string[]): boolean {
 /** `find` reads where no test of it writes and each command it runs reads; what it finds under the store is a file of the store. */
 function findReads(found: readonly string[], line: Line): boolean {
   if (!onlyLooks(found.slice(1))) return false
-  const isUnderStore = partsOfFind(found.slice(1)).roots.some(line.isStore)
+  const isUnderStore = partsOfFind(found.slice(1)).roots.some((root) => line.isStore(root) || line.isStoreFolder(root))
   const isStore: IsStoreFile = (word) => (isUnderStore && word.includes('{}')) || line.isStore(word)
   return executedByFind(found).every((run) => !givesStoreToOtherProgram(run, run.words, { ...line, isStore }))
 }
+
+/** `find` hands what it finds in the state folder to each command it runs, whether or not a word of the line is a file of the store. */
+const runsOverStore = (found: readonly string[], line: Line): boolean => executedByFind(found).length > 0 && partsOfFind(found.slice(1)).roots.some(line.isStoreFolder)
 
 /** `ssh` writes files that its own options name; the words behind the host are a command of their own. */
 function sshReads(rest: readonly string[], command: SimpleCommand, line: Line): boolean {
@@ -155,6 +170,15 @@ function sshReads(rest: readonly string[], command: SimpleCommand, line: Line): 
 const RUNS_BEHIND: ReadonlySet<string> = new Set([...MULTIPLEXERS, 'parallel'])
 const isReaderBehind = (name: string, rest: readonly string[]): boolean => RUNS_BEHIND.has(name) && READERS.has(rest[0] ?? '') && !rest.some((word) => /[<>|;&`(]/.test(word))
 
+/** The settings in front of a program that change neither what it runs nor where it writes. */
+const HARMLESS_SETTING = /^(?:LANG|LANGUAGE|LC_[A-Z]+|TZ|TERM|COLUMNS|LINES|NO_COLOR|FORCE_COLOR|CLICOLOR|CLICOLOR_FORCE|IFS|NODE_NO_WARNINGS|SCRUM_NAME|SCRUM_STATE_DIR)=/
+
+/** Whether any other setting stands in front of the command: it can make a program that reads run another or write. */
+function isSetOtherwise(command: SimpleCommand): boolean {
+  const front = command.words.slice(0, command.words.length - effective(command.words).length)
+  return front.some((word) => isAssignment(word) && !HARMLESS_SETTING.test(word))
+}
+
 /** The words a program is given itself: the command `script` runs behind its file is judged as a command of its own. */
 const givenItself = (name: string, rest: readonly string[]): readonly string[] => (name === 'script' ? rest.slice(0, rest.length - (scriptWords(rest).commands[0]?.length ?? 0)) : rest)
 
@@ -164,7 +188,7 @@ function isReading(name: string, found: readonly string[], command: SimpleComman
   const conditional = CONDITIONAL.get(name)
   if (conditional !== undefined) {
     const read = readOptions(rest, conditional.options)
-    return read !== null && (conditional.isStillReading?.(read, line.isStore, rest) ?? true)
+    return read !== null && (conditional.isStillReading?.(read, line.isStore, rest, line.filled) ?? true)
   }
   if (name === 'git') return gitReads(rest)
   if (name === 'find' || name === 'gfind') return findReads(found, line)
@@ -179,5 +203,6 @@ export function givesStoreToOtherProgram(command: SimpleCommand, found: readonly
   const [program, ...rest] = own
   if (program === undefined) return false
   const name = program.replace(PROGRAM_FOLDERS, '')
-  return gives(fileWords(name, givenItself(name, rest)), line.isStore) && (line.isOther(program) || !isReading(name, own, command, line))
+  const isGiven = ((name === 'find' || name === 'gfind') && runsOverStore(own, line)) || gives(fileWords(name, givenItself(name, rest)), line.isStore)
+  return isGiven && (isSetOtherwise(command) || line.isOther(program) || !isReading(name, own, command, line))
 }
