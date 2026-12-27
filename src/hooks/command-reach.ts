@@ -14,6 +14,7 @@ import { isOver, OutOfTime } from './judging-time.ts'
 import { hasNumbers, inNumberPlaces, worksOutNumbers } from './number-places.ts'
 import { type Aliases, aliasesOf, behindAlias, NO_ALIASES } from './line-aliases.ts'
 import { linesOfParallel, PARALLELS, readBy, templateOf, UNTOLD } from './parallel-lines.ts'
+import { isPipedTo } from './pipes.ts'
 import { commandStrings, scriptWords } from './script-words.ts'
 import { inEitherReading } from './shell-escapes.ts'
 import { startsShellOnFedInput } from './shell-starters.ts'
@@ -588,7 +589,9 @@ export function allCommands(source: string, depth = 0, outer: Aliases = NO_ALIAS
   if (typing.length * windows.length > MOST_READ_AGAIN) return [...written, UNREAD]
   const inWindows = (words: readonly string[]): readonly string[] => (typesInto(effective(words)[0] ?? '') ? windows : [])
   const ofTyped = typed === null || depth >= MOST_SHELL_DEPTH ? [] : startedFrom({ words: [], redirects: [] }, -1, allCommands(typed, depth + 1), windows)
-  const fed = (at: number, found: readonly SimpleCommand[]): readonly SimpleCommand[] => (found.length > 0 && fedAt(written, at).atAll ? found.map((one): SimpleCommand => ({ ...one, isFed: true })) : found)
+  // A command that is read out of another one reads what that one reads, and stands away from the pipe of it.
+  const asFedBy = (line: readonly SimpleCommand[], at: number) => (one: SimpleCommand): SimpleCommand => ({ ...one, isFed: true, ...(isPipedTo(line, at) ? { isFedByPipe: true as const } : {}) })
+  const fed = (at: number, found: readonly SimpleCommand[]): readonly SimpleCommand[] => (found.length > 0 && fedAt(written, at).atAll ? found.map(asFedBy(written, at)) : found)
   const otherwise = written.flatMap((command, at) => fed(at, [...namedOtherwise(command), ...(byAlias[at] ?? [])]))
   const commands = [...written, ...otherwise, ...behindQuotedAssignments(written), ...ofTyped]
   const handed = (command: SimpleCommand): readonly SimpleCommand[] => {
@@ -608,7 +611,7 @@ export function allCommands(source: string, depth = 0, outer: Aliases = NO_ALIAS
   return [...commands, ...commands.flatMap((command, at) => {
     const found = startedFrom(command, at, [...handed(command), ...ofNumbers(command)], inWindows(command.words))
     const onInput = fedAt(commands, at).atAll ? startedFrom(command, at, startedOnInput(command, depth)) : []
-    const asFed = (one: SimpleCommand): SimpleCommand => ({ ...one, isFed: true })
+    const asFed = asFedBy(commands, at)
     return [...(found.length > 0 && givesInput(command, at) ? found.map(asFed) : found), ...onInput.map(asFed)]
   })]
 }

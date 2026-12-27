@@ -3,8 +3,9 @@ import { nameOf, onDisk } from './disk-names.ts'
 import { LINE_EDITORS } from './editor-lines.ts'
 import { fedAt } from './fed-input.ts'
 import { fileOfAddress } from './folder-paths.ts'
-import { inputOf, isInside } from './given-by-input.ts'
+import { inputOf } from './given-by-input.ts'
 import { checkTime } from './judging-time.ts'
+import { isInside, isPipedTo } from './pipes.ts'
 import type { SimpleCommand } from './shell-words.ts'
 import { printedBy } from './shown-values.ts'
 import { toolOf } from './tool-names.ts'
@@ -131,9 +132,9 @@ export function codeGiven(commands: readonly SimpleCommand[], at: number, words:
   const own = textsOf({ words: [], redirects: [], heredocs: command.heredocs, inputs: command.inputs })
   // `<(…)` stands among the words or the texts as a group: what is printed in it is read as a file. What a function prints there is told from the whole line.
   const read = [...words, ...(command.inputs ?? [])].includes('()') ? commands.filter((one) => printsByFunction || isInside(one, command)).flatMap(textsOf) : []
-  if (own.length + read.length > 0 || !fedAt(commands, at).atAll) return [...own, ...read]
+  if ((own.length + read.length > 0 && !isPipedTo(commands, at)) || !fedAt(commands, at).atAll) return [...own, ...read]
   // Another function does not count. A program that stands in one has no pipe in front of it, and there the whole line is read.
-  if (printsByFunction) return commands.flatMap(textsOf)
   const line = commands.map((one) => ({ ...one, definesFunction: undefined }))
-  return inputOf(line, at, () => commands.flatMap(textsOf), textsOf)
+  const piped = printsByFunction ? commands.flatMap(textsOf) : inputOf(line, at, () => commands.flatMap(textsOf), textsOf)
+  return [...new Set([...own, ...read, ...piped])]
 }
