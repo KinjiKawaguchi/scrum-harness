@@ -121,7 +121,7 @@ describe('agency-runtime/1 view', () => {
 
   it('maps statuses, assignees, parents, and whole-number points', () => {
     const byRef = Object.fromEntries(view().work.map((item) => [item.ref, item]))
-    assert.deepEqual(byRef['app#12'], { ref: 'app#12', title: 'Store sessions', status: 'inProgress', assignee: 'SWE1', epic: 'app#100', parents: [{ ref: 'app#100', title: 'Persistent sessions' }], points: 3 })
+    assert.deepEqual(byRef['app#12'], { ref: 'app#12', title: 'Store sessions', status: 'inProgress', assignee: 'SWE1', epic: 'app#100', parents: [{ ref: 'app#100', title: 'Persistent sessions', status: 'inProgress' }], points: 3 })
     assert.equal(byRef['app#11']?.status, 'release')
     assert.equal(byRef['app#16']?.points, undefined)
   })
