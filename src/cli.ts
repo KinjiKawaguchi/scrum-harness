@@ -52,6 +52,7 @@ import { watchFor } from './watch-role.ts'
 import { SOURCE_DIR } from './code-change.ts'
 import { endWatch } from './watch-exit.ts'
 import { noticeStep } from './notices/run.ts'
+import { settleTaken } from './agency-runtime/settle-taken.ts'
 import { watchMaxMsOf, watchTimeoutSecondsOf, WATCH_INTERVAL_MS } from './talk/wait.ts'
 import { serveDropSessions } from './talk/drop-serve.ts'
 import { boardCommand } from './board/board-command.ts'
@@ -408,6 +409,7 @@ async function main(argv: readonly string[]): Promise<number> {
         const mainProblem = refreshMainWatch(c, ports, p.mainChecks, new Date())
         const readerProblem = refreshReaderGate(c, ports, p.readerGate, new Date())
         noticeStep(p, c, new Date(), ports)
+        settleTaken(p, c, new Date())
         serveDropSessions(p, c, new Date(), ports.agentRecords ?? null)
         const asked = askOwnerWhenOver(p, currentBudget(readBudgetRecord(p.budget), new Date()), new Date())
         const moved = snapshot === null ? null : autoMove(c, ports, { startFailuresPath: p.startFailures, memberSourcesPath: p.memberSources, memberMovesPath: p.memberMoves, memberOverPath: p.memberOver, paths: p, now: () => new Date(), sleep: sleepSync, signals: () => collectSignals(p, c, new Date(), ports.sessions) })

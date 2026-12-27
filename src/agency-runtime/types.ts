@@ -252,4 +252,10 @@ export const MOVE_STATUSES = ['backlog', 'next', 'inProgress', 'release', 'done'
  */
 export type MoveTicketRequest = Extract<RuntimeRequest, { readonly op: 'moveTicket' }>
 
+/**
+ * The optional ops `setStatus` and `assign` (agency#5607): the team's owner changes a task's Status, or who holds it, as they saw it (`seen`). `id` is the
+ * envelope's, `target` a `statusWith` or `assignWith` the runtime gave in `tickets`; answers `{}`. They are the contract's own requests.
+ */
+export type TaskChangeRequest = Extract<RuntimeRequest, { readonly op: 'setStatus' } | { readonly op: 'assign' }>
+
 export type RuntimeInput = Exclude<RuntimeRequest, { readonly op: 'ask' } | { readonly op: 'agentMessage' } | { readonly op: 'applySettings' }> | ApplySettingsRequest | AgentMessageRequest | CreateTicketRequest | AskRequest | CloseRequest | TokenUsageRequest | ActivityRequest | ParticipantMetricsRequest | MembersRequest | TicketsRequest | PrioritizeRequest | MessageRequest | ConversationRequest | ViewRequest | TalkSettingsRequest

@@ -9,6 +9,7 @@ import { runWatch } from './watch.ts'
 import { runMessageWatch } from './talk/watch.ts'
 import { answeredInbox } from './requests/wake.ts'
 import { takeNotices } from './notices/mailbox.ts'
+import { takeTaken, takenDirOf } from './notices/task-taken.ts'
 import { inboxFor, type Inbox } from './talk/wait.ts'
 
 /** The first of the inboxes that has something to say; either may be absent. */
@@ -26,7 +27,8 @@ export async function watchFor(p: Paths, config: Config, name: string, options: 
   const role = roleOf(name, config)
   // A member is also woken when the owner answers a request it filed; the lead is woken by R-ANSWERED.
   const noticeInbox: Inbox | undefined = config.members.includes(name) && config.mergeNotice !== undefined ? () => takeNotices(p.notices, name, new Date()) : undefined
-  const inbox = either(either(inboxFor(p, config, name, options.sessionId, ports.agentRecords), role === 'member' ? answeredInbox(p, config, name) : undefined), noticeInbox)
+  const takenInbox: Inbox | undefined = role === 'member' ? () => takeTaken(takenDirOf(p.dir), name, new Date()) : undefined
+  const inbox = either(either(either(inboxFor(p, config, name, options.sessionId, ports.agentRecords), role === 'member' ? answeredInbox(p, config, name) : undefined), noticeInbox), takenInbox)
   const timing = { maxMs: options.maxMs, intervalMs: options.intervalMs, ...(inbox === undefined ? {} : { inbox }) }
   if (role === 'techlead') return runWatch(p, config, timing, ports)
   if (role === 'liaison') return alertsOf(config).enabled ? runLiaisonWatch(p, config, name, options, ports) : null

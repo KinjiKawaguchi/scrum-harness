@@ -2,6 +2,7 @@
 import type { ApplySettings } from "./ApplySettings.js";
 import type { AskKind } from "./AskKind.js";
 import type { AskOption } from "./AskOption.js";
+import type { AssigneeChange } from "./AssigneeChange.js";
 import type { EnvelopeId } from "./EnvelopeId.js";
 import type { Explanation } from "./Explanation.js";
 import type { HandedDefinition } from "./HandedDefinition.js";
@@ -13,6 +14,7 @@ import type { PriorityChoice } from "./PriorityChoice.js";
 import type { RuntimeDecision } from "./RuntimeDecision.js";
 import type { RuntimeMessage } from "./RuntimeMessage.js";
 import type { RuntimeMessageFromAgent } from "./RuntimeMessageFromAgent.js";
+import type { StatusChange } from "./StatusChange.js";
 import type { TicketElsewhere } from "./TicketElsewhere.js";
 import type { Timestamp } from "./Timestamp.js";
 import type { WorkStatus } from "./WorkStatus.js";
@@ -50,7 +52,7 @@ ticketsElsewhere?: Array<TicketElsewhere>,
 /**
  * How many entries `ticketsElsewhere` left out, since it lists at most `MOST_ELSEWHERE`. Left out when the list is whole.
  */
-ticketsElsewhereLeftOut?: number, } | { "op": "decide", decision: RuntimeDecision, } | { "op": "tokenUsage", days: number, } | { "op": "activity", since: Timestamp, limit: number, } | { "op": "participantMetrics", days: number, utcOffsetMinutes?: number, } | { "op": "members" } | { "op": "tickets" } | { "op": "talkSettings" } | { "op": "applySettings" } & ApplySettings | { "op": "prioritize", target: string, priority: PriorityChoice, by: Id, byParticipant?: string, } | { "op": "moveTicket", target: string, status: WorkStatus, from: string, } | { "op": "createTicket" } & NewTicket | { "op": "message" } & RuntimeMessage | { "op": "conversation", after?: string, limit: number, waitSeconds?: number, } | { "op": "ask", from: string, 
+ticketsElsewhereLeftOut?: number, } | { "op": "decide", decision: RuntimeDecision, } | { "op": "tokenUsage", days: number, } | { "op": "activity", since: Timestamp, limit: number, } | { "op": "participantMetrics", days: number, utcOffsetMinutes?: number, } | { "op": "members" } | { "op": "tickets" } | { "op": "talkSettings" } | { "op": "applySettings" } & ApplySettings | { "op": "prioritize", target: string, priority: PriorityChoice, by: Id, byParticipant?: string, } | { "op": "moveTicket", target: string, status: WorkStatus, from: string, } | { "op": "createTicket" } & NewTicket | { "op": "setStatus" } & StatusChange | { "op": "assign" } & AssigneeChange | { "op": "message" } & RuntimeMessage | { "op": "conversation", after?: string, limit: number, waitSeconds?: number, } | { "op": "ask", from: string, 
 /**
  * The idempotency key of the write (see `is_write_id`): sent only to a runtime that lists `writeId` in `features`.
  */

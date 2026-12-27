@@ -64,6 +64,8 @@ import { lintLaunchConfig } from '../members/launch-check.ts'
 import { lintFreshness, lintTeamValue, lintTeamValues } from '../board/freshness.ts'
 import { readRefreshFailure, type RefreshFailure } from '../board/refresh-failure.ts'
 import { lintNodeProof } from '../agency-runtime/node-proof-check.ts'
+import { lintTaken } from '../agency-runtime/task-taken-check.ts'
+import { allTaken, takenDirOf, type TakenNotice } from '../notices/task-taken.ts'
 import { lintRuntimeUnread } from '../agency-runtime/unread-check.ts'
 import { lintChildNeedsMembers, readNeedsBelow, type KeptNeedsBelow } from '../agency-runtime/needs-members.ts'
 import type { UnsignedRecord } from '../agency-runtime/node-proof.ts'
@@ -151,6 +153,8 @@ export type LintContext = {
   readonly memberSources?: readonly MemberSource[]
   /** The sessions made for tickets (M-TICKET-WORKTREE) */
   readonly ticketSessions?: readonly TicketSession[]
+  /** The notices of tasks taken from agents (M-TASK-TAKEN-UNREAD) */
+  readonly takenNotices?: readonly TakenNotice[]
   /** The sessions made for tickets by the other teams of this machine (the folders next to the state directory), read only when an issue is In Progress: the team that runs one says its item's state (M-TICKET-STATE), the others do not */
   readonly otherTeamsTicketSessions?: readonly TicketSession[]
   /** The items (`repo#number`) that the fresh reports of other machines say a ticket session works on, for this team and the other teams of this machine (read when an issue is In Progress) */
@@ -277,6 +281,7 @@ export function lintAll(ctx: LintContext): LintResult {
     ...lintStartFailures(ctx.startFailures ?? [], ctx.members),
     ...lintRefusedStarts(ctx.memberSources ?? [], ctx.members),
     ...lintTicketWorktrees(ctx.ticketSessions ?? []),
+    ...lintTaken(ctx.takenNotices ?? [], ctx.ticketSessions ?? [], ctx.now),
     ...(ctx.stateDir === undefined ? [] : lintTicketEpicShared(ctx.stateDir, ctx.config.launch?.ticket)),
     ...lintTicketDead(ctx.ticketSessions ?? []),
     ...lintTicketRepoUnknown(ctx.ticketSessions ?? [], ctx.config),
@@ -406,6 +411,7 @@ export function loadContext(p: Paths, config: Config, now: Date, sessions: Sessi
     overThreshold: readOver(p.memberOver),
     memberSources: readMemberSources(p.memberSources),
     ticketSessions: readTicketSessions(p.ticketSessions),
+    takenNotices: allTaken(takenDirOf(p.dir)),
     ...heldByOtherTeams(p, config, snapshot === undefined ? loadSnapshot(p) : snapshot, now),
     ticketsElsewhere: claimsOf(readTicketsElsewhere(p, now), now),
     stateDir: p.dir,
