@@ -119,6 +119,10 @@ function isProtectedPath(path: string, p: Paths, cwd: string | null): boolean {
 export const storeFileIn = (p: Paths, cwd: string | null, reassigned: ReadonlySet<string>): IsStoreFile => (word) =>
   [reassigned, NONE].some((set) => isStoreWord(expanded(word, p, cwd, set), cwd === UNTRACED ? null : cwd, { files: [resolve(configPath(p.dir)), p.shellPatterns], folders: storeFolders(p), isNamed: (path) => namesStoreFile(path) || (cwd === UNTRACED && path.split('/').some((segment) => isOneOnDisk(segment, CONFIGURATION_FILES))), isNamedInParts: namesProtected }))
 
+/** Whether a word names the state folder itself or a folder in it, where the folder that the line stands in is known. */
+export const storeFolderIn = (p: Paths, cwd: string | null, reassigned: ReadonlySet<string>): IsStoreFile => (word) =>
+  [reassigned, NONE].some((set) => isStoreWord(expanded(word, p, cwd, set), cwd === UNTRACED ? null : cwd, { files: [], folders: [p.dir], isNamed: () => false, isNamedInParts: () => false }))
+
 /**
  * The words that a word stands for when it has a brace that is not closed in it (the reader cuts a word at a group in parentheses, so that what the braces held after it is not in the word):
  * what stands in front of the brace, with each of the parts that the brace holds, split at its commas, in place of it.

@@ -29,7 +29,7 @@ export function otherMeanings(commands: readonly SimpleCommand[], defined: Reado
 }
 
 /** What a command of a line is judged by. */
-export type Line = { readonly isStore: IsStoreFile; readonly isOther: IsOtherMeaning; /** The words that the shell puts a value in. */ readonly filled: ReadonlySet<string> }
+export type Line = { readonly isStore: IsStoreFile; /** The state folder or one in it. */ readonly isStoreFolder: IsStoreFile; readonly isOther: IsOtherMeaning; /** The words that the shell puts a value in. */ readonly filled: ReadonlySet<string> }
 
 export const UNKNOWN_READER_REASON = "a program that is not known to only read is given a file of the harness's store: read the file with cat, head, grep or jq and hand what they print on through a pipe, or copy it elsewhere with cp and work on the copy; the harness's configuration and messages are written by its own commands"
 
@@ -150,10 +150,13 @@ function onlyLooks(rest: readonly string[]): boolean {
 /** `find` reads where no test of it writes and each command it runs reads; what it finds under the store is a file of the store. */
 function findReads(found: readonly string[], line: Line): boolean {
   if (!onlyLooks(found.slice(1))) return false
-  const isUnderStore = partsOfFind(found.slice(1)).roots.some(line.isStore)
+  const isUnderStore = partsOfFind(found.slice(1)).roots.some((root) => line.isStore(root) || line.isStoreFolder(root))
   const isStore: IsStoreFile = (word) => (isUnderStore && word.includes('{}')) || line.isStore(word)
   return executedByFind(found).every((run) => !givesStoreToOtherProgram(run, run.words, { ...line, isStore }))
 }
+
+/** `find` hands what it finds in the state folder to each command it runs, whether or not a word of the line is a file of the store. */
+const runsOverStore = (found: readonly string[], line: Line): boolean => executedByFind(found).length > 0 && partsOfFind(found.slice(1)).roots.some(line.isStoreFolder)
 
 /** `ssh` writes files that its own options name; the words behind the host are a command of their own. */
 function sshReads(rest: readonly string[], command: SimpleCommand, line: Line): boolean {
@@ -200,5 +203,6 @@ export function givesStoreToOtherProgram(command: SimpleCommand, found: readonly
   const [program, ...rest] = own
   if (program === undefined) return false
   const name = program.replace(PROGRAM_FOLDERS, '')
-  return gives(fileWords(name, givenItself(name, rest)), line.isStore) && (isSetOtherwise(command) || line.isOther(program) || !isReading(name, own, command, line))
+  const isGiven = ((name === 'find' || name === 'gfind') && runsOverStore(own, line)) || gives(fileWords(name, givenItself(name, rest)), line.isStore)
+  return isGiven && (isSetOtherwise(command) || line.isOther(program) || !isReading(name, own, command, line))
 }
