@@ -1,3 +1,4 @@
+import { foldersOfDownload } from './gh-downloads.ts'
 import { gitSubcommand } from './git-commands.ts'
 import { checkTime } from './judging-time.ts'
 import { unpackedByPython } from './output-options.ts'
@@ -181,5 +182,5 @@ export function foldersUnpacked(words: readonly string[], all: readonly string[]
   const tool = TOOLS.get(name)
   const unpacks = NAMES_ITS_FOLDER.get(name)
   const places = tool !== undefined ? byTool(tool, rest) : unpacks !== undefined && rest.some((word) => unpacks.test(word)) ? rest.slice(-1) : unpackedByPython(words).map(({ place }) => place)
-  return [...[...places, ...(name === 'pax' ? renamedByPax(rest) : [])].map((place) => ({ place, isBelowToo: true })), ...(name === 'git' ? byGit(rest) : []), ...all.flatMap((word, at) => bySetting(word, all[at + 1]))]
+  return [...[...places, ...(name === 'pax' ? renamedByPax(rest) : [])].map((place) => ({ place, isBelowToo: true })), ...(name === 'git' ? byGit(rest) : []), ...(name === 'gh' ? foldersOfDownload(rest) : []), ...all.flatMap((word, at) => bySetting(word, all[at + 1]))]
 }

@@ -61,8 +61,13 @@ describe('the names that bin/scrum asks node about because they write files that
     assert.deepEqual(notFound(['git config core.worktree x'], WRITES_UNNAMED), [])
   })
 
+  it('hold every download of gh, whatever stands between', () => {
+    const lines = ['release', 'run'].flatMap((group) => [`gh ${group} download`, `gh ${group} download 1`, `gh\t${group}\tdownload\tx`, `ls\ngh  ${group} download\nls`, `/usr/bin/gh ${group} -R a/b download`, `gh "${group}" "download"`, `(gh ${group} download)`, `gh ${group} download; ls`, `GH ${group} download`])
+    assert.deepEqual(notFound(lines, WRITES_UNNAMED), [])
+  })
+
   it('leave ordinary lines alone', () => {
-    const lines = ['ls -la', 'pnpm test', 'git status', 'git push origin main', 'git add .', 'git commit -m "fix: a thing"', 'git log --oneline', 'git diff --stat', 'git fetch', 'git log --cherry-pick a', 'ls a.tar b.zip', 'cat fix.patch', 'ls out/a.jar', 'gh pr checkout 5', 'cat .gitignore', 'grep -rn dispatch src', 'mkdir -p a/b', 'ls clean']
+    const lines = ['ls -la', 'pnpm test', 'git status', 'git push origin main', 'git add .', 'git commit -m "fix: a thing"', 'git log --oneline', 'git diff --stat', 'git fetch', 'git log --cherry-pick a', 'ls a.tar b.zip', 'cat fix.patch', 'ls out/a.jar', 'gh pr checkout 5', 'gh run list', 'gh release view v1', 'gh run view 1 --log', 'npm run download','cat .gitignore','grep -rn dispatch src', 'mkdir -p a/b', 'ls clean']
     assert.deepEqual(notFound(lines, WRITES_UNNAMED), lines.map((line) => JSON.stringify(line).slice(1, -1)))
   })
 })
