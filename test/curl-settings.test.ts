@@ -149,6 +149,7 @@ describe('a command of curl that takes settings which the line shows', () => {
       `echo ${text} | { ${curl}; }`, `echo ${text} | ( ${curl} )`, `{ ${curl}; } <<< ${text}`, `echo ${text} > c; ( ${curl} ) < c`, `for x in 1; do ${curl}; done <<< ${text}`, `{ echo ${text}; } | { ${curl}; }`,
       `${curl} <<< ${text} <<< silent`, `${curl} <<< silent <<< ${text}`, `echo ${text} > c; ${curl} < c <<< silent`, `echo silent > q; ${curl} <<< ${text} < q`, `{ ${curl}; } <<< ${text} <<< silent`,
       `${curl} 3<<< silent <<< ${text} <&3`, `${curl} 3<<< ${text} <<< silent <&3`, `{ echo ${text}; } | curl -K /dev/stdin ${URL} <<< silent`,
+      `exec 3<<< ${text}; curl -K /dev/fd/3 ${URL} <<< silent`, `coproc echo ${text}; ${curl} <&p`,
     ]
   }
 
