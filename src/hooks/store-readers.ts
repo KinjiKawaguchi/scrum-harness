@@ -152,11 +152,16 @@ function onlyLooks(rest: readonly string[]): boolean {
 }
 
 /** `find` reads where no test of it writes and each command it runs reads; what it finds under the store is a file of the store. */
-function findReads(found: readonly string[], line: Line): boolean {
+function findReads(found: readonly string[], command: SimpleCommand, line: Line): boolean {
   if (!onlyLooks(found.slice(1))) return false
   const isUnderStore = partsOfFind(found.slice(1)).roots.some((root) => line.isStore(root) || line.isStoreFolder(root))
   const isStore: IsStoreFile = (word) => (isUnderStore && word.includes('{}')) || line.isStore(word)
-  return executedByFind(found).every((run) => !(isUnderStore && isPutInCode(run)) && !givesStoreToOtherProgram(run, run.words, { ...line, isStore }))
+  return executedByFind(found).every((run) => !(isUnderStore && isPutInCode(run)) && !givesStoreToOtherProgram(asHanded(run, command), run.words, { ...line, isStore }))
+}
+
+/** What `find` runs is written in the line of `find`: the shell has put the names in the place of its patterns before `find` sees them. */
+function asHanded(run: SimpleCommand, command: SimpleCommand): SimpleCommand {
+  return { ...run, expanding: run.words.flatMap((word, at) => (isLeftAsWritten(word, command) ? [] : [at])) }
 }
 
 const SHELLS = /^(?:ba|da|z|k|a)?sh$/
@@ -192,6 +197,12 @@ function isSetOtherwise(command: SimpleCommand): boolean {
   return front.some((word) => isAssignment(word) && !HARMLESS_SETTING.test(word))
 }
 
+/** The builtins that export a name they are given with `-x`. */
+const DECLARES = /^(?:declare|typeset|local|integer|float|readonly)$/
+
+/** The commands that put a value in a name which is a word of its own. */
+const FILLS_A_NAME = /^(?:read|mapfile|readarray|printf|getopts|for|select)$/
+
 /**
  * `export`, or `declare -x`, of a setting that is not on the closed list, or the shell told to export all that it sets: programs of the line are given it.
  * The order of the line is not looked at, since a loop or a function may run what is written later first.
@@ -200,11 +211,14 @@ export function exportsOtherwise(commands: readonly SimpleCommand[]): boolean {
   const run = commands.map((command) => effective(command.words))
   const all = commands.flatMap((command) => command.words)
   const isOther = (word: string): boolean => isAssignment(word) && !HARMLESS_SETTING.test(word)
-  // A name alone exports what the line sets it to elsewhere.
-  const isExportedOther = (word: string): boolean => isOther(word) || all.some((one) => isOther(one) && one.startsWith(`${word}=`))
-  const isAllExported = run.some(([program, ...rest]) => program === 'set' && rest.some((word) => /^-[A-Za-z]*a/.test(word) || word === 'allexport'))
+  // A name alone exports what the line puts in it elsewhere.
+  const isFilled = (name: string): boolean => !HARMLESS_SETTING.test(`${name}=`) && run.some(([program = '', ...rest]) => FILLS_A_NAME.test(program) && rest.includes(name))
+  // A name that the shell makes as it runs may be any.
+  const isExportedOther = (word: string): boolean => isOther(word) || /^[^=]*\$/.test(word) || isFilled(word) || all.some((one) => isOther(one) && one.startsWith(`${word}=`))
+  // `zsh` reads the name of an option in any case and with any `_` in it.
+  const isAllExported = run.some(([program = '', ...rest]) => /^set(?:opt)?$/.test(program) && rest.some((word) => /^-[A-Za-z]*a/.test(word) || word.replaceAll('_', '').toLowerCase() === 'allexport'))
   if (isAllExported && all.some(isOther)) return true
-  return run.some(([program = '', ...rest]) => (program === 'export' || (/^(?:declare|typeset)$/.test(program) && rest.some((word) => /^-[A-Za-z]*x/.test(word)))) && rest.some(isExportedOther))
+  return run.some(([program = '', ...rest]) => (program === 'export' || (DECLARES.test(program) && rest.some((word) => /^-[A-Za-z]*x/.test(word)))) && rest.some(isExportedOther))
 }
 
 /** A pattern that stands in quotes is no file that the program is handed: the shell leaves it as it is written, and puts nothing of its own there. */
@@ -225,15 +239,15 @@ function isReading(name: string, found: readonly string[], command: SimpleComman
     return read !== null && (conditional.isStillReading?.(read, line.isStore, rest, line.filled) ?? true)
   }
   if (name === 'git') return gitReads(rest)
-  if (name === 'find' || name === 'gfind') return findReads(found, line)
+  if (name === 'find' || name === 'gfind') return findReads(found, command, line)
   if (name === 'ssh') return sshReads(rest, command, line)
   return interpreterReads(name, rest, { heredocs: command.heredocs ?? [], filled: line.filled, isStore: line.isStore })
 }
 
 function isGivenStore(name: string, found: readonly string[], command: SimpleCommand, line: Line): boolean {
   const given = fileWords(name, givenItself(name, found.slice(1)))
-  // `find` hands on what it finds and not the roots it is given: what it finds counts where it runs a command.
-  if (name === 'find' || name === 'gfind') return runsOverStore(found, line) || gives(given, line.isStore)
+  // What `find` finds counts where it runs a command, whether or not a word of the line is a file of the store.
+  if ((name === 'find' || name === 'gfind') && runsOverStore(found, line)) return true
   return gives(given, line.isStore) || gives(given.filter((word) => !isLeftAsWritten(word, command)), line.isStoreHanded)
 }
 
