@@ -5,7 +5,7 @@
  */
 import { homedir } from 'node:os'
 import { fileURLToPath } from 'node:url'
-import { executedByFind } from './command-reach.ts'
+import { effective, executedByFind, isAssignment } from './command-reach.ts'
 import { partsOfFind } from './find-tests.ts'
 import { gitSubcommand } from './git-commands.ts'
 import { codeWordsAt, interpreterReads } from './interpreter-readers.ts'
@@ -167,6 +167,15 @@ function sshReads(rest: readonly string[], command: SimpleCommand, line: Line): 
 const RUNS_BEHIND: ReadonlySet<string> = new Set([...MULTIPLEXERS, 'parallel'])
 const isReaderBehind = (name: string, rest: readonly string[]): boolean => RUNS_BEHIND.has(name) && READERS.has(rest[0] ?? '') && !rest.some((word) => /[<>|;&`(]/.test(word))
 
+/** The settings in front of a program that change neither what it runs nor where it writes. */
+const HARMLESS_SETTING = /^(?:LANG|LANGUAGE|LC_[A-Z]+|TZ|TERM|COLUMNS|LINES|NO_COLOR|FORCE_COLOR|CLICOLOR|CLICOLOR_FORCE|IFS|NODE_NO_WARNINGS|SCRUM_NAME|SCRUM_STATE_DIR)=/
+
+/** Whether any other setting stands in front of the command: it can make a program that reads run another or write. */
+function isSetOtherwise(command: SimpleCommand): boolean {
+  const front = command.words.slice(0, command.words.length - effective(command.words).length)
+  return front.some((word) => isAssignment(word) && !HARMLESS_SETTING.test(word))
+}
+
 /** The words a program is given itself: the command `script` runs behind its file is judged as a command of its own. */
 const givenItself = (name: string, rest: readonly string[]): readonly string[] => (name === 'script' ? rest.slice(0, rest.length - (scriptWords(rest).commands[0]?.length ?? 0)) : rest)
 
@@ -191,5 +200,5 @@ export function givesStoreToOtherProgram(command: SimpleCommand, found: readonly
   const [program, ...rest] = own
   if (program === undefined) return false
   const name = program.replace(PROGRAM_FOLDERS, '')
-  return gives(fileWords(name, givenItself(name, rest)), line.isStore) && (line.isOther(program) || !isReading(name, own, command, line))
+  return gives(fileWords(name, givenItself(name, rest)), line.isStore) && (isSetOtherwise(command) || line.isOther(program) || !isReading(name, own, command, line))
 }
