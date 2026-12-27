@@ -133,16 +133,19 @@ function givenTo<T extends SimpleCommand>(command: T, texts: readonly string[]):
   const words = [...new Set(texts.flatMap((text) => readingsOf(text, delimiter)))]
   if (words.length === 0 || rest.length === 0) return []
   const marks = xargsMarks(options)
-  const isMarked = rest.some((word) => marks.some((mark) => word.includes(mark)))
+  const { goesOn } = command
+  const behindGroup = goesOn === undefined ? [] : goesOn.read.words.flatMap(({ texts, groups }) => [...texts, ...groups])
+  const isMarked = [...rest, ...behindGroup].some((word) => marks.some((mark) => word.includes(mark)))
   // What is written last, and what stands behind an option, is told by the place of the word.
   const isOneByOne = WRITES_LAST.has(toolOf(rest[0] ?? '')) || (rest.at(-1) ?? '').startsWith('-') || options.some((word) => /^-[A-Za-z0]*[nLls]|^--max/.test(word))
-  const each = !isMarked && !isOneByOne ? [] : words.flatMap((one) => {
+  const each = !isMarked && !isOneByOne ? [] : words.flatMap((one): readonly Pick<SimpleCommand, 'words' | 'goesOn'>[] => {
     checkTime()
-    return [...(isOneByOne ? [[...command.words, one]] : []), ...(isMarked ? [[...options, ...rest.map((word) => marks.reduce((all, mark) => all.replaceAll(mark, () => one), word))]] : [])]
+    const put = (word: string): string => marks.reduce((all, mark) => all.replaceAll(mark, () => one), word)
+    return [...(isOneByOne ? [{ words: [...command.words, one] }] : []), ...(isMarked ? [{ words: [...options, ...rest.map(put)], ...(goesOn === undefined ? {} : { goesOn: { ...goesOn, read: goesOn.read.changed(put) } }) }] : [])]
   })
   const isInPlaces = isMarked && !options.some((word) => /^-[A-Za-z0]*[nLl]|^--max/.test(word))
   const isBehind = (all: readonly string[]): boolean => isInPlaces && command.words.every((word, at) => all[at] === word)
-  return [[...command.words, ...words], ...each].map((all) => ({ ...command, words: all, isGiven: true, ...(isBehind(all) ? { isGivenBehind: true as const } : {}) }))
+  return [{ words: [...command.words, ...words] }, ...each].map((all) => ({ ...command, ...all, isGiven: true, ...(isBehind(all.words) ? { isGivenBehind: true as const } : {}) }))
 }
 
 /** The changes of folder that the options of a command stand for, in front of what it starts. */
