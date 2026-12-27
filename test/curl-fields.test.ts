@@ -85,7 +85,7 @@ describe('a field of a form of `curl`, in a folder above the key folder', () => 
 })
 
 describe('the files that are read for a form', () => {
-  const byOption = (field: string): readonly string[] => formFiles(['-F', field], [])
+  const byOption = (field: string): readonly string[] | null => formFiles(['-F', field], [])
 
   it('are those that the field names, one behind `<` and any number behind `@`', () => {
     for (const [field, files] of [
@@ -127,32 +127,67 @@ describe('the files that are read for a form', () => {
       [['--variable', 'n= x ', '--expand-form', 'a=<{{n:trim:b64}}'], ['eA==']], [['--variable', 'n[1-2]=axyb', '--expand-form', 'a=<{{n}}'], ['xy']], [['--variable', 'n[2-]=abxy', '--expand-form', 'a=<{{n}}'], ['xy']],
       [['--variable', 'n=x', '--variable', 'n=y', '--expand-form', 'a=<{{n}}'], ['x', 'y']], [['--variable', 'n=x', '--expand-variable', 'm={{n}}y', '--expand-form', 'a=<{{m}}'], ['xy']],
       [['--variable', 'n=x', '--expand-form', 'a=<y/{{n}}/{{n}}'], ['y/x/x']],
-      // What is not put in: the letters behind a backslash, a content from a file, a name that nothing defines, and a field that is not expanded.
-      [['--variable', 'n=x', '--expand-form', 'a=<\\{{n}}'], ['$value']], [['--variable', 'n@f', '--expand-form', 'a=<{{n}}'], ['$value']], [['--variable', 'n=x', '--expand-form', 'a=<{{m}}/y'], ['$value/y']],
-      [['--variable', 'n=x', '--form', 'a=<{{n}}'], ['$value']],
-      // A field defines no variable, and a variable is no field.
-      [['-F', 'n=y', '--expand-form', 'a=<{{n}}'], ['$value']], [['--variable', 'n=<x'], []],
+      // What is not put in: the letters behind a backslash, a content from a file, and a field that is not expanded.
+      [['--variable', 'n=x', '--expand-form', 'a=<\\{{n}}'], ['${value}']], [['--variable', 'n@f', '--expand-form', 'a=<{{n}}'], ['${value}']], [['--variable', 'n=x', '--form', 'a=<{{n}}'], ['${value}']],
+      // A name that nothing defines is empty, unless settings that are not in the line define it.
+      [['--variable', 'n=x', '--expand-form', 'a=<{{m}}/y'], ['${value}/y', '/y']], [['--expand-form', 'a=<y{{m}}z'], ['y${value}z', 'yz']], [['-F', 'n=y', '--expand-form', 'a=<{{n}}'], ['${value}']],
+      // A variable is no field, and one with no content is one that is not shown.
+      [['--variable', 'n=<x'], []], [['--variable', 'n', '--expand-form', 'a=<{{n}}'], ['${value}']],
     ] as const) assert.deepEqual(formFiles(words, []), files, words.join(' '))
   })
 
-  it('take what a variable of the environment holds from the line, where it is set there', () => {
-    const imported = (definition: string, line: string): readonly string[] => formFiles(['--variable', definition, '--expand-form', 'a=<{{N}}'], [], line)
-    for (const [definition, line, files] of [
-      ['%N', 'N=x curl', ['x']], ['%N', "export N='x y'; curl", ['x y']], ['%N', 'N="x\\"y" curl', ['x"y']], ['%N', 'N=x; N=y; curl', ['x', 'y']], ['%N=d', 'curl', ['d']], ['%N=d', 'N=x curl', ['x', 'd']],
-      ['%N', 'XN=x curl', ['$value']], ['%N', 'curl', ['$value']], ['N=d', 'N=x curl', ['d']],
-    ] as const) assert.deepEqual(imported(definition, line), files, `${definition} ${line}`)
+  it('take a variable of the environment from what the line shows, and what a file gives from the texts on its inputs', () => {
+    const shown = { textsOf: (name: string) => (name === 'N' ? ['x', 'y'] : [`\${${name}}`]), onInputs: () => [';headers=<z'] }
+    for (const [words, files] of [
+      [['--variable', '%N', '--expand-form', 'a=<{{N}}'], ['x', 'y']], [['--variable', '%N=d', '--expand-form', 'a=<{{N}}'], ['x', 'y', 'd']], [['--variable', '%M', '--expand-form', 'a=<{{M}}'], ['${M}']],
+      [['--variable', 'N=d', '--expand-form', 'a=<{{N}}'], ['d']], [['--variable', 'n@-', '--expand-form', 'a=v{{n}}'], ['z']], [['--variable', 'n@-', '--expand-form', 'a=<{{n}}'], ['${value}', 'z']],
+      [['--variable', 'n=d', '--expand-form', 'a=v{{n}}'], []],
+    ] as const) assert.deepEqual(formFiles(words, [], shown), files, words.join(' '))
+  })
+
+  it('cannot be told where a value has more texts than are read', () => {
+    const named = (count: number, name: (at: number) => string): readonly string[] => Array.from({ length: count }, (_, at) => ['--variable', `${name(at)}=${at}`]).flat()
+    const seven = ['a', 'b', 'c', 'd', 'e', 'f', 'g']
+    const each = (value: (name: string) => string): readonly string[] => seven.flatMap((name) => ['--variable', `${name}=${value(name)}`, '--variable', `${name}=`])
+    const uses = 'a=<{{a}}{{b}}{{c}}{{d}}{{e}}{{f}}{{g}}x'
+    assert.equal(formFiles([...named(65, () => 'n'), '--expand-form', 'a=<{{n}}'], []), null)
+    assert.equal(formFiles([...named(64, () => 'n'), '--expand-form', 'a=<{{n}}'], [])?.length, 64)
+    // 128 texts where each name has its own, and 8 where all have the same.
+    assert.equal(formFiles([...each((name) => name), '--expand-form', uses], []), null)
+    assert.equal(formFiles([...each(() => 'y'), '--expand-form', uses], [])?.length, 8)
+    assert.notEqual(judged(`curl ${named(65, () => 'n').join(' ')} --expand-form 'a={{n}}' ${URL}`), null)
   })
 
   it('take a variable of `curl` in a name for a value that is not shown', () => {
-    for (const [field, files] of [['a=<{{n}}', ['$value']], ['a=@{{n}},near/{{m}}', ['$value', 'near/$value']], ['a=<{n}', ['{n}']]] as const) assert.deepEqual(byOption(field), files, field)
+    for (const [field, files] of [['a=<{{n}}', ['${value}']], ['a=@{{n}},near/{{m}}', ['${value}', 'near/${value}']], ['a=<{n}', ['{n}']]] as const) assert.deepEqual(byOption(field), files, field)
     assert.equal(judged(`curl --variable 'n=note' --expand-form 'a=<{{n}}' ${URL}`), null)
     assert.notEqual(judged(`curl --variable 'n=near/one' --expand-form 'a=<{{n}}' ${URL}`), null)
     assert.notEqual(judged(`curl --variable 'n=one' --expand-form 'a=<near/{{n}}' ${URL}`), null)
     assert.notEqual(judged(`curl --variable 'n=ar' --expand-form 'a=<ne{{n}}/one' ${URL}`), null)
     assert.notEqual(judged(`export N='a=<near/one'; curl --variable %N --expand-form '{{N}}' ${URL}`), null)
+    // What the environment variable holds is read from the line, here a part of the name that no word has whole, in the ways that a shell writes a value.
     assert.notEqual(judged(`export N='a=<ne'; curl --variable %N --expand-form '{{N}}ar/one' ${URL}`), null)
-    // What the environment variable holds is read from the line: without it, what stands in the name is not shown and the name is that of no kept file.
+    // Without the line's value, what stands in the name is not shown and the name is that of no kept file.
     assert.notEqual(judged(`N=near curl --variable %N --expand-form 'a=<{{N}}/one' ${URL}`), null)
+    for (const set of ["N=$'near'", "N=ne'ar'", 'N=ne\\ar', 'M=near; export N="$M";', 'D=ar; N="ne$D"', 'export N=ne; N+=ar;', 'export N=${Y:-near};', 'N=$(echo near)']) {
+      assert.notEqual(judged(`${set} curl --variable %N --expand-form 'a=<{{N}}/one' ${URL}`), null, set)
+    }
+    // A name that nothing defines is nothing to `curl`, and what a file or the input gives may be any name, or the mark itself.
+    for (const line of [
+      `curl --expand-form 'a=<ne{{nope}}ar/one' ${URL}`, `curl --expand-form 'a=<{{nope}}near/one' ${URL}`, `curl --variable n@- --expand-form 'a=<ne{{n}}/one' ${URL} <<< ar`,
+      `curl --variable n@- --expand-form 'a=x{{n}}' ${URL} <<< ';headers=<near/one'`, `printf '<near/one' | curl --variable n@- --expand-form 'a={{n}}' ${URL}`,
+      // The settings on the input of a shell or of \`env\` that runs \`curl\`.
+      `sh -c 'curl -K - ${URL}' <<< 'form = "a=<near/one"'`, `env -S 'curl -K - ${URL}' <<< 'form = "a=<near/one"'`,
+    ]) assert.notEqual(judged(line), null, line)
+    for (const line of [
+      `curl --expand-form 'a=v{{nope}}' ${URL}`, `printf ar | curl --variable n@- --expand-form 'a=v{{n}}' ${URL}`, `curl --variable %HOME --expand-form 'a=<{{HOME}}/note' ${URL}`, `sh -c "curl -K - ${URL}" <<< 'user = a'`,
+      // A shell or \`env\` that runs no \`curl\` is given no settings of it.
+      `sh -c 'cat' <<< 'form = "a=<near/one"'`, `env cat <<< 'form = "a=<near/one"'`,
+    ]) assert.equal(judged(line), null, line)
+    // The mark may come from any text that the line puts on an input or prints.
+    for (const line of [
+      `curl --variable n@/dev/stdin --expand-form 'a=x{{n}}' ${URL} <<'E'\n;headers=<near/one\nE`, `echo ';headers=<near/one' | curl --variable n@- --expand-form 'a=x{{n}}' ${URL}`,
+    ]) assert.notEqual(judged(line), null, line)
   })
 
   it('are read for the options of a field, with the value apart or stuck to them', () => {
@@ -172,7 +207,7 @@ describe('the files that are read for a form', () => {
       ['--form= "a=<x"', []], ['form\n= "a=<x"', []],
       ['form = "x\\ny=<x"', ['x']], ['variable = "n=<x"\nexpand-form = "a={{n}}"', ['x']], ['--variable n=<x\n--expand-form a={{n}}', ['x']], ['--expand-variable "n=<x"\n--expand-form a={{n}}', ['x']],
       // A setting defines a variable and is no field, and only an expanded one takes it.
-      ['variable = "n=x"\nexpand-form = "a=<{{n}}"', ['x']], ['variable = "n=x"\nform = "a=<{{n}}"', ['$value']],
+      ['variable = "n=x"\nexpand-form = "a=<{{n}}"', ['x']], ['variable = "n=x"\nform = "a=<{{n}}"', ['${value}']],
     ] as const) assert.deepEqual(formFiles([], [text]), files, text)
   })
 })

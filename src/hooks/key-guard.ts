@@ -5,6 +5,8 @@ import { bracketReadings, patternReaches } from './pattern-reach.ts'
 import { SETS_A_VALUE } from './values-read-back.ts'
 import { bracesExpanded, MOST_WORDS } from './spelled-names.ts'
 import { formFiles } from './curl-fields.ts'
+import type { ShownText } from './curl-variables.ts'
+import { SHELLS } from './command-reach.ts'
 import { printedBy } from './shown-values.ts'
 import { isInsideOnDisk, isSameOnDisk, nameOf, onDisk } from './disk-names.ts'
 import { throughLinks } from './link-patterns.ts'
@@ -31,8 +33,8 @@ export type KeyTools = {
   readonly canonical: (path: string) => string
   /** The first non-option word after `agency` */
   readonly subcommand: (rest: readonly string[]) => string
-  /** The whole line, in which a value that `curl` takes from the environment may be set */
-  readonly line: string
+  /** What the line shows of its variables and of the texts on its inputs, which `curl` may take for values of its own */
+  readonly shown: ShownText
 }
 
 export const KEY_REASON = 'it reaches a key the harness keeps from the session (a Worker\'s, or the one the merge train comments with), which the session\'s tools do not touch'
@@ -158,6 +160,9 @@ function isWorkerKeyCommand(name: string, words: readonly string[], rest: readon
   return (name === 'scrum' || name === 'scrum.sh') && rest.find((word) => !word.startsWith('-')) === 'epic-team'
 }
 
+/** Whether a shell or `env` is given a text in which `curl` may be named: what stands on its input is then the input of `curl`. */
+const runsCurlFromText = (words: readonly string[]): boolean => words.some((word) => SHELLS.has(basename(word)) || basename(word) === 'env') && words.some((word) => word.includes('curl'))
+
 /**
  * Why a command is refused a session on account of a key folder, or null. A command is judged where it starts, as in self-guard.ts: `agency` with
  * `agent-key` or `mcp`, or with `--key`; the command the launch configuration starts the MCP server with; `scrum epic-team`; and any word that is a path in a key
@@ -177,9 +182,11 @@ export function keysReason(command: SimpleCommand, words: readonly string[], sco
   const taken = wordsInFront(command.words)
   // A root folder in front (`chroot /`) is where the command starts, and no folder that it reads: what is handed to a sandbox is judged by the line that stands for it.
   const front = taken.length === 0 ? [] : [...taken.flatMap(pathsIn).filter((path) => join(path) !== sep), ...words.slice(0, 1)]
-  // The settings of `curl` are on its input, or in a text of another command that may reach it, as that command is given it or as it prints it.
-  const settings = name === 'curl' || isHandedOn ? [...(command.heredocs ?? []), ...(command.inputs ?? []), ...(isHandedOn ? [...rest, rest.join(' '), ...printedBy(command)] : [])] : []
-  const fields = formFiles(name === 'curl' ? rest : [], settings, tools.line)
+  // The settings of `curl` are on its input, on the input of a shell or `env` that runs it, or in a text of another command that may reach it, as that command is given it or as it prints it.
+  const isGivenSettings = name === 'curl' || isHandedOn || runsCurlFromText(command.words)
+  const settings = isGivenSettings ? [...(command.heredocs ?? []), ...(command.inputs ?? []), ...(isHandedOn ? [...rest, rest.join(' '), ...printedBy(command)] : [])] : []
+  const fields = formFiles(name === 'curl' ? rest : [], settings, tools.shown)
+  if (fields === null) return KEY_REASON
   const written = [...rest, ...command.redirects, ...(command.inputs ?? []), ...implied, ...front, ...[...namedForOutput(words, command.words), ...namedByOption(words)].map(({ place }) => place), ...foldersUnpacked(words, command.words).map(({ place }) => place).filter((place) => place !== '.'), ...fields]
   // The braces come first, as in the shell: each word they make is a path of its own, and braces that make more words than are read leave the line unjudged.
   if (written.some((word) => bracesExpanded(word).length >= MOST_WORDS)) return KEY_REASON
