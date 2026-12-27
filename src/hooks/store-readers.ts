@@ -10,6 +10,7 @@ import { partsOfFind } from './find-tests.ts'
 import { gitSubcommand } from './git-commands.ts'
 import { codeWordsAt, interpreterReads } from './interpreter-readers.ts'
 import { CONDITIONAL, readOptions, type Listed } from './listed-options.ts'
+import { hasPattern } from './pattern-reach.ts'
 import { scriptWords } from './script-words.ts'
 import type { SimpleCommand } from './shell-words.ts'
 import { MULTIPLEXERS } from './typed-lines.ts'
@@ -29,7 +30,7 @@ export function otherMeanings(commands: readonly SimpleCommand[], defined: Reado
 }
 
 /** What a command of a line is judged by. */
-export type Line = { readonly isStore: IsStoreFile; /** The state folder or one in it. */ readonly isStoreFolder: IsStoreFile; readonly isOther: IsOtherMeaning; /** The words that the shell puts a value in. */ readonly filled: ReadonlySet<string> }
+export type Line = { readonly isStore: IsStoreFile; /** The state folder or one in it. */ readonly isStoreFolder: IsStoreFile; /** A pattern that the shell may put a file of the store in the place of. */ readonly isStoreHanded: IsStoreFile; /** Whether the line exports a setting that is not on the closed list. */ readonly isSetEarlier: boolean; readonly isOther: IsOtherMeaning; /** The words that the shell puts a value in. */ readonly filled: ReadonlySet<string> }
 
 export const UNKNOWN_READER_REASON = "a program that is not known to only read is given a file of the harness's store: read the file with cat, head, grep or jq and hand what they print on through a pipe, or copy it elsewhere with cp and work on the copy; the harness's configuration and messages are written by its own commands"
 
@@ -87,28 +88,31 @@ const isHarness = (name: string): boolean => name === 'scrum' || name.replace(/^
 /** A word with a blank in it is a text, unless it starts as a path; one that starts with `-` is an option. */
 const isFileLike = (value: string): boolean => !(/\s/.test(value) && !/^[~/]/.test(value)) && !value.startsWith('-')
 
-/** The most places at the end of a run of letters from which a path stuck to one of them is looked for. */
+/** The most places at the end of a run of option letters from which a path stuck to one of them is looked for. */
 const MOST_LETTERS_BEFORE_END = 64
 
+/** The places in front of which a few flags and the option that takes the path stand, however long the path's first name is. */
+const PLACES_AT_FRONT = [2, 3, 4, 5, 6, 7, 8]
+
 /**
- * Where in a bundle of letters a path may start. Only a letter or a digit is an option, so a value starts no later than behind the first run of them; a path's first name
- * is short, so it starts behind the first letter or near the end of that run. Each place is read from the disk, which is why not every one of them is asked for.
+ * Where in a bundle of options a path may start. An option is a letter, a digit or a sign that starts no path (`-#`), so a value starts no later than behind the first run of
+ * those: behind one of the first few, or, where the path's first name is short, near the end of the run. Each place is read from the disk, which is why not every one of them
+ * is asked for.
  */
 function valueStarts(word: string): readonly number[] {
-  const letters = /^-([A-Za-z0-9]+)/.exec(word)?.[1]?.length ?? 1
+  const letters = /^-([^/~.$\s=]+)/.exec(word)?.[1]?.length ?? 1
   const from = Math.max(2, letters - MOST_LETTERS_BEFORE_END + 1)
-  return [...new Set([2, ...Array.from({ length: letters + 2 - from }, (_, at) => from + at)])]
+  return [...new Set([...PLACES_AT_FRONT.filter((place) => place <= letters + 1), ...Array.from({ length: letters + 2 - from }, (_, at) => from + at)])]
 }
 
 /**
- * The files a word gives its program: the word, or the value set to its name. In a bundle of letters any letter may be the one that takes the rest of the word.
+ * The files a word gives its program: the word, or the value set to its name. In a bundle of options any one may be the one that takes the rest of the word, a `=` with it.
  */
 function filesIn(word: string): readonly string[] {
   const set = /^(?:--?[A-Za-z][\w-]*|[A-Za-z_]\w*)=(.+)$/.exec(word)?.[1]
-  if (set !== undefined) return [set].filter(isFileLike)
-  if (!/^-[A-Za-z0-9]/.test(word)) return [word].filter(isFileLike)
-  const ends = valueStarts(word).map((start) => word.slice(start))
-  return ends.filter((end) => end !== '' && isFileLike(end))
+  const stuck = /^-[^-]/.test(word) ? valueStarts(word).map((start) => word.slice(start)).filter((end) => end !== '') : []
+  const given = set === undefined ? stuck : [set, ...stuck]
+  return (given.length === 0 ? [word] : given).filter(isFileLike)
 }
 
 const gives = (list: readonly string[], isStore: IsStoreFile): boolean => list.flatMap(filesIn).some(isStore)
@@ -152,7 +156,16 @@ function findReads(found: readonly string[], line: Line): boolean {
   if (!onlyLooks(found.slice(1))) return false
   const isUnderStore = partsOfFind(found.slice(1)).roots.some((root) => line.isStore(root) || line.isStoreFolder(root))
   const isStore: IsStoreFile = (word) => (isUnderStore && word.includes('{}')) || line.isStore(word)
-  return executedByFind(found).every((run) => !givesStoreToOtherProgram(run, run.words, { ...line, isStore }))
+  return executedByFind(found).every((run) => !(isUnderStore && isPutInCode(run)) && !givesStoreToOtherProgram(run, run.words, { ...line, isStore }))
+}
+
+const SHELLS = /^(?:ba|da|z|k|a)?sh$/
+
+/** A name that `find` puts inside the code of a shell or an interpreter is read there as code, which the line does not show. */
+function isPutInCode({ words: [program = '', ...rest] }: SimpleCommand): boolean {
+  const name = program.replace(PROGRAM_FOLDERS, '')
+  const text = SHELLS.test(name) ? rest.findIndex((word) => /^-[A-Za-z]*c$/.test(word)) + 1 : 0
+  return [...codeWordsAt(name, rest), ...(text === 0 ? [] : [text])].some((at) => rest[at]?.includes('{}') === true)
 }
 
 /** `find` hands what it finds in the state folder to each command it runs, whether or not a word of the line is a file of the store. */
@@ -168,7 +181,7 @@ function sshReads(rest: readonly string[], command: SimpleCommand, line: Line): 
 
 /** A multiplexer types its words to a shell, and `parallel` runs them: where a listed reader stands first, with no sign of a shell behind it, the command only reads. */
 const RUNS_BEHIND: ReadonlySet<string> = new Set([...MULTIPLEXERS, 'parallel'])
-const isReaderBehind = (name: string, rest: readonly string[]): boolean => RUNS_BEHIND.has(name) && READERS.has(rest[0] ?? '') && !rest.some((word) => /[<>|;&`(]/.test(word))
+const isReaderBehind = (name: string, rest: readonly string[]): boolean => RUNS_BEHIND.has(name) && READERS.has(rest[0] ?? '') && !rest.some((word) => /[<>|;&`(]|\{=/.test(word))
 
 /** The settings in front of a program that change neither what it runs nor where it writes. */
 const HARMLESS_SETTING = /^(?:LANG|LANGUAGE|LC_[A-Z]+|TZ|TERM|COLUMNS|LINES|NO_COLOR|FORCE_COLOR|CLICOLOR|CLICOLOR_FORCE|IFS|NODE_NO_WARNINGS|SCRUM_NAME|SCRUM_STATE_DIR)=/
@@ -177,6 +190,27 @@ const HARMLESS_SETTING = /^(?:LANG|LANGUAGE|LC_[A-Z]+|TZ|TERM|COLUMNS|LINES|NO_C
 function isSetOtherwise(command: SimpleCommand): boolean {
   const front = command.words.slice(0, command.words.length - effective(command.words).length)
   return front.some((word) => isAssignment(word) && !HARMLESS_SETTING.test(word))
+}
+
+/**
+ * `export`, or `declare -x`, of a setting that is not on the closed list, or the shell told to export all that it sets: programs of the line are given it.
+ * The order of the line is not looked at, since a loop or a function may run what is written later first.
+ */
+export function exportsOtherwise(commands: readonly SimpleCommand[]): boolean {
+  const run = commands.map((command) => effective(command.words))
+  const all = commands.flatMap((command) => command.words)
+  const isOther = (word: string): boolean => isAssignment(word) && !HARMLESS_SETTING.test(word)
+  // A name alone exports what the line sets it to elsewhere.
+  const isExportedOther = (word: string): boolean => isOther(word) || all.some((one) => isOther(one) && one.startsWith(`${word}=`))
+  const isAllExported = run.some(([program, ...rest]) => program === 'set' && rest.some((word) => /^-[A-Za-z]*a/.test(word) || word === 'allexport'))
+  if (isAllExported && all.some(isOther)) return true
+  return run.some(([program = '', ...rest]) => (program === 'export' || (/^(?:declare|typeset)$/.test(program) && rest.some((word) => /^-[A-Za-z]*x/.test(word)))) && rest.some(isExportedOther))
+}
+
+/** A pattern that stands in quotes is no file that the program is handed: the shell leaves it as it is written, and puts nothing of its own there. */
+function isLeftAsWritten(word: string, { words, expanding = [], filled = [] }: SimpleCommand): boolean {
+  // The same word may stand in the line both in quotes and outside them: each of its places has to be one that the shell leaves alone.
+  return hasPattern(word) && words.includes(word) && words.every((one, at) => one !== word || !(expanding.includes(at) || filled.includes(at)))
 }
 
 /** The words a program is given itself: the command `script` runs behind its file is judged as a command of its own. */
@@ -196,13 +230,22 @@ function isReading(name: string, found: readonly string[], command: SimpleComman
   return interpreterReads(name, rest, { heredocs: command.heredocs ?? [], filled: line.filled, isStore: line.isStore })
 }
 
+function isGivenStore(name: string, found: readonly string[], command: SimpleCommand, line: Line): boolean {
+  const given = fileWords(name, givenItself(name, found.slice(1)))
+  // `find` hands on what it finds and not the roots it is given: what it finds counts where it runs a command.
+  if (name === 'find' || name === 'gfind') return runsOverStore(found, line) || gives(given, line.isStore)
+  return gives(given, line.isStore) || gives(given.filter((word) => !isLeftAsWritten(word, command)), line.isStoreHanded)
+}
+
 /** Whether a command gives a file of the store to a program that is not known to only read it. `found` is the program and its words, without what stands in front. */
 export function givesStoreToOtherProgram(command: SimpleCommand, found: readonly string[], line: Line): boolean {
   // A program in front hands on what stands behind its own `--`.
   const own = found[0] === '--' ? found.slice(1) : found
-  const [program, ...rest] = own
+  const [program] = own
   if (program === undefined) return false
   const name = program.replace(PROGRAM_FOLDERS, '')
-  const isGiven = ((name === 'find' || name === 'gfind') && runsOverStore(own, line)) || gives(fileWords(name, givenItself(name, rest)), line.isStore)
-  return isGiven && (isSetOtherwise(command) || line.isOther(program) || !isReading(name, own, command, line))
+  const isChanged = isSetOtherwise(command) || line.isSetEarlier || line.isOther(program)
+  // What a program of the list is given needs no look where nothing in the line changes what it does: it changes no file.
+  if (!isChanged && READERS.has(name)) return false
+  return isGivenStore(name, own, command, line) && (isChanged || !isReading(name, own, command, line))
 }
