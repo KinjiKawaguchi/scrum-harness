@@ -241,7 +241,9 @@ function givenBySettings<T extends SimpleCommand>(commands: readonly T[], at: nu
   const fed = [...(isInputRead ? own : []), ...pipe.flatMap((one) => [...one.words.slice(1), ...(one.inputs ?? [])])]
   const isWrittenBeside = (file: string, besides: readonly SimpleCommand[]): boolean => commands.some((one) => one !== command && !besides.includes(one) && [...one.words, ...one.redirects].some((word) => basename(word) === basename(file)))
   const isWritten = [...files, '.curlrc', 'curlrc'].some((file) => file.includes('()') || isWrittenBeside(file, [])) || fed.some((file) => isWrittenBeside(file, pipe))
-  const texts = [...(!isInputRead ? [] : own.length > 0 && !own.includes('()') && !isPiped ? own : inputOf(commands, at, textsOfLine)), ...(isWritten ? textsOfLine() : [])]
+  // Another descriptor than 0 (`/dev/fd/3`) may have been opened by a command in front, and `<&p` of zsh is the output of a coprocess, which the reader gives as `p`.
+  const isOther = files.some((file) => /^\/dev\/fd\/0*[1-9]/.test(file))
+  const texts = [...(!isInputRead ? [] : own.length > 0 && !own.some((text) => text === '()' || text === 'p') && !isPiped && !isOther ? own : inputOf(commands, at, textsOfLine)), ...(isWritten ? textsOfLine() : [])]
   const options = fileOptionsOf(words.slice(1), [...new Set(texts)], shownByLine(commands))
   return options.length === 0 ? [] : [{ ...command, words: [...command.words, ...options], isGiven: true }]
 }
