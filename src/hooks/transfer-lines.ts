@@ -9,7 +9,7 @@ import { toolOf } from './tool-names.ts'
  */
 
 /** The programs with commands of this kind, and the options that hold some of them. */
-export const TRANSFER_PROGRAMS: ReadonlyMap<string, readonly string[]> = new Map([['sftp', []], ['ftp', []], ['tnftp', []], ['lftp', ['-c', '-e']], ['smbclient', ['-c', '--command']], ['tftp', []]])
+export const TRANSFER_PROGRAMS: ReadonlyMap<string, readonly string[]> = new Map([['sftp', []], ['ftp', []], ['tnftp', []], ['lftp', ['-c', '-e', '--execute']], ['smbclient', ['-c', '--command']], ['tftp', []]])
 /** Whether a program takes commands of this kind on its input. */
 export const isTransferProgram = (word: string): boolean => TRANSFER_PROGRAMS.has(toolOf(word))
 
@@ -34,6 +34,26 @@ function commandsOf(program: string, text: string): readonly (readonly string[])
 
 /** The place of a file that is fetched without a name: its own name, in the folder that the program is in. What a pattern fetches is named by the other machine; `tftp` has no patterns, and takes the host in front of the path. */
 const ownPlace = (program: string, path: string): string => (program === 'tftp' ? basename(path.replace(/^(?:\[[^\]]*\]|[^:/]*):/, '')) : /[*?[{]/.test(basename(path)) ? '.' : basename(path))
+
+/** The settings of `lftp` that name a program or commands to run: the program to connect with, the one that checks a transfer, and what is run at an event. */
+const RUN_BY_SETTING = ['connect-program', 'verify-command', 'at-exit', 'at-exit-bg', 'at-exit-fg', 'at-background', 'at-terminate', 'at-finish', 'at-queue-finish'].map((name) => name.split('-'))
+
+/** Whether a name stands for one of them: the part in front of a `:` may be left out, each word of the name may be cut short with `_` for `-`, and a host may stand behind a `/`. */
+const isRunBySetting = (written: string): boolean => {
+  const words = (written.replace(/\/.*$/s, '').split(':').at(-1) ?? '').split(/[-_]/)
+  return RUN_BY_SETTING.some((name) => words.length <= name.length && words.every((word, at) => word !== '' && (name[at] as string).startsWith(word)))
+}
+
+/** The lines that a command hands to a shell beside a `!`: behind a `|`, behind `shell` and `source -e`, in such a setting, and behind `--on-change` of `mirror`. */
+function handedOver(words: readonly string[]): readonly string[] {
+  const [verb = '', first = '', ...more] = words
+  const pipe = words.findIndex((word, at) => at > 0 && word.startsWith('|'))
+  const behindPipe = pipe === -1 ? [] : [[(words[pipe] as string).slice(1), ...words.slice(pipe + 1)].join(' ')]
+  const shell = verb === 'shell' ? [words.slice(1).join(' ')] : verb === 'source' && first === '-e' ? [more.join(' ')] : []
+  const set = verb === 'set' && isRunBySetting(first) ? [more.join(' ')] : []
+  const changed = verb === 'mirror' ? words.flatMap((word, at) => (word === '--on-change' ? [words[at + 1] ?? ''] : word.startsWith('--on-change=') ? [word.slice('--on-change='.length)] : [])) : []
+  return [...behindPipe, ...shell, ...set, ...changed].map((line) => line.replace(/^\s*!/, '')).filter((line) => line.trim() !== '')
+}
 
 /** What one command does to this machine. */
 function linesOfCommand(program: string, words: readonly string[]): readonly string[] {
@@ -67,7 +87,8 @@ function linesOfText(program: string, text: string): readonly string[] {
     const shell = FOR_THE_SHELL.exec(line)
     const told = commandsOf(program, shell === null ? line : line.slice(0, shell.index)).flatMap(([first = '', ...rest]) => {
       const verb = first.replace(/^[-@]+/, '')
-      if (!GOES_TO.test(verb.toLowerCase()) || rest[0] === undefined) return linesOfCommand(program, [verb, ...rest])
+      const handed = handedOver([verb, ...rest]).map((line) => ({ shell: line }))
+      if (!GOES_TO.test(verb.toLowerCase()) || rest[0] === undefined) return [...linesOfCommand(program, [verb, ...rest]), ...handed]
       goes = true
       return [`cd ${quoted(rest[0])}`]
     })
@@ -83,8 +104,16 @@ export function transferTexts(name: string, words: readonly string[]): readonly 
   // To `tftp` all the words behind `-c` are one command.
   const told = toolOf(name) === 'tftp' ? words.findIndex((word) => /^-[46lvV]*c$/.test(word)) : -1
   if (told !== -1) return [words.slice(told + 1).map(quoted).join(' ')]
-  const options = TRANSFER_PROGRAMS.get(toolOf(name)) ?? []
-  return words.flatMap((word, at) => (options.includes(words[at - 1] ?? '') ? [word] : options.flatMap((option) => (option.startsWith('--') && word.startsWith(`${option}=`) ? [word.slice(option.length + 1)] : []))))
+  const program = toolOf(name)
+  const options = TRANSFER_PROGRAMS.get(program) ?? []
+  // `lftp` takes a long name that is cut short.
+  const isName = (written: string, option: string): boolean => written === option || (program === 'lftp' && option.startsWith('--') && written.length > 3 && option.startsWith(written))
+  return words.flatMap((word, at) => {
+    if (options.some((option) => isName(words[at - 1] ?? '', option))) return [word]
+    const [, long = '', joined] = /^(--[^=]+)=(.*)$/s.exec(word) ?? []
+    // The value of a letter may be joined to it (`-e'…'`).
+    return options.flatMap((option) => (option.startsWith('--') ? (joined !== undefined && isName(long, option) ? [joined] : []) : word.length > 2 && word.startsWith(option) ? [word.slice(2)] : []))
+  })
 }
 
 /** What a transfer program is told: `put local [remote]` sends a path of this machine, `get remote [local]` writes one, `lcd` goes to a folder, and `!line` runs a line of shell here. */

@@ -8,6 +8,8 @@ import { gitCommandLines } from './git-commands.ts'
 import { transferLines, transferTexts } from './transfer-lines.ts'
 import { handedPathLines } from './handed-paths.ts'
 import { handsOverItsWords, optionCommandLines } from './option-programs.ts'
+import { toolRunLines, usesTheShell } from './tool-runs.ts'
+import { writingShown } from './tool-values.ts'
 import { opensPackageShell, packageLines } from './package-runners.ts'
 import { fedAt, setsInput } from './fed-input.ts'
 import { isOver, OutOfTime } from './judging-time.ts'
@@ -369,6 +371,23 @@ export function shellStrings(arguments_: readonly string[]): readonly number[] {
   return arguments_.flatMap((_, index) => (isAfterOptions(index) || (behindFlag > 0 && index === behindFlag) ? [index] : []))
 }
 
+/** A string whose commands include one that an expansion names holds a command that the text does not show. */
+const unlessDynamic = (found: readonly SimpleCommand[]): readonly SimpleCommand[] => (found.some(isNamedByExpansion) ? [...found, UNREAD] : found)
+
+/** Commands that a tool starts in a process of its own, marked with the text it was given: what they set is set for them alone. */
+const apart = (text: string, commands: readonly SimpleCommand[]): readonly SimpleCommand[] => commands.map((one) => ({ ...one, isApart: one.isApart ?? text }))
+
+/** What a tool is given to run gets the answer of a string given to `eval`: a program that the line does not show can be any. */
+function givenToRun(command: SimpleCommand, depth: number, isShellUsed: boolean, writeShown: (text: string) => string): readonly SimpleCommand[] {
+  const { rest: words, wrappers } = unwrap(command.words)
+  const marks = [...(wrappers.has('xargs') ? xargsMarks(command.words.slice(0, command.words.length - words.length)) : []), ...(toolOf(words[0] ?? '') === 'find' ? ['{}'] : [])]
+  return toolRunLines(toolOf(words[0] ?? ''), words.slice(1), command.words, isShellUsed).flatMap((line) => {
+    const text = writeShown(line)
+    const found = depth >= MOST_SHELL_DEPTH ? [UNREAD] : unlessDynamic(allCommands(text, depth + 1, NO_ALIASES, true))
+    return apart(text, [...found, ...(marks.some((mark) => text.includes(mark)) ? [UNREAD] : [])])
+  })
+}
+
 /** What one command hands on, read from its words (`depth` counts the shells and evals it stands in). */
 function handedOn(command: SimpleCommand, depth: number, aliases: Aliases = NO_ALIASES): readonly SimpleCommand[] {
   const { rest: words, wrappers } = unwrap(command.words)
@@ -387,7 +406,6 @@ function handedOn(command: SimpleCommand, depth: number, aliases: Aliases = NO_A
   // A string whose commands include one that an expansion names (`sh -c "$X"`, `eval "$(...)"`) holds a command that the text does not show: it is unreadable, like a shell that reads its input.
   // A name that is not the tool's own may be another program here, so what stands among its words is read as well.
   const ofAnotherName = (): readonly SimpleCommand[] => (nameOf(words[0] ?? '') === name && !ADDED_SHELLS.has(name) ? [] : again(behindUnknown(command, words)))
-  const unlessDynamic = (found: readonly SimpleCommand[]): readonly SimpleCommand[] => (found.some(isNamedByExpansion) ? [...found, UNREAD] : found)
   // The same holds for a string that the shell fills in before it hands it on: what a value or an output adds to it (`bash -c "true $X"`) can be a command of its own.
   const behind_ = command.words.length - words.length
   const isFilled = (index: number): boolean => command.filled?.includes(index + behind_) === true
@@ -469,7 +487,7 @@ function handedOn(command: SimpleCommand, depth: number, aliases: Aliases = NO_A
   if (!TEXT_TOOLS.has(basename(words[0] ?? '')) && words.some((word, index) => index > 0 && (word === 'source' || word === '.') && isInputFile(words[index + 1] ?? ''))) return [...viaEnv, UNREAD]
   const opened = commandOpened(words)
   const inputs = [...(command.inputs ?? []), ...(command.heredocs ?? [])]
-  const lines = [...[...optionCommandLines(name, arguments_, GUARDED_PROGRAMS), ...transferLines(name, [...transferTexts(name, arguments_), ...inputs]), ...linesTypedBy(words, inputs), ...linesOfTerminal(words), ...linesOfEditor(words, inputs)].flatMap(inner), ...packageLines(name, arguments_).flatMap(innerOf), ...(opensPackageShell(name, arguments_) ? [UNREAD] : []), ...(opened === null ? [] : again([{ words: opened, redirects: [] }]))]
+  const lines = [...transferLines(name, [...transferTexts(name, arguments_), ...inputs]).flatMap((line) => apart(line, inner(line))), ...[...optionCommandLines(name, arguments_, GUARDED_PROGRAMS), ...linesTypedBy(words, inputs), ...linesOfTerminal(words), ...linesOfEditor(words, inputs)].flatMap(inner), ...packageLines(name, arguments_).flatMap(innerOf), ...(opensPackageShell(name, arguments_) ? [UNREAD] : []), ...(opened === null ? [] : again([{ words: opened, redirects: [] }]))]
   const behind = behindUnknown(command, words)
   const read = again(behind)
   const isOnlyNamed = behind.some((one) => one.isOnlyNamed === true)
@@ -577,7 +595,7 @@ function startedOnInput(command: SimpleCommand, depth: number): readonly SimpleC
 }
 
 /** The commands a line runs, with the ones it hands on to read too. The aliases are those that hold where the line stands. */
-export function allCommands(source: string, depth = 0, outer: Aliases = NO_ALIASES): readonly SimpleCommand[] {
+export function allCommands(source: string, depth = 0, outer: Aliases = NO_ALIASES, isOfTool = false): readonly SimpleCommand[] {
   const read = simpleCommands(source, depth).map(asNamedProgram)
   const inTexts = read.map((command) => readByTheShell(command))
   const aliases = aliasesOf([...read, ...inTexts.flat()], outer, effective)
@@ -594,11 +612,18 @@ export function allCommands(source: string, depth = 0, outer: Aliases = NO_ALIAS
   const fed = (at: number, found: readonly SimpleCommand[]): readonly SimpleCommand[] => (found.length > 0 && fedAt(written, at).atAll ? found.map(asFedBy(written, at)) : found)
   const otherwise = written.flatMap((command, at) => fed(at, [...namedOtherwise(command), ...(byAlias[at] ?? [])]))
   const commands = [...written, ...otherwise, ...behindQuotedAssignments(written), ...ofTyped]
-  const handed = (command: SimpleCommand): readonly SimpleCommand[] => {
-    const found = handedOn(command, depth, aliases)
+  const asLookedUp = (command: SimpleCommand, found: readonly SimpleCommand[]): readonly SimpleCommand[] => {
     if (!isLookup(command.words)) return found
     return depth === 0 ? onlyNamed(found) : unreadIfRenamed(found)
   }
+  const handedAll = commands.map((command) => asLookedUp(command, handedOn(command, depth, aliases)))
+  // What the tools of the commands are given to run is read once all the commands are known: a value is shown where the whole line gives it one text. A line inside another one is read with that one.
+  const isToolsRead = depth === 0 || isOfTool
+  const inOrder = commands.flatMap((command, at) => [command, ...(handedAll[at] as readonly SimpleCommand[])])
+  const writeShown = writingShown(source, inOrder)
+  const isShellUsed = usesTheShell(source)
+  const toolsOf = (command: SimpleCommand): readonly SimpleCommand[] => (isToolsRead ? asLookedUp(command, givenToRun(command, depth, isShellUsed, writeShown)) : [])
+  const handed = (command: SimpleCommand, at: number): readonly SimpleCommand[] => [...toolsOf(command), ...(handedAll[at] as readonly SimpleCommand[]).flatMap((one) => [one, ...toolsOf(one)])]
   const givesInput = (command: SimpleCommand, at: number): boolean => fedAt(commands, at).atAll && !readsInputItself(command)
   // The commands that stand in a text where the shell works out a number or the name of an element are run by it there.
   const isWorkedOutLater = hasNumbers(source) || commands.some((command) => worksOutNumbers(command.words))
@@ -609,7 +634,7 @@ export function allCommands(source: string, depth = 0, outer: Aliases = NO_ALIAS
     return [...bodies.flatMap((body) => allCommands(body, depth + 1, aliases)), ...(isUnread ? [UNREAD] : [])]
   }
   return [...commands, ...commands.flatMap((command, at) => {
-    const found = startedFrom(command, at, [...handed(command), ...ofNumbers(command)], inWindows(command.words))
+    const found = startedFrom(command, at, [...handed(command, at), ...ofNumbers(command)], inWindows(command.words))
     const onInput = fedAt(commands, at).atAll ? startedFrom(command, at, startedOnInput(command, depth)) : []
     const asFed = asFedBy(commands, at)
     return [...(found.length > 0 && givesInput(command, at) ? found.map(asFed) : found), ...onInput.map(asFed)]

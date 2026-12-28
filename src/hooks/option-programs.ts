@@ -39,9 +39,6 @@ export function optionValues(words: readonly string[], names: readonly string[])
 /** The programs whose options hold a command line, and which options. */
 const LINE_OPTIONS: ReadonlyMap<string, readonly string[]> = new Map([
   ['tar', ['--to-command', '--use-compress-program', '--rsh-command', '--info-script', '--new-volume-script', '--checkpoint-action', '-I', '-F']],
-  ['rsync', ['-e', '--rsh', '--rsync-path']],
-  ['scp', ['-S']],
-  ['sftp', ['-S']],
   ['fc', ['-e']],
   // The command that runs on the other machine, which the guard reads as it reads one that runs here.
   ['vagrant', ['-c', '--command']],
@@ -145,7 +142,7 @@ function lineOf(value: string): string {
 }
 
 /** The command lines among the `-o` settings of `ssh` (and `scp`, `sftp`): `ProxyCommand`, `LocalCommand`, `KnownHostsCommand`, `RemoteCommand`. */
-function settingLines(arguments_: readonly string[]): readonly string[] {
+export function settingLines(arguments_: readonly string[]): readonly string[] {
   return optionValues(arguments_, ['-o']).flatMap((value) => {
     const setting = value.match(SSH_COMMAND_SETTING)
     return setting === null ? [] : [setting[2] as string]

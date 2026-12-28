@@ -299,7 +299,9 @@ const BETWEEN_FIELDS = /[\s:,;|=]+/
 const READS = new Set(['read', 'mapfile', 'readarray'])
 
 /** The texts the line sets each variable to, in any order: a loop, a function or a trap may use one in front of where it is set. The words behind a call of one of `functions` are `$1` and so on. */
-function valuesSet(commands: readonly (readonly SimpleCommand[])[], functions: ReadonlySet<string> = new Set()): Values {
+function valuesSet(read: readonly (readonly SimpleCommand[])[], functions: ReadonlySet<string> = new Set(), process?: string): Values {
+  // What a tool runs in a process of its own is set for that process alone: it sees what the line sets too.
+  const commands = read.map((readings) => readings.filter((one) => one.isApart === undefined || one.isApart === process))
   const values = new Map<string, readonly string[]>()
   const add = (name: string, texts: readonly string[]): void => void values.set(name, within(unique([...(values.get(name) ?? []), ...texts])))
   const setsNamed = (names: readonly string[], texts: readonly string[]): void => names.forEach((name) => add(name, texts.flatMap((text) => [...text.split('\n'), ...text.split(BETWEEN_FIELDS)]).filter((text) => text !== '')))
@@ -348,11 +350,11 @@ function valuesSet(commands: readonly (readonly SimpleCommand[])[], functions: R
 }
 
 /** What a line shows of one variable, as the readings of `${name}` (which stays where the line does not set it), and the texts that it prints or puts on an input. */
-export function shownByLine(commands: readonly SimpleCommand[], functions?: ReadonlySet<string>): { readonly textsOf: (name: string) => readonly string[]; readonly onInputs: () => readonly string[] } {
+export function shownByLine(commands: readonly SimpleCommand[], functions?: ReadonlySet<string>, process?: string): { readonly textsOf: (name: string) => readonly string[]; readonly onInputs: () => readonly string[] } {
   let values: Values | null = null
   let onInputs: readonly string[] | null = null
   return {
-    textsOf: (name) => shownIn(`\${${name}}`, (values ??= valuesSet(withPrintedText(commands), functions))),
+    textsOf: (name) => shownIn(`\${${name}}`, (values ??= valuesSet(withPrintedText(commands), functions, process))),
     onInputs: () => (onInputs ??= unique(commands.flatMap((command) => [...(command.heredocs ?? []), ...(command.inputs ?? []), ...printedBy(command)]))),
   }
 }
@@ -364,8 +366,9 @@ export type ShownCommand = SimpleCommand & { readonly reading?: number }
 function withValuesShown(commands: readonly SimpleCommand[]): readonly ShownCommand[] | null {
   if (!setsAWay(commands) && !commands.some(({ words, redirects, inputs }) => [...words, ...redirects, ...(inputs ?? [])].some((word) => mayStandForMore(word) || PLACE_OF_INPUT.test(word)))) return null
   const printed = withPrintedText(commands)
-  const values = valuesSet(printed)
-  const shown = printed.map((readings) => readings.flatMap((command) => withWaysNamed(command, effective(command.words), values)).flatMap((command) => commandsOf(command, (word) => unique(shownIn(word, values).flatMap(withNothing)), true)))
+  const read = new Map<string | undefined, Values>()
+  const valuesOf = (process: string | undefined): Values => read.get(process) ?? (read.set(process, valuesSet(printed, undefined, process)).get(process) as Values)
+  const shown = printed.map((readings) => readings.flatMap((command) => withWaysNamed(command, effective(command.words), valuesOf(command.isApart))).flatMap((command) => commandsOf(command, (word) => unique(shownIn(word, valuesOf(command.isApart)).flatMap(withNothing)), true)))
   if (shown.every((readings, at) => readings.length === 1 && readings[0] === commands[at])) return null
   return shown.flatMap((readings) => (readings.length === 1 ? readings : readings.map((command, reading): ShownCommand => ({ ...command, reading }))))
 }

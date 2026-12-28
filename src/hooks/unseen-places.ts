@@ -26,6 +26,8 @@ export type Seeing = {
   readonly expand: (word: string) => string
   readonly commands: readonly PlacedCommand[]
   readonly source: string
+  /** The process of a tool that the command being judged runs in; none in the line itself. */
+  readonly process?: string
 }
 
 export type Kept = {
@@ -38,12 +40,14 @@ export type Kept = {
 /** The names of variables in a word. A number that the shell gives (`$$`, `$?`, `$#`, `$!`) is no part that could name another folder. */
 const NAMED = /\$(?:\{[!]?([A-Za-z_]\w*|[0-9@*])[^}]*\}|([A-Za-z_]\w*|[0-9@*]))/g
 
-const shown = new WeakMap<readonly SimpleCommand[], ReturnType<typeof shownByLine>>()
+const shown = new WeakMap<readonly SimpleCommand[], Map<string | undefined, ReturnType<typeof shownByLine>>>()
 
 /** The texts the line shows of a variable; `$1` and so on from the calls of the functions that the line defines. */
-const textsOf = ({ commands, source }: Seeing, name: string): readonly string[] => {
-  const line = shown.get(commands) ?? shownByLine(commands, new Set(givenNames(source, commands)))
-  shown.set(commands, line)
+const textsOf = ({ commands, source, process }: Seeing, name: string): readonly string[] => {
+  const ofLine = shown.get(commands) ?? new Map<string | undefined, ReturnType<typeof shownByLine>>()
+  shown.set(commands, ofLine)
+  const line = ofLine.get(process) ?? shownByLine(commands, new Set(givenNames(source, commands)), process)
+  ofLine.set(process, line)
   return line.textsOf(name)
 }
 
@@ -174,7 +178,8 @@ const reasonFor = ({ what, listed }: Unseen): string =>
     ? `it names a place by ${what}, which the line does not show, where a key or the harness's store may be below it: write the value in the line, write a folder with nothing kept below in front of the value, or run the command in such a folder`
     : `it names a place by ${what}, a file of a folder where a key or the harness's store may be below it: list the files of a folder with nothing kept below, or run the command in such a folder`
 
-export function unseenPlaceReason(command: SimpleCommand, words: readonly string[], where: Kept, seeing: Seeing): string | null {
+export function unseenPlaceReason(command: SimpleCommand, words: readonly string[], where: Kept, line: Seeing): string | null {
+  const seeing: Seeing = command.isApart === undefined ? line : { ...line, process: command.isApart }
   const opened = withBracesOpened(command, words)
   const filled = new Set([...(command.filled ?? []).map((at) => command.words[at]), ...opened.filled])
   // Braces may make an option of one word and a file of the next, so the places are looked for in the words that they make too.

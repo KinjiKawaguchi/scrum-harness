@@ -17,6 +17,7 @@ import type { SimpleCommand } from './shell-words.ts'
 import { startsShellOnFedInput, startsShellOnInput } from './shell-starters.ts'
 import { printedBy, shownByLine } from './shown-values.ts'
 import { toolOf } from './tool-names.ts'
+import { hasRunFiles, linesOfOptions, runFilesOf } from './tool-run-files.ts'
 import { isTransferProgram, transferLines } from './transfer-lines.ts'
 import { isExpect, linesTypedBy } from './typed-lines.ts'
 import { executedIn, NAMES_SETTINGS, OPEN_NAMES, OWN_SETTINGS, settingsAsWords, settingsFilesOf, withOutputsKept } from './wget-settings.ts'
@@ -247,7 +248,25 @@ const OF_WGET: SettingsReader = {
 const SETTINGS: ReadonlyMap<string, SettingsReader> = new Map([['aria2c', ARIA2C], ['curl', OF_CURL], ['wget', OF_WGET], ['yt-dlp', YT_DLP]])
 
 /**
- * The line shows the settings of such a program where they are its input or a file that the line writes, one that it reads without being told included. The command is then judged once more with
+ * The texts that the line shows for the files that a command reads: its input, the pipe in front of it, and all the texts of a line that writes one of them,
+ * a file that the program reads without being told included.
+ */
+function textsShown(commands: readonly SimpleCommand[], at: number, files: readonly string[], alwaysRead: readonly string[], textsOfLine: () => readonly string[]): readonly string[] {
+  const command = commands[at] as SimpleCommand
+  const own = [...(command.inputs ?? []), ...(command.heredocs ?? [])]
+  const isInputRead = files.some((file) => file === '-' || /^\/dev\/(?:stdin|fd\/\d+)$/.test(file))
+  // The settings may stand in a file that is redirected into the program, or that the pipe in front of it reads. zsh reads a pipe along with an input that is redirected.
+  const pipe = isInputRead ? pipeBefore(commands, at).pipe : []
+  const fed = [...(isInputRead ? own : []), ...pipe.flatMap((one) => [...one.words.slice(1), ...(one.inputs ?? [])])]
+  const isWrittenBeside = (file: string, besides: readonly SimpleCommand[]): boolean => commands.some((one) => one !== command && !besides.includes(one) && [...one.words, ...one.redirects].some((word) => basename(word) === basename(file)))
+  const isWritten = [...files, ...alwaysRead].some((file) => file.includes('()') || isWrittenBeside(file, [])) || fed.some((file) => isWrittenBeside(file, pipe))
+  // Another descriptor than 0 (`/dev/fd/3`) may have been opened by a command in front, and `<&p` of zsh is the output of a coprocess, which the reader gives as `p`.
+  const isOther = files.some((file) => /^\/dev\/fd\/0*[1-9]/.test(file))
+  return [...(!isInputRead ? [] : own.length > 0 && !own.some((text) => text === '()' || text === 'p') && !isPipedTo(commands, at) && !isOther ? own : inputOf(commands, at, textsOfLine)), ...(isWritten ? textsOfLine() : [])]
+}
+
+/**
+ * The line shows the settings of such a program where they are its input or a file that the line writes. The command is then judged once more with
  * the options that the settings give and those that its words stand for, as if they stood in the line.
  */
 function givenBySettings<T extends SimpleCommand>(commands: readonly T[], at: number, textsOfLine: () => readonly string[]): readonly T[] {
@@ -255,29 +274,40 @@ function givenBySettings<T extends SimpleCommand>(commands: readonly T[], at: nu
   const words = effective(command.words)
   const reader = SETTINGS.get(toolOf(words[0] ?? ''))
   if (reader === undefined) return []
-  const files = reader.files(words.slice(1), commands)
-  const own = [...(command.inputs ?? []), ...(command.heredocs ?? [])]
-  const isInputRead = files.some((file) => file === '-' || /^\/dev\/(?:stdin|fd\/\d+)$/.test(file))
-  // The settings may stand in a file that is redirected into the program, or that the pipe in front of it reads. zsh reads a pipe along with an input that is redirected.
-  const pipe = isInputRead ? pipeBefore(commands, at).pipe : []
-  const fed = [...(isInputRead ? own : []), ...pipe.flatMap((one) => [...one.words.slice(1), ...(one.inputs ?? [])])]
-  const isWrittenBeside = (file: string, besides: readonly SimpleCommand[]): boolean => commands.some((one) => one !== command && !besides.includes(one) && [...one.words, ...one.redirects].some((word) => basename(word) === basename(file)))
-  const isWritten = [...files, ...reader.own].some((file) => file.includes('()') || isWrittenBeside(file, [])) || fed.some((file) => isWrittenBeside(file, pipe))
-  // Another descriptor than 0 (`/dev/fd/3`) may have been opened by a command in front, and `<&p` of zsh is the output of a coprocess, which the reader gives as `p`.
-  const isOther = files.some((file) => /^\/dev\/fd\/0*[1-9]/.test(file))
-  const texts = [...(!isInputRead ? [] : own.length > 0 && !own.some((text) => text === '()' || text === 'p') && !isPipedTo(commands, at) && !isOther ? own : inputOf(commands, at, textsOfLine)), ...(isWritten ? textsOfLine() : [])]
+  const texts = textsShown(commands, at, reader.files(words.slice(1), commands), reader.own, textsOfLine)
   const options = reader.options(words.slice(1), [...new Set(texts)], commands)
   return options.filter((words) => words.length > 0).map((given) => ({ ...command, words: [...command.words, ...given], isGiven: true }))
 }
 
+/** The commands that a tool takes from its files of settings and lists of commands, and from the options that those files give, as far as the line shows them. */
+function runByFiles<T extends SimpleCommand>(commands: readonly T[], at: number, textsOfLine: () => readonly string[], fromSettings: readonly T[]): readonly T[] {
+  const command = commands[at] as T
+  if (command.isGiven === true) return []
+  const words = effective(command.words)
+  const reader = hasRunFiles(words[0] ?? '') ? runFilesOf(words, command.inputs ?? [], commands.flatMap((one) => one.words)) : null
+  const texts = reader === null ? [] : textsShown(commands, at, reader.files, reader.own, textsOfLine)
+  const lines = [...new Set([...texts.flatMap((text) => reader?.lines(text) ?? []), ...fromSettings.flatMap((one) => linesOfOptions(words, one.words.slice(command.words.length)))])]
+  if (lines.length === 0) return []
+  checkTime()
+  if (lines.reduce((sum, line) => sum + line.length, 0) > MOST_SHELL_TEXT) throw new OutOfTime()
+  const alone = { ...command, filled: undefined, expanding: undefined, inputs: undefined, heredocs: undefined, isPiped: undefined, definesFunction: undefined }
+  return [...movesInFront(command), ...lines.flatMap((line) => withInputGiven(allCommands(line)).map((one) => ({ ...one, isApart: one.isApart ?? line })))].map((one) => ({ ...alone, ...one, scope: [...(command.scope ?? []), `${at}f`, ...(one.scope ?? [])], isGiven: true }))
+}
+
+/** A command as its files of settings give it, and what its tool runs by them. */
+function withRunFiles<T extends SimpleCommand>(commands: readonly T[], at: number, textsOfLine: () => readonly string[]): readonly T[] {
+  const fromSettings = givenBySettings(commands, at, textsOfLine)
+  return [...fromSettings, ...runByFiles(commands, at, textsOfLine, fromSettings)]
+}
+
 /** The commands of a line, with each that `xargs` or `parallel` runs once more with the words that the line shows on its input. */
 export function withInputGiven<T extends SimpleCommand>(commands: readonly T[], isShown = false): readonly T[] {
-  const isOfInterest = ({ words }: SimpleCommand): boolean => words.some((word) => SETTINGS.has(toolOf(word)) || nameOf(word).endsWith('xargs') || PARALLELS.has(nameOf(word)) || SHELLS.has(toolOf(word)) || runsCode(word) || isTransferProgram(word) || nameOf(word) === 'expect') || startsShellOnInput(words, unwrap(words).rest, unwrap(words).wrappers)
+  const isOfInterest = ({ words }: SimpleCommand): boolean => words.some((word) => SETTINGS.has(toolOf(word)) || hasRunFiles(word) || nameOf(word).endsWith('xargs') || PARALLELS.has(nameOf(word)) || SHELLS.has(toolOf(word)) || runsCode(word) || isTransferProgram(word) || nameOf(word) === 'expect') || startsShellOnInput(words, unwrap(words).rest, unwrap(words).wrappers)
   if (!commands.some(isOfInterest)) return commands
   let texts: readonly string[] | null = null
   const textsOfLine = (): readonly string[] => (texts ??= [...new Set(commands.flatMap(textsOf))])
   const withFolders = (one: SimpleCommand): readonly string[] => textsWithFolders(commands, one)
   let given: readonly string[] | null = null
   const givenInLine = (): readonly string[] => (given ??= [...new Set(commands.flatMap(withFolders))])
-  return commands.flatMap((command, at) => [command, ...(command.isGiven !== true && unwrap(command.words).wrappers.has('xargs') ? givenTo(command, inputOf(commands, at, givenInLine, withFolders)) : []), ...madeByParallel(commands, at, givenInLine, isShown), ...runByShell(commands, at, textsOfLine), ...givenBySettings(commands, at, textsOfLine)])
+  return commands.flatMap((command, at) => [command, ...(command.isGiven !== true && unwrap(command.words).wrappers.has('xargs') ? givenTo(command, inputOf(commands, at, givenInLine, withFolders)) : []), ...madeByParallel(commands, at, givenInLine, isShown), ...runByShell(commands, at, textsOfLine), ...withRunFiles(commands, at, textsOfLine)])
 }
