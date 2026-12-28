@@ -9,6 +9,22 @@
 #   Liaison: start node only when alerts is enabled, for the Stop and SessionStart watch (waiting for the notification text that stall detection decided).
 #         Do nothing on other hooks
 #   TechLead: start node only after board-related commands and when the watch process has placed a marker (notify/pending), or a message of the owner is queued (talk/queued)
+# Whole seconds by a clock that takes no process: the uptime of the machine where it can be read (Linux), else the count of the shell (bash).
+read_seconds() {
+  seconds=
+  [ -r /proc/uptime ] && read -r seconds _ </proc/uptime && seconds=${seconds%.*}
+  seconds=${seconds:-${SECONDS:-0}}
+}
+# A PreToolUse call has its time from here, before anything is read. One that ends before it is decided, by a signal or by a process that cannot be started, ends with
+# the code that refuses it.
+is_decided=
+case ${2:-${1:-}} in
+  PreToolUse)
+    trap '[ -n "$is_decided" ] || exit 2' EXIT
+    trap 'exit 2' INT TERM HUP USR1 USR2
+    read_seconds
+    since=$seconds ;;
+esac
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 STATE=${SCRUM_STATE_DIR:-$HOME/.claude/scrum}
 CLI="$DIR/src/cli.ts"
@@ -121,8 +137,10 @@ if [ "$1" != hook ] && [ "$1" != watch ] && [ "$1" != statusline ]; then
   exec node --no-warnings "$CLI" "$@"
 fi
 
-# The time a PreToolUse call has begins here, before anything is read: the wait for node is counted from this moment, not from when node is started.
-case ${2:-$1} in PreToolUse) started=$(date +%s) ;; esac
+# The time of day, for the sentence of a refusal. It is read before the time of the call runs short, and left empty where it cannot be read.
+clock=
+case ${2:-$1} in PreToolUse) clock=$(date '+%H %M %S') ;; esac
+case $clock in [0-9][0-9]' '[0-9][0-9]' '[0-9][0-9]) ;; *) clock= ;; esac
 input=$(cat)
 event=${2:-$1}
 
@@ -215,40 +233,105 @@ pre_asks_node() {
   return 1
 }
 # A call that node is asked about is answered within the time a hook has (10 seconds): node is waited for up to SCRUM_PRE_WAIT_SECONDS (7 by default, and at most 7; a
-# value that is not a whole number of seconds from 1 to 7 is 7), counted by the clock from the start of the call and looked at before every step, and by the steps too, so that
-# neither a machine whose steps take long nor a clock that is set back stretches it. When node has not answered by then it is stopped, and a call is refused when node ends
-# with anything but its two answers (0 and 2). A refusal here is the exit code 2 with a sentence on the error output, which stops the call whatever was written on the output
-# before it: a guard that answers late, or fails, is no answer, and a call must never go through for want of one. Node is given its input through a pipe and says what it
-# says to the call's own output: nothing is written to disk for it.
-NO_ANSWER='scrum-harness: the guard did not answer. The machine may only be busy: try the command again.'
+# value that is not a whole number of seconds from 1 to 7 is 7), counted from the start of the call by a clock that takes no process. This shell waits for the watcher,
+# which sleeps through what is left of that time; node's answer stops the watcher. So the wait ends when the watcher ends, however it ends, and only an answer that
+# ended it counts: with none, the call is refused at once, and nothing is started for that. A call is refused as well when node ends with anything but its two answers
+# (0 and 2). A refusal here is the exit code 2 with a sentence on the error output, which stops the call whatever was written on the output before it: a guard that
+# answers late, or fails, is no answer, and a call must never go through for want of one. Node is given its input through a pipe and says what it says to the call's
+# own output: nothing is written to disk for it.
+# The time of day in the sentence is reckoned from the clock read at the start of the call, two to three minutes on. It is spread so that sessions that were refused
+# together do not all try again at once.
+say_unanswered() {
+  if [ -z "$clock" ]; then
+    printf 'scrum-harness: the guard did not answer. Wait three minutes, then try the command once.\n' >&2
+    return
+  fi
+  set -- $clock
+  at=$(((${1#0} * 3600 + ${2#0} * 60 + ${3#0} + limit + 120 + $$ % 60) % 86400))
+  printf 'scrum-harness: the guard did not answer. Wait until %02d:%02d:%02d, then try the command once.\n' $((at / 3600)) $((at / 60 % 60)) $((at % 60)) >&2
+}
+# Refuses first, then stops what is still running.
+give_up() {
+  trap '' USR2
+  say_unanswered
+  [ -z "$job" ] || kill "$job" 2>/dev/null
+  [ -z "$watcher" ] || kill "$watcher" 2>/dev/null
+}
+# Asks node, in a process of its own, and tells this shell when node has ended. A TERM stops node with it, also one that arrives before node has started.
+# A SIGKILL to this shell alone cannot be passed on: node then goes on until it ends by itself, and the call is refused.
+ask_node() {
+  node_pid=
+  is_stopped=
+  trap 'is_stopped=1; [ -z "$node_pid" ] || kill "$node_pid" 2>/dev/null' TERM
+  printf '%s' "$input" | node --no-warnings "$CLI" "$@" &
+  node_pid=$!
+  [ -z "$is_stopped" ] || kill "$node_pid" 2>/dev/null
+  wait "$node_pid"
+  code=$?
+  node_pid=
+  [ -n "$is_stopped" ] || kill -USR2 $$ 2>/dev/null
+  exit "$code"
+}
+stop_watching() {
+  kill "$nap" 2>/dev/null
+  exit 3
+}
+# Sleeps through what is left of the time, then stops the asking of node ($1), also where this shell is gone. It ends with 0 only when its time is over, or when it
+# could not sleep. A TERM ends it and its sleep, also one that arrives before the sleep has started.
+watch_over() {
+  nap=
+  is_stopped=
+  trap 'is_stopped=1; [ -z "$nap" ] || stop_watching' TERM
+  sleep "$((left - 1)).5" &
+  nap=$!
+  [ -z "$is_stopped" ] || stop_watching
+  wait "$nap"
+  kill "$1" 2>/dev/null
+  exit 0
+}
 run_bounded() {
   limit=${SCRUM_PRE_WAIT_SECONDS:-7}
   case $limit in '' | *[!0-9]*) limit=7 ;; esac
   { [ "$limit" -ge 1 ] && [ "$limit" -le 7 ]; } 2>/dev/null || limit=7
-  : "${started:=$(date +%s)}"
-  printf '%s' "$input" | node --no-warnings "$CLI" "$@" &
-  pid=$!
-  steps=0
-  while kill -0 "$pid" 2>/dev/null; do
-    if [ "$steps" -ge $((limit * 10)) ] || [ $(($(date +%s) - started)) -ge "$limit" ]; then
-      kill "$pid" 2>/dev/null
-      printf '%s\n' "$NO_ANSWER" >&2
-      return 2
-    fi
-    sleep 0.1
-    steps=$((steps + 1))
-  done
-  wait "$pid"
-  code=$?
-  case $code in 0 | 2) return "$code" ;; esac
-  printf '%s\n' "$NO_ANSWER" >&2
+  read_seconds
+  left=$((limit - (seconds - since)))
+  # A clock that was set back gives no more time than the limit.
+  [ "$left" -le "$limit" ] || left=$limit
+  job=
+  watcher=
+  is_answered=
+  [ "$left" -ge 1 ] || { give_up; return 2; }
+  trap 'is_answered=1; [ -z "$watcher" ] || kill "$watcher" 2>/dev/null' USR2
+  trap 'give_up; exit 2' INT TERM HUP USR1
+  ask_node "$@" &
+  job=$!
+  # The watcher holds none of the call's input and output, so that the call ends when this shell does.
+  watch_over "$job" >/dev/null 2>&1 </dev/null &
+  watcher=$!
+  # The answer may have come before the watcher was there to be stopped.
+  [ -z "$is_answered" ] || kill "$watcher" 2>/dev/null
+  wait "$watcher"
+  waited=$?
+  trap '' USR2
+  if [ -n "$is_answered" ] && [ "$waited" -ne 0 ]; then
+    # What told of the answer ends by itself. A signal from elsewhere told of none: node is stopped then, and that is no answer.
+    kill "$job" 2>/dev/null
+    wait "$job"
+    code=$?
+    case $code in 0 | 2) return "$code" ;; esac
+    job=
+  fi
+  give_up
   return 2
 }
 if [ "$event" = PreToolUse ]; then
   if pre_asks_node; then
     run_bounded "$@"
-    exit $?
+    code=$?
+    is_decided=1
+    exit "$code"
   fi
+  is_decided=1
   exit 0
 fi
 
