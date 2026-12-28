@@ -1,3 +1,4 @@
+import type { HookGap } from '../hooks-standing.ts'
 import type { ActionReader, BoardSource, BoardWriter } from './board.ts'
 import type { CodeHost } from './code-host.ts'
 import type { IssueThread } from './issue-thread.ts'
@@ -37,7 +38,7 @@ export type { MachineLoad, MachineProbe } from './machine-load.ts'
 export type { LaunchRequest, ProductLauncher } from './launcher.ts'
 export type { MainCheck, MainChecks, MainRead } from './main-checks.ts'
 export type { ProjectTrust } from './project-trust.ts'
-export type { SessionDirectory, WatchHookTimeout, SessionEntry, TurnError } from './sessions.ts'
+export type { HookFile, SessionDirectory, WatchHookTimeout, SessionEntry, TurnError } from './sessions.ts'
 export type { AgentGrants, BranchRemoval, GrantRead, WorkerKeyPlan, WorkerKeys, PullRequestComment, ParentRead, PullRequestRead, RemoteHost, RemoteRun, StoppedProcess, TeamHost, TicketComment, TicketRead, TicketSource, TicketTree, WorktreeState, Worktrees } from './tickets.ts'
 export type { SentMessage, Tokens, TranscriptFile, TranscriptScan, TranscriptSource, UsageRow } from './usage.ts'
 
@@ -70,8 +71,8 @@ export type Ports = {
   readonly timeline: TimelineSender | null
   /** Null when `runtime.talk` has no `agentMessageCheck` (or messages are off): then no agent message is taken or delivered */
   readonly agentRecords: AgentRecordReader | null
-  /** Whether the harness's hooks are in a Claude Code configuration directory (a member under another login runs unguarded and unwatched without them) */
-  readonly hasHooksIn: (configDir: string) => boolean
+  /** What keeps the harness's hooks from running as an install writes them in a Claude Code configuration directory (a member under another login runs unguarded and unwatched without them); nothing where they stand */
+  readonly hookGapsIn: (configDir: string) => readonly HookGap[]
   /** Whether the conversation of a session can be found under a Claude Code configuration directory (so that `--resume` works there) */
   readonly hasTranscriptIn: (configDir: string, sessionId: string) => boolean
   readonly launchers: Readonly<Record<Product, ProductLauncher>>

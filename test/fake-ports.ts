@@ -37,7 +37,7 @@ export function fakePorts(overrides: Partial<Ports> = {}): Ports {
     agentRecords: null,
     timeline: null,
     notices: null,
-    hasHooksIn: () => true,
+    hookGapsIn: () => [],
     hasTranscriptIn: () => true,
     launchers: { 'claude-code': () => ['claude'], codex: () => ['codex'] },
     tickets: { baseCommitOf: () => 'a'.repeat(40), read: () => null, pullRequestOf: () => 'none' },

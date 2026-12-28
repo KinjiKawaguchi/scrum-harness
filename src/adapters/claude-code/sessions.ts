@@ -1,9 +1,10 @@
 import { readdirSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import type { SessionDirectory } from '../../ports/index.ts'
 import { isPidAlive } from '../../store.ts'
 import type { ActivityState, SessionSignal } from '../../team/types.ts'
 import { claudeConfigDirs, projectsDirs, sessionsDirs, settingsPaths } from './config-dirs.ts'
+import { readHookFiles } from './hook-files.ts'
 import { commandLineOf, hasAgencyEntry } from './process-args.ts'
 import { claudeCodeTurnError, claudeCodeVersion } from './turn-error.ts'
 import { readWatchHookTimeouts } from './watch-hooks.ts'
@@ -108,10 +109,14 @@ function liveSessionNamesIn(dirs: readonly string[], settings: readonly string[]
   })
 }
 
+/** Whether the i-th session folder and the i-th settings file stand in one directory: with only one of the two lists replaced by an environment variable they do not, though the lists may be as long. */
+const isSameDirectory = (dirs: readonly string[], settings: readonly string[], index: number): boolean => dirname(dirs[index] ?? '') === dirname(settings[index] ?? '')
+
 /** Re-reads Claude Code's session records (`sessions` in each configuration directory; SCRUM_SESSIONS_DIR replaces them with one folder) on every read. */
 export function claudeCodeSessions(dirs: readonly string[] = sessionsDirs(claudeConfigDirs(undefined)), projects: readonly string[] = projectsDirs(claudeConfigDirs(undefined)), settings: readonly string[] = settingsPaths(claudeConfigDirs(undefined))): SessionDirectory {
   return {
     watchHookTimeouts: () => readWatchHookTimeouts(settings, (index) => liveSessionNamesIn(dirs, settings, index)),
+    hookFiles: (tools) => readHookFiles(settings, (index) => (isSameDirectory(dirs, settings, index) ? liveSessionNamesIn(dirs, settings, index) : null), tools),
     turnError: (sessionId) => claudeCodeTurnError(projects, sessionId),
     version: (sessionId) => claudeCodeVersion(projects, sessionId),
     hasMcpEntry: (sessionId) => {

@@ -18,6 +18,7 @@ import { readLaunch, type LaunchConfig, type LaunchProblem } from './members/con
 import { launchFromDefinition } from './members/launch-operations.ts'
 import { parseOtherTeams, parseOtherTeamsFromDefinition, parseUpperLeadFromDefinition, type OtherTeamsConfig } from './otherteams/config.ts'
 import { isConfigPath } from './paths.ts'
+import { isToolPattern } from './command-tools.ts'
 import { withConfigAliases } from './compat.ts'
 import { isPromptLead, type PromptLead } from './tickets/liveness-config.ts'
 
@@ -316,7 +317,7 @@ export const isHostName = (value: unknown): value is string => typeof value === 
 const isValidConfigDirs = (value: unknown): boolean => value === undefined || (Array.isArray(value) && value.length > 0 && value.every(isConfigPath))
 
 /** Names of tools besides the harness's own list (install.ts) whose calls the hooks read: each is a tool name or a pattern of name characters and `*`, joined into the hooks' matcher. */
-const isValidHookTools = (value: unknown): boolean => value === undefined || (Array.isArray(value) && value.every((one) => typeof one === 'string' && /^[A-Za-z0-9_.*-]+$/.test(one)))
+const isValidHookTools = (value: unknown): boolean => value === undefined || (Array.isArray(value) && value.every((one) => typeof one === 'string' && isToolPattern(one)))
 
 /** The config file is a system boundary, so a missing value is not used. */
 export function parseConfig(raw: unknown): Config | null {
