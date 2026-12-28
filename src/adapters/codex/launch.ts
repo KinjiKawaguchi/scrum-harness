@@ -1,6 +1,7 @@
 import { fileURLToPath } from 'node:url'
 import { codexSetting } from '../../members/mcp.ts'
 import type { KeptPaths, McpServer, ProductLauncher } from '../../ports/launcher.ts'
+import { CODEX, HOOKS_ON } from './hooks-on.ts'
 
 /** The hooks a Codex member runs, with the time each may take (seconds). The same events and limits as the hooks of a Claude Code member. */
 const HOOKS: readonly (readonly [string, number])[] = [
@@ -39,6 +40,12 @@ function hookArguments(scrum: string): readonly string[] {
   })
 }
 
+/**
+ * `-c hooks.state={"<name of the hook>"={enabled=true},...}`: a settings file can hold a switch for one hook by its name, so each hook given here is said to be on.
+ * Codex names a hook after the place it comes from, its event, and its place in the list there. A table, since the dotted form of `-c` takes no name with a `/`.
+ */
+const EACH_HOOK_ON = ['-c', `hooks.state={${HOOKS.map(([event]) => `${tomlString(`/<session-flags>/config.toml:${event.replace(/(?!^)[A-Z]/g, '_$&').toLowerCase()}:0:0`)}={enabled=true}`).join(',')}}`] as const
+
 /** `-c mcp_servers.agency={command=...,args=[...]}`: the node's MCP server for this member, given at the start, so nothing is written under `~/.codex`. */
 const mcpArguments = (mcp: McpServer | undefined): readonly string[] => (mcp === undefined ? [] : ['-c', codexSetting(mcp)])
 
@@ -71,13 +78,15 @@ function keptArguments(kept: KeptPaths | undefined): readonly string[] {
  * A Codex session has no name flag: the member is known by `SCRUM_NAME`.
  */
 export const codexLauncher: ProductLauncher = ({ spec, brief, mcp, kept }, scrum = SCRUM) => [
-  'codex',
+  CODEX,
   ...(spec.permissions === 'skip' ? ['--dangerously-bypass-approvals-and-sandbox'] : spec.sandbox === undefined || keptArguments(kept).length > 0 ? [] : ['-s', spec.sandbox]),
   ...keptArguments(kept),
   '--dangerously-bypass-hook-trust',
+  ...HOOKS_ON,
   ...NO_TERMINAL,
   ...(spec.model === undefined ? [] : ['-m', spec.model]),
   ...(spec.effort === undefined ? [] : ['-c', `model_reasoning_effort=${tomlString(spec.effort)}`]),
+  ...EACH_HOOK_ON,
   ...hookArguments(scrum),
   ...mcpArguments(mcp),
   ...(brief === '' ? [] : [brief]),
