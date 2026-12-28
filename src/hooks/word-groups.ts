@@ -65,5 +65,26 @@ export function isHead(words: readonly string[], quoted: ReadonlySet<number>): b
   return !quoted.has(at) && HEADS.has(words[at] ?? '')
 }
 
+/** A group that is a choice of names, or a mark that reads like one: no quote, no blank, no group in it. */
+const IS_CHOICE = /^[\w.\-/?*[\]|,]*$/
+
+/**
+ * A word with a group behind it: with nothing in the group's place, since it may only say which files are meant, and with each of its names. A sign in front that says how often the names stand there
+ * (`?+!`), one behind (`isRepeated`) or a group that says more leaves a star. A comma of the group's own is any sign, since between the braces it would part two names.
+ */
+export function withGroup(front: string, group: string, isRepeated: boolean): string {
+  if (/[?+!]$/.test(front)) return `${front.slice(0, -1)}*`
+  // An `@` in front is a sign of the name too, unless the patterns of ksh are on.
+  const stem = front.replace(/@$/, '{,@}')
+  return isRepeated || !IS_CHOICE.test(group) ? `${stem}*` : `${stem}{,${group.replaceAll(',', '?').replaceAll('|', ',')}}`
+}
+
+/** Whether the words are those of a loop up to its list (`for name in …`): a group behind them is a part of a word of the list. */
+export function isListOfLoop(words: readonly string[]): boolean {
+  const at = placeOfCommand(words)
+  // The name of the variable may be `in` too, so the list is looked for behind it.
+  return words[at] !== 'case' && words.indexOf('in', at + 2) !== -1
+}
+
 /** Whether the command is one that takes lists for the names it is given. */
 export const declares = (words: readonly string[]): boolean => DECLARES.has(words.find((one) => !BEFORE_A_COMMAND.has(one) && one !== 'builtin' && one !== 'command') ?? '')

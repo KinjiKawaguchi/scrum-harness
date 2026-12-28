@@ -108,10 +108,11 @@ function shellOr(different: readonly Shell[]): Shell {
 }
 
 /**
- * Whether the sign that is read, which is joined to a word, is read as zsh does (a brace as the end or the start of a group, the `!` of `&!` as a part of the operator) and not as bash does (a
- * part of the word). Where it is not, one more reading is asked for. It is a reading of its own beside those of the shells and of the other sign, so that each of theirs is still made.
+ * Whether the sign that is read, which is joined to a word, is read as zsh does (a brace as the end or the start of a group, the `!` of `&!` as a part of the operator, a group in parentheses as
+ * a part of the word) and not as bash does (a part of the word; a parenthesis as the end of the command). Where it is not, one more reading is asked for. It is a reading of its own beside
+ * those of the shells and of the other signs, so that each of theirs is still made.
  */
-export function isJoinedAsZsh(sign: 'brace' | 'bang'): boolean {
+export function isJoinedAsZsh(sign: 'brace' | 'bang' | 'group'): boolean {
   const asked = `${level} ${sign}`
   if (reading.joined.has(asked)) return true
   need(asked, (from) => ({ ...from, joined: new Set([...from.joined, asked]) }))
