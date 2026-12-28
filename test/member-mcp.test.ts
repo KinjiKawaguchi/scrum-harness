@@ -68,7 +68,8 @@ describe('the entry a member is started with', () => {
     const at = argv.findIndex((word) => word.startsWith('mcp_servers.agency='))
     assert.equal(argv[at - 1], '-c')
     assert.equal(argv[at], 'mcp_servers.agency={command="agency",args=["mcp","--org","acme","--team","app","--as","SWE2"]}')
-    assert.equal(argv.filter((word) => word.startsWith('hooks.')).length, 6)
+    // The hooks themselves, each under its event's name; `hooks.state`, which says they are on, is a setting beside them.
+    assert.equal(argv.filter((word) => /^hooks\.[A-Z]/.test(word)).length, 6)
     assert.equal(argv.at(-1), 'You are on the team.')
   })
 
