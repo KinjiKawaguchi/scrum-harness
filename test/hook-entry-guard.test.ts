@@ -114,7 +114,7 @@ describe('what bin/scrum asks of node for a PreToolUse call', () => {
     for (const command of ['ls -la', 'pnpm test', 'git commit -m "fix: a thing"', "echo 'a b' | cat", 'gh pr create --title "feat: x" --body "y"', 'echo "a"\n"b"', "cat <<'EOF'\nhi\nEOF", 'git status && git diff'])
       assert.equal(ran(command), false, command)
     assert.equal(ask('{"session_id":"s","tool_name":"Read","tool_input":{"file_path":"/x/y.ts"}}'), false)
-    assert.equal(ran(`echo ${'word '.repeat(40_000)}`), false, 'a long command is read whole, not skipped')
+    assert.equal(ran(`echo ${'word '.repeat(1_500)}`), false, 'a command that the script looks at is read whole, not skipped')
     assert.equal(call('ls').includes('"command"'), true)
   })
 

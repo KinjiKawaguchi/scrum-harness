@@ -194,7 +194,11 @@ HANDS_OVER='(^|[^A-Za-z0-9_.-]|\\[nrt])(docker-compose|podman-compose|nerdctl|ne
 # hiding it, about every call when the team keeps its agents from a folder of keys (line 8 of shell-patterns is anything but 0: a line can reach a folder without a word
 # that says so), and whenever what this decides by cannot be trusted: a file of patterns that is missing, unreadable, a link, not this user's, not whole, or one of the
 # folders it is read through (the state directory and the ones above it, down from the home) a link or not this user's. When it cannot be told, node is asked.
+# A long call is asked about as it is, with none of it looked at here: the checks below take longer the longer the call is, and a check that has not ended within the time
+# of a hook stops nothing. Node refuses a command line that is too long to be read.
+MOST_LOOKED_AT=10000
 pre_asks_node() {
+  [ "${#input}" -le "$MOST_LOOKED_AT" ] || return 0
   patterns="$STATE/cache/shell-patterns"
   [ -f "$patterns" ] && [ -r "$patterns" ] || return 0
   set -- "$patterns" "$STATE/cache" "$STATE"

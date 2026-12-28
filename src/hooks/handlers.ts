@@ -119,7 +119,7 @@ function selfGuard(input: HookInput, deps: HookDeps): HookResult | null {
 function unreadableLine(input: HookInput, deps: HookDeps): HookResult | null {
   const command = commandOfCall(input)
   if (deps.identity === null || command === null) return null
-  if (command.length > MOST_COMMAND_CHARACTERS) return deny(`it is a command line too long to be read in the time a hook has (over ${MOST_COMMAND_CHARACTERS} characters): put the commands in a script file, or write a file with the Write tool`)
+  if (command.length > MOST_COMMAND_CHARACTERS) return deny(`it is a command line too long to be read in the time a hook has (over ${MOST_COMMAND_CHARACTERS} characters): put the commands in a script file, or put the text in a file with the Write tool, and run a short line that takes it from there`)
   return isUnreadable(command) ? deny('it is a command line that the guard cannot read: write the command itself in the string, or put it in a script file (a string in single quotes is read as it is written; a parameter is written as ${name}, with no space after the brace, since bash 5.3 runs what stands there; where xargs or find puts its input in place of a mark, pass it as an argument: sh -c \'echo "$1"\' _ {})') : null
 }
 
