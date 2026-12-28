@@ -33,6 +33,7 @@ import { exportsOtherwise, givesStoreToOtherProgram, otherMeanings, UNKNOWN_READ
 import { CODE_REASON, reasonForCode } from './code-reasons.ts'
 import { codeOnInput, isCodeOnInputBeyondReading } from './interpreter-code.ts'
 import { composeReason } from './compose-files.ts'
+import { diskSettingsReason } from './disk-settings.ts'
 import { listedReason } from './listed-names.ts'
 import { isPlainSettingsSource } from './compose-settings.ts'
 import { foldersFromStarts } from './option-folders.ts'
@@ -179,6 +180,8 @@ export type GuardScope = {
   readonly isPathsOnly?: boolean
   /** Whether a line stands for the reading of files that a list names, whose own list is then not read once more */
   readonly isListRead?: boolean
+  /** Whether a line stands for a command with the options of its files of settings, which are then not read once more */
+  readonly isSettingsRead?: boolean
   /** The line that a line standing for what takes the names of a list comes from: its values are seen there */
   readonly from?: { readonly commands: readonly (PlacedCommand & ShownCommand)[]; readonly source: string }
   /** The files of a ticket session's worktree that it may not write */
@@ -399,7 +402,8 @@ function bashReason(source: string, commands: readonly (PlacedCommand & ShownCom
     if (unseen !== null) return unseen
   }
   const judge = (line: string, folder = '/', isReading = false, from?: GuardScope['from']): string | null => judged({ tool_name: 'Bash', cwd: folder, tool_input: { command: line } }, p, { ...scope, ...(isReading ? { isListRead: true } : {}), ...(from === undefined ? {} : { from }) })
-  return composeReason(commands, composeFolders, (text) => judge(text), undefined, source) ?? (scope.isListRead === true ? null : listedReason(commands, composeFolders, (line, folder, isReading) => judge(line, folder, isReading, { commands, source })))
+  const withSettings = (line: string, folder: string): string | null => judged({ tool_name: 'Bash', cwd: folder, tool_input: { command: line } }, p, { ...scope, isSettingsRead: true })
+  return composeReason(commands, composeFolders, (text) => judge(text), undefined, source) ?? (scope.isSettingsRead === true ? null : diskSettingsReason(commands, composeFolders, withSettings)) ?? (scope.isListRead === true ? null : listedReason(commands, composeFolders, (line, folder, isReading) => judge(line, folder, isReading, { commands, source })))
 }
 
 /** The reason a tool call is refused, or null when it is not. */

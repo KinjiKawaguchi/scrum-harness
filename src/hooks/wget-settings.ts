@@ -105,6 +105,14 @@ function linesOf(text: string): readonly string[] {
   })
 }
 
+/** The values that the lines of a text give a setting, which is named here without `-` and `_`; with the quotes around a value and without them. */
+export const valuesOfSetting = (text: string, plainName: string): readonly string[] => [...text.matchAll(LINE)].flatMap(([, written = '', behind = '']) => {
+  const value = behind.trim()
+  if (written.replace(/[-_]/g, '').toLowerCase() !== plainName) return []
+  const bare = /^(["'])(.*)\1$/s.exec(value)?.[2]
+  return bare === undefined ? [value] : [value, bare]
+})
+
 /** The settings of a text as words of the command: as it is written, with the letters that `printf` and `echo -e` take for the end of a line, and with the lines joined that a backslash joins. */
 export function settingsAsWords(text: string): readonly string[] {
   const texts = [text, text.replace(/\\n/g, '\n')]

@@ -58,6 +58,18 @@ const table = (rows: readonly (readonly [string, readonly string[]])[]): void =>
   for (const [line, places] of rows) assert.deepEqual(folders(line), places, line)
 }
 
+describe('the file that yt-dlp adds what it prints to', () => {
+  it('is judged as a file that the line writes', () => {
+    const lines = (file: string): readonly string[] => [`yt-dlp --print-to-file id ${file} http://h/a`, `yt-dlp --print-to id ${file} http://h/a`, `yt-dlp -o a.mp4 --print-to-file 'video:%(id)s' ${file} http://h/a`]
+    for (const line of lines(join(HARNESS, 'config.json'))) assert.notEqual(reasonIn(ELSEWHERE, line), null, line)
+    for (const line of lines(`'${HARNESS}/%(id)s'`)) assert.notEqual(reasonIn(ELSEWHERE, line), null, line)
+    for (const line of lines('/tmp/x/list.txt')) assert.equal(reasonIn(ELSEWHERE, line), null, line)
+    assert.notEqual(reasonIn(ELSEWHERE, `yt-dlp -P ${HARNESS} --print-to-file id config.json http://h/a`), null)
+    assert.notEqual(reasonIn(ELSEWHERE, `yt-dlp -P home:${HARNESS} --print-to-file id config.json http://h/a`), null)
+    assert.equal(reasonIn(ELSEWHERE, 'yt-dlp --print-to-file id list.txt http://h/a'), null)
+  })
+})
+
 describe('the settings of a download tool', () => {
   it('are judged as its options where the line writes them', () => {
     const lines = (folder: string): readonly string[] => [
