@@ -247,6 +247,9 @@ const OF_WGET: SettingsReader = {
 }
 const SETTINGS: ReadonlyMap<string, SettingsReader> = new Map([['aria2c', ARIA2C], ['curl', OF_CURL], ['wget', OF_WGET], ['yt-dlp', YT_DLP]])
 
+/** The options that texts of the settings of a tool give its command, and those that its words stand for. */
+export const optionsBySettings = (tool: string, words: readonly string[], texts: readonly string[], commands: readonly SimpleCommand[]): readonly (readonly string[])[] => SETTINGS.get(tool)?.options(words, texts, commands) ?? []
+
 /**
  * The texts that the line shows for the files that a command reads: its input, the pipe in front of it, and all the texts of a line that writes one of them,
  * a file that the program reads without being told included.

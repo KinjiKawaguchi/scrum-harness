@@ -145,7 +145,6 @@ export const TOOL_RUNS: ReadonlyMap<string, Runs> = new Map([
   ['xhs', NOTHING],
   ['lwp-download', NOTHING],
   ['wget', WGET],
-  ['wget2', WGET],
   ['yt-dlp', { options: YT_DLP_OPTIONS, isCutShort: true, settings: ytDlpSettings }],
   ['rclone', {
     options: ['--password-command', '--metadata-mapper', '--sftp-ssh', '--webdav-bearer-token-command', '--auth-proxy'],

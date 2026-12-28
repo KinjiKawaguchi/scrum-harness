@@ -84,6 +84,15 @@ function ofTemplate(base: string | undefined, written: string): readonly Folder[
   return [at(base === undefined || /^[/~]/.test(folder) ? folder : `${base}/${folder}`, template.slice(field).includes('/'))]
 }
 
+/** `yt-dlp --print-to-file template file` adds what is printed to a file, whose name is a template too. A long name may be cut short. */
+function printedTo(words: readonly string[], bases: readonly (string | undefined)[]): readonly Folder[] {
+  return words.flatMap((word, index) => {
+    const file = word.length >= '--print-to'.length && '--print-to-file'.startsWith(word) ? words[index + 2] : undefined
+    if (file === undefined) return []
+    return bases.flatMap((base) => (file.includes('%') ? ofTemplate(base, file) : [at(base === undefined || /^[/~]/.test(file) ? file : `${base}/${file}`)]))
+  })
+}
+
 function byTool(program: string, tool: Tool, words: readonly string[], isMoreGiven: boolean): readonly Folder[] {
   const { given, operands, isCertain } = read(tool, words)
   const isList = tool.lists?.some((name) => given.has(name)) === true
@@ -93,7 +102,10 @@ function byTool(program: string, tool: Tool, words: readonly string[], isMoreGiv
   if (isNothing || (tool.needs !== undefined && !given.has(tool.needs)) || (operands.length === 0 && !isList && !isMoreGiven)) return []
   const folders = given.get(tool.folder ?? '') ?? []
   const files = given.get(tool.file) ?? []
-  if (program === 'yt-dlp') return files.flatMap((file) => (folders.length === 0 ? [undefined] : folders).flatMap((folder) => ofTemplate(folder?.replace(/^[a-z_]+:/, ''), file)))
+  if (program === 'yt-dlp') {
+    const bases = folders.length === 0 ? [undefined] : folders.map((folder) => folder.replace(/^[a-z_]+:/, ''))
+    return [...printedTo(words, bases), ...files.flatMap((file) => bases.flatMap((base) => ofTemplate(base, file)))]
+  }
   // What a list names, or a file that was fetched, has names of its own, with folders.
   const isMany = isList || tool.follows?.some((name) => given.get(name)?.every((value) => value === 'false') !== true) === true
   const isFile = files.length > 0 && !isMany && !(isMoreGiven && program === 'aria2c')

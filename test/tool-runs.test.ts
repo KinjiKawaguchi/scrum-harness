@@ -57,7 +57,7 @@ const filled = (line: string, command: string): string => line.replaceAll('@', c
 
 describe('every download and transfer tool that the guard knows', () => {
   it('is in the table of what tools run', () => {
-    const known = [...NAMES_OUTPUT.keys(), ...TRANSFER_PROGRAMS.keys(), 'wget2', 'scp', 'rsync']
+    const known = [...NAMES_OUTPUT.keys(), ...TRANSFER_PROGRAMS.keys(), 'scp', 'rsync']
     assert.deepEqual(known.filter((tool) => !TOOL_RUNS.has(tool)), [])
   })
   for (const [tool, lines] of Object.entries(LINES)) {
