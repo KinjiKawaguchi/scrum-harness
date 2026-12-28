@@ -14,6 +14,8 @@ export type AlertState = {
   readonly ownerPushedAt: Readonly<Record<string, string>>
   /** The findings of medium or above that stand now, by their key, with when each was first seen (M-LEAD-SILENT). Absent in a state written before it was kept */
   readonly silent?: Readonly<Record<string, SilentEntry>>
+  /** For each settings file that the team runs under, the fingerprints of the hooks and plugins in it that are not the harness's, with when each was first seen: empty for one that stood there at the first look (M-HOOKS-NEW) */
+  readonly otherHooks?: Readonly<Record<string, Readonly<Record<string, string>>>>
 }
 
 /** A finding the lead has not acted on: when it was first seen, and how it is named to the owner (`RULE subject`). */

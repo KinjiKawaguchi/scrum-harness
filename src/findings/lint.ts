@@ -6,7 +6,7 @@ import { lintDecisionsWithoutRequest } from '../board/judge-requests.ts'
 import { loadSnapshot } from '../board/snapshot.ts'
 import type { Snapshot } from '../board/types.ts'
 import { configPath, dispatchOf, teamNamesOf, type Config } from '../config.ts'
-import type { SessionDirectory, WatchHookTimeout } from '../ports/index.ts'
+import type { HookFile, SessionDirectory, WatchHookTimeout } from '../ports/index.ts'
 import { readJson, readTeamUid, type Paths } from '../store.ts'
 import { readHeartbeats, recordSessionStates } from '../team/heartbeat.ts'
 import { lintReadyWaits } from '../team/ready.ts'
@@ -89,6 +89,7 @@ import { lintOrgLead } from '../members/org-lead.ts'
 import { lintRemovedAgents } from '../requests/removed-agents.ts'
 import { readBackgrounds, withBackgroundWork } from '../members/background.ts'
 import { lintStuck, readStuck, type Stuck } from '../members/stuck.ts'
+import { lintGuardHooks } from '../members/guard-hooks.ts'
 import { lintWatchHook } from '../members/watch-hook.ts'
 import { readOrgRequests } from '../requests/org-requests.ts'
 import { readRequests } from '../requests/store.ts'
@@ -195,6 +196,8 @@ export type LintContext = {
   readonly turnErrors?: readonly MemberTurnError[]
   /** What the settings files of this team's Claude Code directories say of the `scrum watch` hook (M-WATCH-HOOK-SHORT) */
   readonly watchHooks?: readonly WatchHookTimeout[]
+  /** What those files say of the harness's hooks as a whole (M-GUARD-GONE and the rules beside it) */
+  readonly hookFiles?: readonly HookFile[]
   /** Members whose window shows that they are stuck (M-STUCK) */
   readonly stuck?: Stuck
   /** Why the last refresh of the board failed, until one works (B-SNAPSHOT-STALE, B-TEAM-VALUE) */
@@ -301,6 +304,7 @@ export function lintAll(ctx: LintContext): LintResult {
     ...lintTurnErrors(ctx.turnErrors ?? []),
     ...lintStuck(ctx.stuck ?? {}, ctx.now),
     ...lintWatchHook(ctx.watchHooks ?? [], ctx.config),
+    ...lintGuardHooks({ ...ctx, otherHooks: ctx.alerts?.otherHooks }),
     ...lintLaunchConfig(ctx.config),
     ...lintTalkWithoutMcp(ctx.config),
     ...lintRuntimeUnread(ctx.config),
@@ -425,6 +429,7 @@ export function loadContext(p: Paths, config: Config, now: Date, sessions: Sessi
     turnErrors: findTurnErrors(signals, sessions, names, now),
     stuck: readStuck(p.memberStuck),
     watchHooks: sessions.watchHookTimeouts?.() ?? [],
+    hookFiles: sessions.hookFiles?.(config.hookTools ?? []) ?? [],
     org: readOrg(p.talk, config, modifiedAt(configPath(p.dir))),
     grants: readGrantRecord(p.agentGrants),
     mainChecks: readMainRecord(p.mainChecks),

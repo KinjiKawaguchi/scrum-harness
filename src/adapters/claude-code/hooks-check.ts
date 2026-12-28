@@ -1,15 +1,6 @@
-import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { isOurCommand } from '../../install.ts'
+import { type HookGap, standingHooks } from '../../hooks-standing.ts'
+import { readSettings } from './hook-files.ts'
 
-/** Whether the harness's hooks are in the `settings.json` of a Claude Code configuration directory. A file that is missing or unreadable has none. */
-export function claudeHooksInstalled(configDir: string): boolean {
-  const file = join(configDir, 'settings.json')
-  if (!existsSync(file)) return false
-  try {
-    const { hooks } = JSON.parse(readFileSync(file, 'utf8')) as { hooks?: Record<string, readonly { hooks?: readonly { command?: string }[] }[]> }
-    return Object.values(hooks ?? {}).some((groups) => groups.some((group) => (group.hooks ?? []).some((hook) => isOurCommand(hook.command))))
-  } catch {
-    return false
-  }
-}
+/** What keeps the harness's hooks from running as an install writes them in the `settings.json` of a Claude Code configuration directory; nothing where they stand. A file that is missing or unreadable is a gap of its own. */
+export const claudeHookGaps = (configDir: string, tools: readonly string[] = []): readonly HookGap[] => standingHooks(readSettings(join(configDir, 'settings.json')), tools).gaps

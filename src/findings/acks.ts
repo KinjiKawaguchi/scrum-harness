@@ -18,6 +18,11 @@ export type Ack = {
 /** For S-POINTS-OVER, only an acknowledgement carrying a record that decided how to handle the overrun (basis) clears the finding. An acknowledgement without a record does not clear the finding even within its deadline. */
 export const OVERRUN_RULE = 'S-POINTS-OVER'
 
+/** A finding of severity high of these rules says that a guard is not on. It is told until the file is right, whatever is acknowledged. */
+const GUARD_RULE = /^M-GUARD-/
+
+const canBeAcknowledged = (finding: Finding): boolean => !(finding.severity === 'high' && GUARD_RULE.test(finding.rule))
+
 const isLive = (ack: Ack, now: Date): boolean => Date.parse(ack.until) > now.getTime() && (ack.rule !== OVERRUN_RULE || ack.basis !== undefined)
 
 export function applyAcks(
@@ -26,7 +31,7 @@ export function applyAcks(
   now: Date,
 ): { readonly active: readonly Finding[]; readonly acked: readonly Finding[] } {
   const live = acks.filter((ack) => isLive(ack, now))
-  const isAcked = (finding: Finding) => live.some((ack) => ack.rule === finding.rule && ack.subject === finding.subject)
+  const isAcked = (finding: Finding) => canBeAcknowledged(finding) && live.some((ack) => ack.rule === finding.rule && ack.subject === finding.subject)
   return { active: findings.filter((f) => !isAcked(f)), acked: findings.filter(isAcked) }
 }
 

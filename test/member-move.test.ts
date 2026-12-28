@@ -70,7 +70,7 @@ describe('moving a member to the account the node picks', () => {
       sessions: { find: () => ({ name: null, pid: null }), signals: () => signals },
       funding: () => (typeof world.pick === 'function' ? world.pick() : (world.pick ?? PICK_TWO)),
       fundingSources: () => world.sources ?? [ONE, TWO],
-      hasHooksIn: () => world.hasHooks ?? true,
+      hookGapsIn: () => ((world.hasHooks ?? true) ? [] : [{ kind: 'gone', what: 'the hook of PreToolUse' }]),
       hasTranscriptIn: () => world.hasTranscript ?? true,
       launchers: { 'claude-code': claudeCodeLauncher, codex: codexLauncher },
     })
@@ -144,8 +144,8 @@ describe('moving a member to the account the node picks', () => {
     ['it is busy', { signals: [signal('SWE1', { state: 'busy' }), signal('SWE2')] }, /not idle for 60 seconds \(busy\)/],
     ['it went idle a moment ago', { signals: [signal('SWE1', { since: ago(20) }), signal('SWE2')] }, /not idle for 60 seconds \(idle\)/],
     ['its conversation is not visible under the new login', { hasTranscript: false }, /not visible under \/accounts\/two.*link that directory's projects/],
-    ['the new login has no harness hooks', { hasHooks: false }, /no harness hooks.*scrum install --dir/],
-    ['the picked source sets no directory, so it is the default login, and that has no harness hooks', { pick: { state: 'ok', source: 'two', env: {} }, hasHooks: false }, /source two \(the default directory ~\/\.claude\) has no harness hooks.*`scrum install --dir ~\/\.claude`/],
+    ['the new login has no harness hooks', { hasHooks: false }, /does not have all of the harness's hooks.*scrum install --dir/],
+    ['the picked source sets no directory, so it is the default login, and that has no harness hooks', { pick: { state: 'ok', source: 'two', env: {} }, hasHooks: false }, /source two \(the default directory ~\/\.claude\) does not have all of the harness's hooks.*`scrum install --dir ~\/\.claude`/],
   ]
   for (const [title, world, pattern] of stays) {
     it(`leaves it when ${title}`, () => {

@@ -1,4 +1,5 @@
 import type { Config } from '../config.ts'
+import { type HookGap, wayToMend } from '../hooks-standing.ts'
 import { DEFAULT_CLAUDE_CONFIG_DIR, expandHome } from '../paths.ts'
 import type { FundingPick, FundingTool, Ports } from '../ports/index.ts'
 import { readJson, writeJson } from '../store.ts'
@@ -69,10 +70,15 @@ export function pickFor(ports: Ports, spec: MemberSpec): FundingOutcome {
 export function missingHooksReason(ports: Ports, spec: MemberSpec, pick: FundingPick): string | null {
   if (spec.product === 'codex') return null
   const dir = pick.env.CLAUDE_CONFIG_DIR ?? DEFAULT_CLAUDE_CONFIG_DIR
-  if (ports.hasHooksIn(expandHome(dir))) return null
+  const gaps = ports.hookGapsIn(expandHome(dir))
+  if (gaps.length === 0) return null
   const place = pick.env.CLAUDE_CONFIG_DIR === undefined ? `the default directory ${dir}` : dir
-  return `source ${pick.source ?? 'picked'} (${place}) has no harness hooks, so a member there would run unguarded and unwatched; run \`scrum install --dir ${dir}\` and start it again`
+  return `source ${pick.source ?? 'picked'} (${place}) does not have all of the harness's hooks as an install writes them (${listed(gaps)}), so a member there would run unguarded and unwatched; ${wayToMend(gaps, dir)}, and start it again`
 }
+
+/** The most gaps that a reason names: a file with no hook of the harness has one for each. */
+const MOST_NAMED = 3
+const listed = (gaps: readonly HookGap[]): string => `${gaps.slice(0, MOST_NAMED).map(({ kind, what }) => (kind === 'emptied' ? `\`${what}\` in \`env\`` : what)).join(', ')}${gaps.length > MOST_NAMED ? ` and ${gaps.length - MOST_NAMED} more` : ''}`
 
 /** The words that say which source a member runs on, for the line a start prints. */
 export function describePick(pick: FundingPick): string {

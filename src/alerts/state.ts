@@ -2,6 +2,7 @@ import { readJson, writeJson, type Paths } from '../store.ts'
 import { emptyChoices, advanceEmpty } from './empty.ts'
 import { advanceEpics, epicViews } from './epic.ts'
 import type { AlertInput } from './rules.ts'
+import { advanceOtherHooks } from '../members/guard-hooks.ts'
 import { EMPTY_ALERT_STATE, type AlertState, type SilentEntry } from './types.ts'
 
 const isRecordOfText = (value: unknown): value is Readonly<Record<string, string>> =>
@@ -17,10 +18,17 @@ function silentOf(value: unknown): Readonly<Record<string, SilentEntry>> | null 
   return entries.length === 0 ? null : Object.fromEntries(entries)
 }
 
+/** The other hooks seen in each settings file. A file whose record is not of the form is left out, so that it is looked at as for the first time. */
+function otherHooksOf(value: unknown): AlertState['otherHooks'] {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined
+  return Object.fromEntries(Object.entries(value).filter((entry): entry is [string, Readonly<Record<string, string>>] => isRecordOfText(entry[1])))
+}
+
 /** Reads the state. If it is absent or broken, starts from a state in which nothing has been seen. */
 export function readAlertState(p: Paths): AlertState {
   const raw = readJson<Partial<Record<keyof AlertState, unknown>>>(p.alertsState, {})
   const silent = silentOf(raw.silent)
+  const otherHooks = otherHooksOf(raw.otherHooks)
   return {
     epics: isRecordOfText(raw.epics) ? raw.epics : EMPTY_ALERT_STATE.epics,
     empty: isRecordOfText(raw.empty) ? raw.empty : EMPTY_ALERT_STATE.empty,
@@ -28,6 +36,7 @@ export function readAlertState(p: Paths): AlertState {
     liaisonSent: isTextList(raw.liaisonSent) ? raw.liaisonSent : EMPTY_ALERT_STATE.liaisonSent,
     ownerPushedAt: isRecordOfText(raw.ownerPushedAt) ? raw.ownerPushedAt : EMPTY_ALERT_STATE.ownerPushedAt,
     ...(silent === null ? {} : { silent }),
+    ...(otherHooks === undefined ? {} : { otherHooks }),
   }
 }
 
@@ -41,9 +50,11 @@ export function writeAlertState(p: Paths, state: AlertState): void {
  */
 export function advanceAlertState(input: AlertInput): AlertState {
   const { snapshot, members, acks, dispatches, alerts, config, now } = input
-  if (snapshot === null) return alerts
+  const otherHooks = advanceOtherHooks(alerts.otherHooks, input)
+  const hooksSeen = otherHooks === undefined || otherHooks === alerts.otherHooks ? alerts : { ...alerts, otherHooks }
+  if (snapshot === null) return hooksSeen
   return {
-    ...alerts,
+    ...hooksSeen,
     epics: advanceEpics(alerts.epics, epicViews(snapshot, members, config), now),
     empty: advanceEmpty(alerts.empty, emptyChoices(snapshot, members, acks, dispatches, config, now), now),
   }

@@ -13,6 +13,19 @@ export const COMMAND_TOOLS = [
 /** The matchers that cover every tool of the list, each once. */
 export const COMMAND_MATCHERS: readonly string[] = [...new Set(COMMAND_TOOLS.map((tool) => tool.matcher))]
 
+/**
+ * Whether a text may stand in the matcher of a hook as one of its tools: a name, or a pattern of the letters of names and `*`. One that is no pattern by itself (`x**`)
+ * would keep the whole matcher from reaching a tool.
+ */
+export function isToolPattern(text: string): boolean {
+  if (!/^[\w.*-]+$/.test(text)) return false
+  try {
+    return new RegExp(text) instanceof RegExp
+  } catch {
+    return false
+  }
+}
+
 /** Whether the tool is one that is known to run a command line. */
 export const isCommandTool = (tool: unknown): boolean => COMMAND_TOOLS.some((one) => one.name === tool)
 

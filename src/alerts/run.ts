@@ -20,7 +20,8 @@ export type AlertOptions = {
 }
 
 /** Keeps only the fingerprints of notifications that exist now. A notification that arises again after being fixed is shown again. */
-function prune(keys: readonly string[], current: readonly Notice[]): readonly string[] {
+function prune(keys: readonly string[], current: readonly Notice[] | null): readonly string[] {
+  if (current === null) return [...new Set(keys)].toSorted()
   const live = new Set(current.map((notice) => notice.key))
   return [...new Set(keys)].filter((key) => live.has(key)).toSorted()
 }
@@ -44,7 +45,8 @@ function sendDesktop(p: Paths, owner: readonly Notice[], sent: readonly string[]
 
 type Sent = { readonly desktopKeys: readonly string[]; readonly liaisonKeys: readonly string[]; readonly ownerPushedAt: AlertState['ownerPushedAt'] }
 
-function nextState(advanced: AlertState, notices: readonly Notice[], sent: Sent): AlertState {
+/** `notices` are all that stand now; null when not all are known, and then no fingerprint is forgotten. */
+function nextState(advanced: AlertState, notices: readonly Notice[] | null, sent: Sent): AlertState {
   return {
     ...advanced,
     desktopSent: prune([...advanced.desktopSent, ...sent.desktopKeys], notices),
@@ -72,14 +74,17 @@ export function alertStep(p: Paths, config: Config, now: Date, options: AlertOpt
   if (!alertsOf(config).enabled || !tryLock(p.alertsLock)) return []
   try {
     const ctx = loadContext(p, config, now, options.sessions)
-    if (ctx.snapshot === null) return []
+    const hasBoard = ctx.snapshot !== null
     const base: AlertInput = { ...ctx, alerts: ctx.alerts ?? EMPTY_ALERT_STATE, dispatches: ctx.dispatches ?? [], isLeadAboveCarrying: isCarriedOnAbove(p.dir, config) }
-    const advanced = withSilent(ctx, base, advanceAlertState(base))
+    // With no board most findings cannot be told, so what was kept of them stays as it is, and only the hooks of the settings files are judged.
+    const seen = advanceAlertState(base)
+    const advanced = hasBoard ? withSilent(ctx, base, seen) : seen
     const input: AlertInput = { ...base, alerts: advanced }
     const activeKeys = new Set(lintAll({ ...ctx, alerts: advanced }).active.map((finding) => finding.key))
     const active = evaluateAlerts(input).owner.filter((notice) => activeKeys.has(notice.key))
     const shown = releaseDue(advanced, active, now)
-    const notices = applyThrottle([...active, ...idleLines(input)], shown, config, now)
+    const notices = applyThrottle([...active, ...(hasBoard ? idleLines(input) : [])], shown, config, now)
+    if (!hasBoard && notices.length === 0 && seen === base.alerts) return []
     const owner = notices.filter((notice) => notice.kind === 'owner')
     const isDesktop = alertsOf(config).isDesktopEnabled
     const pushed = isDesktop || options.isLiaison ? newlyPushed(owner, shown) : []
@@ -89,7 +94,7 @@ export function alertStep(p: Paths, config: Config, now: Date, options: AlertOpt
     const mergedOwner = mergeOwner(unsentOwner, config)
     const unsent = [...(mergedOwner === null ? [] : [mergedOwner]), ...unsentOthers]
     const liaisonKeys = options.isLiaison ? [...unsentOwner, ...unsentOthers].map((notice) => notice.key) : []
-    writeAlertState(p, nextState(shown, notices, { desktopKeys, liaisonKeys, ownerPushedAt: recordPushed(shown, pushed, config, now) }))
+    writeAlertState(p, nextState(shown, hasBoard ? notices : null, { desktopKeys, liaisonKeys, ownerPushedAt: recordPushed(shown, pushed, config, now) }))
     unsent.forEach((notice) => options.isLiaison && appendLine(p.events, JSON.stringify({ at: now.toISOString(), type: 'alert-liaison', key: notice.key, kind: notice.kind })))
     return options.isLiaison ? unsent : []
   } catch (error) {

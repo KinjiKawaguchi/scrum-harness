@@ -1,3 +1,4 @@
+import type { HookGap } from '../hooks-standing.ts'
 import type { SessionSignal } from '../team/types.ts'
 
 /** The name and pid looked up from the session records. name is null if not found. */
@@ -23,6 +24,18 @@ export type TurnError = {
  */
 export type WatchHookTimeout = { readonly path: string; readonly seconds: number | null; readonly sessions: readonly string[] | null }
 
+/**
+ * What a settings file of Claude Code says of the harness's hooks: what keeps them from running as an install wrote them, each `bin/scrum` of another checkout that they run from (and whether it is there),
+ * the hooks and plugins that are not the harness's, each by its event and a fingerprint, and the live sessions under the directory (null as in `WatchHookTimeout`).
+ */
+export type HookFile = {
+  readonly path: string
+  readonly sessions: readonly string[] | null
+  readonly gaps: readonly HookGap[]
+  readonly elsewhere: readonly { readonly bin: string; readonly isThere: boolean }[]
+  readonly others: readonly { readonly label: string; readonly print: string }[]
+}
+
 /** An agent session's name and activity. */
 export type SessionDirectory = {
   /** From session_id, looks up that session's name (the name shown in ListAgents) and pid */
@@ -40,4 +53,6 @@ export type SessionDirectory = {
   readonly hasMcpEntry?: (sessionId: string) => boolean | null
   /** The settings files, of the Claude Code directories the harness knows, that hold a `scrum watch` hook: its timeout there, and which sessions run under the directory. Absent when the adapter cannot tell */
   readonly watchHookTimeouts?: () => readonly WatchHookTimeout[]
+  /** What every settings file, of the Claude Code directories the harness knows, says of the harness's hooks; `tools` are the configured `hookTools`. Absent when the adapter cannot tell */
+  readonly hookFiles?: (tools: readonly string[]) => readonly HookFile[]
 }

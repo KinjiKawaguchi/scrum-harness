@@ -12,11 +12,13 @@ import { isRisingToUpperLead } from '../otherteams/rise.ts'
 import type { LeadToldRecord } from '../otherteams/tell.ts'
 import { evaluateOwnerUnanswered, type UnansweredMessage } from './owner-unanswered.ts'
 import { evaluateLeadSilent } from './silent.ts'
+import { guardNotices } from '../members/guard-hooks.ts'
 import { evaluateMainRed } from '../mainwatch/evaluate.ts'
 import { evaluateCapacity, type Capacity } from '../tickets/capacity.ts'
 import { evaluateTicketPrompts } from '../tickets/prompt-alert.ts'
 import type { TicketSession } from '../tickets/sessions.ts'
 import type { MainRecord } from '../mainwatch/record.ts'
+import type { HookFile } from '../ports/index.ts'
 import type { ReaderRecord } from '../readergate/record.ts'
 import type { AlertEvaluation, AlertState } from './types.ts'
 
@@ -41,6 +43,8 @@ export type AlertInput = {
   readonly leadTold?: LeadToldRecord | null
   /** Whether a lead above on this machine reads this team's findings and runs alerts, so that what the lead leaves unanswered is carried on from there */
   readonly isLeadAboveCarrying?: boolean
+  /** What the settings files of the team's Claude Code directories say of the harness's hooks, for the owner's notice of a guard that is not on */
+  readonly hookFiles?: readonly HookFile[]
   readonly config: Config
   readonly now: Date
 }
@@ -53,7 +57,10 @@ const NOTHING: AlertEvaluation = { findings: [], owner: [] }
  */
 export function evaluateAlerts(input: AlertInput): AlertEvaluation {
   const { snapshot, members, acks, dispatches, alerts, config, now } = input
-  if (!alertsOf(config).enabled || snapshot === null) return NOTHING
+  if (!alertsOf(config).enabled) return NOTHING
+  // The findings themselves are lint's (they stand without `alerts` too). They need no board: a guard that is not on is told while the board cannot be read.
+  const guard = guardNotices(input)
+  if (snapshot === null) return { findings: [], owner: guard }
   const stalls = evaluateEpicStalls(epicViews(snapshot, members, config), alerts.epics, config, now)
   const empties = evaluateEmpty(emptyChoices(snapshot, members, acks, dispatches, config, now), alerts.empty, config, now)
   const red = evaluateMainRed(input.mainChecks ?? null, config, now, input.readerGate)
@@ -61,5 +68,5 @@ export function evaluateAlerts(input: AlertInput): AlertEvaluation {
   const prompts = evaluateTicketPrompts(input.ticketSessions ?? [], config, now)
   const silent = evaluateLeadSilent(alerts.silent, config, now, isRisingToUpperLead(config, input.leadTold, input.isLeadAboveCarrying))
   const unanswered = evaluateOwnerUnanswered(input.talkUnanswered ?? [], config, now)
-  return { findings: [...stalls.findings, ...empties.findings, ...red.findings, ...capacity.findings, ...unanswered.findings, ...silent.findings], owner: [...stalls.owner, ...empties.owner, ...red.owner, ...capacity.owner, ...prompts.owner, ...unanswered.owner, ...silent.owner] }
+  return { findings: [...stalls.findings, ...empties.findings, ...red.findings, ...capacity.findings, ...unanswered.findings, ...silent.findings], owner: [...guard, ...stalls.owner, ...empties.owner, ...red.owner, ...capacity.owner, ...prompts.owner, ...unanswered.owner, ...silent.owner] }
 }
