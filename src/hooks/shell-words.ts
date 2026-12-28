@@ -1,7 +1,7 @@
 import { type Heredoc, readDelimiter, readHeredocs } from './here-documents.ts'
 import { backtickEnd, Reader, unescaped } from './line-reader.ts'
 import { BEFORE_A_COMMAND, endsBefore, endsInZsh, fromWith } from './loop-heads.ts'
-import { declares, isHead, WordsWithGroups } from './word-groups.ts'
+import { declares, isHead, isListOfLoop, withGroup, WordsWithGroups } from './word-groups.ts'
 import { ansiQuoted, dollarOfQuote, isBackslashKept, isJoinedAsZsh, readNextAt, settled } from './shell-escapes.ts'
 import { isArithmetic, isLongArithmetic, isUnclearIndex, runsCommands, isUnclearArithmetic, closesBeforeBrace, isUnclearComment, redirectOperator, skipContinued } from './shell-unclear.ts'
 import { addToList, closeList, nameOfList, type WordList } from './word-lists.ts'
@@ -51,6 +51,13 @@ const closesAtOnce = (source: string, from: number): boolean => {
   return blanks.test(source)
 }
 
+/** Whether nothing at all stands between a `(` and its `)`, from behind the `(`. zsh ends the word there; a blank between them is a part of the word, and the command goes on. */
+const isEmptyPair = (source: string, from: number): boolean => {
+  const joined = /(?:\\\n)*\)/y
+  joined.lastIndex = from
+  return joined.test(source)
+}
+
 function readCommandsAt(reader: Reader, nested: boolean): void {
   const { source } = reader
   let words: string[] = []
@@ -79,6 +86,8 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
   // The words of the command that the shell expands into other words, and whether the word being read is one.
   const expanding = new Set<number>()
   let isWordExpanding = false
+  /** The last group of the word being read: what stands in front of it, its text, and where it ends in the word. */
+  let grouped = null as { readonly front: string; readonly group: string; readonly end: number } | null
   const filled = new Set<number>()
   let isWordFilled = false
   // The `{` of the word being read that are in no quotes and have no `}` yet: such a `}` is a part of the word to both shells.
@@ -162,6 +171,7 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
     hasWord = false
     isWordQuoted = false
     isWordExpanding = false
+    grouped = null
     isWordFilled = false
     braces = 0
   }
@@ -178,6 +188,36 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
   const mayBeArithmetic = (): boolean => whole !== null || isAtCommand() || words.slice(-2).some((one) => ['coproc', 'function', 'time'].includes(one))
   /** Whether a parenthesis here starts a list that is given to a name (`a=(b c)`). */
   const isList = (): boolean => target === 'word' && !isWordQuoted && /^[A-Za-z_]\w*\+?=$/.test(word) && (isAtCommand() || declares(words))
+  /** Whether a parenthesis here opens a group in a word of the command: a choice of names, or a mark that says which files are meant. */
+  const opensGroup = (): boolean => target === 'word' && list === null && !isList() && !(isInTest && isSureTest) && !isEmptyPair(source, reader.index + 1) && (hasWord || words.some((one) => !BEFORE_A_COMMAND.has(one))) && (!isHead(words, quoted) || isListOfLoop(words))
+  /** Reads the group as a part of its word: the braces that make the same names stand for it, or a star where it says more. What the group itself runs is judged where the command ends at it. */
+  const readGroup = (): void => {
+    const { length } = reader.out
+    const from = reader.index + 1
+    reader.index = from
+    readCommands(reader, true)
+    reader.out.length = length
+    const group = source.slice(from, reader.index - 1)
+    const front = word
+    word = withGroup(front, group, false)
+    grouped = { front, group, end: word.length }
+    hasWord = true
+    isWordExpanding = true
+  }
+  /** Reads a `#` behind a group, in the same word: zsh repeats the group where nothing stands between the two, and what does may be nothing to it (empty quotes, a joined line, an empty value). */
+  const readRepetition = ({ front, group, end }: { readonly front: string; readonly group: string; readonly end: number }): void => {
+    reader.index += 1
+    // Folders that are repeated name any place, also one further up, which no word says.
+    if (/[/$`]/.test(group)) {
+      reader.isTooDeep = true
+      reader.index = source.length
+    }
+    seam()
+    const start = withGroup(front, group, true)
+    word = start + word.slice(end)
+    seams = seams.map((at) => (at < end ? at : at - end + start.length))
+    grouped = { front, group, end: start.length }
+  }
   /** The words of the command for the ones that go on behind a group, and what the command ends with where it is cut there. */
   const goOn = (isCut: boolean): Pick<SimpleCommand, 'goesOn'> => {
     if (goingOn !== null) {
@@ -607,6 +647,7 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
       readCommands(reader, true)
       reader.scope = outer
       word += '()'
+      grouped = { front: '', group: '/', end: word.length }
       hasWord = true
       isWordExpanding = true
       // A `#` that follows closely is a comment to one shell and a part of the word (or a glob operator) to another.
@@ -614,6 +655,8 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
         reader.isTooDeep = true
         reader.index = source.length
       }
+    } else if (c === '(' && opensGroup() && isJoinedAsZsh('group')) {
+      readGroup()
     } else if (c === '(' || c === ';' || c === '|' || (c === '&' && !isAmpersandRedirect)) {
       const name = c === '(' && list === null ? nameOfList(word) : undefined
       // A parenthesis after a word of a command is a pattern of zsh or a process substitution: the words of the command go on behind it, where they are not read.
@@ -710,6 +753,8 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
       }
     } else if (c === '{' || c === '}') {
       readBrace(c)
+    } else if (c === '#' && grouped !== null && !word.endsWith('$')) {
+      readRepetition(grouped)
     } else {
       word += c
       hasWord = true
