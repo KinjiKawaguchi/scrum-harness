@@ -3,12 +3,28 @@
 # to avoid starting node on every tool call, dispatch here by the session's role (the record that src/team/identity.ts
 # writes to ~/.claude/scrum/identity/<session_id>.json).
 #   Outside the team: do nothing
-#   Member: only write the turn-boundary heartbeat in the background. Do nothing on tool calls, except one that opens a pull request. While a message of the owner is queued
-#         (talk/queued), a tool call, a prompt and a start run node in the foreground, which prints the message into the session's context. Start node only when dispatch is enabled,
+#   Member: only write the turn-boundary heartbeat in the background, except that a start runs node in the foreground (it prints the member's own items into the session's context). Do nothing on tool calls, except one that opens a pull request. While a message of the owner is queued
+#         (talk/queued), a tool call and a prompt run node in the foreground, which prints the message into the session's context. Start node only when dispatch is enabled,
 #         for the Stop and SessionStart watch (waiting for the moment the next work is handed over once the member is free)
 #   Liaison: start node only when alerts is enabled, for the Stop and SessionStart watch (waiting for the notification text that stall detection decided).
 #         Do nothing on other hooks
 #   TechLead: start node only after board-related commands and when the watch process has placed a marker (notify/pending), or a message of the owner is queued (talk/queued)
+# Whole seconds by a clock that takes no process: the uptime of the machine where it can be read (Linux), else the count of the shell (bash).
+read_seconds() {
+  seconds=
+  [ -r /proc/uptime ] && read -r seconds _ </proc/uptime && seconds=${seconds%.*}
+  seconds=${seconds:-${SECONDS:-0}}
+}
+# A PreToolUse call has its time from here, before anything is read. One that ends before it is decided, by a signal or by a process that cannot be started, ends with
+# the code that refuses it.
+is_decided=
+case ${2:-${1:-}} in
+  PreToolUse)
+    trap '[ -n "$is_decided" ] || exit 2' EXIT
+    trap 'exit 2' INT TERM HUP USR1 USR2
+    read_seconds
+    since=$seconds ;;
+esac
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 STATE=${SCRUM_STATE_DIR:-$HOME/.claude/scrum}
 CLI="$DIR/src/cli.ts"
@@ -121,8 +137,10 @@ if [ "$1" != hook ] && [ "$1" != watch ] && [ "$1" != statusline ]; then
   exec node --no-warnings "$CLI" "$@"
 fi
 
-# The time a PreToolUse call has begins here, before anything is read: the wait for node is counted from this moment, not from when node is started.
-case ${2:-$1} in PreToolUse) started=$(date +%s) ;; esac
+# The time of day, for the sentence of a refusal. It is read before the time of the call runs short, and left empty where it cannot be read.
+clock=
+case ${2:-$1} in PreToolUse) clock=$(date '+%H %M %S') ;; esac
+case $clock in [0-9][0-9]' '[0-9][0-9]' '[0-9][0-9]) ;; *) clock= ;; esac
 input=$(cat)
 event=${2:-$1}
 
@@ -151,16 +169,36 @@ talk_queued() { [ -e "$STATE/talk/queued" ] && [ -n "$(find "$STATE/talk/queued"
 # an agent from while the owner's messages are on: the runtime command and socket, a command of the agency CLI that signs, the harness's configuration, and its
 # message store. Node decides; this only keeps it from starting for the calls that have nothing to do with them.
 # The pattern is loose on purpose (a tab, a quote or a `$(...)` in a command all reach node, which reads the command as it is meant) and is only used while the
-# owner's messages are on (line 7 of shell-patterns).
-SELF_GUARD_PATTERN='shell-patterns|\.claude|scrum|runtime|\.so|decide|device-(add|remove)|root-(rotate|recover)|config\.json|/talk|talk/(messages|inbox|agent-messages|agent-inbox|definitions|awaiting|feed|queued)|SCRUM_STATE_DIR|(^|[^a-zA-Z])ln([^a-zA-Z]|$)'
+# team keeps its agents from them (line 7 of shell-patterns). In any case, since the folders of a Mac are found by a name in any case.
+SELF_GUARD_PATTERN='shell-patterns|\.claude|scrum|runtime|\.so|decide|device-(add|remove)|root-(rotate|recover)|config\.json|/talk|talk/(messages|inbox|agent-messages|agent-inbox|definitions|awaiting|feed|queued)|SCRUM_STATE_DIR|(^|[^a-zA-Z])(g?ln|link)([^a-zA-Z]|$)'
 # What can write a word of a command so that the patterns above do not see it, and node reads as it is meant: a variable or a substitution (`$`, a backtick), a quote or a
 # backslash inside a word, a glob or a brace. The command is not read here: a text cannot be out-read against the shell, so a command with any of them is asked, whatever
 # its words are. The quote and backslash are looked at in the JSON the hook is given, where a real backslash is `\\` and a real double quote is `\"`; `\n` and the like are not.
 HIDING_QUOTE='(^|[^\\])[A-Za-z0-9_./=:@%+,-](['\'']|\\")([A-Za-z0-9_./=:@%+,-]|['\'']|\\"|\\\\)|(['\'']['\'']|\\"\\")[A-Za-z0-9_./=:@%+,-]'
+# What can run a line that it is handed, or a file: a shell, `source` and `.`, a program that is put in front of another or starts a shell, one that types into a window, an editor, an
+# interpreter, a variable set for a program, an option that names a program, and what makes a shell read words otherwise. The guard refuses a line of these that it cannot read to every session of
+# the team, so node is asked about them whether or not the owner's messages are on. Only the names are looked for, in any case and in any place; node tells what they are.
+# (test/hook-entry-lines.test.ts holds this to the lists of the guard.)
+RUNS_LINES='(^|[^A-Za-z0-9_]|\\[nrt])((ba|z|da|k|c|tc|fi|rba|a|mk|rz)?sh|source|eval|exec(dir)?|ok(dir)?|fd(find)?|command|builtin|coproc|alias|autoload|trap|env|g?xargs|sudo|doas|pkexec|su|runuser|newgrp|sg|login|nice|timeout|nohup|time|stdbuf|setsid|flock|chrt|taskset|ionice|unbuffer|(g|gnu|u)?chroot|nsenter|unshare|setpriv|setarch|runcon|cpulimit|chpst|eatmydata|catchsegv|busybox|toybox|coreutils|setuidgid|envuidgid|envdir|pgrphack|setlock|softlimit|proot|bwrap|ssh|slogin|rsh|mosh|autossh|sshpass|caffeinate|arch|strace|fakeroot|systemd-run|dotenv|env-cmd|cmake|watch|entr|expect|ed|gdb|lldb|(env_)?parallel|parset|sem|at|batch|crontab|script|screen|tmux|tmate|byobu|psmux|zellij|wezterm|kitty|kitten|xdotool|ydotool|wtype|cliclick|ttyecho|dtach|dotool|emacs|n?vim?|ex|mvim|neovide|kak|subl|sublime_text|osascript|python|node(js)?|ruby|perl|php|deno|bun|lua|rscript|[gmn]?awk|docker|podman|kubectl|nix|poetry|pipenv|npx|pnp?x|uvx|dlx|mise|npm([^A-Za-z0-9_].*)?([^A-Za-z0-9_-]|\\[nrt])(x|exe|explor?e?|-(-call|[A-Za-z]*c)))[0-9.]*([^A-Za-z0-9_]|$)|(^|[^A-Za-z0-9_./~-]|\\[nrt])\.(( |\\t)+([^ |;)\\]|\\[^nrt])|[^A-Za-z0-9_./ |;)\\-]|\\[^nrt])|(^|[^A-Za-z0-9_.-]|\\[nrt])[A-Za-z_][A-Za-z0-9_]*[+]?=|--(pre|template|exec-path|compress-program|use-compress-program|to-command|checkpoint-action|rsh)([^a-z]|$)|git +-c|(^|[^A-Za-z0-9_./-]|\\[nrt])=[A-Za-z.]|[<>=][(]|[()|&>][0-9 ]*#|\\r|>[>&]*[!|]|>>&|<&[!|]|[A-Za-z0-9_./~-][(][^ )]*(e[^ )A-Za-z0-9]|[+.])'
+# What writes files that the line does not name: a tool that unpacks an archive or applies a patch, a module of python that does, a command of git that puts files in a worktree, and a download of gh or wget. The guard judges
+# such a line by the folder it writes in, which need not have a word of the harness either, so node is asked about them while the team keeps its agents from the harness's files (line 7 of shell-patterns).
+# (test/hook-entry-lines.test.ts holds this to the lists of the guard.)
+WRITES_UNNAMED='(^|[^A-Za-z0-9_.-]|\\[nrt])((bsd|g|gnu|gpg|p|s)?tar|(bsd)?unzip|(bsd|g)?cpio|7z[zar]?|(un)?rar|g?patch|y?aa|pax|jar|ar|unar|xar|cabextract|unsquashfs|uudecode|ditto|pkgutil|wget|aria2c|axel|yt-dlp|lwp-download|git([^A-Za-z0-9_].*)?([^A-Za-z0-9_-]|\\[nrt])(apply|am|checkout|cherry-pick|clean|merge|pull|read-tree|rebase|reset|restore|revert|stash|switch)|gh([^A-Za-z0-9_].*)?([^A-Za-z0-9_-]|\\[nrt])download)[0-9.]*([^A-Za-z0-9_]|$)|(^|[^A-Za-z0-9_.-]|\\[nrt])(xhs?|https?)([^A-Za-z0-9_:./-]|$)|(zip|tar)file|core\.worktree'
+# What takes a folder away with all that is in it, by a name that need not have a word of the harness: a tool that removes, moves, empties or closes folders. Node is asked about it like about what
+# writes files that the line does not name. (test/hook-entry-lines.test.ts holds this to the list of the guard.)
+TAKES_FOLDERS='(^|[^A-Za-z0-9_.-]|\\[nrt])(g?(rm|mv|chmod|chown|chgrp)|srm|trash(-put)?|rmtrash|gio|chflags|setfacl|(r|open)?rsync|zip|chattr|rclone|g?ln|link|(p|perl-)?rename)([^A-Za-z0-9_]|$)|-delete|install([^A-Za-z0-9_].*)?([^A-Za-z0-9_-]|\\[nrt])-([A-Za-z]*d|-dir)|worktree([^A-Za-z0-9_].*)?([^A-Za-z0-9_-]|\\[nrt])remove'
+# What hands files of this machine to another one or to a container, or fetches them from there: a line of these can take or write a whole folder by a name that has no word of the harness, so node is
+# asked about them like about what writes files that a line does not name. (test/hook-entry-lines.test.ts holds this to the table of the guard.)
+HANDS_OVER='(^|[^A-Za-z0-9_.-]|\\[nrt])(docker-compose|podman-compose|nerdctl|nerdctl\.lima|buildah|finch|container|lima|oc|limactl|colima|multipass|orb|orbctl|vagrant|singularity|apptainer|act|devcontainer|tart|buildctl|pack|nixpacks|aws|gsutil|gcloud|az|azcopy|rclone|s3cmd|s5cmd|mc|helm|fly|flyctl|railway|vercel|netlify|wrangler|surge|serve|http-server|croc|wormhole|mutagen|restic|borg|adb|sftp|t?ftp|tnftp|lftp|smbclient|mount|lxc|pax|xar|mksquashfs|xorriso|hdiutil)([^A-Za-z0-9_]|$)'
 # Whether a PreToolUse call is asked of node. Node is asked when the call can have something to do with a guard (the patterns), or when what the call says could be
-# hiding it, and whenever what this decides by cannot be trusted: a file of patterns that is missing, unreadable, a link, not this user's, not whole, or one of the
+# hiding it, about every call when the team keeps its agents from a folder of keys (line 8 of shell-patterns is anything but 0: a line can reach a folder without a word
+# that says so), and whenever what this decides by cannot be trusted: a file of patterns that is missing, unreadable, a link, not this user's, not whole, or one of the
 # folders it is read through (the state directory and the ones above it, down from the home) a link or not this user's. When it cannot be told, node is asked.
+# A long call is asked about as it is, with none of it looked at here: the checks below take longer the longer the call is, and a check that has not ended within the time
+# of a hook stops nothing. Node refuses a command line that is too long to be read.
+MOST_LOOKED_AT=10000
 pre_asks_node() {
+  [ "${#input}" -le "$MOST_LOOKED_AT" ] || return 0
   patterns="$STATE/cache/shell-patterns"
   [ -f "$patterns" ] && [ -r "$patterns" ] || return 0
   set -- "$patterns" "$STATE/cache" "$STATE"
@@ -172,59 +210,132 @@ pre_asks_node() {
     done
   fi
   [ -z "$(find "$@" -maxdepth 0 \( -type l -o ! -user "$(id -u)" \) 2>/dev/null)" ] || return 0
-  { IFS= read -r _post; IFS= read -r pre; IFS= read -r _l3; IFS= read -r _l4; IFS= read -r _l5; IFS= read -r _l6; IFS= read -r selfline; } <"$patterns"
+  { IFS= read -r _post; IFS= read -r pre; IFS= read -r _l3; IFS= read -r _l4; IFS= read -r _l5; IFS= read -r _l6; IFS= read -r selfline; IFS= read -r keysline; } <"$patterns"
   selfline=${selfline#"${selfline%%[![:space:]]*}"}
   selfline=${selfline%"${selfline##*[![:space:]]}"}
   [ -n "$pre" ] || return 0
   case $selfline in 1 | 0) ;; *) return 0 ;; esac
+  [ "$keysline" = 0 ] || return 0
   printf '%s' "$input" | grep -Eq "$pre" && return 0
-  [ "$selfline" = 1 ] && printf '%s' "$input" | grep -Eq "$SELF_GUARD_PATTERN" && return 0
+  [ "$selfline" = 1 ] && printf '%s' "$input" | grep -Eiq "$SELF_GUARD_PATTERN" && return 0
   case $input in *'\u'[0-9a-fA-F]*) return 0 ;; esac
   case $input in
+    # Which of two is the command of the call is not told here.
+    *'"command"'*'"command"'*) return 0 ;;
     *'"command"'*)
       command=$(printf '%s' "$input" | sed -nE 's/.*"command" *: *"(([^"\\]|\\.)*)".*/\1/p' | head -n 1)
       [ -n "$command" ] || return 0
       case $command in *'$'* | *'`'* | *'\\'* | *'*'* | *'?'* | *'['* | *'{'*) return 0 ;; esac
       printf '%s' "$command" | grep -Eq "$HIDING_QUOTE" && return 0
+      lines=$RUNS_LINES
+      [ "$selfline" = 1 ] && lines="$lines|$WRITES_UNNAMED|$TAKES_FOLDERS|$HANDS_OVER"
+      # A grep that fails is no answer.
+      printf '%s' "$command" | grep -Eiq "$lines"
+      [ "$?" = 1 ] || return 0
       ;;
   esac
   return 1
 }
 # A call that node is asked about is answered within the time a hook has (10 seconds): node is waited for up to SCRUM_PRE_WAIT_SECONDS (7 by default, and at most 7; a
-# value that is not a whole number of seconds from 1 to 7 is 7), counted by the clock from the start of the call and looked at before every step, and by the steps too, so that
-# neither a machine whose steps take long nor a clock that is set back stretches it. When node has not answered by then it is stopped, and a call is refused when node ends
-# with anything but its two answers (0 and 2). A refusal here is the exit code 2 with a sentence on the error output, which stops the call whatever was written on the output
-# before it: a guard that answers late, or fails, is no answer, and a call must never go through for want of one. Node is given its input through a pipe and says what it
-# says to the call's own output: nothing is written to disk for it.
-NO_ANSWER='scrum-harness: the guard did not answer. The machine may only be busy: try the command again.'
+# value that is not a whole number of seconds from 1 to 7 is 7), counted from the start of the call by a clock that takes no process. This shell waits for the watcher,
+# which sleeps through what is left of that time; node's answer stops the watcher. So the wait ends when the watcher ends, however it ends, and only an answer that
+# ended it counts: with none, the call is refused at once, and nothing is started for that. A call is refused as well when node ends with anything but its two answers
+# (0 and 2). A refusal here is the exit code 2 with a sentence on the error output, which stops the call whatever was written on the output before it: a guard that
+# answers late, or fails, is no answer, and a call must never go through for want of one. Node is given its input through a pipe and says what it says to the call's
+# own output: nothing is written to disk for it.
+# The time of day in the sentence is reckoned from the clock read at the start of the call, two to three minutes on. It is spread so that sessions that were refused
+# together do not all try again at once.
+say_unanswered() {
+  if [ -z "$clock" ]; then
+    printf 'scrum-harness: the guard did not answer. Wait three minutes, then try the command once.\n' >&2
+    return
+  fi
+  set -- $clock
+  at=$(((${1#0} * 3600 + ${2#0} * 60 + ${3#0} + limit + 120 + $$ % 60) % 86400))
+  printf 'scrum-harness: the guard did not answer. Wait until %02d:%02d:%02d, then try the command once.\n' $((at / 3600)) $((at / 60 % 60)) $((at % 60)) >&2
+}
+# Refuses first, then stops what is still running.
+give_up() {
+  trap '' USR2
+  say_unanswered
+  [ -z "$job" ] || kill "$job" 2>/dev/null
+  [ -z "$watcher" ] || kill "$watcher" 2>/dev/null
+}
+# Asks node, in a process of its own, and tells this shell when node has ended. A TERM stops node with it, also one that arrives before node has started.
+# A SIGKILL to this shell alone cannot be passed on: node then goes on until it ends by itself, and the call is refused.
+ask_node() {
+  node_pid=
+  is_stopped=
+  trap 'is_stopped=1; [ -z "$node_pid" ] || kill "$node_pid" 2>/dev/null' TERM
+  printf '%s' "$input" | node --no-warnings "$CLI" "$@" &
+  node_pid=$!
+  [ -z "$is_stopped" ] || kill "$node_pid" 2>/dev/null
+  wait "$node_pid"
+  code=$?
+  node_pid=
+  [ -n "$is_stopped" ] || kill -USR2 $$ 2>/dev/null
+  exit "$code"
+}
+stop_watching() {
+  kill "$nap" 2>/dev/null
+  exit 3
+}
+# Sleeps through what is left of the time, then stops the asking of node ($1), also where this shell is gone. It ends with 0 only when its time is over, or when it
+# could not sleep. A TERM ends it and its sleep, also one that arrives before the sleep has started.
+watch_over() {
+  nap=
+  is_stopped=
+  trap 'is_stopped=1; [ -z "$nap" ] || stop_watching' TERM
+  sleep "$((left - 1)).5" &
+  nap=$!
+  [ -z "$is_stopped" ] || stop_watching
+  wait "$nap"
+  kill "$1" 2>/dev/null
+  exit 0
+}
 run_bounded() {
   limit=${SCRUM_PRE_WAIT_SECONDS:-7}
   case $limit in '' | *[!0-9]*) limit=7 ;; esac
   { [ "$limit" -ge 1 ] && [ "$limit" -le 7 ]; } 2>/dev/null || limit=7
-  : "${started:=$(date +%s)}"
-  printf '%s' "$input" | node --no-warnings "$CLI" "$@" &
-  pid=$!
-  steps=0
-  while kill -0 "$pid" 2>/dev/null; do
-    if [ "$steps" -ge $((limit * 10)) ] || [ $(($(date +%s) - started)) -ge "$limit" ]; then
-      kill "$pid" 2>/dev/null
-      printf '%s\n' "$NO_ANSWER" >&2
-      return 2
-    fi
-    sleep 0.1
-    steps=$((steps + 1))
-  done
-  wait "$pid"
-  code=$?
-  case $code in 0 | 2) return "$code" ;; esac
-  printf '%s\n' "$NO_ANSWER" >&2
+  read_seconds
+  left=$((limit - (seconds - since)))
+  # A clock that was set back gives no more time than the limit.
+  [ "$left" -le "$limit" ] || left=$limit
+  job=
+  watcher=
+  is_answered=
+  [ "$left" -ge 1 ] || { give_up; return 2; }
+  trap 'is_answered=1; [ -z "$watcher" ] || kill "$watcher" 2>/dev/null' USR2
+  trap 'give_up; exit 2' INT TERM HUP USR1
+  ask_node "$@" &
+  job=$!
+  # The watcher holds none of the call's input and output, so that the call ends when this shell does.
+  watch_over "$job" >/dev/null 2>&1 </dev/null &
+  watcher=$!
+  # The answer may have come before the watcher was there to be stopped.
+  [ -z "$is_answered" ] || kill "$watcher" 2>/dev/null
+  wait "$watcher"
+  waited=$?
+  trap '' USR2
+  if [ -n "$is_answered" ] && [ "$waited" -ne 0 ]; then
+    # What told of the answer ends by itself. A signal from elsewhere told of none: node is stopped then, and that is no answer.
+    kill "$job" 2>/dev/null
+    wait "$job"
+    code=$?
+    case $code in 0 | 2) return "$code" ;; esac
+    job=
+  fi
+  give_up
   return 2
 }
 if [ "$event" = PreToolUse ]; then
   if pre_asks_node; then
     run_bounded "$@"
-    exit $?
+    code=$?
+    is_decided=1
+    exit "$code"
   fi
+  is_decided=1
   exit 0
 fi
 
@@ -297,6 +408,33 @@ case "$role" in
     ;;
 esac
 
+# The calls that may change the session's timeline (launch.mcp.timeline, line 9 of shell-patterns). Node is run in the foreground, so that a change has its `seq`
+# before the hook returns (src/timeline/); it prints nothing. The shell picks the calls with its builtins, so that an ordinary one starts no process. A tool call
+# is asked about when its tool keeps the task list or starts or ends a background run, and any call while the session waits or its turn has ended (`.rest`); the
+# other events only once the session has said something (`.json`).
+note_timeline() {
+  [ -r "$STATE/cache/shell-patterns" ] || return 0
+  { IFS= read -r _l1; IFS= read -r _l2; IFS= read -r _l3; IFS= read -r _l4; IFS= read -r _l5; IFS= read -r _l6; IFS= read -r _l7; IFS= read -r _l8; IFS= read -r timeline; } <"$STATE/cache/shell-patterns"
+  [ "$timeline" = 1 ] || return 0
+  session=${input#*\"session_id\":}
+  session=${session#*\"}
+  kept=${SCRUM_DROP_DIR:-$STATE/cache}/timeline/${session%%\"*}
+  if [ "$event" = PostToolUse ]; then
+    case $input in
+      *'"tool_name":'*'"TaskCreate"'* | *'"tool_name":'*'"TaskUpdate"'* | *'"tool_name":'*'"Agent"'* | *'"tool_name":'*'"SubagentHandback"'* | *'"backgroundTaskId"'*) ;;
+      *) [ -e "$kept.rest" ] || return 0 ;;
+    esac
+  else
+    [ -e "$kept.json" ] || return 0
+  fi
+  printf '%s' "$input" | node --no-warnings "$CLI" timeline "$event" >/dev/null 2>&1
+  return 0
+}
+case "$role:$event" in
+  none:* | liaison:*) ;;
+  *:PostToolUse | *:UserPromptSubmit | *:Stop | *:SessionStart | *:SessionEnd | *:Notification) note_timeline ;;
+esac
+
 case "$role" in
   none)
     exit 0
@@ -322,7 +460,12 @@ case "$role" in
         fi
         exit 0
         ;;
-      UserPromptSubmit | SessionStart)
+      SessionStart)
+        # In the foreground: what node prints (the items the board has assigned to this member) is what the session reads at its start
+        run "$@"
+        exit 0
+        ;;
+      UserPromptSubmit)
         if talk_queued; then run "$@"; exit 0; fi
         run_detached "$@"
         exit 0

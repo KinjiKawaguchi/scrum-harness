@@ -5,7 +5,8 @@ import type { Config } from '../src/config.ts'
 import type { MemberState } from '../src/team/types.ts'
 import { config, issue, NOW } from './helpers.ts'
 
-export const alerts: AlertsConfig = { enabled: true, liaison: 'Liaison', epicStallMinutes: 60, emptyEscalateMinutes: 30, isDesktopEnabled: true, parkedLabels: ['epic:parked'], epicPushMinutes: 24 * 60, emptyPushMinutes: 60 }
+/** The lead's silence is set so far off that these tests, which let hours pass on one board, are about the other rules. */
+export const alerts: AlertsConfig = { enabled: true, liaison: 'Liaison', epicStallMinutes: 60, emptyEscalateMinutes: 30, isDesktopEnabled: true, parkedLabels: ['epic:parked'], epicPushMinutes: 24 * 60, emptyPushMinutes: 60, leadSilentMinutes: 1_000_000 }
 
 /** A config with both alerts and dispatch enabled. */
 export const enabled: Config = {

@@ -1,7 +1,8 @@
 import { talkOf } from '../agency-runtime/config.ts'
-import { offersWorkOps } from '../agency-runtime/work-ops.ts'
+import { keepsAgentsOut } from '../agency-runtime/work-ops.ts'
 import { checkGuard } from '../board/commands.ts'
 import { loadSnapshot } from '../board/snapshot.ts'
+import { commandOfCall, hasUnreadCommand, isCommandTool } from '../command-tools.ts'
 import type { Config } from '../config.ts'
 import type { Ports, ToolCall } from '../ports/index.ts'
 import { logError, type Paths } from '../store.ts'
@@ -13,7 +14,7 @@ import { captureReply } from '../talk/reply.ts'
 import { talkWithFor } from '../talk/target.ts'
 import { baseName } from '../usage/attribution.ts'
 import { openedPullRequest, recordPrAuthor } from '../team/pr-authors.ts'
-import { roleOf, type Identity } from '../team/identity.ts'
+import { roleOf, type Identity, type Role } from '../team/identity.ts'
 import type { ActivityState } from '../team/types.ts'
 import { askingSentence, chatAskReason } from './ask-owner.ts'
 import { keyScopeOf, noticeKeyScopeOf, projectHookFilesOf } from '../tickets/key-scope.ts'
@@ -25,8 +26,13 @@ import { isAuthRefusal, noteAuthRefusal } from '../team/auth-refusal.ts'
 import { noteShellRun } from '../team/shell-wait.ts'
 import { isUnreadable } from './command-reach.ts'
 import { MOST_COMMAND_CHARACTERS } from './shell-words.ts'
-import { selfGuardReason } from './self-guard.ts'
+import { inTime } from './judging-time.ts'
+import { selfGuardReason, TOO_LONG } from './self-guard.ts'
 import { takeNotices } from '../notices/mailbox.ts'
+import { takeTaken, takenDirOf } from '../notices/task-taken.ts'
+import { readReaderRecord } from '../readergate/record.ts'
+import { isReader } from '../readergate/rules.ts'
+import { owedReviewsText, ownItemsText } from './own-work.ts'
 import { prOwnerReason } from './pr-owner-guard.ts'
 import { hasStopMeasure, noteStopMeasure } from './stop-measure.ts'
 import { techleadAfterTool, techleadDiff, techleadSessionStart, techleadStop } from './techlead.ts'
@@ -73,13 +79,7 @@ function heartbeatState(event: string, input: HookInput): ActivityState | null {
   return HEARTBEAT[event] ?? null
 }
 
-function bashCommand(input: HookInput): string | null {
-  if (input.tool_name !== 'Bash') return null
-  const command = (input.tool_input as { command?: unknown } | undefined)?.command
-  return typeof command === 'string' ? command : null
-}
-
-/** The tool call a hook was given, of any tool (a Bash command or an MCP tool). Null when the input does not name a tool. */
+/** The tool call a hook was given, of any tool (one that runs a command line or an MCP tool). Null when the input does not name a tool. */
 function toolCall(input: HookInput): ToolCall | null {
   if (typeof input.tool_name !== 'string' || input.tool_name === '') return null
   const raw = input.tool_input
@@ -100,11 +100,11 @@ function selfGuard(input: HookInput, deps: HookDeps): HookResult | null {
   if (identity === null) return null
   const ticketSession = config.launch?.ticket === undefined ? undefined : readTicketSessions(deps.p.ticketSessions).find((one) => one.name === identity.name)
   const isTicketSession = ticketSession !== undefined
-  const isTeamAgent = roleOf(identity.name, config) !== null || isTicketSession
+  const isTeamAgent = roleOf(identity.name, config) !== null || isTicketSession || config.guardedNames?.includes(identity.name) === true
   // A ticket session is kept from the harness's store whether or not the owner's messages are on: the store holds the records the harness starts sessions by.
   const isStoreGuarded = ((talkOf(config) !== null || config.mergeNotice !== undefined) && isTeamAgent) || isTicketSession
   // The runtime's ops that change the team's work trust their caller as the node, so no agent of the team calls the runtime by hand while one is offered, messages or not.
-  const isRuntimeGuarded = isStoreGuarded || (isTeamAgent && offersWorkOps(config, deps.ports))
+  const isRuntimeGuarded = isStoreGuarded || (isTeamAgent && keepsAgentsOut(config, deps.ports))
   if (!isRuntimeGuarded && !isTicketSession) return null
   const keys = isTicketSession ? keyScopeOf(config) : isStoreGuarded ? noticeKeyScopeOf(config) : null
   const project = ticketSession === undefined ? undefined : { root: ticketSession.worktree, files: projectHookFilesOf(ticketSession.worktree) }
@@ -117,10 +117,10 @@ function selfGuard(input: HookInput, deps: HookDeps): HookResult | null {
  * that sees only the part that was read would let the rest through, and so would every guard added later.
  */
 function unreadableLine(input: HookInput, deps: HookDeps): HookResult | null {
-  const command = bashCommand(input)
+  const command = commandOfCall(input)
   if (deps.identity === null || command === null) return null
-  if (command.length > MOST_COMMAND_CHARACTERS) return deny(`it is a command line too long to be read in the time a hook has (over ${MOST_COMMAND_CHARACTERS} characters): put the commands in a script file, or write a file with the Write tool`)
-  return isUnreadable(command) ? deny('it is a command line that the guard cannot read: write the command itself in the string, or put it in a script file (a string in single quotes is read as it is written)') : null
+  if (command.length > MOST_COMMAND_CHARACTERS) return deny(`it is a command line too long to be read in the time a hook has (over ${MOST_COMMAND_CHARACTERS} characters): put the commands in a script file, or put the text in a file with the Write tool, and run a short line that takes it from there`)
+  return isUnreadable(command) ? deny('it is a command line that the guard cannot read: write the command itself in the string, or put it in a script file (a string in single quotes is read as it is written; a parameter is written as ${name}, with no space after the brace, since bash 5.3 runs what stands there; where xargs or find puts its input in place of a mark, pass it as an argument: sh -c \'echo "$1"\' _ {})') : null
 }
 
 /** The ticket session this hook runs in, by its name, when the team makes ticket sessions and the record is there. */
@@ -138,7 +138,13 @@ function isTeamSession(deps: HookDeps): boolean {
   return config.launch?.ticket !== undefined && readTicketSessions(deps.p.ticketSessions).some((one) => one.name === identity.name)
 }
 
+/** Every step of the guard shares one deadline, so that a call is answered with a reason before the time of the hook is over (see judging-time.ts). */
 function guard(input: HookInput, deps: HookDeps): HookResult {
+  return inTime(() => guardInTime(input, deps), () => deny(TOO_LONG))
+}
+
+function guardInTime(input: HookInput, deps: HookDeps): HookResult {
+  if (deps.identity !== null && hasUnreadCommand(input)) return deny('its command is not a string, so the guard cannot read it: give the command as one string')
   const unreadable = unreadableLine(input, deps)
   if (unreadable !== null) return unreadable
   const own = selfGuard(input, deps)
@@ -147,11 +153,12 @@ function guard(input: HookInput, deps: HookDeps): HookResult {
   if (ownerLine !== null) return deny(ownerLine)
   const call = toolCall(input)
   const snapshot = loadSnapshot(deps.p)
-  const unestimated = pointsGateReason(bashCommand(input) ?? '', ticketSessionOf(deps), snapshot, deps.config)
+  const command = commandOfCall(input) ?? ''
+  const unestimated = pointsGateReason(command, ticketSessionOf(deps), snapshot, deps.config)
   if (unestimated !== null) return deny(unestimated)
   if (call === null || snapshot === null) return NOTHING
-  // The escape `SCRUM_GUARD=off` is a word in a Bash command; no other tool has one.
-  const reason = checkGuard(snapshot, deps.ports.actions.actionsOf(call), deps.config, bashCommand(input) ?? '')
+  // The escape `SCRUM_GUARD=off` is a word in the command line of a tool that is known to run one; no other tool has it.
+  const reason = checkGuard(snapshot, deps.ports.actions.actionsOf(call), deps.config, isCommandTool(input.tool_name) ? command : '')
   if (reason === null) return NOTHING
   return {
     exitCode: 0,
@@ -235,6 +242,23 @@ function withMessages(result: HookResult, event: string, identity: Identity, dep
 }
 
 /**
+ * Puts the notices of a task that was taken (agency#5607) into the context of the session they are for: the holder, the new holder and the lead, members or ticket
+ * sessions. No section of the configuration is needed. Never fails the hook.
+ */
+function withTaskNotices(result: HookResult, event: string, identity: Identity, deps: HookDeps): HookResult {
+  if (!DELIVERS_ON.has(event)) return result
+  try {
+    const frame = takeTaken(takenDirOf(deps.p.dir), baseName(identity.name), deps.now)
+    if (frame === null) return result
+    const before = contextOf(result)
+    return inject(event, before === '' ? frame : `${before}\n\n${frame}`)
+  } catch (error) {
+    logError(deps.p, 'task notice delivery', error)
+    return result
+  }
+}
+
+/**
  * Puts the notices that wait for this session's member (a pull request of its own that lost the handoff label) into the context it reads, in the fixed frame the mailbox builds.
  * It is for a member of the team only, and only when the team has a `mergeNotice` section. Never fails the hook.
  */
@@ -249,6 +273,31 @@ function withNotices(result: HookResult, event: string, identity: Identity, deps
   } catch (error) {
     logError(deps.p, 'notice delivery', error)
     return result
+  }
+}
+
+/**
+ * When a session starts, puts what is its own into the context it reads: the items the board has assigned to a member of the team, and the pull requests that wait for the PASS of a
+ * reader (`readerGate.readers`). The team's findings are the lead's and are not given here. Not for a session of a team's operating-system user, whose stores are closed to it. Never fails the hook.
+ */
+function withOwnWork(result: HookResult, event: string, identity: Identity, role: Role | null, deps: HookDeps): HookResult {
+  if (event !== 'SessionStart' || deps.p.isDropUser) return result
+  const name = baseName(identity.name)
+  const parts = [
+    role === 'member' ? textOrNothing('own items', deps, () => ownItemsText(loadSnapshot(deps.p), deps.config, name)) : '',
+    isReader(deps.config, name) ? textOrNothing('owed reviews', deps, () => owedReviewsText(readReaderRecord(deps.p.readerGate))) : '',
+  ].filter((text) => text !== '')
+  if (parts.length === 0) return result
+  return inject(event, [contextOf(result), ...parts].filter((text) => text !== '').join('\n\n'))
+}
+
+/** One text of the start, or nothing when making it fails (the failure is logged): a record that is broken costs its own text and none of the others. */
+function textOrNothing(what: string, deps: HookDeps, make: () => string): string {
+  try {
+    return make()
+  } catch (error) {
+    logError(deps.p, what, error)
+    return ''
   }
 }
 
@@ -390,10 +439,13 @@ function noteSession(event: string, input: HookInput, identity: Identity, deps: 
 function handleEvent(event: string, input: HookInput, deps: HookDeps): HookResult {
   if (event === 'PreToolUse') return guard(input, deps)
   const identity = deps.identity
-  const role = identity === null ? null : roleOf(identity.name, deps.config)
-  if (identity === null || role === null) return NOTHING
+  if (identity === null) return NOTHING
+  const role = roleOf(identity.name, deps.config)
+  // A reader that is no member of the team reads its reviews at its start, and nothing else of the team's.
+  if (role === null) return withTaskNotices(withOwnWork(NOTHING, event, identity, null, deps), event, identity, deps)
   noteSession(event, input, identity, deps)
-  const result = withNotices(withMessages(role === 'techlead' ? techlead(event, input, deps) : NOTHING, event, identity, deps), event, identity, deps)
+  const own = withOwnWork(role === 'techlead' ? techlead(event, input, deps) : NOTHING, event, identity, role, deps)
+  const result = withTaskNotices(withNotices(withMessages(own, event, identity, deps), event, identity, deps), event, identity, deps)
   if (event === 'Stop') withReply(result, input, identity, deps)
   return result
 }

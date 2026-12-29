@@ -219,9 +219,9 @@ describe('what a team with notices starts', () => {
     assert.equal(watchMaxMsOf(base), WATCH_MAX_MS)
     const off = { ...base, dispatch: undefined } as Config
     const on = { ...config, dispatch: undefined } as Config
-    writeShellPatterns(p, off, fakePorts().actions)
+    writeShellPatterns(p, off, { actions: fakePorts().actions })
     assert.equal(readFileSync(p.shellPatterns, 'utf8').split('\n')[2], '0')
-    writeShellPatterns(p, on, fakePorts().actions)
+    writeShellPatterns(p, on, { actions: fakePorts().actions })
     assert.equal(readFileSync(p.shellPatterns, 'utf8').split('\n')[2], '1')
   })
 })

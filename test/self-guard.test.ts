@@ -7,7 +7,8 @@ import { join } from 'node:path'
 import { parseRuntime } from '../src/agency-runtime/config.ts'
 import { configPath, type Config } from '../src/config.ts'
 import { handleHook, type HookDeps } from '../src/hooks/handlers.ts'
-import { MOST_INTERPRETER_CODE, selfGuardReason } from '../src/hooks/self-guard.ts'
+import { MOST_INTERPRETER_CODE } from '../src/hooks/interpreter-code.ts'
+import { selfGuardReason } from '../src/hooks/self-guard.ts'
 import { paths, type Paths } from '../src/store.ts'
 import { fakePorts } from './fake-ports.ts'
 import { config as baseConfig } from './helpers.ts'
@@ -267,7 +268,7 @@ describe('what the guard keeps an agent from while the owner\'s messages are on'
   it('says why interpreter code that names a file of the guard is refused, and the way out', () => {
     for (const command of [`python3 -c "open('/h/config.json','w')"`, `node -e "require('fs').renameSync('/tmp/x', '/h/talk/applied-settings.json')"`, "python3 - <<'EOF'\nopen('/h/config.json','w')\nEOF"]) {
       const reason = selfGuardReason(bash(command), p) ?? ''
-      assert.match(reason, /names a file of the guard \(config\.json, applied-settings\.json or held-delegations\.json\) and does more than read it/, command)
+      assert.match(reason, /names a file of the guard \(config\.json, applied-settings\.json, held-delegations\.json\) or the message store, and the guard cannot tell that it only reads it/, command)
       assert.match(reason, /Write or Edit tool instead/, command)
     }
     assert.doesNotMatch(selfGuardReason(bash(`echo x > ${p.dir}/config.json`), p) ?? '', /Write or Edit tool instead/)

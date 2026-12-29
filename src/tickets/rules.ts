@@ -95,10 +95,10 @@ export function lintImportFolders(missing: readonly string[]): readonly Finding[
   )
 }
 
-const isRunning = (session: TicketSession): boolean => session.deadSince === undefined && session.keptWorktreeSince === undefined && session.isHandedOver !== true
+export const isRunning = (session: TicketSession): boolean => session.deadSince === undefined && session.keptWorktreeSince === undefined && session.isHandedOver !== true
 
 /** The board item of the ticket a session was made for: the same repository (and owner, when the ticket was named with one) and number. */
-function itemOf(session: TicketSession, items: readonly BoardItem[]): BoardItem | undefined {
+export function itemOf(session: TicketSession, items: readonly BoardItem[]): BoardItem | undefined {
   const { owner, repo, number } = session.ticket
   return items.find((item) => item.kind === 'issue' && item.number === number && shortRepo(item.repo) === repo && (owner === undefined || item.repo.split('/')[0] === owner))
 }

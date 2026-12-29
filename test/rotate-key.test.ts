@@ -1,8 +1,8 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmdirSync, statSync, writeFileSync } from 'node:fs'
+import { tmpdir, userInfo } from 'node:os'
 import { join } from 'node:path'
 import { parseConfig, type Config } from '../src/config.ts'
 import { paths } from '../src/store.ts'
@@ -15,7 +15,7 @@ import { world as talkWorld } from './talk-fixture.ts'
 const PUBLIC = Buffer.alloc(32, 7).toString('base64')
 
 /** A configuration of a team `epic-9` whose Worker's key is made on the machine `box` (hostname `box-1`), with its keys in `keysDir`. */
-function teamConfig(keysDir: string, nodeDir?: string): Config {
+function teamConfig(keysDir: string, nodeDir?: string, user?: string): Config {
   return parseConfig({
     ...base,
     techlead: 'Lead',
@@ -23,7 +23,7 @@ function teamConfig(keysDir: string, nodeDir?: string): Config {
     orgUnit: 'epic-9',
     upperLead: { team: 'core', name: 'CoreLead' },
     runtime: { talk: { enabled: true, rootKey: talkWorld().root.publicKey, owner: 'alice', org: 'acme', team: 'epic-9' } },
-    launch: { tmuxSession: 'team', members: { Lead: { dir: '/x' }, Alice: { dir: '/x' } }, ticket: { worktrees: '/w', repos: { 'example-org/app': '/r' }, agent: 'Epic9Worker', maxSessions: 4, machines: { box: { hostname: 'box-1', keys: { agency: '/opt/agency/bin/agency', dir: keysDir, ...(nodeDir === undefined ? {} : { nodeDir }) } } } } },
+    launch: { tmuxSession: 'team', members: { Lead: { dir: '/x' }, Alice: { dir: '/x' } }, ticket: { worktrees: '/w', repos: { 'example-org/app': '/r' }, agent: 'Epic9Worker', maxSessions: 4, machines: { box: { hostname: 'box-1', keys: { agency: '/opt/agency/bin/agency', dir: keysDir, ...(nodeDir === undefined ? {} : { nodeDir }) }, ...(user === undefined ? {} : { user }) } } } },
   }) as Config
 }
 
@@ -54,7 +54,7 @@ describe('the steps that replace the key of a Worker', () => {
 
   it('reads the public half only: the key file is named to make, test and find, and never printed or read', () => {
     const script = scriptOf()
-    for (const line of script.split('\n').filter((one) => one.includes('$KEY') && !one.startsWith('#'))) assert.match(line, /^(KEY=|if \[ ! -e "\$KEY" \]|  PUB=.*--out "\$KEY"|if .*--key "\$KEY")/, line)
+    for (const line of script.split('\n').filter((one) => one.includes('$KEY') && !one.startsWith('#'))) assert.match(line, /^(KEY=|if ! as_owner test -e "\$KEY"|  PUB=.*--out "\$KEY"|if .*--key "\$KEY")/, line)
     assert.doesNotMatch(script, /\bcat\b|\bbase64 -d\b.*KEY/)
     assert.match(script, /sed -n 's\/\^Its public key: \/\/p'/)
   })
@@ -81,14 +81,61 @@ describe('the steps that replace the key of a Worker', () => {
   })
 })
 
-/** Runs the printed script with a fake `agency` that records what it is asked, takes or refuses the test message, and prints a public key for `new`. */
-function run(isTaken: boolean, options: { readonly publicKey?: string; readonly backup?: string } = {}) {
+type RunOptions = {
+  readonly publicKey?: string
+  readonly backup?: string
+  /** The account that owns the old key folder, as `stat` names it; none: the account that runs the script */
+  readonly owner?: string
+  /** `launch.ticket.machines.box.user` */
+  readonly user?: string
+  /** What the program that stands for `sudo` refuses: every command, or `mkdir` */
+  readonly refused?: 'all' | 'mkdir'
+  /** Changes the folders before the script runs */
+  readonly prepare?: (folders: { readonly old: string; readonly made: string }) => void
+}
+
+const program = (path: string, lines: readonly string[]): void => {
+  writeFileSync(path, ['#!/bin/bash', ...lines, ''].join('\n'))
+  chmodSync(path, 0o755)
+}
+
+const linesOf = (file: string): string[] => (existsSync(file) ? readFileSync(file, 'utf8').trim().split('\n') : [])
+
+/**
+ * A folder of programs that stand for `sudo` and, when the old key folder is another account's, for `stat`, so that no second account is needed. The `sudo` records
+ * what it is asked, runs it as this account, and notes a folder it makes as the other account's.
+ */
+function standIns(root: string, keys: string, options: RunOptions): string {
+  const path = join(root, 'path')
+  mkdirSync(path)
+  const refusal = { all: 'exit 1', mkdir: '[ "$1" != mkdir ] || exit 1' }
+  program(join(path, 'sudo'), [
+    `echo "$*" >> '${join(root, 'sudo.log')}'`,
+    'user=$4; shift 5',
+    ...(options.refused === undefined ? [] : [refusal[options.refused]]),
+    '[ "$1" != mkdir ] || [ -e "${@: -1}" ] || echo "$user" > "${@: -1}.owner"',
+    'RUNS_AS=$user exec "$@"',
+  ])
+  if (options.owner !== undefined) {
+    writeFileSync(`${keys}.owner`, options.owner)
+    program(join(path, 'stat'), ['folder="${@: -1}"', '[ -d "$folder" ] || exit 1', 'echo "$(cat "$folder.owner" 2>/dev/null || id -un) 700"'])
+  }
+  return path
+}
+
+/** Runs the printed script with a fake `agency` that records what it is asked and as which account, takes or refuses the test message, and prints a public key for `new`. */
+function run(isTaken: boolean, options: RunOptions = {}) {
   const root = mkdtempSync(join(tmpdir(), 'scrum-rotate-'))
   const bin = join(root, 'agency')
   const log = join(root, 'calls.log')
-  writeFileSync(bin, `#!/bin/bash\necho "$@" >> '${log}'\ncase "$2" in new) echo "Its public key: ${options.publicKey ?? PUBLIC}";; send-message) ${isTaken ? 'echo \'{"id":"m1","state":"delivered"}\'' : 'exit 1'};; esac\n`)
-  chmodSync(bin, 0o755)
-  const config = teamConfig(join(root, 'agent-keys'))
+  const answer = isTaken ? 'echo \'{"id":"m1","state":"delivered"}\'' : 'exit 1'
+  program(bin, [`echo "$@" >> '${log}'`, `echo "$2 \${RUNS_AS:-self}" >> '${join(root, 'accounts.log')}'`, `case "$2" in new) echo "Its public key: ${options.publicKey ?? PUBLIC}";; send-message) ${answer};; esac`])
+  const keys = join(root, 'agent-keys')
+  const newKeys = `${keys}-20261221`
+  mkdirSync(keys, { mode: 0o700 })
+  const path = standIns(root, keys, options)
+  options.prepare?.({ old: keys, made: newKeys })
+  const config = teamConfig(keys, undefined, options.user)
   const configPath = join(root, 'config.json')
   const raw = JSON.parse(JSON.stringify(config)) as Record<string, unknown>
   writeFileSync(configPath, JSON.stringify(raw))
@@ -99,8 +146,8 @@ function run(isTaken: boolean, options: { readonly publicKey?: string; readonly 
   const before = readFileSync(configPath, 'utf8')
   const made = rotationScript({ config: parseConfigOf(raw), configPath, machine: 'box', froms: ['127.0.0.1'], stamp: '20261221', old: ['0123456789abcdef'] })
   assert.ok('script' in made)
-  const result = spawnSync('bash', ['-c', made.script], { encoding: 'utf8' })
-  return { root, configPath, before, result, calls: existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n') : [] }
+  const result = spawnSync('bash', ['-c', made.script], { encoding: 'utf8', env: { ...process.env, PATH: `${path}:${process.env['PATH']}` } })
+  return { root, newKeys, configPath, before, result, calls: linesOf(log), accounts: linesOf(join(root, 'accounts.log')), sudo: linesOf(join(root, 'sudo.log')) }
 }
 const parseConfigOf = (raw: unknown): Config => parseConfig(raw) as Config
 
@@ -146,6 +193,62 @@ describe('the printed script, run against a program that stands for the node', (
     expected.launch.ticket.machines.box.keys.dir = join(root, 'agent-keys-20261221')
     assert.deepEqual(JSON.parse(readFileSync(configPath, 'utf8')), expected)
     assert.equal(readFileSync(`${configPath}.bak-new-key`, 'utf8'), before, 'the backup is the configuration as it was')
+  })
+})
+
+describe('the folder the printed script makes the new key in', () => {
+  const stoppedFirst = (ran: ReturnType<typeof run>, why: RegExp): void => {
+    assert.equal(ran.result.status, 1, ran.result.stderr)
+    assert.match(ran.result.stdout, why)
+    assert.match(ran.result.stdout, /This run made no key and granted nothing\./)
+    assert.deepEqual(ran.calls, [], 'no key is made and no grant is written')
+    assert.equal(readFileSync(ran.configPath, 'utf8'), ran.before)
+  }
+
+  it('is made by the running account, closed to others, when the old folder is its own', () => {
+    for (const user of [undefined, 'team-app']) {
+      const ran = run(true, { ...(user === undefined ? {} : { user }), prepare: ({ old }) => chmodSync(old, 0o755) })
+      assert.equal(ran.result.status, 0, ran.result.stderr)
+      assert.equal(statSync(ran.newKeys).mode & 0o777, 0o700)
+      assert.deepEqual(ran.sudo, [])
+      assert.deepEqual(ran.accounts, ['new self', 'add self', 'send-message self', 'revoke self'])
+    }
+  })
+
+  it('and its key are made as the user of the machine when the old folder is that user\'s, who also sends the test message', () => {
+    const ran = run(true, { owner: 'team-app', user: 'team-app' })
+    assert.equal(ran.result.status, 0, ran.result.stdout + ran.result.stderr)
+    assert.deepEqual(ran.accounts, ['new team-app', 'add self', 'send-message team-app', 'revoke self'])
+    const asked = ran.sudo.join('\n')
+    assert.ok(ran.sudo.every((line) => line.startsWith('-n -H -u team-app -- ')), asked)
+    assert.ok(ran.sudo.includes(`-n -H -u team-app -- mkdir -p -m 700 ${ran.newKeys}`), asked)
+    assert.ok(ran.sudo.includes(`-n -H -u team-app -- test -e ${join(ran.newKeys, 'acme@epic-9@Epic9Worker.key')}`), 'the folder is closed to the running account, so its owner looks for the key')
+  })
+
+  it('is not made when the old folder is of an account the configuration does not name, and no account is taken on', () => {
+    for (const user of [undefined, 'other-app']) {
+      const ran = run(true, { owner: 'team-app', ...(user === undefined ? {} : { user }) })
+      stoppedFirst(ran, /belongs to team-app, which is neither .+ nor the user of the entry of this machine\. Run this as team-app, or, .+ set launch\.ticket\.machines\.box\.user to it/)
+      assert.equal(existsSync(ran.newKeys), false)
+      assert.deepEqual(ran.sudo, [])
+    }
+  })
+
+  it('is not made when the running account may not act as the owner', () => {
+    const ran = run(true, { owner: 'team-app', user: 'team-app', refused: 'all' })
+    stoppedFirst(ran, new RegExp(`${userInfo().username} may not run commands as team-app without a password`))
+    assert.equal(existsSync(ran.newKeys), false)
+  })
+
+  it('stops the script when the owner cannot make it, or the old folder cannot be looked at', () => {
+    stoppedFirst(run(true, { owner: 'team-app', user: 'team-app', refused: 'mkdir' }), /team-app cannot make the folder/)
+    stoppedFirst(run(true, { prepare: ({ old }) => rmdirSync(old) }), /cannot look at the key folder/)
+  })
+
+  it('stops the script when it is there already and is open to others or of another account', () => {
+    stoppedFirst(run(true, { prepare: ({ made }) => { mkdirSync(made); chmodSync(made, 0o750) } }), /is not a folder of .+ closed to the group and others/)
+    const anothers = run(true, { owner: 'team-app', user: 'team-app', prepare: ({ made }) => { mkdirSync(made); writeFileSync(`${made}.owner`, 'someone') } })
+    stoppedFirst(anothers, /is not a folder of team-app/)
   })
 })
 

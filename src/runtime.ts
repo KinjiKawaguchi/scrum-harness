@@ -25,6 +25,12 @@ export function spawnUsageIndex(): void {
   child.unref()
 }
 
+/** Sends the changes a session's hooks queued for its timeline, in a process of its own, so that no hook waits for the node. */
+export function spawnTimelineSend(sessionId: string): void {
+  const child = spawn(process.execPath, ['--no-warnings', CLI_PATH, 'timeline-send', sessionId], { detached: true, stdio: 'ignore' })
+  child.unref()
+}
+
 /**
  * Moves a member that its source refused (a usage limit) to another login, in a process of its own: the move stops the member's session, and a process that
  * the session's hook started would be stopped with it. `detached` makes it a session of its own.

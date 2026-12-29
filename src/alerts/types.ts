@@ -12,7 +12,14 @@ export type AlertState = {
   readonly liaisonSent: readonly string[]
   /** Per Epic, the time the owner was last notified of E-STALL. Used so that the same Epic is not notified repeatedly */
   readonly ownerPushedAt: Readonly<Record<string, string>>
+  /** The findings of medium or above that stand now, by their key, with when each was first seen (M-LEAD-SILENT). Absent in a state written before it was kept */
+  readonly silent?: Readonly<Record<string, SilentEntry>>
+  /** For each settings file that the team runs under, the fingerprints of the hooks and plugins in it that are not the harness's, with when each was first seen: empty for one that stood there at the first look (M-HOOKS-NEW) */
+  readonly otherHooks?: Readonly<Record<string, Readonly<Record<string, string>>>>
 }
+
+/** A finding the lead has not acted on: when it was first seen, and how it is named to the owner (`RULE subject`). */
+export type SilentEntry = { readonly since: string; readonly label: string }
 
 export const EMPTY_ALERT_STATE: AlertState = { epics: {}, empty: {}, desktopSent: [], liaisonSent: [], ownerPushedAt: {} }
 
@@ -29,7 +36,7 @@ export type Notice = {
   /** The desktop notification (silent). If absent, none is shown */
   readonly desktop?: { readonly title: string; readonly body: string }
   /** A mark for limiting notifications to the owner about the same target (Epic, member) to once per minutes. detail is what the liaison is made to read when it is not sent */
-  readonly throttle?: { readonly key: string; readonly head: string; readonly detail: string; readonly minutes: number }
+  readonly throttle?: { readonly key: string; readonly head: string; readonly detail: string; readonly minutes: number; /** True: the notice is told again after the interval while its finding stands, though its fingerprint was shown already */ readonly renews?: true }
   /** The fingerprints of the combined notification when notifications from one evaluation were combined into one (if none, only this notification's key). The mark for what was shown remembers all the combined items */
   readonly members?: readonly string[]
   /** A one-line description of one notification to the owner, and the target to attach a question to. Used to line up the lines when combining */

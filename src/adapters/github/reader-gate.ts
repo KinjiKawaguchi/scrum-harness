@@ -46,17 +46,29 @@ export function githubReaderGate(run: GhRun): ReaderGate {
     }
   }
   return {
-    openPulls: (repo) =>
-      read(['api', `repos/${repo}/pulls?state=open&per_page=100`], (value): readonly OpenPull[] =>
-        (value as readonly RawPull[]).flatMap((pull): readonly OpenPull[] =>
-          typeof pull.number === 'number' && typeof pull.head?.sha === 'string'
-            ? [{ number: pull.number, title: typeof pull.title === 'string' ? pull.title : '', url: typeof pull.html_url === 'string' ? pull.html_url : '', headSha: pull.head.sha, isDraft: pull.draft === true, labels: labelNames(pull.labels), closes: closesOf(pull.body), ...(typeof pull.user?.login === 'string' ? { author: pull.user.login } : {}) }]
-            : [],
-        ),
-      ),
+    openPulls: (repo) => openPullsOf(run, repo),
     checkAt: (repo, sha, check) => read(['api', `repos/${repo}/commits/${sha}/check-runs?check_name=${encodeURIComponent(check)}`], (value) => checkOf((value as { check_runs?: readonly RawRun[] }).check_runs?.[0])),
     issueNeedsReader: (repo, issue, readers) => read(['api', `repos/${repo}/issues/${issue}`], (value) => requiresReader(String((value as { body?: unknown }).body ?? ''), readers)),
     hasPass: (repo, pull, readers, headSha) => readPasses(run, repo, pull, readers, headSha),
+  }
+}
+
+/** The fields of an open pull request that are used, one JSON line each, so that every page is read and a line is not cut by the page boundaries. */
+const PULL_FIELDS = '.[] | {number: .number, title: .title, html_url: .html_url, draft: .draft, body: .body, labels: .labels, head: {sha: .head.sha}, user: {login: .user.login}} | @json'
+
+/** Every open pull request of a repository, all pages; null when a read fails or when an entry has no number or no head sha, since a list that leaves one out is not the list. */
+function openPullsOf(run: GhRun, repo: string): readonly OpenPull[] | null {
+  try {
+    const out = run(['api', `repos/${repo}/pulls?state=open&per_page=100`, '--paginate', '--jq', PULL_FIELDS])
+    const pulls: OpenPull[] = []
+    for (const line of out.split('\n').filter((one) => one.trim() !== '')) {
+      const pull = JSON.parse(line) as RawPull
+      if (typeof pull.number !== 'number' || typeof pull.head?.sha !== 'string') return null
+      pulls.push({ number: pull.number, title: typeof pull.title === 'string' ? pull.title : '', url: typeof pull.html_url === 'string' ? pull.html_url : '', headSha: pull.head.sha, isDraft: pull.draft === true, labels: labelNames(pull.labels), closes: closesOf(pull.body), ...(typeof pull.user?.login === 'string' ? { author: pull.user.login } : {}) })
+    }
+    return pulls
+  } catch {
+    return null
   }
 }
 

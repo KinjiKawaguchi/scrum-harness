@@ -26,13 +26,16 @@ import {
 import { alertsCommand } from './alerts/command.ts'
 import { scheduleOfTeam, type TeamSchedule } from './schedule/team.ts'
 import { tellLeadOfFindings } from './otherteams/tell.ts'
+import { tellTicketLeads } from './otherteams/ticket-leads.ts'
 import { passCheckCommand, passCommand } from './readergate/pass-command.ts'
+import { passReadyCommand } from './readergate/ready-command.ts'
 import { configPath, dispatchOf, loadConfig, stateDir, teamNamesOf, type Config } from './config.ts'
 import { dispatchOnce, formatOnce } from './dispatch/once.ts'
 import { guarded } from './hooks/fail-closed.ts'
 import { handleHook } from './hooks/handlers.ts'
 import { linkPullRequests, type LinkPlan } from './links/run.ts'
-import { hookDeps, parseInput, readStdin, runtimeSocketPath, sourceRoot, spawnRefresh, spawnUsageIndex } from './runtime.ts'
+import { hookDeps, parseInput, readStdin, runtimeSocketPath, sourceRoot, spawnRefresh, spawnTimelineSend, spawnUsageIndex } from './runtime.ts'
+import { noteTimeline, sendTimeline } from './timeline/hook.ts'
 import { newestMtime, requestStop, serveThenSucceed, socketDirectoryProblem, socketPathProblem } from './runtime-server.ts'
 import { runUsageIndex } from './usage/run.ts'
 import { ticketUsageOfThisMachine } from './usage/ticket-usage.ts'
@@ -42,12 +45,14 @@ import { scheduleSetup } from './schedule/setup.ts'
 import { SCRUM_CLI } from './cli-path.ts'
 import { appendLine, logError, paths, type Paths } from './store.ts'
 import { aimsOfState } from './team/aims.ts'
-import { resolveIdentity } from './team/identity.ts'
+import { resolveIdentity, roleOf } from './team/identity.ts'
+import { baseName } from './usage/attribution.ts'
 import type { Ports } from './ports/index.ts'
 import { watchFor } from './watch-role.ts'
 import { SOURCE_DIR } from './code-change.ts'
 import { endWatch } from './watch-exit.ts'
 import { noticeStep } from './notices/run.ts'
+import { settleTaken } from './agency-runtime/settle-taken.ts'
 import { watchMaxMsOf, watchTimeoutSecondsOf, WATCH_INTERVAL_MS } from './talk/wait.ts'
 import { serveDropSessions } from './talk/drop-serve.ts'
 import { boardCommand } from './board/board-command.ts'
@@ -130,7 +135,7 @@ function identityOf(p: Paths, input: Record<string, unknown>, now: Date, config:
 /** The words the hook script of `bin/scrum` asks node about are kept up to date; a file that cannot be written is recorded, and does not change what the hook decides. */
 function keepShellPatterns(p: Paths, config: Config, ports: Ports): void {
   try {
-    writeShellPatterns(p, config, ports.actions)
+    writeShellPatterns(p, config, ports)
   } catch (error) {
     logError(p, 'shell patterns', error)
   }
@@ -153,6 +158,27 @@ async function runHook(p: Paths, event: string): Promise<number> {
     return handleHook(event, input, hookDeps(p, config, identityOf(p, input, now, config, ports), now, ports))
   })
   if (result.stdout !== undefined) process.stdout.write(JSON.stringify(result.stdout))
+  return 0
+}
+
+/**
+ * The hook of a session's timeline (`launch.mcp.timeline`), for a lead or a member of the team. It queues what the event changes and has it sent. It prints
+ * nothing, and a failure of it is recorded and goes no further.
+ */
+async function runTimelineHook(p: Paths, event: string): Promise<number> {
+  try {
+    const config = loadConfig()
+    if (config?.launch?.mcp?.timeline !== true) return 0
+    const input = parseInput(await readStdin())
+    const now = new Date()
+    const identity = identityOf(p, input, now, config, buildPorts(config))
+    const role = identity === null ? null : roleOf(identity.name, config)
+    if (identity === null || (role !== 'techlead' && role !== 'member')) return 0
+    const session = { sessionId: identity.sessionId, name: baseName(identity.name) }
+    if (noteTimeline(p.timeline, session, event, input, now)) spawnTimelineSend(session.sessionId)
+  } catch (error) {
+    logError(p, 'timeline', error)
+  }
   return 0
 }
 
@@ -306,6 +332,7 @@ async function main(argv: readonly string[]): Promise<number> {
   if (command === 'runtime-socket') return runRuntimeSocket()
   // Before the configuration is read and the ports are built: a hook decides for itself what a failure of either means (see runHook).
   if (command === 'hook') return runHook(p, positional[0] ?? '')
+  if (command === 'timeline') return runTimelineHook(p, positional[0] ?? '')
   const config = loadConfig()
   // Before the ports are built: the check is for a module that cannot be loaded, and it says why.
   if (command === 'adapter') return runAdapterCheck(positional, flags, config)
@@ -313,12 +340,15 @@ async function main(argv: readonly string[]): Promise<number> {
   if ('error' in built) return reportPortsError(p, command, built.error)
   const { ports } = built
   if (command === 'runtime') return runRuntimeCommand(p, config, ports)
-  if (config !== null && ports !== null) writeShellPatterns(p, config, ports.actions)
+  if (config !== null && ports !== null) writeShellPatterns(p, config, ports)
   const needConfig = (run: (config: Config, ports: Ports) => string) =>
     print(config === null || ports === null ? `There is no configuration, or a value is missing: ${configPath()} (copy config.example.json and edit it)` : run(config, ports))
   switch (command) {
     case 'watch':
       return runWatchCommand(p)
+    case 'timeline-send':
+      if (ports?.timeline != null) sendTimeline(p.timeline, positional[0] ?? '', ports.timeline, (text) => logError(p, 'timeline', new Error(text)))
+      return 0
     case 'board':
       return needConfig((cfg, prt) => boardCommand(p, cfg, prt, positional, flags))
     case 'member':
@@ -379,11 +409,12 @@ async function main(argv: readonly string[]): Promise<number> {
         const mainProblem = refreshMainWatch(c, ports, p.mainChecks, new Date())
         const readerProblem = refreshReaderGate(c, ports, p.readerGate, new Date())
         noticeStep(p, c, new Date(), ports)
+        settleTaken(p, c, new Date())
         serveDropSessions(p, c, new Date(), ports.agentRecords ?? null)
         const asked = askOwnerWhenOver(p, currentBudget(readBudgetRecord(p.budget), new Date()), new Date())
         const moved = snapshot === null ? null : autoMove(c, ports, { startFailuresPath: p.startFailures, memberSourcesPath: p.memberSources, memberMovesPath: p.memberMoves, memberOverPath: p.memberOver, paths: p, now: () => new Date(), sleep: sleepSync, signals: () => collectSignals(p, c, new Date(), ports.sessions) })
         const watchdog = { startFailuresPath: p.startFailures, paths: p, now: () => new Date(), sleep: sleepSync, signals: () => collectSignals(p, c, new Date(), ports.sessions) }
-        const told = [...dropFinishedCiAcks(p, ports, snapshot, new Date()), ...continueIdle(c, ports, watchdog), ...checkStuck(c, ports, watchdog), ...turnOverTickets(c, ports, { ...watchdog, machine: localMachine() }, snapshot, existsSync), ...[tellLeadOfFindings(p, c, ports, new Date(), localMachine()), sendRemoteReport(c, ports, { machine: localMachine(), now: () => new Date(), signals: watchdog.signals, ticketSessionsPath: p.ticketSessions, noted: () => noteOfThisMachine(p), usage: () => ticketUsageOfThisMachine(p, c, ports.transcripts, new Date(), spawnUsageIndex) }), tellUpperLead(c, ports, p.leadWait, aggregateMembers(watchdog.signals(), teamNamesOf(c)), new Date(), localMachine())].filter((line) => line !== null)]
+        const told = [...dropFinishedCiAcks(p, ports, snapshot, new Date()), ...continueIdle(c, ports, watchdog), ...checkStuck(c, ports, watchdog), ...turnOverTickets(c, ports, { ...watchdog, machine: localMachine() }, snapshot, existsSync), ...[tellLeadOfFindings(p, c, ports, new Date(), localMachine()), tellTicketLeads(p, c, ports, new Date(), localMachine()), sendRemoteReport(c, ports, { machine: localMachine(), now: () => new Date(), signals: watchdog.signals, ticketSessionsPath: p.ticketSessions, noted: () => noteOfThisMachine(p), usage: () => ticketUsageOfThisMachine(p, c, ports.transcripts, new Date(), spawnUsageIndex) }), tellUpperLead(c, ports, p.leadWait, aggregateMembers(watchdog.signals(), teamNamesOf(c)), new Date(), localMachine())].filter((line) => line !== null)]
         const note = `${told.map((line) => `\n${line}`).join('')}${fundingProblem === null ? '' : ` (the funding sources could not be read: ${fundingProblem})`}${budgetProblem === null ? '' : ` (the weekly budget could not be read: ${budgetProblem})`}${grantsProblem === null ? '' : ` (the grants of agent keys could not be read: ${grantsProblem})`}${mainProblem === null ? '' : ` (${mainProblem})`}${readerProblem === null ? '' : ` (${readerProblem})`}${moved === null ? '' : `\n${moved}`}${asked === null ? '' : `\n${asked}`}`
         const cost = snapshot === null ? '' : [describeCost(readCostRecord(p.graphqlCost), new Date()), describeUse(graphqlUseOf(new Date()))].filter((part) => part !== '').join('; ')
         return snapshot === null ? `Could not refresh (another process is refreshing, or an error; see ${p.errors})${note}` : `Refreshed ${snapshot.items.length} items${cost === '' ? '' : ` (${cost})`}${note}`
@@ -423,6 +454,15 @@ async function main(argv: readonly string[]): Promise<number> {
         const checked = passCheckCommand(config, ports, positional, flags)
         print(checked.line)
         return checked.code
+      }
+      if (positional[0] === 'ready') {
+        if (config === null || ports === null) {
+          print(`There is no configuration, or a value is missing: ${configPath()} (copy config.example.json and edit it)`)
+          return 2
+        }
+        const listed = passReadyCommand(config, ports, flags)
+        if (listed.line !== '') print(listed.line)
+        return listed.code
       }
       return needConfig((c, prt) => passCommand(p, c, prt, positional, flags, new Date()))
     }

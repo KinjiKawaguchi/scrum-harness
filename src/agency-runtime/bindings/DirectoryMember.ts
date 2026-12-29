@@ -7,6 +7,11 @@ import type { RuntimeNames } from "./RuntimeNames.js";
  */
 export type DirectoryMember = { id: Id, label: string, department?: Id, 
 /**
+ * The unit they are placed in, a team's unit too, in an org written in units. Left out for one placed in no
+ * unit, and in an org written with departments and teams, where `department` says it.
+ */
+unit?: Id, 
+/**
  * `member` or `answerer`.
  */
 role: string, 

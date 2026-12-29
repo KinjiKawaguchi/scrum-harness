@@ -92,7 +92,7 @@ describe('optional values of parseConfig', () => {
 describe('writeShellPatterns', async () => {
   const { writeShellPatterns } = await import('../src/cli-commands.ts')
   const { bashActionReader } = await import('../src/adapters/github/action-reader.ts')
-  const write = (p: ReturnType<typeof paths>, candidate: typeof config) => writeShellPatterns(p, candidate, bashActionReader(candidate))
+  const write = (p: ReturnType<typeof paths>, candidate: typeof config) => writeShellPatterns(p, candidate, { actions: bashActionReader(candidate) })
 
   it('writes the patterns that bin/scrum reads, post on line 1 and pre on line 2', () => {
     const p = paths(mkdtempSync(join(tmpdir(), 'scrum-patterns-')))
@@ -114,6 +114,19 @@ describe('writeShellPatterns', async () => {
     const p = paths(mkdtempSync(join(tmpdir(), 'scrum-patterns-')))
     write(p, { ...config, dispatch: { enabled: true, baseBranch: 'develop', skipLabels: [], utcOffset: '+09:00', notes: [] } })
     assert.equal(readFileSync(p.shellPatterns, 'utf8').split('\n')[2], '1')
+  })
+
+  it('line 8 is 1 only when a session of the team is kept from a folder of keys (it decides whether bin/scrum asks node about every call)', () => {
+    const line = (candidate: typeof config): string | undefined => {
+      const p = paths(mkdtempSync(join(tmpdir(), 'scrum-patterns-')))
+      write(p, candidate)
+      return readFileSync(p.shellPatterns, 'utf8').split('\n')[7]
+    }
+    const notice = { logins: ['merge-bot'], ids: [], label: 'merge-ready' }
+    assert.equal(line(config), '0')
+    assert.equal(line({ ...config, mergeNotice: notice }), '0')
+    assert.equal(line({ ...config, mergeNotice: { ...notice, keyDirs: ['/k/merge/app'] } }), '1')
+    assert.equal(line({ ...config, launch: { ticket: {} } } as unknown as typeof config), '1')
   })
 
   it('does not rewrite when the content is the same (so it is not written on every hook)', () => {

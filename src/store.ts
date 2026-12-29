@@ -98,10 +98,13 @@ export function paths(dir: string = stateDir(), drop: string | undefined = proce
     passPosts: join(dir, 'cache', 'pass-posts.jsonl'),
     otherTeams: join(dir, 'cache', 'other-teams.json'),
     otherTold: join(dir, 'cache', 'other-told.json'),
+    ticketTold: join(dir, 'cache', 'ticket-told.json'),
     /** The sessions whose login was refused and have not worked since, one file per session (see team/auth-refusal.ts) */
     authRefusals: dropped('auth-refusals'),
     /** The shell commands each session is still waiting for, one file per session (see team/shell-wait.ts) */
     shellRuns: dropped('shell-runs'),
+    /** What each session's hooks have told the node of its timeline, and what it has not taken yet, one file per session (see timeline/) */
+    timeline: dropped('timeline'),
     /** When the team's lead began to wait at a permission prompt, and whether the lead above was told of it (see team/lead-wait.ts) */
     leadWait: join(dir, 'cache', 'lead-wait.json'),
     readySince: join(dir, 'cache', 'ready-since.json'),

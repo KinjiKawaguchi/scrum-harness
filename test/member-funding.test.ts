@@ -6,10 +6,11 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { agencyFundingLister, agencyFundingPicker } from '../src/adapters/agency/funding.ts'
 import { claudeCodeLauncher } from '../src/adapters/claude-code/launch.ts'
-import { claudeHooksInstalled } from '../src/adapters/claude-code/hooks-check.ts'
+import { claudeHookGaps } from '../src/adapters/claude-code/hooks-check.ts'
 import { codexLauncher } from '../src/adapters/codex/launch.ts'
 import type { Config } from '../src/config.ts'
 import { lintAll } from '../src/findings/lint.ts'
+import type { HookGap } from '../src/hooks-standing.ts'
 import { memberCommand, type WatchdogDeps } from '../src/members/command.ts'
 import { parseLaunch, type MemberSpec } from '../src/members/config.ts'
 import { readFundingDirs, refreshFundingDirs } from '../src/members/funding-dirs.ts'
@@ -18,6 +19,7 @@ import type { FundingPick, FundingTool, LaunchPlan } from '../src/ports/index.ts
 import { paths, type Paths } from '../src/store.ts'
 import { settingsTargets } from '../src/wiring.ts'
 import { fakePorts } from './fake-ports.ts'
+import { withHooks } from '../src/install.ts'
 import { config as base, NOW } from './helpers.ts'
 
 const FAKE = fileURLToPath(new URL('./fixtures/funding/fake-agency.mjs', import.meta.url))
@@ -125,7 +127,7 @@ describe('a member starts on the account the node picked', () => {
     const ports = fakePorts({
       members: { windows: () => ['home'], start: (_s: string, plan: LaunchPlan) => void started.push(plan), stop: () => undefined, screen: () => null, say: () => undefined, press: () => undefined },
       funding: picker === null ? null : (tool: FundingTool) => (asked.push(tool), picker(tool)),
-      hasHooksIn: () => options.hasHooks ?? true,
+      hookGapsIn: () => ((options.hasHooks ?? true) ? [] : [{ kind: 'gone', what: 'the hook of PreToolUse' }]),
       launchers: { 'claude-code': claudeCodeLauncher, codex: codexLauncher },
     })
     const deps: WatchdogDeps = { startFailuresPath: p.startFailures, memberSourcesPath: p.memberSources, now: () => NOW, sleep: () => undefined, signals: () => [] }
@@ -189,25 +191,37 @@ describe('a member starts on the account the node picked', () => {
     assert.equal(readMemberSources(p.memberSources)[0]?.state, 'refused')
   })
 
-  it('does not start a Claude Code member under a login that has no harness hooks, and names the command that adds them', () => {
+  it('does not start a Claude Code member under a login that does not have all of the harness\'s hooks, and names the command that adds them', () => {
     const { text, started } = run({ SWE1: {} }, picked(), ['start', 'SWE1'], { hasHooks: false })
     assert.equal(started.length, 0)
-    assert.match(text, /SWE1: not started: source personal-2 \(\/accounts\/personal-2\) has no harness hooks.*unguarded and unwatched.*`scrum install --dir \/accounts\/personal-2`/)
+    assert.match(text, /SWE1: not started: source personal-2 \(\/accounts\/personal-2\) does not have all of the harness's hooks.*unguarded and unwatched.*`scrum install --dir \/accounts\/personal-2`/)
   })
 
-  it('does not start a Claude Code member under a source that sets no directory when the default login has no harness hooks', () => {
+  it('does not start a Claude Code member under a source that sets no directory when the default login does not have all of the harness\'s hooks', () => {
     const { text, started } = run({ SWE1: {} }, picked({ env: {} }), ['start', 'SWE1'], { hasHooks: false })
     assert.equal(started.length, 0)
-    assert.match(text, /SWE1: not started: source personal-2 \(the default directory ~\/\.claude\) has no harness hooks.*`scrum install --dir ~\/\.claude`/)
+    assert.match(text, /SWE1: not started: source personal-2 \(the default directory ~\/\.claude\) does not have all of the harness's hooks.*`scrum install --dir ~\/\.claude`/)
   })
 
   it('starts it under a source that sets no directory when the default login has the hooks, and looks for them in ~/.claude', () => {
     assert.equal(run({ SWE1: {} }, picked({ env: {} }), ['start', 'SWE1']).started.length, 1)
     const looked: string[] = []
-    const ports = fakePorts({ hasHooksIn: (dir: string) => (looked.push(dir), false) })
+    const ports = fakePorts({ hookGapsIn: (dir: string) => (looked.push(dir), [{ kind: 'gone', what: 'the hook of PreToolUse' }]) })
     const reason = missingHooksReason(ports, {} as MemberSpec, { state: 'ok', source: 'max', env: {} })
     assert.deepEqual(looked, [join(homedir(), '.claude')])
     assert.match(reason ?? '', /source max \(the default directory ~\/\.claude\)/)
+  })
+
+  it('names what is wrong with the hooks there and the way out, which an install alone is not where the file switches them off or empties them', () => {
+    const reasonFor = (...gaps: readonly HookGap[]): string => missingHooksReason(fakePorts({ hookGapsIn: () => gaps }), {} as MemberSpec, { state: 'ok', source: 'max', env: { CLAUDE_CONFIG_DIR: '/cfg' } }) ?? ''
+    const [off, path, node] = [{ kind: 'gone', what: 'every hook (`disableAllHooks`)' }, { kind: 'emptied', what: 'PATH' }, { kind: 'emptied', what: 'NODE_OPTIONS' }] as const
+    const gone = ['PreToolUse', 'Stop', 'SessionEnd', 'Notification'].map((event) => ({ kind: 'gone', what: `the hook of ${event}` }) as const)
+    assert.equal(missingHooksReason(fakePorts({ hookGapsIn: () => [] }), {} as MemberSpec, { state: 'ok', source: 'max', env: {} }), null)
+    assert.equal(reasonFor(gone[0] as HookGap), "source max (/cfg) does not have all of the harness's hooks as an install writes them (the hook of PreToolUse), so a member there would run unguarded and unwatched; run `scrum install --dir /cfg`, and start it again")
+    assert.match(reasonFor(off), /\(every hook \(`disableAllHooks`\)\).*unwatched; take `disableAllHooks` out of \/cfg\/settings\.json, and start it again$/)
+    assert.match(reasonFor(path, node), /\(`PATH` in `env`, `NODE_OPTIONS` in `env`\).*unwatched; take `PATH`, `NODE_OPTIONS` in `env` out of \/cfg\/settings\.json, and start it again$/)
+    assert.match(reasonFor(off, ...gone, path), /the hook of Stop and 3 more\).*; take `disableAllHooks` and `PATH` in `env` out of \/cfg\/settings\.json, run `scrum install --dir \/cfg`, and start it again$/)
+    assert.match(reasonFor({ kind: 'unread', what: 'the file' }), /\(the file\).*; run `scrum install --dir \/cfg`, and start it again$/)
   })
 
   it('does not look for hooks for a Codex member (its hooks are passed at the start)', () => {
@@ -222,10 +236,10 @@ describe('a member starts on the account the node picked', () => {
     assert.deepEqual(sources.map((one) => [one.name, one.state]), [['SWE1', 'ok'], ['SWE2', 'refused']])
     const findings = lintAll({ ...lintContext(), memberSources: sources }).active.filter((finding) => finding.rule === 'M-SOURCE-REFUSED')
     assert.deepEqual(findings.map((finding) => finding.subject), ['SWE2'])
-    assert.match(findings[0]?.message ?? '', /SWE2 was not started .*has no harness hooks/)
+    assert.match(findings[0]?.message ?? '', /SWE2 was not started .*does not have all of the harness's hooks/)
     const list = memberCommand(config({ SWE1: {}, SWE2: {} }), fakePorts({ members: { windows: () => ['home', 'SWE1'], start: () => undefined, stop: () => undefined, screen: () => null, say: () => undefined, press: () => undefined } }), ['list'], {}, { startFailuresPath: p.startFailures, memberSourcesPath: p.memberSources, now: () => NOW, sleep: () => undefined, signals: () => [] })
     assert.match(list, /SWE1 .*running.*\[source personal-2\]/)
-    assert.match(list, /SWE2 .*not running.*\[start refused: source personal-2 .*has no harness hooks/)
+    assert.match(list, /SWE2 .*not running.*\[start refused: source personal-2 .*does not have all of the harness's hooks/)
   })
 
   it('forgets a refusal once a start is not refused', () => {
@@ -313,7 +327,7 @@ describe('the login directories of the funding sources are kept', () => {
 
 describe('the hook check follows symlinks (a second login that shares the first one\'s settings)', () => {
   const settings = (hooks: unknown) => JSON.stringify({ hooks })
-  const ours = { SessionStart: [{ hooks: [{ type: 'command', command: '/x/scrum-harness/bin/scrum hook SessionStart' }] }] }
+  const ours = withHooks({}, '/x/scrum-harness/bin/scrum').hooks
 
   it('finds the hooks through a symlinked settings.json, and not in a login that has none', () => {
     const root = mkdtempSync(join(tmpdir(), 'scrum-funding-links-'))
@@ -324,15 +338,19 @@ describe('the hook check follows symlinks (a second login that shares the first 
     writeFileSync(join(first, 'settings.json'), settings(ours))
     symlinkSync(join(first, 'settings.json'), join(second, 'settings.json'))
     writeFileSync(join(bare, 'settings.json'), settings({ Stop: [{ hooks: [{ type: 'command', command: 'echo done' }] }] }))
-    assert.equal(claudeHooksInstalled(second), true)
-    assert.equal(claudeHooksInstalled(bare), false)
-    assert.equal(claudeHooksInstalled(join(root, 'missing')), false)
+    assert.equal(claudeHookGaps(second).length === 0, true)
+    assert.equal(claudeHookGaps(bare).length === 0, false)
+    // One hook of the harness is not enough, nor are all of them without a tool that the team configured.
+    writeFileSync(join(bare, 'settings.json'), settings({ SessionStart: ours?.SessionStart }))
+    assert.equal(claudeHookGaps(bare).length === 0, false)
+    assert.equal(claudeHookGaps(first, ['mcp__tracker__.*']).length === 0, false)
+    assert.equal(claudeHookGaps(join(root, 'missing')).length === 0, false)
   })
 
   it('finds nothing through a symlink that points nowhere', () => {
     const root = mkdtempSync(join(tmpdir(), 'scrum-funding-links-'))
     symlinkSync(join(root, 'gone.json'), join(root, 'settings.json'))
-    assert.equal(claudeHooksInstalled(root), false)
+    assert.equal(claudeHookGaps(root).length === 0, false)
   })
 })
 

@@ -152,10 +152,13 @@ export function obtainBoard(p: Paths, config: Config, now: Date, source: BoardSo
 
 /** The whole board as the teams of the machine last read it, and when; null when there is none, sharing is off, or the source is not shared. It reads nothing from the tracker. */
 export function readWholeCopy(source: BoardSource, directory: string | null = sharedDir()): { readonly board: WholeBoard; readonly fetchedAt: string } | null {
-  const shared = source.shared
-  if (shared === undefined || directory === null) return null
-  const value = readJson<unknown>(join(directory, `board-${shared.key}.json`), null)
-  return isEntry(value, shared.key) ? { board: value.board, fetchedAt: value.fetchedAt } : null
+  return source.shared === undefined || directory === null ? null : readWholeCopyOf(source.shared.key, directory)
+}
+
+/** The same by the key of the board (the one a team's scope record names), for a reader that has no board source. */
+export function readWholeCopyOf(key: string, directory: string): { readonly board: WholeBoard; readonly fetchedAt: string } | null {
+  const value = readJson<unknown>(join(directory, `board-${key}.json`), null)
+  return isEntry(value, key) ? { board: value.board, fetchedAt: value.fetchedAt } : null
 }
 
 /** Changes what the shared copy of the whole board says of one item, so that a write the harness just made is seen before the next read of the board. Does nothing when there is no copy. */

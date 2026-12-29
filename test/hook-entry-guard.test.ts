@@ -1,11 +1,14 @@
 import { afterEach, beforeEach, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { bashActionReader } from '../src/adapters/github/action-reader.ts'
 import { parseRuntime } from '../src/agency-runtime/config.ts'
+import type { WorkPorts } from '../src/agency-runtime/work-ops.ts'
+import { writeShellPatterns } from '../src/cli-commands.ts'
 import { parseConfig, type Config } from '../src/config.ts'
 import { handleHook, type HookDeps } from '../src/hooks/handlers.ts'
 import { MOST_COMMAND_CHARACTERS } from '../src/hooks/shell-words.ts'
@@ -17,7 +20,14 @@ import { config as baseConfig } from './helpers.ts'
 import { ed25519Signer } from './talk-fixture.ts'
 
 const BIN = fileURLToPath(new URL('../bin/scrum', import.meta.url))
-const WHOLE = '\nset-status\n0\n0\nLead\nSWE1\n1\n'
+const WHOLE = '\nset-status\n0\n0\nLead\nSWE1\n1\n0\n'
+
+/** The file of patterns that the harness writes for a team. */
+function patternsOf(config: Config, ports: WorkPorts = {}): string {
+  const p = paths(mkdtempSync(join(tmpdir(), 'scrum-entry-patterns-')))
+  writeShellPatterns(p, config, { ...ports, actions: bashActionReader(config) })
+  return readFileSync(p.shellPatterns, 'utf8')
+}
 
 /** bin/scrum with a `node` that only records that it was started: what the entry point asks of node for a PreToolUse call, whatever its words look like. */
 function entry(patterns: string | null = WHOLE) {
@@ -55,6 +65,44 @@ describe('what bin/scrum asks of node for a PreToolUse call', () => {
     assert.equal(ask('{"session_id":"s","tool_name":"Bash","tool_input":{"command":["not","a","string"]}}'), true, 'a command that is not read')
   })
 
+  it('asks node for a line that can run another, a file, or its input, for each setting of the lines of the guard', () => {
+    for (const guard of ['0', '1']) {
+      const { ran, ask } = entry(`\nset-status\n0\n0\nLead\nSWE1\n${guard}\n0\n`)
+      for (const command of ['bash', 'cat x | sh', 'ls; /bin/zsh -s < x', 'BASH x', 'ls\nsh x', 'source x', '. ./x', 'ls && . x', 'ls\n. x', 'eval ls', 'env sh', 'ls | xargs ls', 'su', 'A=b ls', 'python3 x.py', 'cat <(ls)']) assert.equal(ran(command), true, `${guard} ${command}`)
+      for (const command of ['ls -la', 'git push', 'git add .', 'cat x.txt', 'ls ./a ../b', 'ls a.tar', 'pnpm test']) assert.equal(ran(command), false, `${guard} ${command}`)
+      for (const input of ['{"command":["ls"]}', '{"command":5}', '{"command":null}', '{"command":{"command":"ls"}}', '{"command":["sh"],"more":{"command":"ls"}}', '{"command":\n["ls"]}']) assert.equal(ask(`{"session_id":"s","tool_name":"Bash","tool_input":${input}}`), true, `${guard} ${input}`)
+    }
+  })
+
+  it('asks node for a line that writes files it does not name, while the line for the guard is 1', () => {
+    for (const command of ['tar -xf a.tar -C /made-up', 'cd ..; tar xf a.tar', 'unzip -o a.zip -d /made-up', 'patch -d /made-up -i a', 'ditto -xk a.zip /made-up', 'pypy -m zipfile -e a /made-up', 'cd ..; git apply a', 'cd ../x; git checkout .', 'git config core.worktree x', 'git stash', 'tar cf a.tar .; ls']) {
+      assert.equal(entry('\nset-status\n0\n0\nLead\nSWE1\n1\n0\n').ran(command), true, command)
+      assert.equal(entry('\nset-status\n0\n0\nLead\nSWE1\n0\n0\n').ran(command), false, command)
+    }
+  })
+
+  it('asks node for a line that takes a folder away, while the line for the guard is 1', () => {
+    for (const command of ['rm -rf /made-up', 'cd ..; rm -r a', 'mv ../a b', 'chmod -R 755 ..', 'chown a /made-up', 'find .. -delete', 'rsync -a --delete a/ ..', 'trash ..', 'install -d -m 0 ..', 'cd ..; git clean -fdx']) {
+      assert.equal(entry('\nset-status\n0\n0\nLead\nSWE1\n1\n0\n').ran(command), true, command)
+      assert.equal(entry('\nset-status\n0\n0\nLead\nSWE1\n0\n0\n').ran(command), false, command)
+    }
+  })
+
+  it('asks node for a path of the harness in any case, while the line for the guard is 1', () => {
+    for (const command of ['ls /made-up/.CLAUDE', 'ls /made-up/Scrum/a', 'ls Config.JSON']) {
+      assert.equal(entry('\nset-status\n0\n0\nLead\nSWE1\n1\n0\n').ran(command), true, command)
+      assert.equal(entry('\nset-status\n0\n0\nLead\nSWE1\n0\n0\n').ran(command), false, command)
+    }
+  })
+
+  it('has the line for the guard at 1 whenever the guard keeps the team\'s agents from the harness\'s own files', () => {
+    const lineOf = (config: Config, ports: WorkPorts = {}): string => patternsOf(config, ports).split('\n')[6] as string
+    assert.equal(lineOf(baseConfig), '0')
+    assert.equal(lineOf({ ...baseConfig, mergeNotice: { logins: ['merge-bot'], ids: [], label: 'merge-ready', keyDirs: [] } }), '1', 'the merge notices')
+    assert.equal(lineOf({ ...baseConfig, runtime: parseRuntime({ talk: { enabled: true, rootKey: ed25519Signer().publicKey, owner: 'owner', org: 'acme', team: 'app' } }) } as Config), '1', 'the messages of the owner')
+    assert.equal(lineOf(baseConfig, { writer: { ...fakePorts().writer, canSetStatus: true } as WorkPorts['writer'] }), '1', 'a runtime that moves tickets')
+  })
+
   it('asks node when the words of the call are written as JSON escapes', () => {
     const { ask } = entry()
     assert.equal(ask('{"session_id":"s","tool_name":"Bash","tool_input":{"command":"scrum \\u0072untime"}}'), true)
@@ -66,7 +114,7 @@ describe('what bin/scrum asks of node for a PreToolUse call', () => {
     for (const command of ['ls -la', 'pnpm test', 'git commit -m "fix: a thing"', "echo 'a b' | cat", 'gh pr create --title "feat: x" --body "y"', 'echo "a"\n"b"', "cat <<'EOF'\nhi\nEOF", 'git status && git diff'])
       assert.equal(ran(command), false, command)
     assert.equal(ask('{"session_id":"s","tool_name":"Read","tool_input":{"file_path":"/x/y.ts"}}'), false)
-    assert.equal(ran(`echo ${'word '.repeat(40_000)}`), false, 'a long command is read whole, not skipped')
+    assert.equal(ran(`echo ${'word '.repeat(1_500)}`), false, 'a command that the script looks at is read whole, not skipped')
     assert.equal(call('ls').includes('"command"'), true)
   })
 
@@ -108,18 +156,54 @@ describe('what bin/scrum asks of node for a PreToolUse call', () => {
 
   it('asks node for every call when the file is not whole: no line for the words, no line for the guard, or a line for the guard that is not 0 or 1', () => {
     for (const patterns of ['\n\n0\n0\nLead\nSWE1\n1\n', '\nset-status\n0\n0\nLead\nSWE1\n', '\nset-status\n0\n0\nLead\nSWE1\n01\n', '\nset-status\n0\n0\nLead\nSWE1\nyes\n', '\nset-status\n0\n0\nLead\nSWE1\n\n', `\nset-status\n0\n0\nLead\nSWE1\n${'9'.repeat(5000)}\n`, ''])
-      assert.equal(entry(patterns).ran('ls'), true, JSON.stringify(patterns.slice(0, 40)))
+      assert.equal(entry(patterns.split('\n').length > 7 ? `${patterns}0\n` : patterns).ran('ls'), true, JSON.stringify(patterns.slice(0, 40)))
   })
 
   it('reads the line for the guard with the blanks taken off, so that a 1 that looks like a 1 is one', () => {
     for (const line of ['1 ', ' 1', '1\r', '1\t']) {
-      const { ran } = entry(`\nset-status\n0\n0\nLead\nSWE1\n${line}\n`)
+      const { ran } = entry(`\nset-status\n0\n0\nLead\nSWE1\n${line}\n0\n`)
       assert.equal(ran('scrum runtime'), true, JSON.stringify(line))
       assert.equal(ran('ls'), false, `${JSON.stringify(line)} for ordinary work`)
     }
-    const off = entry('\nset-status\n0\n0\nLead\nSWE1\n0\n')
+    const off = entry('\nset-status\n0\n0\nLead\nSWE1\n0\n0\n')
     assert.equal(off.ran('scrum runtime'), false, 'with the guard off the words of the guard do not ask')
     assert.equal(off.ran('s""et-status'), true, 'the words of the other guard still do')
+  })
+
+  it('asks node about every call while the team keeps its agents from a folder of keys, whatever the words of the call are', () => {
+    const guarded = entry(patternsOf({ ...baseConfig, mergeNotice: { logins: ['merge-bot'], ids: [], label: 'merge-ready', keyDirs: ['/k/merge/app'] } }))
+    const free = entry(patternsOf(baseConfig))
+    for (const command of ['cat /k/merge/app/one.pem', 'cat ../merge/app/one.pem', 'cp -r /k/merge out', 'grep -r made', 'cd ..; tar cf out.tar .', 'ls -la', 'git status && git diff']) {
+      assert.equal(guarded.ran(command), true, command)
+      assert.equal(free.ran(command), false, `${command}, with no folder of keys`)
+    }
+    for (const tool of ['Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'Read', 'Grep', 'Glob']) {
+      const raw = JSON.stringify({ session_id: 's', tool_name: tool, tool_input: { file_path: '/k/merge/app/one.pem', content: 'x' } })
+      assert.equal(guarded.ask(raw), true, tool)
+      assert.equal(free.ask(raw), false, `${tool}, with no folder of keys`)
+    }
+  })
+
+  it('asks node when the line for the folders of keys is not there, or is not a 0', () => {
+    for (const line of ['', '1\n', '01\n', ' 0\n', '\n', 'no\n']) assert.equal(entry(`\nset-status\n0\n0\nLead\nSWE1\n0\n${line}`).ran('ls'), true, JSON.stringify(line))
+  })
+
+  it('refuses a plain read of a guarded key, by a command or by a tool, and lets ordinary work through, with the guard itself behind it', () => {
+    const home = mkdtempSync(join(tmpdir(), 'scrum-entry-real-'))
+    const state = join(home, '.claude', 'scrum')
+    const keys = join(home, 'merge', 'app')
+    for (const folder of [state, keys]) mkdirSync(folder, { recursive: true })
+    writeFileSync(join(state, 'config.json'), JSON.stringify({ ...baseConfig, mergeNotice: { logins: ['merge-bot'], label: 'merge-ready', keyDirs: [keys] } }))
+    writeShellPatterns(paths(state), parseConfig(JSON.parse(readFileSync(join(state, 'config.json'), 'utf8'))) as Config, { actions: bashActionReader(baseConfig) })
+    const answer = (tool_input: object, tool = 'Bash'): string => {
+      const env = { PATH: `${dirname(process.execPath)}:/usr/bin:/bin`, HOME: home, SCRUM_STATE_DIR: state, SCRUM_NAME: baseConfig.members[0] as string }
+      const done = spawnSync('/bin/sh', [BIN, 'hook', 'PreToolUse'], { input: JSON.stringify({ session_id: 'sid-1', cwd: home, tool_name: tool, tool_input, tool_use_id: 't' }), env, encoding: 'utf8', timeout: 30_000 })
+      return `${done.status} ${done.stdout}`
+    }
+    assert.match(answer({ command: `cat ${join(keys, 'one.pem')}` }), /"permissionDecision":"deny"/)
+    assert.equal(answer({ command: 'ls -la' }), '0 ')
+    assert.match(answer({ file_path: join(keys, 'one.pem') }, 'Read'), /"permissionDecision":"deny"/)
+    assert.equal(answer({ file_path: join(home, 'notes.md') }, 'Read'), '0 ')
   })
 
   it('asks node when the call of the file tools names the file of patterns, the state directory or a folder above it', () => {
@@ -143,13 +227,13 @@ describe('the self-guard on the guard\'s own inputs and on the words that hide a
   })
 
   const on = (): Config => ({ ...baseConfig, runtime: parseRuntime({ talk: { enabled: true, rootKey: ed25519Signer().publicKey, owner: 'owner', org: 'acme', team: 'app' } }) }) as Config
-  const decide = (command: string, name = 'SWE1', tool = 'Bash', input: object | null = null, config: Config = on()) => {
+  const decide = (command: string, name = 'SWE1', tool = 'Bash', input: object | null = null, config: Config = on(), cwd: string | null = null) => {
     const p = paths(join(home, '.claude', 'scrum'))
     const deps: HookDeps = {
       p, config, now: new Date(), identity: { sessionId: `sid-${name}`, name, pid: null },
       ports: { actions: fakePorts().actions, code: fakePorts().code, sessions: fakePorts().sessions }, spawnRefresh: () => undefined, spawnMoveRefused: () => undefined, spawnCheckpoint: () => undefined,
     }
-    const result = handleHook('PreToolUse', { session_id: 's', tool_name: tool, tool_input: input ?? { command } }, deps)
+    const result = handleHook('PreToolUse', { session_id: 's', tool_name: tool, tool_input: input ?? { command }, ...(cwd === null ? {} : { cwd }) }, deps)
     return (result.stdout as { hookSpecificOutput?: { permissionDecision?: string } } | undefined)?.hookSpecificOutput?.permissionDecision
   }
   const state = (): string => join(home, '.claude', 'scrum')
@@ -185,8 +269,13 @@ describe('the self-guard on the guard\'s own inputs and on the words that hide a
       assert.equal(decide(command), 'deny', command)
     for (const command of ['echo x > $OUT', 'cp a "$DEST"', 'tee -a $LOG < a', 'mv a $b'])
       assert.equal(decide(command), 'deny', `talk on: ${command}`)
-    for (const command of ['cat $d/config.json', 'echo $d/config.json', 'ls $d/talk', 'echo x > ./out.txt', 'cp a b'])
+    for (const command of ['echo $d/config.json', 'echo x > ./out.txt', 'cp a b'])
       assert.equal(decide(command), undefined, command)
+    // A value that the line does not show may name the store: a read of it is refused above the store, and passes where nothing kept is below.
+    for (const command of ['cat $d/config.json', 'ls $d/talk']) {
+      assert.equal(decide(command, 'SWE1', 'Bash', null, on(), home), 'deny', command)
+      assert.equal(decide(command, 'SWE1', 'Bash', null, on(), join(home, 'work')), undefined, command)
+    }
   })
 
   it('does not refuse a write to a path that a variable decides when the owner\'s messages are off, unless it names a protected file', () => {
@@ -321,5 +410,71 @@ describe('the self-guard on the guard\'s own inputs and on the words that hide a
     const cache = join(state(), 'cache')
     for (const command of [`ls ${cache}`, `cat ${join(cache, 'shell-patterns')}`, `touch ${join(cache, 'node-compile', 'x')}`, `ls ~/.claude`, `cp a ~/.claude/other`])
       assert.equal(decide(command), undefined, command)
+  })
+})
+
+describe('the calls of the owner rule, in a team that has it', () => {
+  const rule = { logins: ['train'], ids: [], label: 'merge-ready' }
+  const talk = parseRuntime({ talk: { enabled: true, rootKey: ed25519Signer().publicKey, owner: 'owner', org: 'acme', team: 'app' } })
+  const settings: readonly [string, Config][] = [
+    ['the rule alone', { ...baseConfig, mergeNotice: rule }],
+    ['with a folder of keys', { ...baseConfig, mergeNotice: { ...rule, keyDirs: ['/k/merge/app'] } }],
+    ['with the owner\'s messages on', { ...baseConfig, mergeNotice: rule, runtime: talk }],
+    ['with no scripts of the board', { ...baseConfig, mergeNotice: rule, scripts: {} as Config['scripts'] }],
+  ]
+  const calls = (body: string): readonly string[] => [
+    `gh pr create --title t --body "${body}"`,
+    `gh pr new --title t --body "${body}"`,
+    `gh pr edit 5 --body "${body}"`,
+    `gh pr revert 5 --body "${body}"`,
+    `gh -R acme/web pr create -t t -b "${body}"`,
+    `gh pr -R acme/web create -t t -b "${body}"`,
+    `GH pr create -t t -b "${body}"`,
+    `echo one\ngh pr create -t t -b "${body}"`,
+    `echo one\ngh\tpr\tcreate -t t -b "${body}"`,
+    `/usr/bin/gh pr create -t t -b "${body}"`,
+  ]
+  // `GH` is `gh` only where the disk takes a name in any case; elsewhere it is another program, which the rule does not hold.
+  const isHeld = (command: string): boolean => !command.startsWith('GH ') || ['darwin', 'win32'].includes(process.platform)
+  const judged = (command: string, config: Config): string | undefined => {
+    const home = mkdtempSync(join(tmpdir(), 'scrum-entry-owner-'))
+    const deps: HookDeps = {
+      p: paths(join(home, '.claude', 'scrum')), config, now: new Date(), identity: { sessionId: 'sid-SWE1', name: 'SWE1', pid: null },
+      ports: { actions: fakePorts().actions, code: fakePorts().code, sessions: fakePorts().sessions }, spawnRefresh: () => undefined, spawnMoveRefused: () => undefined, spawnCheckpoint: () => undefined,
+    }
+    const result = handleHook('PreToolUse', { session_id: 's', tool_name: 'Bash', tool_input: { command } }, deps)
+    return (result.stdout as { hookSpecificOutput?: { permissionDecision?: string } } | undefined)?.hookSpecificOutput?.permissionDecision
+  }
+
+  for (const [name, config] of settings) {
+    it(`reach node and are judged, with and without the owner's line: ${name}`, () => {
+      const { ran } = entry(patternsOf(config))
+      for (const command of [...calls('Owner of this change: SWE1'), ...calls('Why')]) assert.equal(ran(command), true, command)
+      for (const command of calls('Owner of this change: SWE1')) assert.equal(judged(command, config), undefined, command)
+      for (const command of calls('Why')) assert.equal(judged(command, config), isHeld(command) ? 'deny' : undefined, command)
+    })
+  }
+
+  it('reach node where the three words stand in another order', () => {
+    const { ran } = entry(patternsOf({ ...baseConfig, mergeNotice: rule }))
+    for (const command of ['echo gh pr new', 'echo gh new pr', 'echo pr gh new', 'echo pr new gh', 'echo new gh pr', 'echo new pr gh', 'alias x=create; gh pr x', 'echo pr create | xargs gh'])
+      assert.equal(ran(command), true, command)
+  })
+
+  it('start no node for ordinary work', () => {
+    const { ran, ask } = entry(patternsOf({ ...baseConfig, mergeNotice: rule }))
+    for (const command of ['ls -la', 'pnpm test', 'git commit -m "fix: a thing"', 'gh pr view 12', 'gh pr list', 'gh pr checks 12', 'gh issue create --title "new thing"', 'gh issue edit 5', 'git push origin new-pr', 'echo "a new edit through the process"', 'ls high/pr/create', 'cat create-pr.md'])
+      assert.equal(ran(command), false, command)
+    assert.equal(ask('{"session_id":"s","tool_name":"Read","tool_input":{"file_path":"/x/y.ts"}}'), false)
+  })
+
+  it('leave every call asked of node where the board has no scripts', () => {
+    const { ran } = entry(patternsOf({ ...baseConfig, mergeNotice: rule, scripts: {} as Config['scripts'] }))
+    assert.equal(ran('ls -la'), true)
+  })
+
+  it('are not looked for in a team without the rule', () => {
+    const { ran } = entry(patternsOf(baseConfig))
+    assert.equal(ran('gh pr create --title t --body "y"'), false)
   })
 })

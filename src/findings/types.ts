@@ -10,6 +10,8 @@ export type Finding = {
   readonly severity: Severity
   readonly message: string
   readonly fix?: string
+  /** The team value of the board that the finding is for, when it is for another team's lead than the one that raises it (a ticket of that team's Epic): the message says so, and the lead of that team is told */
+  readonly team?: string
   /** For a member's finding, the minutes that the state has lasted (used for the statusline display) */
   readonly minutes?: number
 }

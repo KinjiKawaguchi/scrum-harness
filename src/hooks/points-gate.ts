@@ -7,19 +7,31 @@ import { allCommands, effective } from './command-reach.ts'
 import { nameOf } from './disk-names.ts'
 import { gitSubcommand } from './git-commands.ts'
 import { heldGhAction } from './gh-held.ts'
+import { withInputGiven } from './given-by-input.ts'
+import { inEitherReading } from './shell-escapes.ts'
 import { setPointsUsage } from '../sprint/set-points.ts'
 
 /** The `git` subcommands that put the session's work out of its worktree or into the history. */
 const HELD_GIT = new Set(['commit', 'push'])
 
-/** What a command line does that the gate holds: a commit, a push, the opening of a pull request, or the hand-over label put on one. */
-function heldAction(words: readonly string[], handoffLabel: string | undefined): string | null {
+/** The held `git` subcommand a command runs, or null. */
+function heldGit(words: readonly string[]): string | null {
   const [program = '', ...rest] = effective(words)
-  if (nameOf(program) === 'git') {
-    const sub = gitSubcommand(rest)
-    return sub !== null && HELD_GIT.has(sub.name) ? `git ${sub.name}` : null
-  }
-  return nameOf(program) === 'gh' ? heldGhAction(rest, handoffLabel) : null
+  if (nameOf(program) !== 'git') return null
+  const sub = gitSubcommand(rest)
+  return sub !== null && HELD_GIT.has(sub.name) ? `git ${sub.name}` : null
+}
+
+const firstFound = (found: readonly (string | null)[]): string | null => found.find((one) => one !== null) ?? null
+
+/**
+ * What a command line does that the gate holds: a commit, a push, the opening of a pull request, or the hand-over label put on one. The calls of `gh` are found as the owner rule
+ * finds them: in each way a shell may read the line, and in a text that a shell reads from its input.
+ */
+function heldAction(command: string, handoffLabel: string | undefined): string | null {
+  const inGit = firstFound(allCommands(command).map((one) => heldGit(one.words)))
+  if (inGit !== null) return inGit
+  return inEitherReading(() => firstFound(withInputGiven(allCommands(command)).map((one) => heldGhAction(one, handoffLabel))), (found) => found !== null)
 }
 
 /** The board item of the session's ticket, in the board copy. The copy names the repository in full, the session's record may name it short. */
@@ -37,7 +49,7 @@ export function pointsGateReason(command: string, session: TicketSession | undef
   if (session === undefined || snapshot === null || config.sprint === undefined) return null
   const item = itemOf(session, snapshot)
   if (item === undefined || (item.points !== null && item.points !== undefined)) return null
-  const held = allCommands(command).map((one) => heldAction(one.words, config.launch?.ticket?.handoffLabel)).find((action) => action !== null)
-  if (held === undefined || held === null) return null
+  const held = heldAction(command, config.launch?.ticket?.handoffLabel)
+  if (held === null) return null
   return `${held} is held: ${label(item)} has no story points yet. Estimate it now, from the ticket and the code you have read, and write the basis: ${setPointsUsage(config)}. That writes the board's ${config.sprint.pointsField} field and a comment on the issue with the basis. Pick the tier the work needs and say why; a number chosen for lack of a reason is not an estimate. Then run the command again (${SCRUM_CLI} points shows the list)`
 }

@@ -132,12 +132,12 @@ describe('the hooks that stop a call when they fail', () => {
 describe('the hooks\' tool matcher', () => {
   const matcherOf = (tools?: readonly string[]) => (withHooks({}, '/x/scrum-harness/bin/scrum', tools).hooks?.PreToolUse?.[0] as { matcher?: string }).matcher
 
-  it('is Bash and the tools that write files by default, and adds the configured tools', () => {
-    assert.equal(matcherOf(), 'Bash|Edit|Write|MultiEdit|NotebookEdit')
-    assert.equal(matcherOf(['mcp__tracker__.*', 'mcp__other__set_status']), 'Bash|Edit|Write|MultiEdit|NotebookEdit|mcp__tracker__.*|mcp__other__set_status')
+  it('is Bash and the tools that write and read files by default, and adds the configured tools', () => {
+    assert.equal(matcherOf(), 'Bash|Edit|Write|MultiEdit|NotebookEdit|Read|Grep|Glob')
+    assert.equal(matcherOf(['mcp__tracker__.*', 'mcp__other__set_status']), 'Bash|Edit|Write|MultiEdit|NotebookEdit|Read|Grep|Glob|mcp__tracker__.*|mcp__other__set_status')
   })
 
-  it('is written by `scrum install` from the configuration, and replaced the next time', () => {
+  it('is written by `scrum install` from the configuration, stays when another team installs, and goes with an uninstall', () => {
     const dir = mkdtempSync(join(tmpdir(), 'scrum-matcher-'))
     const settings = join(dir, 'settings.json')
     writeFileSync(settings, '{}')
@@ -145,14 +145,18 @@ describe('the hooks\' tool matcher', () => {
     writeFileSync(join(state.dir, 'config.json'), '{}')
     installCommand(state, true, [settings], ['mcp__tracker__.*'])
     assert.equal(JSON.parse(readFileSync(settings, 'utf8')).hooks.PreToolUse.length, 1)
+    const matchers = (): readonly string[] => (JSON.parse(readFileSync(settings, 'utf8')).hooks.PreToolUse as { matcher: string }[]).map((group) => group.matcher)
+    const own = 'Bash|Edit|Write|MultiEdit|NotebookEdit|Read|Grep|Glob'
     installCommand(state, true, [settings], [])
-    const groups = JSON.parse(readFileSync(settings, 'utf8')).hooks.PreToolUse as { matcher: string }[]
-    assert.deepEqual(groups.map((group) => group.matcher), ['Bash|Edit|Write|MultiEdit|NotebookEdit'])
+    assert.deepEqual(matchers(), [`${own}|mcp__tracker__.*`])
+    installCommand(state, false, [settings], [])
+    installCommand(state, true, [settings], [])
+    assert.deepEqual(matchers(), [own])
   })
 
   it('is read from `hookTools`, which has to be names, not shell or regex syntax beyond * and .', () => {
     assert.deepEqual(parseConfig({ ...base, hookTools: ['mcp__tracker__.*'] })?.hookTools, ['mcp__tracker__.*'])
-    for (const bad of [['mcp (x)'], ['a|b'], [''], 'mcp__x', [7]]) assert.equal(parseConfig({ ...base, hookTools: bad }), null, JSON.stringify(bad))
+    for (const bad of [['mcp (x)'], ['a|b'], ['x**'], ['x.**'], ['*'], [''], 'mcp__x', [7]]) assert.equal(parseConfig({ ...base, hookTools: bad }), null, JSON.stringify(bad))
     assert.equal(parseConfig(base)?.hookTools, undefined)
   })
 })

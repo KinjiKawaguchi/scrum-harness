@@ -16,7 +16,14 @@ id: EnvelopeId,
 /**
  * When this node applied it (RFC 3339, by the node's clock).
  */
-appliedAt: string, kind: EnvelopeKind, 
+appliedAt: string, 
+/**
+ * On a decision that ends a request's wait, when that wait began: when the request was raised, or, after an
+ * earlier decision, when the team's reply brought it back (RFC 3339). Left out on a comment, which ends no
+ * wait, when the decision answers no request (`prioritize`, `createTicket`), when the time cannot be told,
+ * and on a line written without it.
+ */
+askedAt?: string, kind: EnvelopeKind, 
 /**
  * The request or ticket the decision is about.
  */

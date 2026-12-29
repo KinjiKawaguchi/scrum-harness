@@ -104,14 +104,205 @@ describe('the owner line of a member\'s pull request', () => {
     assert.match(run(`gh pr create --body "${LINE}" && gh pr edit 6 --body "Why"`) ?? '', /must start with the line/)
   })
 
-  it('holds only a member of a team that has a mergeNotice section, and only for the Bash tool', () => {
+  it('does not hold a call that only asks for its help text, alone or with other commands', () => {
+    const help = [
+      'gh pr create --help',
+      'gh pr new --help',
+      'gh pr revert --help',
+      'gh --help pr create',
+      'gh -R o/r pr new --help',
+      'GH_HOST="$H" gh pr create --help',
+      // What the shell fills in or expands in front of the program is not a word of the call.
+      'sudo -u al{i,}ce gh pr create --help',
+      'if gh pr create --help; then echo y; fi',
+      'bash -c \'gh pr create --help\'',
+      'gh pr create --help | grep -i attach',
+      'git status; gh pr create --help; gh pr edit --help; gh --version',
+      'gh pr create --repo o/r --help',
+      'gh pr create --title t --help',
+      'gh pr create --title=t --help',
+      'gh pr create --help --title t',
+      'gh pr edit 5 --body Why --help',
+      'gh pr create -b=x --help',
+      'gh pr create --help -t --help',
+    ]
+    for (const command of help) assert.equal(run(command), null, command)
+  })
+
+  it('holds a call where `--help` may be the value of another option, or no option at all', () => {
+    const made = [
+      'gh pr create --title --help',
+      'gh pr create -t --help',
+      'gh pr create -dt --help',
+      'gh pr create --body Why -t --help',
+      'gh pr create --body --help',
+      'gh pr create --draft --help',
+      'gh pr create -- --help',
+      'gh pr create -t t -- x --help',
+      'gh pr create --help --help=false',
+      'gh pr create -t --help --help',
+      'gh pr create --title "--help"',
+      'gh pr create --title t --body Why-help',
+      'gh pr create --title "a --help"',
+      'gh pr create --body="see --help"',
+      'gh pr edit 5 --body --help',
+      'gh pr edit 5 -b --help',
+    ]
+    for (const command of made) assert.notEqual(run(command), null, command)
+  })
+
+  it('holds a call with a word the shell fills in, which may be an option that takes `--help` as its value', () => {
+    const filled = [
+      'gh pr create "$A" --help',
+      'gh pr create $A x --help',
+      'gh pr create "$(next-option)" --help',
+      'gh pr create {--title,} --help',
+      'gh pr create --repo "$R" --help',
+      'gh pr create --help $A',
+      'bash -c \'gh pr create $A --help\'',
+      'find . -exec gh pr create $A --help \\;',
+      'gh -R "$R" pr create --help',
+      'gh -R* pr create --title t --help',
+      'gh pr create `next-option` --help',
+      'sudo gh pr create -t {a,--title} --help',
+    ]
+    for (const command of filled) assert.notEqual(run(command), null, command)
+  })
+
+  it('judges the other calls of a line that also asks for help', () => {
+    assert.match(run('gh pr create --help && gh pr create --title t --body Why') ?? '', /must start with the line/)
+    assert.match(run('gh pr edit --help; gh pr edit 5 --body Why') ?? '', /must start with the line/)
+  })
+
+  it('holds every name of the command that makes or changes a pull request, wherever the options of `gh` stand', () => {
+    const places = (verb: string, rest: string): readonly string[] => [
+      `gh pr ${verb} ${rest}`,
+      `gh -R o/r pr ${verb} ${rest}`,
+      `gh --repo o/r pr ${verb} ${rest}`,
+      `gh --repo=o/r pr ${verb} ${rest}`,
+      `gh -Ro/r pr ${verb} ${rest}`,
+      `gh pr -R o/r ${verb} ${rest}`,
+      `gh pr --repo o/r ${verb} ${rest}`,
+      `gh -R o/r pr -R o/r ${verb} ${rest}`,
+      `gh pr ${verb} ${rest} -R o/r`,
+    ]
+    for (const verb of ['create', 'new', 'revert 5']) {
+      for (const command of places(verb, '--title t')) assert.match(run(command) ?? '', /no body to say it in/, command)
+      for (const command of places(verb, '--body Why')) assert.match(run(command) ?? '', /must start with the line/, command)
+      for (const command of places(verb, `--body "${LINE}"`)) assert.equal(run(command), null, command)
+    }
+    for (const command of places('edit 5', '--body Why')) assert.match(run(command) ?? '', /must start with the line/, command)
+    for (const command of places('edit 5', `--body "${LINE}"`)) assert.equal(run(command), null, command)
+    for (const command of places('edit 5', '--title t')) assert.equal(run(command), null, command)
+  })
+
+  it('reads a body given in front of the name of the command, as `gh` does', () => {
+    assert.match(run('gh -b Why pr create --title t') ?? '', /must start with the line/)
+    assert.match(run('gh pr --body Why new') ?? '', /must start with the line/)
+    assert.equal(run(`gh -b "${LINE}" pr create --title t`), null)
+    assert.equal(run(`gh pr --body "${LINE}" new`), null)
+    assert.equal(run(`gh -F ${dir}/ok.md pr create`, { cwd: dir }), null)
+  })
+
+  it('holds the call wherever the other guards find a command: behind what runs it, in the words of a shell, and in a text handed on', () => {
+    const ways = (call: string): readonly string[] => [
+      `GH_HOST=h ${call}`,
+      `A=1 B=2 ${call}`,
+      `env GH_HOST=h ${call}`,
+      `timeout 60 ${call}`,
+      `nohup ${call}`,
+      `nice -n 5 ${call}`,
+      `sudo ${call}`,
+      `command ${call}`,
+      `exec ${call}`,
+      `time ${call}`,
+      `! ${call}`,
+      `noglob ${call}`,
+      `nocorrect ${call}`,
+      `repeat 2 ${call}`,
+      `noglob env A=1 ${call}`,
+      `sudo -u alice ${call}`,
+      `timeout -s KILL 5s ${call}`,
+      `if ${call}; then echo y; fi`,
+      `if true; then ${call}; fi`,
+      `for i in 1; do ${call}; done`,
+      `{ ${call}; }`,
+      `( ${call} )`,
+      `true && ${call}`,
+      `echo $(${call})`,
+      `x=\`${call}\``,
+      `bash -c '${call}'`,
+      `sh -c '${call}'`,
+      `zsh -c '${call}'`,
+      `eval '${call}'`,
+      `ssh host '${call}'`,
+      `su alice -c '${call}'`,
+      `watch '${call}'`,
+      `echo x | xargs ${call}`,
+      `find . -name x -exec ${call} \\;`,
+    ]
+    for (const command of ways('gh pr create --title t --body Why')) assert.match(run(command) ?? '', /must start with the line/, command)
+    for (const command of ways('gh pr new --title t')) assert.match(run(command) ?? '', /no body to say it in/, command)
+    for (const command of ways(`gh pr create --title t --body-file ${dir}/ok.md`)) assert.equal(run(command), null, command)
+  })
+
+  it('does not take a `cd` that is only shown for one that moves the shell, so a body file is still read', () => {
+    assert.equal(run('stat bash -c \'cd /elsewhere\' && bash -c \'gh pr create --title t --body-file ok.md\'', { cwd: dir }), null)
+  })
+
+  it('holds the call in a text that a shell reads from its input', () => {
+    const fed = (call: string): readonly string[] => [`bash <<E\n${call}\nE`, `echo '${call}' | sh`, `printf '%s\\n' '${call}' | bash`, `bash <<< '${call}'`, `echo --title t | xargs ${call}`]
+    for (const command of fed('gh pr create --title t --body Why')) assert.match(run(command) ?? '', /must start with the line/, command)
+    for (const command of fed('gh pr new')) assert.match(run(command) ?? '', /no body to say it in/, command)
+    for (const command of ['echo "pr create" | xargs gh', 'echo create | xargs gh pr']) assert.match(run(command) ?? '', /no body to say it in/, command)
+  })
+
+  it('passes over what `gh` passes over in front of the names: an empty word, and `--help`, which a later word can take back', () => {
+    for (const command of ['gh "" pr create --title t', 'gh pr "" create --title t', 'gh --help pr create --help=false --title t']) assert.match(run(command) ?? '', /no body to say it in/, command)
+  })
+
+  it('reads the name of the program as the shell does, not as it is typed', () => {
+    // The last is `gh` where the shell is zsh, which the guard does not know: it reads the line in each way a shell may.
+    for (const command of ['g\\h pr create --title t', 'g""h pr create --title t', '"gh" pr create --title t', "$'g\\h' pr create --title t"]) assert.match(run(command) ?? '', /no body to say it in/, command)
+  })
+
+  it('does not take for a call a command line that another command only shows, reads or is given as a text', () => {
+    const texts = [
+      'echo gh pr create --fill',
+      'grep -r "gh pr create" docs',
+      'git commit -m "say how gh pr create is used"',
+      'gh issue comment 5 --body "run gh pr create --fill"',
+      'printf \'%s\\n\' "gh pr new"',
+      'cat docs/gh pr create',
+      'stat bash -c \'gh pr create --title t\'',
+    ]
+    for (const command of texts) assert.equal(run(command), null, command)
+  })
+
+  it('does not take for a pull request a line whose words `gh` reads otherwise', () => {
+    const others = [
+      // The word behind an option is its value, not the name of a command.
+      'gh -R pr create',
+      'gh pr -d create',
+      'gh pr --draft new',
+      'gh -- pr create',
+      'gh pr -- create',
+      'gh pr view create',
+      'gh issue create --body Why',
+      'gh -R o/r pr list --search new',
+      'gh pr comment 5 --body revert',
+    ]
+    for (const command of others) assert.equal(run(command), null, command)
+  })
+
+  it('holds only a member of a team that has a mergeNotice section, whatever the name of the tool that carries the command', () => {
     const bad = 'gh pr create --title t --body Why'
     assert.notEqual(run(bad), null)
     assert.equal(run(bad, { name: 'TechLead' }), null, 'the lead')
     assert.equal(run(bad, { name: 'app-42' }), null, 'a ticket session')
     assert.equal(run(bad, { name: null }), null)
     assert.equal(run(bad, { cfg: base }), null, 'a team with no mergeNotice')
-    assert.equal(run(bad, { tool: 'Write' }), null)
+    for (const tool of ['Monitor', 'mcp__shell__run']) assert.equal(run(bad, { tool }), run(bad), tool)
   })
 
   it('names the member it is told to name, and does not repeat the body', () => {

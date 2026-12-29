@@ -6,7 +6,7 @@ import { lintDecisionsWithoutRequest } from '../board/judge-requests.ts'
 import { loadSnapshot } from '../board/snapshot.ts'
 import type { Snapshot } from '../board/types.ts'
 import { configPath, dispatchOf, teamNamesOf, type Config } from '../config.ts'
-import type { SessionDirectory, WatchHookTimeout } from '../ports/index.ts'
+import type { HookFile, SessionDirectory, WatchHookTimeout } from '../ports/index.ts'
 import { readJson, readTeamUid, type Paths } from '../store.ts'
 import { readHeartbeats, recordSessionStates } from '../team/heartbeat.ts'
 import { lintReadyWaits } from '../team/ready.ts'
@@ -47,9 +47,12 @@ import type { BudgetStatus } from '../ports/index.ts'
 import { readMemberSources, type MemberSource } from '../members/funding.ts'
 import { lintGraphqlAllowance, lintGraphqlUse } from '../board/allowance.ts'
 import { readUse, summarizeUse, type UseSummary } from '../board/graphql-use.ts'
+import { isLeadSeen, routeToTeams } from '../board/finding-teams.ts'
+import { addressTickets } from '../tickets/addressee.ts'
+import { lintEpicTeams } from '../board/epic-teams.ts'
 import { lintScopes } from '../board/scope-lint.ts'
 import { readScopes, type ScopesRead } from '../board/scopes.ts'
-import { sharedDir } from '../board/shared.ts'
+import { readWholeCopyOf, sharedDir } from '../board/shared.ts'
 import { readCostRecord, type CostRecord } from '../board/shared.ts'
 import { readContinued, type Continued } from '../members/continued.ts'
 import { readOver, type OverRecord } from '../members/over-threshold.ts'
@@ -61,13 +64,15 @@ import { lintLaunchConfig } from '../members/launch-check.ts'
 import { lintFreshness, lintTeamValue, lintTeamValues } from '../board/freshness.ts'
 import { readRefreshFailure, type RefreshFailure } from '../board/refresh-failure.ts'
 import { lintNodeProof } from '../agency-runtime/node-proof-check.ts'
+import { lintTaken } from '../agency-runtime/task-taken-check.ts'
+import { allTaken, takenDirOf, type TakenNotice } from '../notices/task-taken.ts'
 import { lintRuntimeUnread } from '../agency-runtime/unread-check.ts'
 import { lintChildNeedsMembers, readNeedsBelow, type KeptNeedsBelow } from '../agency-runtime/needs-members.ts'
 import type { UnsignedRecord } from '../agency-runtime/node-proof.ts'
 import { lintUserClipboard } from '../members/clipboard-check.ts'
 import { lintTalkWithoutMcp } from '../members/mcp-check.ts'
 import { lintOrgOperations } from '../members/org-operations.ts'
-import { lintOrg, lintUnitSplit, readOrg, type OrgReading } from '../members/org-check.ts'
+import { lintOrg, lintUnitSplit, orgUnitOf, readOrg, type OrgReading } from '../members/org-check.ts'
 import { readGrantFile, type MadeKey } from '../tickets/grant-file.ts'
 import { readMainRecord, type MainRecord } from '../mainwatch/record.ts'
 import { readReaderRecord, type ReaderRecord } from '../readergate/record.ts'
@@ -75,11 +80,16 @@ import { lintReaderWaits } from '../readergate/rules.ts'
 import { lintMergeOrder, lintMergeStuck } from '../readergate/stuck.ts'
 import { lintOrphanGrants, lintWorkerKeys, readGrantRecord, type GrantRecord } from '../tickets/grants.ts'
 import { lintLeadTold, type LeadToldRecord } from '../otherteams/tell.ts'
+import { lintTicketLeadsTold, readTicketTold, type TicketToldRecord } from '../otherteams/ticket-leads.ts'
 import { readOtherTeams } from '../otherteams/read.ts'
 import { epicTeamNames } from '../tickets/epics.ts'
+import { epicUnitOf } from '../tickets/epic-unit.ts'
+import { lintTicketTeams } from '../tickets/ticket-teams.ts'
+import { lintOrgLead } from '../members/org-lead.ts'
 import { lintRemovedAgents } from '../requests/removed-agents.ts'
 import { readBackgrounds, withBackgroundWork } from '../members/background.ts'
 import { lintStuck, readStuck, type Stuck } from '../members/stuck.ts'
+import { lintGuardHooks } from '../members/guard-hooks.ts'
 import { lintWatchHook } from '../members/watch-hook.ts'
 import { readOrgRequests } from '../requests/org-requests.ts'
 import { readRequests } from '../requests/store.ts'
@@ -92,9 +102,12 @@ import { lintTicketEpicShared } from '../tickets/epic-sharing.ts'
 import { heldByOtherTeams } from '../tickets/held.ts'
 import { readTicketsElsewhere } from '../agency-runtime/tickets-elsewhere.ts'
 import { claimedLeftOut, claimsOf, CUT_NOTE, lintHeldElsewhere, type Elsewhere } from '../board/held-elsewhere.ts'
+import { lintTicketIdle } from '../tickets/idle.ts'
 import { itemsHeldBySession, lintImportFolders, lintTicketDead, lintTicketOrphans, lintTicketPrompt, lintTicketState, lintTicketWorktrees } from '../tickets/rules.ts'
 import { lintTicketRepoUnknown } from '../tickets/repo-names.ts'
 import { readTicketSessions, type TicketSession } from '../tickets/sessions.ts'
+import { UNANSWERED_KEEP_MINUTES, type UnansweredMessage } from '../alerts/owner-unanswered.ts'
+import { readUnansweredMessages } from '../talk/store.ts'
 import { lintTalkUnclaimed, readWaitingMessages, type WaitingMessage } from '../talk/unclaimed.ts'
 import { lintTalkDefinition, readDefinitionRefusal, type DefinitionRefusal } from '../talk/definition-refusal.ts'
 import { applyAcks, type Ack } from './acks.ts'
@@ -141,6 +154,8 @@ export type LintContext = {
   readonly memberSources?: readonly MemberSource[]
   /** The sessions made for tickets (M-TICKET-WORKTREE) */
   readonly ticketSessions?: readonly TicketSession[]
+  /** The notices of tasks taken from agents (M-TASK-TAKEN-UNREAD) */
+  readonly takenNotices?: readonly TakenNotice[]
   /** The sessions made for tickets by the other teams of this machine (the folders next to the state directory), read only when an issue is In Progress: the team that runs one says its item's state (M-TICKET-STATE), the others do not */
   readonly otherTeamsTicketSessions?: readonly TicketSession[]
   /** The items (`repo#number`) that the fresh reports of other machines say a ticket session works on, for this team and the other teams of this machine (read when an issue is In Progress) */
@@ -153,10 +168,16 @@ export type LintContext = {
   readonly otherTeams?: readonly Finding[]
   /** What came of telling the lead above of this team's findings (`otherTeams.tell`) */
   readonly leadTold?: LeadToldRecord | null
+  /** What the last telling of the leads of the teams the tickets are for could not do (`cache/ticket-told.json`); null when there is none */
+  readonly ticketTold?: TicketToldRecord | null
   /** The kind of account the configured merge-notice account is, from the latest comment of it that was read */
   readonly noticeAccount?: NoticeAccount | null
   /** What the teams of the machine say of their scopes on the board; null when the teams do not share a folder */
   readonly scopes?: ScopesRead | null
+  /** The whole board as the teams of the machine last read it, for a team whose `snapshot` is narrowed to its own part; null when there is no shared copy */
+  readonly wholeBoard?: Pick<Snapshot, 'items'> | null
+  /** Whether a session of a team's lead was seen lately in that team's state directory (the lead is running); absent, no lead is taken as running */
+  readonly isLeadSeen?: (stateDir: string, lead: string) => boolean
   /** The state changes of every session of the team (the state log), for the time since a member was last busy */
   readonly stateMarks?: readonly StateMark[]
   /** The items In Progress that no ticket session works on (M-TICKET-ORPHAN) */
@@ -175,6 +196,8 @@ export type LintContext = {
   readonly turnErrors?: readonly MemberTurnError[]
   /** What the settings files of this team's Claude Code directories say of the `scrum watch` hook (M-WATCH-HOOK-SHORT) */
   readonly watchHooks?: readonly WatchHookTimeout[]
+  /** What those files say of the harness's hooks as a whole (M-GUARD-GONE and the rules beside it) */
+  readonly hookFiles?: readonly HookFile[]
   /** Members whose window shows that they are stuck (M-STUCK) */
   readonly stuck?: Stuck
   /** Why the last refresh of the board failed, until one works (B-SNAPSHOT-STALE, B-TEAM-VALUE) */
@@ -194,6 +217,8 @@ export type LintContext = {
   readonly epicTeams?: readonly string[] | null
   /** The owner's messages that wait to be handed to a session (M-TALK-UNCLAIMED) */
   readonly talkWaiting?: readonly WaitingMessage[]
+  /** The owner's messages that no agent has answered yet (M-OWNER-UNANSWERED) */
+  readonly talkUnanswered?: readonly UnansweredMessage[]
   /** The org definition version the node holds that the harness could not verify (M-TALK-DEFINITION) */
   readonly talkDefinitionRefusal?: DefinitionRefusal | null
   /** The folders of `launch.ticket.trustedImports` that are not on this machine (M-TICKET-IMPORT-FOLDER) */
@@ -227,13 +252,19 @@ export function lintAll(ctx: LintContext): LintResult {
   const sessionHeld = new Set([...itemsHeldBySession([...(ctx.ticketSessions ?? []), ...(ctx.otherTeamsTicketSessions ?? [])], snapshot), ...(ctx.remoteHeld ?? []), ...waitedItems])
   const claimed = claimedLeftOut(snapshot, ctx.config, ctx.ticketsElsewhere ?? null, sessionHeld)
   const withCutNote = (finding: Finding): Finding => (ctx.ticketsElsewhere?.isPartial === true && finding.rule === 'B-DOING-NO-ASSIGNEE' ? { ...finding, message: `${finding.message}${CUT_NOTE}` } : finding)
-  const findings = [
+  // Read from the board itself, so the team an item is for raises the same finding: a team that reads the whole board leaves those of teams that have a lead on this machine to that lead.
+  // What rests on this team's own records or settings (its members' untouched items, hand-overs, ticket sessions, the reader gate, alerts, the sprint) is raised by no other team, and stays here.
+  const ofItems = routeToTeams([
+    ...lintBoard(snapshot, ctx.config, ctx.now, sessionHeld).filter((finding) => !(finding.rule === 'B-DOING-NO-ASSIGNEE' && claimed.has(finding.subject))).map(withCutNote),
+    ...lintHeldElsewhere(snapshot, ctx.config, ctx.ticketsElsewhere ?? null, sessionHeld),
+    ...lintDecisionsWithoutRequest(snapshot, ctx.orgRequests ?? ctx.requests ?? [], ctx.config),
+  ], ctx.snapshot ?? null, ctx.scopes ?? null, ctx.stateDir ?? '', ctx.now, ctx.isLeadSeen ?? (() => false))
+  const unaddressed = [
+    ...ofItems,
+    ...lintDoingUntouched(ctx.snapshot, ctx.stateMarks ?? [], ctx.config, ctx.now, new Set([...itemsHeldBySession([...(ctx.ticketSessions ?? []), ...(ctx.otherTeamsTicketSessions ?? [])], snapshot), ...(ctx.remoteHeld ?? [])])),
     ...lintFreshness(ctx.snapshot, ctx.refreshFailure ?? null, ctx.config, ctx.now),
     ...lintTeamValue(ctx.refreshFailure ?? null),
     ...lintTeamValues(ctx.snapshot ?? null, ctx.teamsInUse ?? [], ctx.config, ctx.now),
-    ...lintBoard(snapshot, ctx.config, ctx.now, sessionHeld).filter((finding) => !(finding.rule === 'B-DOING-NO-ASSIGNEE' && claimed.has(finding.subject))).map(withCutNote),
-    ...lintHeldElsewhere(snapshot, ctx.config, ctx.ticketsElsewhere ?? null, sessionHeld),
-    ...lintDoingUntouched(ctx.snapshot, ctx.stateMarks ?? [], ctx.config, ctx.now, new Set([...itemsHeldBySession([...(ctx.ticketSessions ?? []), ...(ctx.otherTeamsTicketSessions ?? [])], snapshot), ...(ctx.remoteHeld ?? [])])),
     ...lintTeam(subordinates, snapshot, ctx.config, ctx.now),
     ...lintNoSession(ctx.members, ctx.stateMarks ?? [], ctx.config, ctx.now),
     ...lintAuthRefusals(ctx.authRefusals ?? [], ctx.now, ctx.knownLogins ?? null),
@@ -241,6 +272,8 @@ export function lintAll(ctx: LintContext): LintResult {
     ...lintLeadAbove(ctx.members, ctx.config, ctx.now),
     ...lintNoticeAccount(ctx.noticeAccount ?? null, ctx.config),
     ...lintScopes(ctx.scopes ?? null, ctx.stateDir ?? '', ctx.now),
+    ...lintEpicTeams((ctx.wholeBoard ?? ctx.snapshot)?.items ?? null, ctx.config, ctx.org ?? null, ctx.scopes ?? null, epicUnitOf(ctx.config, ctx.org ?? null)),
+    ...lintTicketTeams((ctx.wholeBoard ?? ctx.snapshot)?.items ?? null, ctx.config, epicUnitOf(ctx.config, ctx.org ?? null)),
     ...lintReaderWaits(ctx.readerGate ?? null, ctx.config, ctx.now),
     ...lintMergeStuck(ctx.readerGate ?? null, ctx.config, ctx.now, ctx.mainChecks),
     ...lintMergeOrder(ctx.readerGate ?? null, ctx.config),
@@ -248,15 +281,16 @@ export function lintAll(ctx: LintContext): LintResult {
     ...lintDispatch(ctx.dispatches ?? [], ctx.config, ctx.now, subordinates, ctx.snapshot, ctx.seen ?? {}),
     ...evaluateAlerts({ ...ctx, dispatches: ctx.dispatches ?? [], alerts: ctx.alerts ?? EMPTY_ALERT_STATE }).findings,
     ...lintRequests(ctx.requests ?? [], ctx.config),
-    ...lintDecisionsWithoutRequest(snapshot, ctx.orgRequests ?? ctx.requests ?? [], ctx.config),
     ...lintStartFailures(ctx.startFailures ?? [], ctx.members),
     ...lintRefusedStarts(ctx.memberSources ?? [], ctx.members),
     ...lintTicketWorktrees(ctx.ticketSessions ?? []),
+    ...lintTaken(ctx.takenNotices ?? [], ctx.ticketSessions ?? [], ctx.now),
     ...(ctx.stateDir === undefined ? [] : lintTicketEpicShared(ctx.stateDir, ctx.config.launch?.ticket)),
     ...lintTicketDead(ctx.ticketSessions ?? []),
     ...lintTicketRepoUnknown(ctx.ticketSessions ?? [], ctx.config),
     ...lintTicketPrompt(ctx.ticketSessions ?? []),
     ...lintTicketState(ctx.ticketSessions ?? [], ctx.snapshot, ctx.config),
+    ...lintTicketIdle(ctx.ticketSessions ?? [], ctx.wholeBoard ?? ctx.snapshot ?? null, ctx.config, ctx.now),
     ...lintTicketOrphans(ctx.ticketOrphans ?? {}, ctx.now),
     ...lintImportFolders(ctx.missingImportFolders ?? []),
     ...lintTalkUnclaimed(ctx.talkWaiting ?? [], ctx.now),
@@ -270,6 +304,7 @@ export function lintAll(ctx: LintContext): LintResult {
     ...lintTurnErrors(ctx.turnErrors ?? []),
     ...lintStuck(ctx.stuck ?? {}, ctx.now),
     ...lintWatchHook(ctx.watchHooks ?? [], ctx.config),
+    ...lintGuardHooks({ ...ctx, otherHooks: ctx.alerts?.otherHooks }),
     ...lintLaunchConfig(ctx.config),
     ...lintTalkWithoutMcp(ctx.config),
     ...lintRuntimeUnread(ctx.config),
@@ -282,10 +317,13 @@ export function lintAll(ctx: LintContext): LintResult {
     ...lintOrphanGrants(ctx.grants ?? null, ctx.config, ctx.epicTeams ?? null),
     ...lintUnitSplit(ctx.config),
     ...lintOrgOperations(ctx.config),
-    ...(ctx.org === undefined ? [] : [...lintOrg(ctx.org, ctx.config), ...lintRemovedAgents(ctx.requests ?? [], ctx.org)]),
+    ...(ctx.org === undefined ? [] : [...lintOrg(ctx.org, ctx.config), ...lintOrgLead(ctx.config, ctx.org), ...lintRemovedAgents(ctx.requests ?? [], ctx.org)]),
     ...(ctx.otherTeams ?? []),
     ...lintLeadTold(ctx.leadTold ?? null, ctx.config),
+    ...lintTicketLeadsTold(ctx.ticketTold ?? null, ctx.config),
   ]
+  // A finding about a ticket that is for another team says so, and carries that team: its lead is told (the finding stays with the team that started the session and holds its records).
+  const findings = addressTickets(unaddressed, ctx.ticketSessions ?? [], ctx.wholeBoard ?? ctx.snapshot ?? null, ctx.config.team?.value ?? null, orgUnitOf(ctx.config), epicUnitOf(ctx.config, ctx.org ?? null))
   // While the weekly budget is used the harness holds back new work on purpose, so an idle member is no finding.
   // The lead's freeze of new work holds work back in the same way: members that are idle under it are idle on purpose.
   const isHeld = ctx.budget?.team.state === 'over' || activeFreeze(ctx.freeze, ctx.now) !== null
@@ -348,6 +386,8 @@ export function loadContext(p: Paths, config: Config, now: Date, sessions: Sessi
   const knownLogins = new Set([...funding, ...funding.map(expandHome)])
   const stateMarks = readStateMarks(p.memberStates)
   const board = snapshot === undefined ? loadSnapshot(p) : snapshot
+  const scopes = sharedDir() === null ? null : readScopes(sharedDir() as string)
+  const boardKey = scopes?.status === 'ok' ? scopes.records.get(p.dir)?.key : null
   return {
     snapshot: board,
     members: aggregateMembers(signals, names),
@@ -368,11 +408,14 @@ export function loadContext(p: Paths, config: Config, now: Date, sessions: Sessi
     graphqlCounted: graphqlCountedBy(now),
     standby: readStandby(p.memberStandby),
     noticeAccount: readNoticeAccount(p.noticeState),
-    scopes: sharedDir() === null ? null : readScopes(sharedDir() as string),
+    scopes,
+    wholeBoard: config.team === undefined || typeof boardKey !== 'string' ? null : (readWholeCopyOf(boardKey, sharedDir() as string)?.board ?? null),
+    isLeadSeen: (stateDir, lead) => isLeadSeen(stateDir, lead, now),
     freeze: readFreeze(p.freeze),
     overThreshold: readOver(p.memberOver),
     memberSources: readMemberSources(p.memberSources),
     ticketSessions: readTicketSessions(p.ticketSessions),
+    takenNotices: allTaken(takenDirOf(p.dir)),
     ...heldByOtherTeams(p, config, snapshot === undefined ? loadSnapshot(p) : snapshot, now),
     ticketsElsewhere: claimsOf(readTicketsElsewhere(p, now), now),
     stateDir: p.dir,
@@ -386,6 +429,7 @@ export function loadContext(p: Paths, config: Config, now: Date, sessions: Sessi
     turnErrors: findTurnErrors(signals, sessions, names, now),
     stuck: readStuck(p.memberStuck),
     watchHooks: sessions.watchHookTimeouts?.() ?? [],
+    hookFiles: sessions.hookFiles?.(config.hookTools ?? []) ?? [],
     org: readOrg(p.talk, config, modifiedAt(configPath(p.dir))),
     grants: readGrantRecord(p.agentGrants),
     mainChecks: readMainRecord(p.mainChecks),
@@ -398,10 +442,12 @@ export function loadContext(p: Paths, config: Config, now: Date, sessions: Sessi
     needsBelow: readNeedsBelow(p, now),
     blockedByUnread: readJson<BlockedByUnread | null>(p.blockedByUnread, null),
     talkWaiting: readWaitingMessages(p.talk),
+    talkUnanswered: readUnansweredMessages(p.talk, now, UNANSWERED_KEEP_MINUTES),
     talkDefinitionRefusal: readDefinitionRefusal(p.talk),
     refreshFailure: readRefreshFailure(p.refreshFailure),
     teamsInUse: teamsInUseOf(now),
     otherTeams: isReadOnly ? [] : readOtherTeams(p, config, now, sessions),
     leadTold: readJson<LeadToldRecord | null>(p.otherTold, null),
+    ticketTold: readTicketTold(p.ticketTold),
   }
 }

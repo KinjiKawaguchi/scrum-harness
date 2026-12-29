@@ -6,6 +6,8 @@ import { basename } from 'node:path'
  */
 export function onDisk(name: string): string {
   if (process.platform !== 'darwin' && process.platform !== 'win32') return name
+  // Letters without accents have one small form each, and a line is made of little else.
+  if (/^[\0-\x7f]*$/.test(name)) return name.toLowerCase()
   // The disk folds by the folding of the standard, which takes some signs for letters (the long s, the sharp s, the ligatures): small letters first (the capital sharp s has no capital of its own), then capitals and small letters again, and the accents once more since a letter may turn into one that has them.
   return name.normalize('NFD').toLowerCase().toUpperCase().toLowerCase().normalize('NFD').replaceAll('\u03c2', '\u03c3')
 }
@@ -14,7 +16,7 @@ export function onDisk(name: string): string {
 export const isSameOnDisk = (left: string, right: string): boolean => onDisk(left) === onDisk(right)
 
 /** Whether a path is a folder or inside it, as the disk compares names. */
-export const isInsideOnDisk = (path: string, folder: string): boolean => onDisk(path) === onDisk(folder) || onDisk(path).startsWith(`${onDisk(folder)}/`)
+export const isInsideOnDisk = (path: string, folder: string): boolean => `${onDisk(path)}/`.startsWith(`${onDisk(folder)}/`)
 
 /** Whether a text holds a name, as the disk of this machine compares names. */
 export const includesOnDisk = (text: string, name: string): boolean => onDisk(text).includes(onDisk(name))

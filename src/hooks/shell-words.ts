@@ -1,15 +1,26 @@
+import { type Heredoc, readDelimiter, readHeredocs } from './here-documents.ts'
+import { backtickEnd, Reader, unescaped } from './line-reader.ts'
+import { BEFORE_A_COMMAND, endsBefore, endsInZsh, fromWith } from './loop-heads.ts'
+import { declares, isHead, isListOfLoop, withGroup, WordsWithGroups } from './word-groups.ts'
+import { ansiQuoted, dollarOfQuote, isBackslashKept, isJoinedAsZsh, readNextAt, settled } from './shell-escapes.ts'
+import { isArithmetic, isLongArithmetic, isUnclearIndex, runsCommands, isUnclearArithmetic, closesBeforeBrace, isUnclearComment, redirectOperator, skipContinued } from './shell-unclear.ts'
+import { addToList, closeList, nameOfList, type WordList } from './word-lists.ts'
+import { isBalanced, withNamesEnded } from './written-part.ts'
 /**
  * A command line of the shell cut into the simple commands it runs, each with its words and the targets of its output redirects, the way a person reads it:
  * quotes and backslashes are removed from the words (`s""crum` is `scrum`), a command is cut at `;`, `&`, `|`, a newline, a parenthesis, a backtick and
  * `$(`, but not inside quotes, a here-document's body is not read as commands, and a command substitution is a command of its own and leaves `$()` in the word it
  * stood in. It is not a shell: it reads enough to tell what a command starts with, which is all the guard needs, and it never runs anything.
  */
-export type SimpleCommand = { readonly words: readonly string[]; readonly redirects: readonly string[]; /** The places of the words the shell puts the value of a variable or the output of a command into, in quotes or not */ readonly filled?: readonly number[]; /** The files its input is read from (`< file`) */ readonly inputs?: readonly string[]; /** The bodies of the here-documents it opens, in order, each up to the line that is its delimiter word as the shell reads it */ readonly heredocs?: readonly string[]; /** The places in `words` of the words the shell goes on to expand into other words when it runs the command: a substitution, a glob or a brace that is not in quotes, or all of an array in quotes (what such a word is, is not in the text) */ readonly expanding?: readonly number[]; /** Which subshells, command substitutions and backticks it runs in, outermost first (the ids are unique in the line); none when it runs at the top. What it changes in its shell, such as the working folder, does not reach the shell around it */ readonly scope?: readonly string[] }
+export type SimpleCommand = { readonly words: readonly string[]; /** What follows where a group in a word of the command ends it: the words from the one at `at` on, which the group stands in */ readonly goesOn?: { readonly at: number; readonly read: WordsWithGroups }; /** Whether its last word ends with a `()` that stands for a group in parentheses */ readonly endsInGroup?: true; readonly redirects: readonly string[]; /** The places of the words the shell puts the value of a variable or the output of a command into, in quotes or not */ readonly filled?: readonly number[]; /** Whether its output goes into the next command (`|`) */ readonly isPiped?: true; /** Whether it is one that `xargs` runs with words of its input: what the line does not show of them is not held against it */ readonly isGiven?: true; /** Whether those words stand behind the command although `xargs` is told to put each in the place of a mark: where it takes a mark, it puts none there */ readonly isGivenBehind?: true; /** The files its input is read from (`< file`), and the texts of here-strings */ readonly inputs?: readonly string[]; /** Whether one of those is the text of a here-string (`<<< text`) */ readonly isInputText?: true; /** Whether its input is copied from a descriptor (`<&3`), whose file is not among them */ readonly isInputCopied?: true; /** Whether it goes on behind a `)`, with nothing that ends a command between */ readonly isBehindParenthesis?: true; /** The bodies of the here-documents it opens, in order, each up to the line that is its delimiter word as the shell reads it */ readonly heredocs?: readonly string[]; /** The places in `words` of the words the shell goes on to expand into other words when it runs the command: a substitution, a glob or a brace that is not in quotes, or all of an array in quotes (what such a word is, is not in the text) */ readonly expanding?: readonly number[]; /** Which subshells, command substitutions and backticks it runs in, outermost first (the ids are unique in the line); none when it runs at the top. What it changes in its shell, such as the working folder, does not reach the shell around it */ readonly scope?: readonly string[]; /** Whether it is only an argument of a command that runs none of its words (the folder a `cd` names, a file that `stat` is given), read as a command in case the name of that command has another meaning */ readonly isOnlyNamed?: true; /** Whether it was read out of the words of a command that is given text on its input, which it then reads */ readonly isFed?: true; /** Whether that command reads a pipe, which may come along with an input of its own */ readonly isFedByPipe?: true; /** Whether the shell reads its input from elsewhere behind it, by an `exec` in a text that it reads itself (`eval`, `trap`, an alias) */ readonly isInputSet?: true; /** Whether it is the name in front of a `()`, which makes a function of what follows */ readonly definesFunction?: true; /** Set where one command of the shell is read as more than one: `head` is a part that the next one stands behind in the same words (`repeat 2`, `for x`), and `whole` all of the words as one command, in front of the parts */ readonly piece?: 'head' | 'whole'; /** Set on a command that is all words of a list which the reader has cut into more than one, and stands behind those: the variable that takes the words (`x=(…)`) */ readonly fills?: string; /** Run in a process of its own that a tool starts, by the text the tool was given: what it sets is set for that process alone. */ readonly isApart?: string }
 
-type Out = SimpleCommand[]
 const SUBSTITUTION = '$()'
+/** `[(r)a]` with nothing in it that the shell would end a word at, or read as a command. */
+const INDEX_WITH_FLAGS = /\[\([^()[\]\s;&|<>"'`\\]*\)[^()[\]\s;&|<>"'`\\]*\]/y
 /** What stands behind a `$` that the shell puts a value in place of. */
-const FILLS = /[\w{@*#?!-]/
+const FILLS = /[\w{@*#?!=~^-]/
+/** What may stand behind a word that has ended: a blank, an operator, or nothing. */
+const BEHIND_A_WORD = /^[\s;&|()<>]?$/
 
 /** How deep substitutions may stand in one another before the line is no longer read. A line that goes deeper is not read at all and is one command, `TOO_DEEP`. */
 export const MOST_DEPTH = 64
@@ -17,20 +28,6 @@ export const MOST_DEPTH = 64
 export const MOST_COMMAND_CHARACTERS = 200_000
 /** The word of the command that stands for a line nested deeper than `MOST_DEPTH`: no real word has a NUL in it. */
 export const TOO_DEEP = '\u0000too-deep'
-
-class Reader {
-  readonly source: string
-  index = 0
-  readonly out: Out = []
-  depth: number
-  isTooDeep = false
-  scope: readonly string[] = []
-  count = 0
-  constructor(source: string, depth = 0) {
-    this.source = source
-    this.depth = depth
-  }
-}
 
 /** Reads commands until the end, or until the `)` that closes a substitution when `nested`. Past `MOST_DEPTH` levels of substitution it stops reading and says so. */
 function readCommands(reader: Reader, nested: boolean): void {
@@ -47,16 +44,40 @@ function readCommands(reader: Reader, nested: boolean): void {
   }
 }
 
+/** Whether nothing but blanks and line breaks stands between a `(` and its `)`, from behind the `(`. */
+const closesAtOnce = (source: string, from: number): boolean => {
+  const blanks = /(?:\s|\\\n)*\)/y
+  blanks.lastIndex = from
+  return blanks.test(source)
+}
+
+/** Whether nothing at all stands between a `(` and its `)`, from behind the `(`. zsh ends the word there; a blank between them is a part of the word, and the command goes on. */
+const isEmptyPair = (source: string, from: number): boolean => {
+  const joined = /(?:\\\n)*\)/y
+  joined.lastIndex = from
+  return joined.test(source)
+}
+
 function readCommandsAt(reader: Reader, nested: boolean): void {
   const { source } = reader
   let words: string[] = []
   let redirects: string[] = []
   let inputs: string[] = []
   let word = ''
+  /** The places in the word where a quote opened, a double one closed or a backslash stood: a name in front of one ends there. (What stands in single quotes is text, and another shell may read it.) */
+  let seams: number[] = []
+  const seam = (): void => {
+    seams.push(word.length)
+  }
   let hasWord = false
+  /** Whether an index of zsh with flags starts here, behind the name of a variable: it is a part of the word. */
+  const isIndexWithFlags = (name: string): boolean => {
+    INDEX_WITH_FLAGS.lastIndex = reader.index
+    return /\$[\p{L}_][\p{L}\p{N}_]*$/u.test(name) && INDEX_WITH_FLAGS.test(source)
+  }
   let target: 'word' | 'redirect' | 'input' = 'word'
-  // The here-documents opened on the line, whose bodies start on the next one: the delimiter (null when no line can be it), whether tabs in front of its line are ignored, and where the body goes.
-  const pending: { readonly delimiter: string | null; readonly isQuoted: boolean; readonly isTabbed: boolean; readonly sink: string[] }[] = []
+  // The here-documents opened on the line, whose bodies start on the next one.
+  const pending: Heredoc[] = []
   let opened: string[] | null = null
 
   // The words of the command that had a quote or a backslash in them: `"esac"` is no end of a `case`.
@@ -65,35 +86,94 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
   // The words of the command that the shell expands into other words, and whether the word being read is one.
   const expanding = new Set<number>()
   let isWordExpanding = false
+  /** The last group of the word being read: what stands in front of it, its text, and where it ends in the word. */
+  let grouped = null as { readonly front: string; readonly group: string; readonly end: number } | null
   const filled = new Set<number>()
   let isWordFilled = false
-  // The parentheses opened here and not closed yet.
+  // The `{` of the word being read that are in no quotes and have no `}` yet: such a `}` is a part of the word to both shells.
+  let braces = 0
+  // The parentheses opened here and not closed yet, and for each what goes on behind it: null for one that is no group of a word.
   let open = 0
+  const cuts: ({ readonly read: WordsWithGroups; readonly from: number } | null)[] = []
+  /** The words from the first group on, where what is read goes on behind one. */
+  let goingOn: WordsWithGroups | null = null
+  // The list whose words are read, in the parentheses that it opened.
+  let list = null as WordList | null
   // Whether what is read stands between `[[` and `]]` (a `]]` in a parenthesis of the pattern does not end it), where zsh takes a `#` for a part of a pattern.
   let isInTest = false
   let testOpen = 0
+  // Whether the `[[` that is open is a command of its own, and not a word of another one.
+  let isTestCommand = false
+  // Whether it is one to every shell, so that a parenthesis in it is no group of a word. Behind `time` and another word, or behind a parenthesis that ends, the brackets may be a word of the
+  // command that stands there, and in the list of a name (`a=([[)`) they end with the list.
+  let isSureTest = false
+  // Whether nothing but blanks and words stands between the last `)` and what is read.
+  let isBehindParenthesis = false
+  // Where the first word of the command stands that is no syntax in front of it, and whether what is read is the head of a loop or a condition that has ended: the next word starts a command.
+  let from = -1
+  let isHeadEnded = false
+  // A command whose words are cut in more than one, whole, and where its first part stands among the commands. The shells do not cut in the same places, so it stands in front of its parts.
+  let whole: { readonly at: number; readonly isBehindPipe: boolean; readonly words: string[]; readonly expanding: number[]; readonly filled: number[] } | null = null
+  // Whether a pipe stands in front of the command that is being read: what comes through it reaches the body of a loop as well as its head.
+  let isBehindPipe = false
+  // Whether the command being read is the name of a function (`f ()`): zsh takes no name in front of the `()` too.
+  let isDefinition = false
+  // Whether what is read goes on behind a `)`, with nothing that ends a command or the head of a loop between: behind the group of a word or a file, a list for a name, or the words of a loop.
+  let isPartBehind = false
   /** What was waited for in front of the last `<` or `>`: a word of the command, or the file of a redirection before it. */
   let waited: 'word' | 'redirect' | 'input' = 'word'
+  // Whether the file of a redirection is opened to be written and read at once, as the input (`<> file`).
+  let isBoth = false
+  let isInputText = false
+  let isInputCopied = false
   const endWord = (): void => {
     if (!hasWord) return
-    if (target === 'redirect') redirects.push(word)
+    word = settled(withNamesEnded(word, seams))
+    seams = []
+    if (target === 'redirect') {
+      redirects.push(word)
+      if (isBoth) inputs.push(word)
+    }
     else if (target === 'input') inputs.push(word)
     else if (target === 'word') {
+      const head = { words, from, quoted }
+      const isBrace = endsInZsh(head)
+      if (isBrace || isHeadEnded || endsBefore(head, word, isWordQuoted)) {
+        if (isBrace) words.pop()
+        pushHead()
+        if (isBrace) {
+          words.push('}')
+          pushHead()
+        }
+      }
+      const nextFrom = fromWith({ words, from, quoted }, word, isWordQuoted)
       if (isWordQuoted) quoted.add(words.length)
       else if (word === '[[') {
-        if (!isInTest) testOpen = open
+        if (!isInTest) {
+          testOpen = open
+          isTestCommand = from === -1
+          isSureTest = isTestCommand && !isBehindParenthesis && ![...(whole?.words ?? []), ...words].slice(0, -1).includes('time')
+        }
         isInTest = true
-      } else if (word === ']]' && open <= testOpen) isInTest = false
+      } else if (word === ']]' && open <= testOpen) {
+        isHeadEnded = isInTest && isTestCommand
+        isInTest = false
+      }
+      from = nextFrom
       if (isWordExpanding) expanding.add(words.length)
       if (isWordFilled) filled.add(words.length)
+      if (list?.open === open) addToList(list, word, { isExpanding: isWordExpanding, isFilled: isWordFilled })
       words.push(word)
     }
     target = 'word'
+    isBoth = false
     word = ''
     hasWord = false
     isWordQuoted = false
     isWordExpanding = false
+    grouped = null
     isWordFilled = false
+    braces = 0
   }
   /**
    * A `case` in a substitution: its patterns end in a `)` too, and the shells have so many ways to write one that the end of the substitution is not looked for. The word counts in any place of the
@@ -102,23 +182,113 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
   const hasCase = (): boolean =>
     words.some((one, index) => one === 'case' && !quoted.has(index) && (words[index + 2] === 'in' || words[index + 2]?.startsWith('{') === true || (words.length <= index + 2 && (source[reader.index] === '(' || startsList(source, reader.index)))))
   /** Whether a word that starts here would be the program of the command: nothing but keywords (and `for`) and assignments stands before it, and no file is waited for. Only there is `((` an arithmetic command. */
-  const isAtCommand = (): boolean => target === 'word' && words.every((one) => BEFORE_A_COMMAND.has(one) || one === 'for' || /^[A-Za-z_]\w*(?:\[.*\])?\+?=/s.test(one))
-  const endCommand = (): void => {
+  /** Whether a command starts here, by all words of the command, those of its head too: `((` behind any other head is read as the commands that may stand in it. */
+  const isAtCommand = (): boolean => target === 'word' && [whole?.words ?? [], words].every((some) => some.every((one) => BEFORE_A_COMMAND.has(one) || one === 'for' || /^[A-Za-z_]\w*(?:\[.*\])?\+?=/s.test(one)))
+  /** Whether `((` may open arithmetic here for one of the shells, and a command may start here: behind a head, and behind a word that may have a name or an option behind it. */
+  const mayBeArithmetic = (): boolean => whole !== null || isAtCommand() || words.slice(-2).some((one) => ['coproc', 'function', 'time'].includes(one))
+  /** Whether a parenthesis here starts a list that is given to a name (`a=(b c)`). */
+  const isList = (): boolean => target === 'word' && !isWordQuoted && /^[A-Za-z_]\w*\+?=$/.test(word) && (isAtCommand() || declares(words))
+  /** Whether a parenthesis here opens a group in a word of the command: a choice of names, or a mark that says which files are meant. */
+  const opensGroup = (): boolean => target === 'word' && list === null && !isList() && !(isInTest && isSureTest) && !isEmptyPair(source, reader.index + 1) && (hasWord || words.some((one) => !BEFORE_A_COMMAND.has(one))) && (!isHead(words, quoted) || isListOfLoop(words))
+  /** Reads the group as a part of its word: the braces that make the same names stand for it, or a star where it says more. What the group itself runs is judged where the command ends at it. */
+  const readGroup = (): void => {
+    const { length } = reader.out
+    const from = reader.index + 1
+    reader.index = from
+    readCommands(reader, true)
+    reader.out.length = length
+    const group = source.slice(from, reader.index - 1)
+    const front = word
+    word = withGroup(front, group, false)
+    grouped = { front, group, end: word.length }
+    hasWord = true
+    isWordExpanding = true
+  }
+  /** Reads a `#` behind a group, in the same word: zsh repeats the group where nothing stands between the two, and what does may be nothing to it (empty quotes, a joined line, an empty value). */
+  const readRepetition = ({ front, group, end }: { readonly front: string; readonly group: string; readonly end: number }): void => {
+    reader.index += 1
+    // Folders that are repeated name any place, also one further up, which no word says.
+    if (/[/$`]/.test(group)) {
+      reader.isTooDeep = true
+      reader.index = source.length
+    }
+    seam()
+    const start = withGroup(front, group, true)
+    word = start + word.slice(end)
+    seams = seams.map((at) => (at < end ? at : at - end + start.length))
+    grouped = { front, group, end: start.length }
+  }
+  /** The words of the command for the ones that go on behind a group, and what the command ends with where it is cut there. */
+  const goOn = (isCut: boolean): Pick<SimpleCommand, 'goesOn'> => {
+    if (goingOn !== null) {
+      goingOn.read(words, isCut)
+      return {}
+    }
+    if (!isCut || isHead(words, quoted)) return {}
+    goingOn = new WordsWithGroups()
+    goingOn.read(words.slice(-1), true)
+    return { goesOn: { at: words.length - 1, read: goingOn } }
+  }
+  /** What a command has besides its words, as it is read so far. */
+  const restOf = (isPiped: boolean, marked: { readonly expanding: readonly number[]; readonly filled: readonly number[] }): Omit<SimpleCommand, 'words'> => ({ redirects, ...(isPiped ? { isPiped } : {}), ...(inputs.length === 0 ? {} : { inputs }), ...(isInputText ? { isInputText } : {}), ...(isInputCopied ? { isInputCopied } : {}), ...(opened === null ? {} : { heredocs: opened }), ...(marked.expanding.length === 0 ? {} : { expanding: marked.expanding }), ...(marked.filled.length === 0 ? {} : { filled: marked.filled }), ...(reader.scope.length === 0 ? {} : { scope: reader.scope }) })
+  const addToWhole = (): void => {
+    const start = whole?.words.length ?? 0
+    for (const place of expanding) whole?.expanding.push(start + place)
+    for (const place of filled) whole?.filled.push(start + place)
+    for (const one of words) whole?.words.push(one)
+  }
+  /** Puts what is read so far among the commands as the head of a loop or a condition. The files that are named in it or in front of it are those of the body, and a `()` behind the next word makes a function of that word. */
+  const pushHead = (): void => {
+    whole ??= { at: reader.out.length, isBehindPipe, words: [], expanding: [], filled: [] }
+    addToWhole()
+    const kept = { redirects, inputs, isInputText, isInputCopied, opened, isDefinition }
+    redirects = []
+    inputs = []
+    opened = null
+    isDefinition = false
+    pushCommand(isBehindPipe, 'head')
+    isPartBehind = false
+    ;({ redirects, inputs, isInputText, isInputCopied, opened, isDefinition } = kept)
+  }
+  const endCommand = (isPiped = false, isCut = false): void => {
     endWord()
+    const goesOn = goOn(isCut)
+    if (!isCut) goingOn = null
+    isBehindParenthesis = false
+    if (whole !== null) {
+      addToWhole()
+      reader.out.splice(whole.at, 0, { words: whole.words, ...restOf(isPiped || whole.isBehindPipe, whole), piece: 'whole' })
+    }
+    whole = null
+    pushCommand(isPiped, undefined, { ...goesOn, ...(isCut ? { endsInGroup: true as const } : {}) })
+    isPartBehind = false
+  }
+  /** Puts the command that is read so far among the commands, and starts the next one. */
+  const pushCommand = (isPiped: boolean, piece?: 'head', group: Pick<SimpleCommand, 'goesOn' | 'endsInGroup'> = {}): void => {
     if (nested && hasCase()) {
       reader.isTooDeep = true
       reader.index = source.length
     }
-    if (words.length > 0 || redirects.length > 0 || inputs.length > 0 || opened !== null) {
-      reader.out.push({ words, redirects, ...(inputs.length === 0 ? {} : { inputs }), ...(opened === null ? {} : { heredocs: opened }), ...(expanding.size === 0 ? {} : { expanding: [...expanding] }), ...(filled.size === 0 ? {} : { filled: [...filled] }), ...(reader.scope.length === 0 ? {} : { scope: reader.scope }) })
+    if (words.length > 0 || redirects.length > 0 || inputs.length > 0 || opened !== null || isDefinition) {
+      reader.out.push({ words, ...group, ...restOf(isPiped, { expanding: [...expanding], filled: [...filled] }), ...(isDefinition ? { definesFunction: true as const } : {}), ...(isPartBehind ? { isBehindParenthesis: true as const } : {}), ...(piece === undefined ? {} : { piece }) })
+      isBehindPipe = isPiped
+    } else if (isPiped && reader.out.length > 0) {
+      // The pipe stands behind the end of a group: the last command in it prints into the pipe, too.
+      reader.out.push({ ...(reader.out.pop() as SimpleCommand), isPiped })
+      isBehindPipe = true
     }
     opened = null
+    isDefinition = false
+    from = -1
+    isHeadEnded = false
     words = []
     quoted.clear()
     expanding.clear()
     filled.clear()
     redirects = []
     inputs = []
+    isInputText = false
+    isInputCopied = false
     target = 'word'
   }
   const substitution = (): void => {
@@ -126,115 +296,13 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
     hasWord = true
     isWordFilled = true
   }
-  /** The word after `<<` as the shell takes it for a delimiter: quotes and backslashes taken off, and a continued line joined. It is null when it has a newline in it, which no line is. */
-  const readDelimiter = (): { readonly text: string | null; readonly isQuoted: boolean; readonly isAmbiguous: boolean } => {
-    let text = ''
-    let isQuoted = false
-    let isAmbiguous = false
-    while (reader.index < source.length) {
-      const c = source[reader.index] as string
-      const next = source[reader.index + 1]
-      if (c === '\\') {
-        if (next !== '\n') {
-          text += next ?? ''
-          isQuoted = true
-        }
-        reader.index += 2
-      } else if (c === "'") {
-        isQuoted = true
-        const close = source.indexOf("'", reader.index + 1)
-        text += source.slice(reader.index + 1, close === -1 ? source.length : close)
-        reader.index = close === -1 ? source.length : close + 1
-      } else if (c === '"') {
-        isQuoted = true
-        reader.index += 1
-        while (reader.index < source.length && source[reader.index] !== '"') {
-          const d = source[reader.index] as string
-          const after = source[reader.index + 1] ?? ''
-          if (d === '\\' && after === '\n') reader.index += 2
-          else if (d === '\\' && '$`"\\'.includes(after)) {
-            text += after
-            reader.index += 2
-          } else {
-            text += d
-            reader.index += 1
-          }
-        }
-        reader.index += 1
-      } else if (c === '$' && (next === "'" || next === '"')) {
-        // bash takes `$"` for a quote and zsh for a variable followed by a quote, so the line that ends the body is not the same.
-        if (next === '"') isAmbiguous = true
-        // A `$'...'` word with an escape in it stands for the text that the escape makes, which the shells do not all make the same way.
-        if (next === "'" && source.slice(reader.index + 2, source.indexOf("'", reader.index + 2) === -1 ? source.length : source.indexOf("'", reader.index + 2)).includes('\\')) isAmbiguous = true
-        isQuoted = true
-        reader.index += 1
-      } else if (c === '`' || (c === '$' && next === '(')) {
-        // The word is what a command prints: no line can be told to be its end.
-        isAmbiguous = true
-        reader.index += 1
-      } else if (/[\s;&|()<>]/.test(c)) break
-      else {
-        text += c
-        reader.index += 1
-      }
-    }
-    return { text: text.includes('\n') ? null : text, isQuoted, isAmbiguous }
-  }
-  /** The commands that a body expands: those of its `$(...)` and backticks, which are commands of their own. */
-  const readExpansions = (body: string): void => {
-    const bodyReader = new Reader(body, reader.depth)
-    bodyReader.scope = [...reader.scope, `${(reader.count += 1)}h`]
-    while (bodyReader.index < body.length) {
-      const c = body[bodyReader.index] as string
-      if (c === '\\') bodyReader.index += 2
-      else if (c === '$' && body[bodyReader.index + 1] === '(') {
-        bodyReader.index += 2
-        const outer = bodyReader.scope
-        bodyReader.scope = [...outer, `${(bodyReader.count += 1)}s`]
-        readCommands(bodyReader, true)
-        bodyReader.scope = outer
-      } else if (c === '`') {
-        const close = backtickEnd(body, bodyReader.index + 1)
-        const nestedReader = new Reader(unescaped(body.slice(bodyReader.index + 1, close === -1 ? body.length : close)), bodyReader.depth)
-        nestedReader.scope = [...bodyReader.scope, `${(bodyReader.count += 1)}b`]
-        readCommands(nestedReader, false)
-        bodyReader.out.push(...nestedReader.out)
-        if (nestedReader.isTooDeep) bodyReader.isTooDeep = true
-        bodyReader.index = close === -1 ? body.length : close + 1
-      } else bodyReader.index += 1
-    }
-    reader.out.push(...bodyReader.out)
-    if (bodyReader.isTooDeep) reader.isTooDeep = true
-  }
   /** Moves past blanks and continued lines. */
   const skipBlanks = (): void => {
     while (source[reader.index] === ' ' || source[reader.index] === '\t' || (source[reader.index] === '\\' && source[reader.index + 1] === '\n')) reader.index += source[reader.index] === '\\' ? 2 : 1
   }
-  /** Reads the bodies of the here-documents opened on the line that ended: each to the line that is its delimiter (or to the end when none is). */
-  const readHeredocs = (): void => {
-    for (const { delimiter, isQuoted, isTabbed, sink } of pending.splice(0)) {
-      const body: string[] = []
-      while (reader.index < source.length) {
-        const parts: string[] = []
-        for (;;) {
-          const end = source.indexOf('\n', reader.index)
-          const part = source.slice(reader.index, end === -1 ? source.length : end)
-          reader.index = end === -1 ? source.length : end + 1
-          const isContinued = !isQuoted && end !== -1 && (/\\*$/.exec(part) as RegExpExecArray)[0].length % 2 === 1
-          parts.push(isContinued ? part.slice(0, -1) : part)
-          if (!isContinued || reader.index >= source.length) break
-        }
-        const line = parts.join('')
-        if ((isTabbed ? line.replace(/^\t+/, '') : line) === delimiter) break
-        body.push(line)
-      }
-      sink.push(body.join('\n'))
-      // The body of a here-document whose delimiter is not quoted is expanded: what it substitutes runs.
-      if (!isQuoted) readExpansions(body.join('\n'))
-    }
-  }
   /** The text between double quotes up to `close`: the quote that ends it, or the brace of a parameter that stands in it, whose own quotes open and close inside it. */
   const readDouble = (close: '"' | '}' = '"'): void => {
+    if (close === '"') seam()
     reader.index += 1
     hasWord = true
     while (reader.index < source.length && source[reader.index] !== close) {
@@ -249,12 +317,21 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
           reader.index = source.length
           return
         }
+        if (!isPair && (runsCommands(source, behind) || ((opened === '(' || opened === '[') && isUnclearArithmetic(source, behind)))) {
+          reader.isTooDeep = true
+          reader.index = source.length
+          return
+        }
         reader.index = behind - 1
         if (isPair) {
           word += '$$'
           reader.index += 2
           continue
         }
+      }
+      if (close === '}' && c === '$' && source[reader.index + 1] === '"') {
+        readTranslated()
+        continue
       }
       if (close === '}' && c === '"') {
         readDouble()
@@ -273,16 +350,13 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
         continue
       }
       if (c === '\\') {
-        // The shell takes a backslash and the line break behind it out, also between double quotes.
-        if (source[reader.index + 1] !== '\n') word += source[reader.index + 1] ?? ''
+        // Between double quotes the shell takes out a backslash with the line break behind it, and a backslash in front of `$`, a backtick, `"` or `\\`: in front of anything else it stays. In the braces of a parameter the closing brace is one more that it is taken out in front of.
+        const isLeft = !`\n$\`"\\${close}`.includes(source[reader.index + 1] ?? '')
+        if (source[reader.index + 1] !== '\n') word += `${isLeft && isBackslashKept() ? '\\' : ''}${source[reader.index + 1] ?? ''}`
         reader.index += 2
       } else if (c === '$' && source[reader.index + 1] === '(') {
-        reader.index += 2
-        const outer = reader.scope
-        reader.scope = [...outer, `${(reader.count += 1)}s`]
-        readCommands(reader, true)
-        reader.scope = outer
-        substitution()
+        // Arithmetic has no comments and no here-documents in it.
+        readDollarParenthesis()
       } else if (c === '`') {
         readBacktick()
       } else {
@@ -308,6 +382,7 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
     }
     // A parameter that does not end is not read to an end by any shell.
     if (close === '}' && reader.index >= source.length) reader.isTooDeep = true
+    if (close === '"') seam()
     reader.index += 1
   }
   const readBacktick = (): void => {
@@ -317,21 +392,25 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
     nestedReader.scope = [...reader.scope, `${(reader.count += 1)}b`]
     readCommands(nestedReader, false)
     reader.out.push(...nestedReader.out)
-    if (nestedReader.isTooDeep) reader.isTooDeep = true
+    // A backtick that nothing closes was read where the shell does not take it for one.
+    if (nestedReader.isTooDeep || close === -1) reader.isTooDeep = true
     reader.index = close === -1 ? source.length : close + 1
     substitution()
   }
 
-  /** `$'...'`: a quote after a backslash does not close it. */
+  /** `$'...'`. */
   const readAnsi = (): void => {
-    const from = reader.index
-    reader.index += 2
-    while (reader.index < source.length && source[reader.index] !== "'") reader.index += source[reader.index] === '\\' ? 2 : 1
-    reader.index = Math.min(reader.index + 1, source.length)
-    const text = source.slice(from + 2, reader.index - 1)
-    // With no backslash in it, it is the text between the quotes.
-    word += text.includes('\\') ? `$${text}` : text
+    const { text, end } = ansiQuoted(source, reader.index + 2)
+    seam()
+    word += text
+    reader.index = end
     hasWord = true
+  }
+  /** `$"..."`, which bash takes for a text in double quotes that has a translation. */
+  const readTranslated = (): void => {
+    word += dollarOfQuote()
+    reader.index += 1
+    readDouble()
   }
   /** A part of a word that ends at `close` and in which nothing but a substitution is a command. */
   const readPart = (close: string, open: string | null): void => {
@@ -346,11 +425,18 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
           reader.index = source.length
           return
         }
+        if (runsCommands(source, behind) || ((source[behind] === '(' || source[behind] === '[') && isUnclearArithmetic(source, behind))) {
+          reader.isTooDeep = true
+          reader.index = source.length
+          return
+        }
         reader.index = behind - 1
       }
       if ((c === '<' || c === '>' || c === '=') && close === '}') {
         const behind = skipContinued(source, reader.index + 1)
-        if (behind > reader.index + 1 && source[behind] === '(') {
+        // Some shells take it for the start of a process substitution there and others for text: where the parameter ends is the same only when the parenthesis closes in front of the brace. What stands in it is still read, so that a command in it is named in the refusal.
+        if (source[behind] === '(' && (c === '=' || !closesBeforeBrace(source, behind))) reader.isTooDeep = true
+        if (source[behind] === '(' && behind > reader.index + 1) {
           reader.isTooDeep = true
           reader.index = source.length
           return
@@ -370,6 +456,7 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
         word += '$$'
         reader.index += 2
       } else if (c === '$' && next === "'") readAnsi()
+      else if (c === '$' && next === '"') readTranslated()
       else if (c === '$' && next === '(') readDollarParenthesis()
       else if ((c === '<' || c === '>' || c === '=') && next === '(' && close === '}') readDollarParenthesis()
       else if (c === '$' && next === '{') readBraces()
@@ -381,6 +468,8 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
         word += c
       }
     }
+    // A part that nothing closes: the shells do not agree on where they give it up.
+    reader.isTooDeep = true
   }
   const readBraces = (): void => {
     if (reader.depth >= MOST_DEPTH) {
@@ -392,7 +481,13 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
     word += '${'
     hasWord = true
     reader.index += 2
+    const from = word.length
     readPart('}', null)
+    // A brace that was in quotes is text. It would end the value at another place for those who read the word.
+    if (!isBalanced(word.slice(from))) {
+      word = word.slice(0, from) + word.slice(from).replace(/[{}]/g, '')
+      seams = seams.filter((at) => at <= from)
+    }
     word += '}'
     reader.depth -= 1
   }
@@ -431,10 +526,43 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
     return (operator === '<' || operator === '>') && before !== '>' && before !== '&' && !(operator === '>' && before === '<')
   }
 
+  /** Whether the `}` that is read and the one at the place behind it are a word of their own, which zsh takes for the ends of two groups. */
+  const isTwoEnds = (behind: number): boolean => !hasWord && source[behind] === '}' && BEHIND_A_WORD.test(source[skipContinued(source, behind + 1)] ?? '')
+
+  /**
+   * A `{` or a `}` in no quotes. bash takes a brace for the syntax of a group where it is a word of its own; zsh where it is joined to one too: `{ls` starts a group, and `ls}` ends one with no
+   * `;` in front, as `ls }` does. Where the two differ, the line is read each way.
+   */
+  const readBrace = (brace: '{' | '}'): void => {
+    const behind = skipContinued(source, reader.index + 1)
+    const next = source[behind] ?? ''
+    if (brace === '{') {
+      const isCommandStart = (): boolean => isHeadEnded || endsBefore({ words, from, quoted }, brace, false) || mayBeArithmetic()
+      if (!hasWord && target === 'word' && !BEHIND_A_WORD.test(next) && isCommandStart() && isJoinedAsZsh('brace')) {
+        word = brace
+        hasWord = true
+        reader.index += 1
+        endWord()
+        return
+      }
+      braces += 1
+    } else if (braces > 0) braces -= 1
+    else if ((hasWord || words.length > 0) && (BEHIND_A_WORD.test(next) || isTwoEnds(behind)) && isJoinedAsZsh('brace')) endCommand()
+    word += brace
+    hasWord = true
+    reader.index += 1
+  }
+
   while (reader.index < source.length) {
     const c = source[reader.index] as string
     if (c === '$') reader.index = skipContinued(source, reader.index + 1) - 1
+    if (c === '(' && !hasWord && target === 'word' && (isHeadEnded || endsBefore({ words, from, quoted }, '', false))) pushHead()
     const next = source[reader.index + 1]
+    if ((c === '$' && runsCommands(source, reader.index + 1)) || ((c === '$' && (next === '(' || next === '[')) && isUnclearArithmetic(source, reader.index + 1)) || (c === '(' && !hasWord && mayBeArithmetic() && isUnclearArithmetic(source, reader.index))) {
+      reader.isTooDeep = true
+      reader.index = source.length
+      continue
+    }
     // An `&` followed by a `>` (also across a line continued with a backslash) makes the operator `&>`.
     const afterAmpersand = c === '&' ? skipContinued(source, reader.index + 1) : reader.index + 1
     const isAmpersandRedirect = c === '&' && source[afterAmpersand] === '>'
@@ -447,30 +575,39 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
       hasWord = true
       reader.index += 2
     } else if (c === '$' && next === "'") readAnsi()
+    else if (c === '$' && next === '"') readTranslated()
     else if (c === '$' && next === '{') readBraces()
     else if (c === '$' && next === '[') {
       word += '$'
       hasWord = true
       reader.index += 2
       readPart(']', '[')
+    } else if (c === '[' && next === '(' && seams.at(-1) !== word.length && isIndexWithFlags(word)) {
+      // Without its parentheses: a word with one is read as code.
+      word += source.slice(reader.index, INDEX_WITH_FLAGS.lastIndex).replace(/[()]/g, '')
+      reader.index = INDEX_WITH_FLAGS.lastIndex
     } else if (c === '[' && /^[A-Za-z_]\w*$/.test(word) && words.every((one) => BEFORE_A_COMMAND.has(one) || /^[A-Za-z_]\w*(?:\[.*\])?\+?=/s.test(one)) && isUnclearIndex(source, reader.index)) {
       reader.isTooDeep = true
       reader.index = source.length
-    } else if (c === '(' && !hasWord && isAtCommand() && isLongArithmetic(source, reader.index)) {
+    } else if (c === '(' && !hasWord && mayBeArithmetic() && isLongArithmetic(source, reader.index)) {
       reader.isTooDeep = true
       reader.index = source.length
     } else if (c === '(' && !hasWord && isAtCommand() && isArithmetic(source, reader.index)) {
       readArithmetic()
       word = ''
+      seams = []
       hasWord = false
+      isHeadEnded = true
     } else if (c === '\\') {
       if (next !== '\n') {
+        seam()
         word += next ?? ''
         hasWord = true
       }
       reader.index += 2
     } else if (c === "'") {
       const close = source.indexOf("'", reader.index + 1)
+      seam()
       word += source.slice(reader.index + 1, close === -1 ? source.length : close)
       hasWord = true
       reader.index = close === -1 ? source.length : close + 1
@@ -483,21 +620,34 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
       hasWord = true
     } else if (c === ')') {
       endCommand()
+      if (list?.open === open) {
+        closeList(reader.out, list, reader.scope)
+        list = null
+      }
+      isPartBehind = true
       reader.index += 1
+      const cut = cuts.pop()
+      if (cut != null) {
+        cut.read.close(source.slice(cut.from, reader.index - 1), !/^[\s;&|)<>]?$/.test(source[skipContinued(source, reader.index)] ?? ''))
+        goingOn = cut.read
+      }
+      isBehindParenthesis = true
       if (open > 0) {
         open -= 1
+        if (open < testOpen) isSureTest = false
         reader.scope = reader.scope.slice(0, -1)
       } else if (nested) return
-    } else if (c === '(' && isProcessSubstitution()) {
-      // A process substitution is a word of the command: the commands in it are read as commands of their own, and the words of this command go on behind it.
+    } else if (c === '(' && (target !== 'word' || isProcessSubstitution())) {
+      // A process substitution, and a group in the file of a redirection (`> f(N)`, `< (a|b)c`), is a part of a word: the commands in it are read as commands of their own, and the words of this command go on behind it.
       // Behind a redirection (`> >(x)`) it is the file of that one, not a word of the command.
-      if (!hasWord) target = waited
+      if (!hasWord && isProcessSubstitution()) target = waited
       reader.index += 1
       const outer = reader.scope
       reader.scope = [...outer, `${(reader.count += 1)}s`]
       readCommands(reader, true)
       reader.scope = outer
       word += '()'
+      grouped = { front: '', group: '/', end: word.length }
       hasWord = true
       isWordExpanding = true
       // A `#` that follows closely is a comment to one shell and a part of the word (or a glob operator) to another.
@@ -505,24 +655,42 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
         reader.isTooDeep = true
         reader.index = source.length
       }
+    } else if (c === '(' && opensGroup() && isJoinedAsZsh('group')) {
+      readGroup()
     } else if (c === '(' || c === ';' || c === '|' || (c === '&' && !isAmpersandRedirect)) {
+      const name = c === '(' && list === null ? nameOfList(word) : undefined
       // A parenthesis after a word of a command is a pattern of zsh or a process substitution: the words of the command go on behind it, where they are not read.
-      if (c === '(' && next !== ')' && !/^[A-Za-z_]\w*\+?=$/.test(word) && (hasWord || target !== 'word' || words.some((one) => !BEFORE_A_COMMAND.has(one)))) {
-        // A pattern that stands where a file is written or read (`> (name).json`, `&>(name)`, `>>(name)`, `<>(name)`) names that file.
+      const isBehindGroup = c === '(' && goingOn !== null && target === 'word' && words.length === 0
+      let isCut = isBehindGroup && !hasWord
+      if (c === '(' && next !== ')' && !isList() && (hasWord || whole !== null || words.some((one) => !BEFORE_A_COMMAND.has(one)))) {
+        isCut = !(isInTest && isSureTest)
         word += '()'
         hasWord = true
         isWordExpanding = true
+      } else if (c === '(' && list?.open === open) {
+        // In front of the others on its line a group is a word of the list too, but no program that the line runs.
+        addToList(list, '()', { isExpanding: true, isFilled: false })
       }
-      endCommand()
+      // `a=()` is an empty list, not a function.
+      if (c === '(' && (isWordQuoted || !/^[A-Za-z_]\w*\+?=$/.test(word)) && closesAtOnce(source, reader.index + 1)) isDefinition = true
+      // Whether the sign goes on with the operator in front of it. A sign that ends a word stands behind that word, whatever its last sign is (`\;`).
+      const isInOperator = !hasWord && /[&|;]/.test(source[reader.index - 1] ?? '')
+      // A subshell behind a head reads what comes through the pipe in front of the head.
+      endCommand((c === '|' && next !== '|' && source[reader.index - 1] !== '|') || (c === '(' && whole !== null && isBehindPipe), isCut)
       if (c === '(') {
+        cuts.push(goingOn === null || !isCut ? null : { read: goingOn, from: reader.index + 1 })
+        goingOn = null
         open += 1
         reader.scope = [...reader.scope, `${(reader.count += 1)}g`]
+        if (name !== undefined) list = { name, open, words: [], expanding: [], filled: [] }
       }
+      // zsh reads `&!`, which sends a command to the background and lets go of it, as one operator; bash reads the `!` as the start of the next word. Behind `&`, `|` or `;` neither does.
+      if (c === '&' && !isInOperator && next === '!' && isJoinedAsZsh('bang')) reader.index += 1
       reader.index += 1
     } else if (c === '\n') {
       endCommand()
       reader.index += 1
-      readHeredocs()
+      readHeredocs(reader, pending, nested, readCommands)
     } else if (c === ' ' || c === '\t' || c === '\r') {
       endWord()
       reader.index += 1
@@ -550,6 +718,7 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
         if (!operator.isDescriptor) target = 'redirect'
       }
     } else if (c === '<') {
+      const isOfInput = !hasWord || !/^0*[1-9]\d*$/.test(word)
       if (hasWord && /^\d+$/.test(word)) {
         word = ''
         hasWord = false
@@ -563,7 +732,7 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
         if (isTabbed) reader.index += 1
         skipBlanks()
         opened ??= []
-        const delimiter = readDelimiter()
+        const delimiter = readDelimiter(reader)
         // Behind `<<-` the tabs at the start of a line are ignored, and which of them are part of the word is not told alike.
         if (delimiter.isAmbiguous || (isTabbed && delimiter.text?.includes('\t') === true)) {
           reader.isTooDeep = true
@@ -573,12 +742,19 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
       } else if (source[second] === '&') {
         const operator = redirectOperator(source, second)
         reader.index = operator === null ? source.length : operator.end
+        if (isOfInput) isInputCopied = true
         if (operator === null) reader.isTooDeep = true
         else if (!operator.isDescriptor) target = 'input'
       } else {
         reader.index = source[second] === '<' ? second + 2 : reader.index + 1
         target = 'input'
+        isBoth = isOfInput && source[second] === '>'
+        if (source[second] === '<') isInputText = true
       }
+    } else if (c === '{' || c === '}') {
+      readBrace(c)
+    } else if (c === '#' && grouped !== null && !word.endsWith('$')) {
+      readRepetition(grouped)
     } else {
       word += c
       hasWord = true
@@ -588,57 +764,6 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
   endCommand()
 }
 
-/**
- * What stands behind the `>` or `<` of a redirection, from `from`: where its operator ends, and whether a descriptor, or the `-` that closes one, is all that follows an `&` (then no file is named).
- * Null where the shells differ, or where more is glued to a descriptor: zsh takes a `!` and `>>&` for a part of the operator, and bash does not.
- */
-/** A descriptor that a redirection copies or closes (`1`, `12`, `1-`, `-`), of any length, with nothing glued to it. */
-const DESCRIPTOR = /(?:\d+-?|-)(?=[\s;&|()<>]|$)/y
-
-function redirectOperator(source: string, from: number): { readonly end: number; readonly isDescriptor: boolean } | null {
-  let end = skipContinued(source, from)
-  while (source[end] === '>' || source[end] === '|') end = skipContinued(source, end + 1)
-  if (source[end] === '!') return null
-  if (source[end] !== '&') return { end, isDescriptor: false }
-  if (source[end - 1] === '>' && source[end - 2] === '>') return null
-  end = skipContinued(source, end + 1)
-  if (source[end] === '|' || source[end] === '!' || source[end] === '>') return null
-  while (source[end] === ' ' || source[end] === '\t') end = skipContinued(source, end + 1)
-  DESCRIPTOR.lastIndex = end
-  const descriptor = DESCRIPTOR.exec(source)
-  if (descriptor === null && /[\d-]/.test(source[end] ?? '')) return null
-  return descriptor === null ? { end, isDescriptor: false } : { end: end + descriptor[0].length, isDescriptor: true }
-}
-
-/** The index of the backtick that closes one opened before `from`, or -1: one after a backslash does not. */
-function backtickEnd(source: string, from: number): number {
-  for (let index = from; index < source.length; index += source[index] === '\\' ? 2 : 1) if (source[index] === '`') return index
-  return -1
-}
-
-/** What a shell reads between backticks: a backslash in front of a backtick, a backslash or a dollar is taken off. */
-const unescaped = (inner: string): string => inner.replace(/\\([`\\$])/g, '$1')
-
-/**
- * Whether the shells differ on `#` at `index`, where a word could start: it opens a comment after a blank, a line break, `;` or `&`, but zsh takes it for a part of a pattern after a parenthesis or a `|`
- * (`*(#qN)`, `[[ a == (#i)A ]]`), and after a redirection such as `2>&1` or a process substitution it goes on with a word.
- */
-function isUnclearComment(source: string, index: number): boolean {
-  // A line continued with a backslash is no break: what stands in front of it is.
-  const joined = (at: number): number => {
-    let before = at
-    while (source[before] === '\n' && source[before - 1] === '\\') before -= 2
-    return before
-  }
-  let before = joined(index - 1)
-  if (before >= 0 && !/[ \t\n;&]/.test(source[before] as string)) return true
-  while (before >= 0 && (source[before] === ' ' || source[before] === '\t')) before = joined(before - 1)
-  return source[before] === '(' || source[before] === '|'
-}
-
-/** The words of the shell's syntax that a command may follow. */
-const BEFORE_A_COMMAND = new Set(['if', 'then', 'else', 'elif', 'do', 'while', 'until', '!', '{', 'time'])
-
 /** Whether the first word at `index`, past blanks, line breaks and comments (however many), is the `in` or the opening brace that starts the list of a `case`. */
 const LIST_START = /(?:\s|\\\n|#[^\n]*\n)*(?:in(?![\w-])|\{)/y
 function startsList(source: string, index: number): boolean {
@@ -646,55 +771,10 @@ function startsList(source: string, index: number): boolean {
   return LIST_START.test(source)
 }
 
-/** How far a parenthesis is looked for to tell `((1+2))` from a subshell in a subshell. */
-const MOST_ARITHMETIC = 2000
-
-/** Whether `((` at `index` opens arithmetic: the parenthesis that closes the second one has another right after it. */
-const isArithmetic = (source: string, index: number): boolean => arithmeticAt(source, index) === 'yes'
-const isLongArithmetic = (source: string, index: number): boolean => arithmeticAt(source, index) === 'long'
-
-/** Whether `[` at `index` opens an index with a shift or a `#` in it, in front of an assignment. */
-function isUnclearIndex(source: string, index: number): boolean {
-  let level = 0
-  let isUnclear = false
-  for (let at = index; at < source.length; at += 1) {
-    if (at > index + MOST_ARITHMETIC) return isUnclear
-    const c = source[at] as string
-    if (c === '\\') at += 1
-    else if (c === '[') level += 1
-    else if (c === ']') level -= 1
-    else if (c === '#' || (c === '<' && source[at + 1] === '<')) isUnclear = true
-    if (level === 0) return isUnclear && /^\]\+?=/.test(source.slice(at, at + 3))
-  }
-  return false
-}
-
-function arithmeticAt(source: string, index: number): 'yes' | 'no' | 'long' {
-  if (source[index] !== '(' || source[index + 1] !== '(') return 'no'
-  let level = 1
-  for (let at = index + 2; at < source.length && at < index + MOST_ARITHMETIC; at += 1) {
-    const c = source[at] as string
-    if (c === '\\') at += 1
-    else if (c === "'" || c === '"') {
-      const end = source.indexOf(c, at + 1)
-      if (end === -1) return 'no'
-      at = end
-    } else if (c === '(') level += 1
-    else if (c === ')') level -= 1
-    if (level === 0) return source[at + 1] === ')' ? 'yes' : 'no'
-  }
-  return index + MOST_ARITHMETIC < source.length ? 'long' : 'no'
-}
-
-/** The index after any lines continued with a backslash that start at `index`. */
-function skipContinued(source: string, index: number): number {
-  let at = index
-  while (source[at] === '\\' && source[at + 1] === '\n') at += 2
-  return at
-}
-
-export function simpleCommands(source: string): readonly SimpleCommand[] {
+/** The commands of a line that stands `depth` lines deep in the one that is judged. */
+export function simpleCommands(source: string, depth = 0): readonly SimpleCommand[] {
   const reader = new Reader(source)
+  readNextAt(depth)
   readCommands(reader, false)
   return reader.isTooDeep ? [...reader.out, { words: [TOO_DEEP], redirects: [] }] : reader.out
 }

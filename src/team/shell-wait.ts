@@ -30,7 +30,7 @@ const fileOf = (dir: string, sessionId: string): string => join(dir, `${sessionI
 /** The events after which the session's shell call has returned or will not. */
 const ENDS: readonly string[] = ['PostToolUse', 'PostToolUseFailure', 'UserPromptSubmit', 'Stop', 'SessionEnd', 'StopFailure']
 
-/** Notes or removes the session's shell call for a hook event. */
+/** Notes or removes the session's shell call for a hook event. Only Bash is a wait: a Monitor answers at once and runs beside the session. */
 export function noteShellRun(dir: string, identity: Identity, event: string, input: Readonly<Record<string, unknown>>, now: Date): void {
   const path = fileOf(dir, identity.sessionId)
   const toolInput = (input.tool_input ?? {}) as { command?: unknown; run_in_background?: unknown }

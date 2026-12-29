@@ -1,5 +1,6 @@
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
+import { COMMAND_MATCHERS, isToolPattern } from './command-tools.ts'
 import { writeJson, type Paths } from './store.ts'
 
 /**
@@ -19,22 +20,24 @@ const OWN_COMMAND = new RegExp(`/bin/scrum (hook (${HOOK_EVENTS.join('|')})|watc
  */
 export const isOurCommand = (command: string | undefined): boolean => command !== undefined && OWN_COMMAND.test(command)
 
-type HookEntry = { readonly type: string; readonly command?: string; readonly timeout?: number; readonly asyncRewake?: boolean; readonly onFailure?: 'continue' | 'block' }
-type HookGroup = { readonly matcher?: string; readonly hooks: readonly HookEntry[] }
+export type HookEntry = { readonly type: string; readonly command?: string; readonly timeout?: number; readonly asyncRewake?: boolean; readonly onFailure?: 'continue' | 'block' }
+export type HookGroup = { readonly matcher?: string; readonly hooks: readonly HookEntry[] }
 type Settings = { readonly hooks?: Readonly<Record<string, readonly HookGroup[]>> } & Record<string, unknown>
 
 /** timeout applies to asyncRewake hooks, so it is set slightly longer than the watch's upper limit (50 minutes; hours while the owner's messages are on). */
 const WATCH_TIMEOUT_SECONDS = 3100
 
-function groups(bin: string, tools: readonly string[], watchSeconds: number): Readonly<Record<HookEvent, readonly HookGroup[]>> {
+/** The hooks that an install writes, by their event. What stands in a settings file is compared with the same list (hooks-standing.ts). */
+export function groups(bin: string, tools: readonly string[] = [], watchSeconds: number = WATCH_TIMEOUT_SECONDS): Readonly<Record<HookEvent, readonly HookGroup[]>> {
   const hook = (event: HookEvent, timeout: number, onFailure?: 'block'): HookEntry => ({ type: 'command', command: `${bin} hook ${event}`, timeout, ...(onFailure === undefined ? {} : { onFailure }) })
   const watch: HookEntry = { type: 'command', command: `${bin} watch`, asyncRewake: true, timeout: watchSeconds }
   return {
     SessionStart: [{ hooks: [hook('SessionStart', 30), watch] }],
     UserPromptSubmit: [{ hooks: [hook('UserPromptSubmit', 15)] }],
-    // Bash and the tools that write files (the guard also refuses an agent a write of the harness's configuration or message store while messages are on). It is the guard: a call is stopped
+    // The tools that run a command line (command-tools.ts), the tools that write files (the guard also refuses an agent a write of the harness's configuration or message store while messages are on), and the tools that read them, which
+    // the guard keeps from the folders of keys. It is the guard: a call is stopped
     // when this hook times out, ends with an error, writes what cannot be read, or is not there (Claude Code 2.1.295 and later; an earlier one does not know the setting).
-    PreToolUse: [{ matcher: ['Bash', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit', ...tools].join('|'), hooks: [hook('PreToolUse', 10, 'block')] }],
+    PreToolUse: [{ matcher: [...COMMAND_MATCHERS, 'Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'Read', 'Grep', 'Glob', ...tools].join('|'), hooks: [hook('PreToolUse', 10, 'block')] }],
     PostToolUse: [{ hooks: [hook('PostToolUse', 30)] }],
     Stop: [{ hooks: [hook('Stop', 15), watch] }],
     // A turn that ended because the subscription refused it: the harness moves the member to a login with room (see members/move.ts)
@@ -65,11 +68,20 @@ export function withoutHooks(settings: Settings): Settings {
   return entries.length === 0 ? rest : { ...rest, hooks: Object.fromEntries(entries) }
 }
 
+/** The tools besides the harness's own that its guard is given in a settings file: those that this or another team's install named there. */
+function toolsNamed(settings: Settings): readonly string[] {
+  const own = new Set(groups('', []).PreToolUse.flatMap(({ matcher = '' }) => matcher.split('|')))
+  const ours = (settings.hooks?.PreToolUse ?? []).filter((group) => group.hooks.some((hook) => isOurCommand(hook.command)))
+  return ours.flatMap(({ matcher }) => (typeof matcher === 'string' ? matcher.split('|') : [])).filter((tool) => isToolPattern(tool) && !own.has(tool))
+}
+
 /** `tools` are names (regular expressions) of tools besides Bash whose calls the write guard also reads, for example the tools of an MCP server (`mcp__<server>__.*`). */
 export function withHooks(settings: Settings, bin: string, tools: readonly string[] = [], watchSeconds: number = WATCH_TIMEOUT_SECONDS): Settings {
   const base = withoutHooks(settings).hooks ?? {}
   // Several teams can share a settings file while the watch's length is each team's own, so an install never lowers the timeout another team's install raised.
-  const ours: Readonly<Record<string, readonly HookGroup[]>> = groups(bin, tools, Math.max(watchSeconds, longestWatchTimeout(settings)))
+  // For the same reason it keeps the tools that another one gave the guard to read: a tool more costs little, and a team's tool that is left out goes unread.
+  const read = [...new Set([...tools, ...toolsNamed(settings)])]
+  const ours: Readonly<Record<string, readonly HookGroup[]>> = groups(bin, read, Math.max(watchSeconds, longestWatchTimeout(settings)))
   const events = [...new Set([...Object.keys(base), ...Object.keys(ours)])]
   const hooks = Object.fromEntries(events.map((event) => [event, [...(base[event] ?? []), ...(ours[event] ?? [])]]))
   return { ...settings, hooks }

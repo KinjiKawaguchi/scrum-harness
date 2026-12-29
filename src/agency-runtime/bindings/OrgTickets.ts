@@ -24,4 +24,13 @@ prioritizeUnavailable?: Array<TeamUnavailable>,
  * The teams of `teams` whose tickets carry no `createWith`, because the team's node was read lately and does
  * not list the capability `createTicket`, each with the reason, as `prioritize_unavailable` has it.
  */
-createUnavailable?: Array<TeamUnavailable>, };
+createUnavailable?: Array<TeamUnavailable>, 
+/**
+ * The teams of `teams` whose tickets carry no `statusWith`, because the team's node was read lately and does
+ * not list the capability `setStatus`, each with the reason.
+ */
+statusUnavailable?: Array<TeamUnavailable>, 
+/**
+ * The same for `assignWith` and the capability `assign`.
+ */
+assignUnavailable?: Array<TeamUnavailable>, };

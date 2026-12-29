@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import type { LintContext } from '../src/findings/lint.ts'
-import { claudeHooksInstalled } from '../src/adapters/claude-code/hooks-check.ts'
+import { claudeHookGaps } from '../src/adapters/claude-code/hooks-check.ts'
 import { HOOK_EVENTS, isOurCommand, withHooks, withoutHooks } from '../src/install.ts'
 import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -121,10 +121,10 @@ describe('install', () => {
       assert.deepEqual(withoutHooks(once), existing)
     })
 
-    it('installing from another checkout replaces what an earlier one wrote, and takes a new tool matcher', () => {
+    it('installing from another checkout replaces what an earlier one wrote, and keeps the tools that it gave the guard', () => {
       const earlier = withHooks(existing, bin, ['mcp__tracker__.*'])
-      const next = withHooks(earlier, other) as unknown as { hooks: Record<string, { matcher?: string; hooks: { command: string }[] }[]> }
-      assert.deepEqual(next.hooks.PreToolUse?.map((group) => group.matcher), ['Bash|Edit|Write|MultiEdit|NotebookEdit'])
+      const next = withHooks(earlier, other, ['mcp__board__.*']) as unknown as { hooks: Record<string, { matcher?: string; hooks: { command: string }[] }[]> }
+      assert.deepEqual(next.hooks.PreToolUse?.map((group) => group.matcher), ['Bash|Edit|Write|MultiEdit|NotebookEdit|Read|Grep|Glob|mcp__board__.*|mcp__tracker__.*'])
       const commands = Object.values(next.hooks).flat().flatMap((group) => group.hooks.map((hook) => hook.command))
       assert.deepEqual(commands.filter((command) => command.includes(bin)), [])
       assert.deepEqual(withoutHooks(earlier), existing)
@@ -133,7 +133,7 @@ describe('install', () => {
     it('is seen by the hooks check', () => {
       const dir = mkdtempSync(join(tmpdir(), 'scrum-hooks-check-'))
       writeFileSync(join(dir, 'settings.json'), JSON.stringify(withHooks(existing, other)))
-      assert.equal(claudeHooksInstalled(dir), true)
+      assert.equal(claudeHookGaps(dir).length === 0, true)
     })
   })
 

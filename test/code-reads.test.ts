@@ -40,6 +40,17 @@ describe('code that does nothing but read', () => {
     for (const code of READS) assert.equal(isMerelyRead(code), true, code)
   })
 
+  it('is not told so where a name is neither known nor made in the code', () => {
+    assert.equal(isMerelyRead('print(a)'), false)
+    assert.equal(isMerelyRead('a = 1\nprint(a)'), true)
+  })
+
+  it('is not told so where its language cannot tell it apart from its texts, or finds code in a text', () => {
+    assert.equal(isMerelyRead('puts <<E\nprint\nE', ['ruby']), false)
+    assert.equal(isMerelyRead('print "$ENV[1]"', ['perl']), true)
+    assert.equal(isMerelyRead('print "$ENV[touch(1)]"', ['perl']), false)
+  })
+
   it('reads the whole of a command line for what it changes, where the code may stand in a quoted word', () => {
     assert.equal(isMerelyRead(`echo "require('fs').writeFileSync('/h/config.json','x')" | node`), false)
     assert.equal(isMerelyRead(`echo "print(open('/h/config.json').read())" | python3 -`), true)

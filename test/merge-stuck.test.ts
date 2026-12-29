@@ -143,6 +143,13 @@ describe('M-MERGE-READY-STUCK', () => {
     assert.equal(lint(record(20), quick).length, 1)
     assert.deepEqual(lint(record(19), quick), [])
   })
+  it('shows a title of any length as one line of at most 100 characters', () => {
+    const stuck = { ...record(100), ready: { 'acme/app': { '7': { head: HEAD, since: iso(100), title: `${'x'.repeat(150)}\n   second   line`, url: 'u' } } } }
+    const message = lint(stuck)[0]?.message ?? ''
+    assert.equal(message.includes('second'), false)
+    assert.match(message, new RegExp(`${'x'.repeat(100)}\\.`))
+    assert.equal(message.includes('x'.repeat(101)), false)
+  })
   it('says nothing for a time that is not a time', () => {
     assert.deepEqual(lint({ ...record(100), ready: { 'acme/app': { '7': { head: HEAD, since: 'never', title: 't', url: 'u' } } } }), [])
   })
@@ -151,6 +158,13 @@ describe('M-MERGE-READY-STUCK', () => {
 describe('M-MERGE-READY-ORDER', () => {
   const record = (kind: 'after-label' | 'moved', goAt: string | null): ReaderRecord => ({ at: NOW.toISOString(), repos: {}, misordered: { 'acme/app': { '7': { kind, labelAt: iso(1), goAt, ...ENTRY } } } })
 
+  it('shows a title of any length as one line of at most 100 characters', () => {
+    const entry = { kind: 'moved' as const, labelAt: iso(1), goAt: null, head: HEAD, title: `${'x'.repeat(150)}\n   second   line`, url: 'u' }
+    const message = lintMergeOrder({ at: NOW.toISOString(), repos: {}, misordered: { 'acme/app': { '7': entry } } }, gated)[0]?.message ?? ''
+    assert.equal(message.includes('second'), false)
+    assert.equal(message.includes('x'.repeat(101)), false)
+    assert.match(message, new RegExp(`${'x'.repeat(100)}$`))
+  })
   it('tells the lead at once, with the number, the time of the label and of the go, and what to do', () => {
     const [finding, ...rest] = lintMergeOrder(record('after-label', iso(0)), gated)
     assert.equal(rest.length, 0)
@@ -181,7 +195,7 @@ describe('stuckMinutes and the labels of a pull request', () => {
     const calls: string[][] = []
     const port = githubReaderGate((args) => {
       calls.push([...args])
-      return JSON.stringify([{ number: 7, title: 't', html_url: 'u', draft: false, body: '', head: { sha: HEAD }, labels: [{ name: 'merge-ready' }, { name: 'x' }, { id: 3 }, null] }, { number: 8, head: { sha: HEAD } }])
+      return [{ number: 7, title: 't', html_url: 'u', draft: false, body: '', head: { sha: HEAD }, labels: [{ name: 'merge-ready' }, { name: 'x' }, { id: 3 }, null] }, { number: 8, head: { sha: HEAD } }].map((one) => JSON.stringify(one)).join('\n')
     })
     assert.deepEqual(port.openPulls('acme/app')?.map((one) => [one.number, one.labels]), [[7, ['merge-ready', 'x']], [8, []]])
     assert.equal(calls.length, 1)

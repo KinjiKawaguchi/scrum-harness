@@ -131,7 +131,9 @@ function removeKeyOf(stateDir: string, machine: string, keys: WorkerKeys): strin
   const config = parseConfig(safeJson(existsSync(join(stateDir, 'config.json')) ? readFileSync(join(stateDir, 'config.json'), 'utf8') : ''))
   const plan = config === null ? { problem: 'the configuration there is not valid' } : keyPlanOf(config, machine)
   if ('problem' in plan) return `the key of ${machine} is not taken away: ${plan.problem}`
-  return keys.remove(plan) ? null : `the key file ${plan.file} could not be taken away`
+  const why = keys.remove(plan)
+  // A folder that stays closed to this account would refuse every later run too: without `--machine` the key is not asked about.
+  return why === null ? null : `${why}; once it is removed, run \`scrum epic-team remove\` without --machine`
 }
 
 /** `scrum epic-team key --machine <name>`: makes the key of the team's Worker on this machine, for the team whose configuration `SCRUM_STATE_DIR` names, and says its public half. */
@@ -153,8 +155,8 @@ function safeJson(text: string): unknown {
   }
 }
 
-/** One thing `create` does, and how to take it back. `run` says why it could not, or nothing. */
-type Step = { readonly run: () => string | null; readonly undo: () => boolean }
+/** One thing `create` does, and how to take it back. `run` says why it could not, or nothing; `undo` says what a person has to know when it could not take it back, or nothing. */
+type Step = { readonly run: () => string | null; readonly undo: () => string | null }
 
 /** The steps run in order; when one fails, the ones before it are taken back, last first. Why it failed, and what could not be taken back. */
 function runSteps(steps: readonly Step[]): string | null {
@@ -162,8 +164,9 @@ function runSteps(steps: readonly Step[]): string | null {
   for (const step of steps) {
     const why = step.run()
     if (why !== null) {
-      const kept = done.reverse().filter((one) => !one.undo()).length
-      return `${why}${kept === 0 ? '; nothing was made' : `; ${kept} step${kept === 1 ? '' : 's'} could not be taken back: run \`scrum epic-team remove\` on the machines it was made on`}`
+      const kept = done.reverse().flatMap((one) => one.undo() ?? [])
+      const told = kept.map((left) => `\n${left}`).join('')
+      return `${why}${kept.length === 0 ? '; nothing was made' : `; ${kept.length} step${kept.length === 1 ? '' : 's'} could not be taken back: run \`scrum epic-team remove\` on the machines it was made on${told}`}`
     }
     done.push(step)
   }
@@ -182,7 +185,7 @@ function assigneeOptionStep(request: EpicTeamRequest, worker: string, added: str
         return `${worker} could not be made an option of the Assigned to field: ${(error as Error).message.slice(0, 300)}`
       }
     },
-    undo: () => true,
+    undo: () => null,
   }
 }
 
@@ -197,7 +200,11 @@ function machineSteps(request: EpicTeamRequest, made: { config: Config }, text: 
   const { ssh } = machine
   const command = machine.command ?? ['scrum']
   const ask = (words: readonly string[], input?: string) => request.remote.run(ssh, [...command, 'epic-team', ...words], input)
-  const write: Step = { run: () => { const result = ask(['write'], text); return result.isOk ? null : `it could not be made on ${name} (${ssh}): ${result.output.slice(0, 300)}` }, undo: () => ask(['remove']).isOk }
+  const takenBack = (words: readonly string[]): string | null => {
+    const result = ask(words)
+    return result.isOk ? null : `${name} (${ssh}): ${result.output.slice(0, 600)}`
+  }
+  const write: Step = { run: () => { const result = ask(['write'], text); return result.isOk ? null : `it could not be made on ${name} (${ssh}): ${result.output.slice(0, 300)}` }, undo: () => takenBack(['remove']) }
   if (plan === null) return [write]
   const key: Step = {
     run: () => {
@@ -207,14 +214,14 @@ function machineSteps(request: EpicTeamRequest, made: { config: Config }, text: 
       publicKeys.set(name, publicKey)
       return null
     },
-    undo: () => ask(['remove', '--machine', name]).isOk,
+    undo: () => takenBack(['remove', '--machine', name]),
   }
   return [write, key]
 }
 
 /** The key of the Worker on this machine, for a machine of the template that is no other than this one. */
 function localKeyStep(request: EpicTeamRequest, machines: Machines, name: string, plan: ReturnType<typeof keyPlanOf>, publicKeys: Map<string, string>): Step {
-  if ('problem' in plan) return { run: () => plan.problem, undo: () => true }
+  if ('problem' in plan) return { run: () => plan.problem, undo: () => null }
   const isHereNow = isHere(placementOf(name, machines), request.localMachine)
   return {
     run: () => {
@@ -298,7 +305,10 @@ export function createEpicTeam(request: EpicTeamRequest, ref: string): EpicTeamR
   const text = textFor(names.find((name) => machines[name]?.ssh === undefined && isHere(placementOf(name, machines), request.localMachine)))
   const writeHere: Step = {
     run: () => { mkdirSync(dir, { recursive: true }); writeConfigFile(join(dir, 'config.json'), text); return null },
-    undo: () => removeTeamConfig(dir, request.keys, undefined, request.schedule).isOk,
+    undo: () => {
+      const removed = removeTeamConfig(dir, request.keys, undefined, request.schedule)
+      return removed.isOk ? null : removed.text
+    },
   }
   const addedOptions: string[] = []
   const why = runSteps([assigneeOptionStep(request, worker, addedOptions), ...names.flatMap((name) => machineSteps(request, made, textFor(name), name, publicKeys)), writeHere])

@@ -3,9 +3,10 @@ import assert from 'node:assert/strict'
 import { tmpdir } from 'node:os'
 import { dirname, join, sep } from 'node:path'
 import { configPath } from '../src/config.ts'
-import { includesOnDisk, isSameOnDisk, onDisk } from '../src/hooks/disk-names.ts'
+import { includesOnDisk, isInsideOnDisk, isSameOnDisk, onDisk } from '../src/hooks/disk-names.ts'
 import { isUnreadable } from '../src/hooks/command-reach.ts'
 import { selfGuardReason } from '../src/hooks/self-guard.ts'
+import { UNKNOWN_READER_REASON } from '../src/hooks/store-readers.ts'
 import { paths } from '../src/store.ts'
 
 const realPlatform = process.platform
@@ -128,6 +129,20 @@ describe('the names of the files the guard keeps, on a disk that does not tell s
 })
 
 describe('onDisk, isSameOnDisk and includesOnDisk', () => {
+  it('fold a plain sign the same alone as beside a letter with an accent', () => {
+    for (const platform of ['darwin', 'win32', 'linux']) {
+      onPlatform(platform)
+      for (let code = 0; code < 128; code += 1) {
+        const sign = String.fromCharCode(code)
+        assert.equal(onDisk(`${sign}\u00c9${sign}`), `${onDisk(sign)}${onDisk('\u00c9')}${onDisk(sign)}`, `${platform} ${code}`)
+      }
+    }
+  })
+
+  it('tell a folder and what is in it from a neighbour whose name begins the same', () => {
+    for (const [path, folder, isIn] of [['/a/b', '/a/b', true], ['/a/b/c', '/a/b', true], ['/a/bc', '/a/b', false], ['/a', '/a/b', false], ['/a/b', '/a/b/', false], ['/', '/', true], ['/a', '', true], ['a', '', false]] as const) assert.equal(isInsideOnDisk(path, folder), isIn, `${path} in ${folder}`)
+  })
+
   it('fold case and the form of accents only where the disk does', () => {
     for (const platform of ['darwin', 'win32']) {
       onPlatform(platform)
@@ -188,7 +203,11 @@ describe('the names of the programs the guard knows, on a disk that does not tel
   it('are told apart where the disk tells them apart, so that the other programs are not taken for them', () => {
     onPlatform('linux')
     for (const [name, line] of PROGRAM_LINES.filter(([program]) => ['agency', 'scrum', 'tee', 'cp', 'dd', 'rm'].includes(program))) {
-      assert.equal(isRefused(line(name.toUpperCase())), false, line(name.toUpperCase()))
+      // Another program is not judged as the one it looks like. Given a file of the store, it is one that is not known to only read.
+      const command = line(name.toUpperCase())
+      assert.equal(guarded(command), command.includes(configPath(state)) ? UNKNOWN_READER_REASON : null, command)
+      assert.equal(isUnreadable(command), false, command)
+      assert.equal(isRefused(command.replace(configPath(state), '/work/app/config.json')), false, command)
     }
   })
 
@@ -249,9 +268,9 @@ describe('the names of the guard, with the signs that a disk counts as letters',
       const reason = (command: string): string | null =>
         selfGuardReason({ tool_name: 'Bash', cwd: '/work/app', tool_input: { command } }, home, { isStoreGuarded: true, isRuntimeGuarded: true, keys: null, refusesUnknownTargets: true })
       onPlatform('darwin')
-      assert.notEqual(reason('rm -rf /zz-home/alice/work'), null)
+      assert.notEqual(reason('echo a > /zz-home/alice/work'), null)
       onPlatform('linux')
-      assert.equal(reason('rm -rf /zz-home/alice/work'), null)
+      assert.equal(reason('echo a > /zz-home/alice/work'), null)
     } finally {
       if (realHome === undefined) delete process.env.HOME
       else process.env.HOME = realHome

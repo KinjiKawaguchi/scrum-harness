@@ -107,6 +107,13 @@ export function gitWorktrees(plainRun: Run, os: OsProcesses = realProcesses, isR
       removeTree(dir)
       return true
     },
+    headCommittedAt: (dir) => {
+      if (refusal(dir) !== null) return null
+      // With log.showSignature on, git would check the signature of a signed commit with a program and print what it says before the time.
+      const done = git(dir, 'log', '-1', '--no-show-signature', '--format=%cI', 'HEAD')
+      const time = Date.parse(done.stdout.trim())
+      return done.status === 0 && !Number.isNaN(time) ? new Date(time).toISOString() : null
+    },
     state: (dir) => {
       // Not a worktree at all is null; a clone that will not be read is `unfinished`, so that nothing is taken for gone and no work is touched.
       if (git(dir, 'rev-parse', '--git-dir').status !== 0) return null

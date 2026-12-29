@@ -36,8 +36,16 @@ describe('the record of a team\'s scope', () => {
     noteScope(paths(state), withTeam({ field: 'Team', value: 'web', adoptsUnassigned: true }), source('k'), NOW, shared)
     const read = readScopes(shared)
     assert.equal(read.status, 'ok')
-    assert.deepEqual(read.status === 'ok' ? read.records.get(state) : null, { key: 'k', name: 'web', at: NOW.toISOString(), field: 'Team', value: 'web', adoptsUnassigned: true, teams: { web: 2, api: 1 } })
+    assert.deepEqual(read.status === 'ok' ? read.records.get(state) : null, { key: 'k', name: 'web', at: NOW.toISOString(), field: 'Team', value: 'web', adoptsUnassigned: true, lead: 'TechLead', teams: { web: 2, api: 1 } })
     assert.equal(statSync(scopesPath(shared)).mode & 0o077, 0)
+  })
+
+  it('names the unit of the org definition the team is, and a file with a unit that is no text is not read', () => {
+    noteScope(paths(state), parseConfig({ ...base, orgUnit: 'web-unit' }) as Config, source('k'), NOW, shared)
+    const found = readScopes(shared)
+    assert.equal(found.status === 'ok' ? found.records.get(state)?.unit : null, 'web-unit')
+    writeFileSync(scopesPath(shared), JSON.stringify({ version: 1, records: { [state]: { ...record(), unit: 5 } } }))
+    assert.equal(readScopes(shared).status, 'unreadable')
   })
 
   it('has null for a team with no team section, and null for a board that is not shared', () => {

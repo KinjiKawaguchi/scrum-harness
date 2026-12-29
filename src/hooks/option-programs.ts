@@ -1,4 +1,6 @@
-import { nameOf, onDisk } from './disk-names.ts'
+import { onDisk } from './disk-names.ts'
+import { handedPathLines, parameterLines } from './handed-paths.ts'
+import { toolOf } from './tool-names.ts'
 
 /**
  * The command lines that a program is told to run in its options or its words, for programs other than git (which has its own file): `tar --to-command`, `rsync -e`,
@@ -37,11 +39,25 @@ export function optionValues(words: readonly string[], names: readonly string[])
 /** The programs whose options hold a command line, and which options. */
 const LINE_OPTIONS: ReadonlyMap<string, readonly string[]> = new Map([
   ['tar', ['--to-command', '--use-compress-program', '--rsh-command', '--info-script', '--new-volume-script', '--checkpoint-action', '-I', '-F']],
-  ['rsync', ['-e', '--rsh', '--rsync-path']],
-  ['scp', ['-S']],
-  ['sftp', ['-S']],
   ['fc', ['-e']],
+  // The command that runs on the other machine, which the guard reads as it reads one that runs here.
+  ['vagrant', ['-c', '--command']],
+  ['gcloud', ['--command']],
+  ['aws', ['--command']],
+  ['fly', ['-C', '--command']],
+  ['flyctl', ['-C', '--command']],
+  ['eb', ['-c', '--command']],
+  ['doctl', ['--ssh-command']],
 ])
+
+/** The lines behind an option that takes more than one, wherever it stands: its value, and every word up to the next option (`az … --scripts 'line' 'line'`). */
+function linesOfList(words: readonly string[], option: string): readonly string[] {
+  const further = words.filter((word, at) => {
+    const last = words.slice(0, at).findLast((one) => one.startsWith('-')) ?? ''
+    return !word.startsWith('-') && (last === option || last.startsWith(`${option}=`))
+  })
+  return [...new Set([...optionValues(words, [option]), ...further])]
+}
 
 /** The programs that read `-o setting`, where the settings that hold a command line are the ones that matter. */
 const SETTING_PROGRAMS = new Set(['ssh', 'scp', 'sftp'])
@@ -54,8 +70,8 @@ const SSH_COMMAND_SETTING = /^(proxycommand|localcommand|knownhostscommand|remot
 
 /** Programs whose words are code or commands of their own: any word of theirs that names a program a guard keeps is read as the command it would be. */
 const CODE_PROGRAMS = new Set([
-  'vim', 'vi', 'ex', 'view', 'nvim', 'vimdiff', 'gvim', 'emacs', 'sed', 'gsed', 'awk', 'gawk', 'mawk', 'nawk', 'perl', 'ruby', 'python', 'python2', 'python3', 'pypy', 'node', 'nodejs',
-  'deno', 'bun', 'php', 'lua', 'luajit', 'osascript', 'expect', 'tclsh', 'gdb', 'lldb', 'sqlite3', 'psql', 'mysql', 'tmux', 'screen', 'irb', 'pry', 'Rscript', 'rscript', 'julia',
+  'vim', 'emacs', 'sed', 'awk', 'perl', 'ruby', 'python', 'python2', 'python3', 'node', 'nodejs',
+  'deno', 'bun', 'php', 'lua', 'osascript', 'expect', 'tclsh', 'gdb', 'lldb', 'sqlite3', 'psql', 'mysql', 'tmux', 'screen', 'irb', 'pry', 'Rscript', 'rscript', 'julia',
 ])
 
 const escaped = (word: string): string => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -97,6 +113,28 @@ function remoteCommand(arguments_: readonly string[]): string | null {
   return index + 1 < arguments_.length ? arguments_.slice(index + 1).join(' ') : null
 }
 
+/** An option of `ssh` that takes no value, alone or several in one word. */
+const SSH_FLAGS = /^-[46AaCfGgKkMNnqsTtVvXxYy]+$/
+
+/** What the shell may make more words of, or another text: a variable, a substitution, braces, a pattern. */
+const MAY_BE_MORE_WORDS = /[${*?[^#]/
+
+/**
+ * Whether the command line `ssh` is given is surely the words after the host: every option in front of the host is one that is known, with its value in the next word or in the same one,
+ * no word may be more words than one, which would move the host or put a sign of the shell in the command, and the command does not start as an option, which `ssh` would still take as its own.
+ */
+export function handsOverItsWords(arguments_: readonly string[]): boolean {
+  let index = 0
+  while (index < arguments_.length && (arguments_[index] as string).startsWith('-')) {
+    const word = arguments_[index] as string
+    if (SSH_VALUED.has(word)) index += 2
+    else if (SSH_FLAGS.test(word) || SSH_VALUED.has(word.slice(0, 2))) index += 1
+    else return false
+  }
+  const command = arguments_[index + 1]
+  return command !== undefined && !command.startsWith('-') && !arguments_.some((word) => MAY_BE_MORE_WORDS.test(word))
+}
+
 /** A value of an option, as a command line: the `exec=` of a checkpoint action taken off. */
 function lineOf(value: string): string {
   const action = value.match(/^exec=(.*)$/s)
@@ -104,7 +142,7 @@ function lineOf(value: string): string {
 }
 
 /** The command lines among the `-o` settings of `ssh` (and `scp`, `sftp`): `ProxyCommand`, `LocalCommand`, `KnownHostsCommand`, `RemoteCommand`. */
-function settingLines(arguments_: readonly string[]): readonly string[] {
+export function settingLines(arguments_: readonly string[]): readonly string[] {
   return optionValues(arguments_, ['-o']).flatMap((value) => {
     const setting = value.match(SSH_COMMAND_SETTING)
     return setting === null ? [] : [setting[2] as string]
@@ -113,13 +151,14 @@ function settingLines(arguments_: readonly string[]): readonly string[] {
 
 /** The command lines that a program's options and words hand on, for the caller to read as shell. Empty when there are none. */
 export function optionCommandLines(name: string, arguments_: readonly string[], guarded: ReadonlySet<string>): readonly string[] {
-  const program = nameOf(name)
+  const program = toolOf(name)
   const options = LINE_OPTIONS.get(program)
   const fromOptions = options === undefined ? [] : optionValues(arguments_, options).map(lineOf)
   const fromSettings = SETTING_PROGRAMS.has(program) ? settingLines(arguments_) : []
   const fromRemote = program === 'ssh' ? [remoteCommand(arguments_)].filter((line): line is string => line !== null) : []
-  const fromAssignments = program === 'make' || program === 'gmake' ? arguments_.filter((word) => word.startsWith('SHELL=')).flatMap((word) => guardedWordsIn(word.slice('SHELL='.length), guarded)) : []
+  const fromAssignments = program === 'make' ? arguments_.filter((word) => word.startsWith('SHELL=')).flatMap((word) => guardedWordsIn(word.slice('SHELL='.length), guarded)) : []
+  const fromLists = program === 'az' ? linesOfList(arguments_, '--scripts') : program === 'heroku' && arguments_[0]?.startsWith('run') === true ? [arguments_.slice(1).join(' ')] : []
   const fromAlias = program === 'gh' ? ghAliasLines(arguments_) : []
   const fromCode = CODE_PROGRAMS.has(program) ? arguments_.flatMap((word) => guardedWordsIn(word, guarded)) : []
-  return [...fromOptions, ...fromSettings, ...fromRemote, ...fromAssignments, ...fromAlias, ...fromCode]
+  return [...fromOptions, ...fromSettings, ...fromRemote, ...fromAssignments, ...fromLists, ...fromAlias, ...fromCode, ...handedPathLines(name, arguments_), ...parameterLines(name, arguments_)]
 }

@@ -3,6 +3,9 @@
  * `gh api`. A deterrent like the rest of the guard: a script or the web page reach the same without it.
  */
 
+import { apiArgs, asksOnlyForHelp, ghWords, prCall } from './gh-calls.ts'
+import type { SimpleCommand } from './shell-words.ts'
+
 /** The options of `gh api` that take a value, with the words that name them. */
 const API_VALUED = new Set(['-X', '--method', '-f', '--raw-field', '-F', '--field', '-H', '--header', '--input', '-q', '--jq', '-t', '--template', '--cache', '--hostname', '-p', '--preview'])
 const API_FIELDS = new Set(['-f', '--raw-field', '-F', '--field', '--input'])
@@ -62,12 +65,17 @@ function heldApi(words: readonly string[], handoffLabel: string | undefined): st
 /** Whether a value of `--add-label` names the label: gh takes a comma-separated list, and GitHub does not tell upper from lower case in a label's name. */
 const namesLabel = (value: string, handoffLabel: string): boolean => value.split(',').some((one) => one.trim().toLowerCase() === handoffLabel.toLowerCase())
 
-/** The held action in the arguments of `gh` (after the program's name), or null. */
-export function heldGhAction(rest: readonly string[], handoffLabel: string | undefined): string | null {
-  if (rest[0] === 'api') return heldApi(rest.slice(1), handoffLabel)
-  if (rest[0] !== 'pr') return null
-  if (rest[1] === 'create') return 'gh pr create'
-  if (rest[1] !== 'edit' || handoffLabel === undefined) return null
-  const isHandOver = rest.some((word, index) => (word.startsWith('--add-label=') && namesLabel(word.slice('--add-label='.length), handoffLabel)) || (rest[index - 1] === '--add-label' && namesLabel(word, handoffLabel)))
+/** The held action a command does with `gh`, or null. A call that only asks for help does none. */
+export function heldGhAction(command: SimpleCommand, handoffLabel: string | undefined): string | null {
+  const words = ghWords(command)
+  if (words === null) return null
+  const api = apiArgs(words)
+  if (api !== null) return asksOnlyForHelp(command, words, api) ? null : heldApi(api, handoffLabel)
+  const call = prCall(words)
+  if (call === null || asksOnlyForHelp(command, words, call.args)) return null
+  if (call.verb === 'create') return `gh pr ${call.name}`
+  if (handoffLabel === undefined) return null
+  const { args } = call
+  const isHandOver = args.some((word, index) => (word.startsWith('--add-label=') && namesLabel(word.slice('--add-label='.length), handoffLabel)) || (args[index - 1] === '--add-label' && namesLabel(word, handoffLabel)))
   return isHandOver ? `gh pr edit --add-label ${handoffLabel}` : null
 }

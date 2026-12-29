@@ -65,7 +65,7 @@ describe('roleOf', () => {
 describe('line 4 of writeShellPatterns', () => {
   const line4 = (candidate: typeof config) => {
     const p = paths(mkdtempSync(join(tmpdir(), 'scrum-patterns-')))
-    writeShellPatterns(p, candidate, bashActionReader(candidate))
+    writeShellPatterns(p, candidate, { actions: bashActionReader(candidate) })
     return readFileSync(p.shellPatterns, 'utf8').split('\n')[3]
   }
 
