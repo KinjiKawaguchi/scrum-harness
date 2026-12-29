@@ -30,4 +30,6 @@ export type ReaderGate = {
   readonly issueNeedsReader: (repo: string, issue: number, readers: readonly string[]) => boolean | null
   /** Whether a comment of the pull request has the PASS line of one of the readers for this head */
   readonly hasPass: (repo: string, pull: number, readers: readonly string[], headSha: string) => boolean | null
+  /** Whether the first line of a comment of the pull request is exactly this line */
+  readonly hasLine: (repo: string, pull: number, line: string) => boolean | null
 }

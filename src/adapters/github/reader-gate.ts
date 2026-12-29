@@ -49,7 +49,8 @@ export function githubReaderGate(run: GhRun): ReaderGate {
     openPulls: (repo) => openPullsOf(run, repo),
     checkAt: (repo, sha, check) => read(['api', `repos/${repo}/commits/${sha}/check-runs?check_name=${encodeURIComponent(check)}`], (value) => checkOf((value as { check_runs?: readonly RawRun[] }).check_runs?.[0])),
     issueNeedsReader: (repo, issue, readers) => read(['api', `repos/${repo}/issues/${issue}`], (value) => requiresReader(String((value as { body?: unknown }).body ?? ''), readers)),
-    hasPass: (repo, pull, readers, headSha) => readPasses(run, repo, pull, readers, headSha),
+    hasPass: (repo, pull, readers, headSha) => anyComment(run, repo, pull, (body) => isPassFor(body, readers, headSha)),
+    hasLine: (repo, pull, line) => anyComment(run, repo, pull, (body) => body.split(/\r?\n/)[0] === line),
   }
 }
 
@@ -72,11 +73,11 @@ function openPullsOf(run: GhRun, repo: string): readonly OpenPull[] | null {
   }
 }
 
-/** The comments are read one body to a line by `--jq`, and each body is a JSON string, so that a body with newlines is still one line. */
-function readPasses(run: GhRun, repo: string, pull: number, readers: readonly string[], headSha: string): boolean | null {
+/** Whether `matches` takes a comment of the pull request; null when the read fails. The comments are read one body to a line by `--jq`, and each body is a JSON string, so that a body with newlines is still one line. */
+function anyComment(run: GhRun, repo: string, pull: number, matches: (body: string) => boolean): boolean | null {
   try {
     const text = run(['api', `repos/${repo}/issues/${pull}/comments?per_page=100`, '--paginate', '--jq', '.[].body | @json'])
-    return text.split('\n').filter((line) => line.trim() !== '').some((line) => isPassFor(JSON.parse(line) as string, readers, headSha))
+    return text.split('\n').filter((line) => line.trim() !== '').some((line) => matches(JSON.parse(line) as string))
   } catch {
     return null
   }

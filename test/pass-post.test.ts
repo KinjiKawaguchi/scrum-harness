@@ -19,11 +19,11 @@ let p: Paths
 let posted: string[]
 
 /** The ports of a pull request that is at `pull`, whose comments `hasPass` answers for. */
-function ports(pull: PullNow | null = { state: 'open', headSha: HEAD }, hasPass: boolean | null = false, failPost = false) {
+function ports(pull: PullNow | null = { state: 'open', headSha: HEAD }, hasPass: boolean | null = false, failPost = false, hasLine: (line: string) => boolean | null = () => false) {
   const unused = fakePorts()
   return {
     ...unused,
-    readerGate: { ...unused.readerGate, hasPass: () => hasPass },
+    readerGate: { ...unused.readerGate, hasPass: () => hasPass, hasLine: (_repo: string, _number: number, line: string) => hasLine(line) },
     passPoster: {
       pull: () => pull,
       post: (repo: string, number: number, body: string) => {
@@ -46,6 +46,9 @@ const verdict = (text: string, name = 'verdict.md'): string => {
 }
 const post = (file: string, on = ports(), config: Config = gated, words: string[] = ['post', 'app#7']) => passCommand(p, config, on, words, { file }, NOW)
 const line = `PASS (ReviewerTwo) at ${HEAD}`
+const signature = (bytes: number): string => Buffer.alloc(bytes, 7).toString('base64')
+/** The line as a reader's key signs it: 64 bytes in base64. */
+const signed = `${line} sig:${signature(64)}`
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'scrum-pass-post-'))
@@ -103,6 +106,34 @@ describe('scrum pass post', () => {
     assert.match(post(verdict(line), ports(undefined, null)), /the comments of example-org\/app#7 cannot be read/)
     assert.deepEqual(posted, [])
     assert.match(post(verdict(line)), /posted the PASS/)
+  })
+
+  it('posts a signed PASS line as it stands, with its signature, and logs that it was signed', () => {
+    assert.match(post(verdict(`${signed}\nsummary\n`)), /^example-org\/app#7: posted the signed PASS of ReviewerTwo for a4a0f1711.*signature is not checked/)
+    assert.deepEqual(posted, [`example-org/app#7\n${signed}\n\nPosted from the reviewer's verdict file by scrum pass post.`])
+    assert.equal((JSON.parse(readFileSync(p.passPosts, 'utf8').trim()) as Record<string, unknown>).signed, true)
+  })
+
+  it('posts nothing for a signature that is not the base64 of 64 bytes, or that text follows', () => {
+    const good = signature(64)
+    for (const end of [' sig:', ` sig:${signature(63)}`, ` sig:${signature(65)}`, ` sig:${signature(66)}`, `  sig:${good}`, ` SIG:${good}`, ` sig:${good} extra`, ` sig:${good} sig:${good}`, ` sig:*${good.slice(1)}`]) {
+      assert.match(post(verdict(`${line}${end}`)), /^not posted: the first line of the file is not/, JSON.stringify(end))
+    }
+    assert.deepEqual(posted, [])
+  })
+
+  it('holds a signed line to the same head and readers as an unsigned one', () => {
+    assert.match(post(verdict(signed), ports({ state: 'open', headSha: OTHER })), /^not posted: the PASS is for a4a0f1711/)
+    assert.match(post(verdict(signed.replace('ReviewerTwo', 'Stranger'))), /^not posted: Stranger is not one of readerGate\.readers/)
+    assert.deepEqual(posted, [])
+  })
+
+  it('posts a signed line although another PASS for the head stands, and once: only the same line stops it', () => {
+    assert.match(post(verdict(signed), ports(undefined, true)), /posted the signed PASS/)
+    assert.equal(posted.length, 1)
+    assert.match(post(verdict(signed), ports(undefined, true, false, (one) => one === signed)), /^not posted: example-org\/app#7 has this signed PASS for a4a0f17116b5 already/)
+    assert.match(post(verdict(signed), ports(undefined, true, false, () => null)), /the comments of example-org\/app#7 cannot be read/)
+    assert.equal(posted.length, 1)
   })
 
   it('does not post while another post holds the log', () => {

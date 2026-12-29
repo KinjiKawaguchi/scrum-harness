@@ -43,7 +43,7 @@ export function fakePorts(overrides: Partial<Ports> = {}): Ports {
     tickets: { baseCommitOf: () => 'a'.repeat(40), read: () => null, pullRequestOf: () => 'none' },
     ticketTree: { parentOf: () => 'none' },
     mainChecks: { read: () => null, rerunFailed: () => false },
-    readerGate: { openPulls: () => null, checkAt: () => null, issueNeedsReader: () => null, hasPass: () => null },
+    readerGate: { openPulls: () => null, checkAt: () => null, issueNeedsReader: () => null, hasPass: () => null, hasLine: () => null },
     passPoster: { pull: () => null, post: () => undefined },
     passCheck: { pull: () => null, commits: () => null, events: () => null, comments: () => null, isOnBranch: () => null, issueBody: () => null },
     worktrees: fakeWorktrees(),

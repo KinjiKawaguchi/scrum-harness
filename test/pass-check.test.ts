@@ -149,6 +149,7 @@ describe('scrum pass check', () => {
     assert.equal(check({ ...asksReader, comments: [GO, verdict('PASS', OLD, '2026-12-21T10:10:00Z')] }).code, 1)
     assert.equal(check({ ...asksReader, comments: [GO, verdict('PASS', HEAD, '2026-12-21T10:10:00Z', 'someone')] }).code, 1)
     assert.equal(check({ ...asksReader, comments: [GO, { ...pass, body: `  PASS (ReviewerTwo) at ${HEAD.slice(0, 8)}` }] }).code, 0)
+    assert.equal(check({ ...asksReader, comments: [GO, { ...pass, body: `PASS (ReviewerTwo) at ${HEAD} sig:${Buffer.alloc(64, 7).toString('base64')}` }] }).code, 0)
   })
 
   it('does not need the reader when no issue it closes names a reader and the word PASS on one line', () => {
