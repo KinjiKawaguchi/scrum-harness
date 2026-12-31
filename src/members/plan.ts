@@ -5,6 +5,7 @@ import { expandHome } from '../paths.ts'
 import type { LaunchPlan, ProductLauncher } from '../ports/index.ts'
 import type { KeptPaths } from '../ports/launcher.ts'
 import { withMessageRules } from '../talk/rules.ts'
+import { roleOf } from '../team/identity.ts'
 import type { MemberSpec, Product } from './config.ts'
 import { handoffLine, withLeadRules } from './lead-brief.ts'
 import { mcpServerOf } from './mcp.ts'
@@ -88,10 +89,11 @@ function cargoEnv(setting: string | false | undefined, fallback: string, applies
 
 /**
  * A timeline's steps come from the session's task list. Claude Code gives the tools of that list (`TaskCreate`, `TaskUpdate`) to a session of a newer model only
- * when it is asked to, so a member whose timeline is sent asks for them.
+ * when it is asked to, so a session whose timeline is sent (the lead's or a member's) asks for them.
  */
-function taskToolsEnv(config: Config, spec: MemberSpec, isMember: boolean): Readonly<Record<string, string>> {
-  const isAsked = isMember && config.launch?.mcp?.timeline === true && (spec.product ?? 'claude-code') === 'claude-code'
+function taskToolsEnv(config: Config, name: string, spec: MemberSpec): Readonly<Record<string, string>> {
+  const role = roleOf(name, config)
+  const isAsked = (role === 'techlead' || role === 'member') && config.launch?.mcp?.timeline === true && (spec.product ?? 'claude-code') === 'claude-code'
   return isAsked ? { CLAUDE_CODE_ENABLE_TODO_TOOLS: '1' } : {}
 }
 
@@ -122,7 +124,7 @@ export function planMember(config: Config, name: string, stateDir: string, path:
     ...(ticket?.env ?? {}),
     SCRUM_STATE_DIR: stateDir,
     SCRUM_NAME: name,
-    ...taskToolsEnv(config, spec, ticket === undefined),
+    ...(ticket === undefined ? taskToolsEnv(config, name, spec) : {}),
     ...cargoEnv(spec.cargoTarget, join(stateDir, 'cargo-target', name), ticket === undefined && user === undefined),
     // What a user's session reports goes to a folder of its own, which the harness's user reads as data and writes nothing in.
     ...(user === undefined ? {} : { SCRUM_DROP_DIR: join(stateDir, 'drop') }),
