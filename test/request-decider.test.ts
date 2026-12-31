@@ -7,7 +7,7 @@ import { decisionComment } from '../src/agency-runtime/decide.ts'
 import { runRuntime, type RuntimeDeps } from '../src/agency-runtime/handle.ts'
 import { storedRequestOf } from '../src/agency-runtime/requests.ts'
 import { requestCommand } from '../src/requests/command.ts'
-import { answer, answerOf, authorOf, deciderOf, isOwnerDecision, isSameAnswer, parseNewRequest } from '../src/requests/model.ts'
+import { answer, answerOf, authorOf, deciderOf, isOwnerDecision, isSameAnswer, parseNewRequest, reply } from '../src/requests/model.ts'
 import { lintRequests } from '../src/requests/rules.ts'
 import { readRequest, writeRequest } from '../src/requests/store.ts'
 import type { OwnerRequest, RequestMessage } from '../src/requests/types.ts'
@@ -103,6 +103,23 @@ describe('a decision of the owner', () => {
   it('has its words and choice found by answerOf, for a participant\'s decision too', () => {
     assert.deepEqual(answerOf(decidedBy(filed(), 'owner', 'owner')), { chosen: 'chose "a: Tonight"', text: 'Go ahead.' })
     assert.deepEqual(answerOf(decidedBy(filed('reviewer'), 'owner', 'reviewer')), { chosen: 'chose "a: Tonight"', text: 'Go ahead.' })
+  })
+})
+
+describe('the member a message of the team view\'s thread is by', () => {
+  const byOf = (request: OwnerRequest): readonly (string | undefined)[] => storedRequestOf(request).thread?.map((message) => message.by) ?? []
+
+  it('is the member of a verified decision, for a choice and for a comment, and none for what the team wrote', () => {
+    const commented = answer(filed(), { text: 'Why tonight?' }, NOW, 'alice', 'owner')
+    const replied = reply(commented, 'TechLead', 'It is quiet then.', NOW)
+    assert.deepEqual(byOf(replied), ['alice', undefined])
+    assert.equal('by' in (storedRequestOf(replied).thread?.[1] ?? {}), false)
+    assert.deepEqual(byOf(decidedBy(filed('reviewer'), 'bob', 'reviewer')), ['bob'])
+  })
+
+  it('is left out when the message is no verified decision', () => {
+    const claimed: RequestMessage = { from: 'reviewer', text: 'Go.', by: 'alice', byParticipant: 'owner', at: NOW.toISOString() }
+    assert.deepEqual(byOf({ ...filed(), messages: [claimed] }), [undefined])
   })
 })
 

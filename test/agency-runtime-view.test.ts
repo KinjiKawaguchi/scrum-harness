@@ -229,7 +229,7 @@ describe('agency-runtime/1 view: requests the team filed', () => {
     writeRequest(p, reply(asked, 'TechLead', 'Ten times the traffic.', new Date('2026-10-08T05:20:00Z')))
     const request = view().requests.find((one) => one.id === base.id)
     assert.deepEqual(request?.thread, [
-      { from: 'owner', text: 'What does the load test cover?', at: '2026-10-08T05:10:00.000Z' },
+      { from: 'owner', text: 'What does the load test cover?', by: 'alice', at: '2026-10-08T05:10:00.000Z' },
       { from: 'TechLead', text: 'Ten times the traffic.', at: '2026-10-08T05:20:00.000Z' },
     ])
   })
