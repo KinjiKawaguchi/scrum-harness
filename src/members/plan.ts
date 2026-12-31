@@ -87,6 +87,15 @@ function cargoEnv(setting: string | false | undefined, fallback: string, applies
 }
 
 /**
+ * A timeline's steps come from the session's task list. Claude Code gives the tools of that list (`TaskCreate`, `TaskUpdate`) to a session of a newer model only
+ * when it is asked to, so a member whose timeline is sent asks for them.
+ */
+function taskToolsEnv(config: Config, spec: MemberSpec, isMember: boolean): Readonly<Record<string, string>> {
+  const isAsked = isMember && config.launch?.mcp?.timeline === true && (spec.product ?? 'claude-code') === 'claude-code'
+  return isAsked ? { CLAUDE_CODE_ENABLE_TODO_TOOLS: '1' } : {}
+}
+
+/**
  * The plan to start one member: where, with what environment, and the command line of its product. The environment is what the member's hooks and
  * sessions need to report to this team (`SCRUM_STATE_DIR`, `SCRUM_NAME`), the Claude Code configuration directory when the member has one, and this
  * process's PATH, because a terminal multiplexer's server may have a shorter one that lacks `gh`.
@@ -113,6 +122,7 @@ export function planMember(config: Config, name: string, stateDir: string, path:
     ...(ticket?.env ?? {}),
     SCRUM_STATE_DIR: stateDir,
     SCRUM_NAME: name,
+    ...taskToolsEnv(config, spec, ticket === undefined),
     ...cargoEnv(spec.cargoTarget, join(stateDir, 'cargo-target', name), ticket === undefined && user === undefined),
     // What a user's session reports goes to a folder of its own, which the harness's user reads as data and writes nothing in.
     ...(user === undefined ? {} : { SCRUM_DROP_DIR: join(stateDir, 'drop') }),
