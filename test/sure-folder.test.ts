@@ -28,6 +28,8 @@ const SURE = [
   ...['log', 'diff', 'rev-parse', 'merge-base', 'cat-file', 'ls-files', 'ls-tree', 'status', 'blame', 'blame a', 'blame -w -L 1,20 -C -- a', 'blame --porcelain --date=iso a', 'ls-files -o --exclude-standard', 'ls-files -z -- a', 'fetch', 'fetch --depth 1 origin release-1.2', 'fetch origin +main:refs/red/main', 'fetch --filter=blob:none origin', 'fetch git@host:a/b.git', 'log -O a', 'show HEAD:a'].map((command) => `cd ${DEEP}; git ${command}; ${READ}`),
   ...["printf '%s\\n' \"$X\"", "printf '%-10s %%' a", "printf '%d%%\\n' 3", "printf 'n\\n'", 'wait 12', 'sleep 1 & wait $!', "grep 'a$' b", "grep 'a$' 'b$'", 'echo "$X" $X', 'echo $HOST "$HOST"', 'grep "\\$X/a" b', 'echo "$?" "$@" "a$" "$#"', "echo '`' '$(' \\`", 'ls ${PWD}/a $PWD "$PWD"/a $HOME/a "${HOME}/a"', 'echo $?', 'exit 1', 'exit $?', 'echo "$PWD"/a', 'grep "a)b" c', 'ls <(git show a)', 'echo a > b 2>&1'].map((command) => `cd ${DEEP}; ${command}; ${READ}`),
   `cd ${DEEP}; time ${READ}`, `cd ${DEEP}; ! ${READ}`, `cd ${DEEP}; { ${READ}; }`, `cd ${DEEP}; if ${READ}; then ${READ}; elif ${READ}; then ls; else ${READ}; fi`, `cd ${DEEP}; while ${READ}; do ${READ}; done`, `cd ${DEEP}; until ${READ}; do ls; done`, `cd ${DEEP} && for f in a b; do ${READ}; done`, `cd ${DEEP}; for f; do ${READ}; done`, `cd ${DEEP}; for f in PATH in a; do ${READ}; done`,
+  // Through a link: the keys are reached from the folder of the session, and by neither name of the folder it moves to.
+  `cd link; ${READ}`,
   // The folder is judged as the one that the line is in, and not as one to go to from there.
   `cd ..; ls holder/keys ../../holder/keys`,
   `cd ${DEEP}; ls $PWD/../../holder/keys`, `cd ${DEEP}; ls //$PWD/../../holder/keys`,
@@ -35,8 +37,8 @@ const SURE = [
   `cd ${DEEP}; F=a; git show "\${F}:b" "$F"; ${READ}`, `cd ${DEEP}; ls $X HEAD~1 ~/a ~; ${READ}`, `cd ${DEEP}; ls $_X a/$X; ls .. $X ..; ls ..;X=$Y; ${READ}`, `cd ${DEEP}; ls <(git show a) <(git log); ${READ}`, `cd ${DEEP}; grep 'a(b' "c(d" "$X e(f" "\${X} g(h" "i\\"j(k" l\\(m; ${READ}`,
 ]
 const NOT_SURE = [
-  // The folder is not there, is entered through a link, or cannot be entered.
-  `cd ${TOP}/none; ${READ}`, `cd ${TOP}/none\n${READ}`, `cd link; ${READ}`, `cd link/../b; ${READ}`, `cd link/../sub; ${READ}`, `cd ./program; ${READ}`, `cd ${SHUT}; ${READ}`,
+  // The folder is not there, is left by a way up behind a link, or cannot be entered.
+  `cd ${TOP}/none; ${READ}`, `cd ${TOP}/none\n${READ}`, `cd link/../b; ${READ}`, `cd link/../sub; ${READ}`, `cd ./program; ${READ}`, `cd ${SHUT}; ${READ}`,
   // The `cd` is not the first thing that runs, or not in this shell.
   `ls; cd ${DEEP}; ${READ}`, `false && cd ${DEEP}; ${READ}`, `false ${DEEP} && cd ${DEEP}; ${READ}`, `(cd ${DEEP}); ${READ}`, `cd ${DEEP} | cat; ${READ}`, `cd ${DEEP} & ${READ}`, `! cd ${DEEP}; ${READ}`, `command cd ${DEEP}; ${READ}`, `X=1 cd ${DEEP}; ${READ}`, `cd ${DEEP} > /none/a; ${READ}`,
   `cd ${DEEP} && sleep 1 & ${READ}`, `\ncd ${DEEP} && sleep 1 & ${READ}`, `cd ${DEEP} && echo "a\\"b" "\nb" & ${READ}`, `cd ${DEEP} || sleep 1 & ${READ}`, `cd ${DEEP} && ls &&\nsleep 1 & ${READ}`, `cd ${DEEP} && ls |\ncat & ${READ}`, `cd ${DEEP} && ls \\\n-l & ${READ}`, `cd ${DEEP} && echo "a\nb" & ${READ}`, `cd ${DEEP} && echo 'a\nb' & ${READ}`,
