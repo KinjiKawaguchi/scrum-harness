@@ -1,10 +1,9 @@
-import { accessSync, constants, opendirSync } from 'node:fs'
+import { accessSync, constants, lstatSync, opendirSync, readlinkSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { resolve } from 'node:path'
+import { join, resolve } from 'node:path'
 import { effective } from './command-reach.ts'
 import { resolved } from './folder-paths.ts'
 import type { PlacedCommand } from './folder-shorthands.ts'
-import { canonical } from './real-paths.ts'
 
 /** A line that starts with a `cd` to a folder written plainly, with what joins it to the rest. */
 const STARTS_WITH_A_MOVE = /^\s*cd[ \t]+(?:(["'])([\w./@][\w./@+-]*)\1|(~|~\/[\w./@+-]*|[\w./@][\w./@+-]*))[ \t]*(&&|\|\||;|\n)/
@@ -116,17 +115,55 @@ function isInThisShell(source: string, joint: string): boolean {
   return !mayBeInTheBackground(first) && !first.includes('\\') && !GOES_ON.test(first.replace(/'[^']*'|"[^"$`]*"/g, 'x'))
 }
 
-/** Whether a `cd` to a folder goes well as the disk is now: it is there, no link leads to it, and it can be entered. */
-function canBeEntered(folder: string): boolean {
-  if (canonical(folder) !== folder) return false
+/** The trees where a name can stand for another folder in each process that looks: what is seen here is not what the shell goes to. */
+const PER_PROCESS = /^\/(?:proc|dev)(?:\/|$)/
+/** The most links that are followed on the way to a folder. */
+const MOST_LINKS = 40
+
+/**
+ * Whether the way to a folder goes through such a place: by the name as it is written, by what a link on the way stands for, or by the name at the end. A way up is taken from
+ * where the links lead, as the disk does. Throws where a name on the way cannot be looked at.
+ */
+export function goesByPerProcess(folder: string): boolean {
+  let at = '/'
+  let parts: readonly string[] = folder.split('/')
+  let links = 0
+  while (parts.length > 0) {
+    const [part = '', ...rest] = parts
+    parts = rest
+    const next = join(at, part)
+    if (PER_PROCESS.test(next)) return true
+    if (!lstatSync(next).isSymbolicLink()) {
+      at = next
+      continue
+    }
+    links += 1
+    if (links > MOST_LINKS) return true
+    const to = readlinkSync(next)
+    if (to.startsWith('/')) at = '/'
+    parts = [...to.split('/'), ...rest]
+  }
+  return false
+}
+
+/**
+ * The names a program may read a folder under: as it is written and, where a link leads to it, as the disk has it. Null where a `cd` to it may fail as the disk is now: it is not
+ * there, cannot be entered, or where it leads cannot be told, as where the way to it is not the same for every process.
+ */
+function namesOf(folder: string): readonly string[] | null {
   try {
+    if (goesByPerProcess(folder)) return null
+    const real = realpathSync(folder)
     accessSync(folder, constants.X_OK)
     opendirSync(folder).closeSync()
-    return true
+    return real === folder ? [folder] : [folder, real]
   } catch {
-    return false
+    return null
   }
 }
+
+/** Whether a `cd` to a folder goes well as the disk is now, with no link that leads to it. */
+const canBeEntered = (folder: string): boolean => namesOf(folder)?.length === 1
 
 /** Whether each later `cd` names a folder that is there: a shell can be told to take a name that is no folder for that of a variable. */
 function goesToFolders(commands: readonly PlacedCommand[], start: string): boolean {
@@ -134,17 +171,33 @@ function goesToFolders(commands: readonly PlacedCommand[], start: string): boole
   return later.every((_, at) => canBeEntered(resolve(start, ...later.slice(0, at + 1))))
 }
 
-/** The folder that the first command of a line surely moves the shell to, or null where that cannot be told. No program of the line moves, removes or links a folder, so each is where it is seen here. */
-function surelyMovedTo(source: string, commands: readonly PlacedCommand[], cwd: string): string | null {
+/**
+ * A line through a link is judged three times over, from the folder of the session and by both names, and that has to end well within the time for a call. Its length and the signs
+ * of file name patterns, which take long to judge, are what that time grows with.
+ */
+const MOST_LINKED_LENGTH = 2000
+const MOST_LINKED_PATTERN_SIGNS = 20
+const isShortToJudge = (source: string): boolean => source.length <= MOST_LINKED_LENGTH && (source.match(/[*?[{]/g)?.length ?? 0) <= MOST_LINKED_PATTERN_SIGNS
+
+/**
+ * The names of the folder that the first command of a line surely moves the shell to, or null where that cannot be told. No program of the line moves, removes or links a folder, so
+ * each is where it is seen here. Through a link the shell keeps the written name and a program reads from the real one: a way up or a second `cd` would lead elsewhere by each, so
+ * neither stands in such a line.
+ */
+function surelyMovedTo(source: string, commands: readonly PlacedCommand[], cwd: string): readonly string[] | null {
   const [, , quoted, plain, joint] = STARTS_WITH_A_MOVE.exec(source) ?? []
   const target = quoted ?? plain
   if (target === undefined || joint === undefined || commands[0]?.words[1] !== target) return null
   if (!isInThisShell(source, joint) || !commands.every(leavesAllInPlace) || !onlyNames(source)) return null
   // A `cd` looks for a name in the folders of CDPATH first.
-  if (process.env.CDPATH !== undefined && commands.map(({ words }) => effective(words)).some(([name, folder = '~']) => name === 'cd' && !/^(?:[/~]|\.\.?(?:\/|$))/.test(folder))) return null
+  const moves = commands.map(({ words }) => effective(words)).filter(([name]) => name === 'cd')
+  if (process.env.CDPATH !== undefined && moves.some(([, folder = '~']) => !/^(?:[/~]|\.\.?(?:\/|$))/.test(folder))) return null
   const path = target.replace(/^~/, () => homedir())
   const folder = resolve(cwd, path)
-  return resolved(cwd, path) === folder && canBeEntered(folder) && goesToFolders(commands, folder) ? folder : null
+  const names = resolved(cwd, path) === folder ? namesOf(folder) : null
+  if (names === null) return null
+  if (names.length > 1) return isShortToJudge(source) && moves.length === 1 && !path.split('/').includes('..') ? names : null
+  return goesToFolders(commands, folder) ? names : null
 }
 
 /** Judges the commands of a line from a folder. */
@@ -152,10 +205,15 @@ type Judge = (commands: readonly PlacedCommand[], cwd: string | null) => string 
 
 /**
  * The reason a line is refused, judged from the folder of the session. Where its first command surely moves it to another one, and every program in it works where the shell is, it is
- * judged from that one instead.
+ * judged from that one instead: by each of its names, and refused by either.
  */
 export function fromSureFolder(source: string, commands: readonly PlacedCommand[], cwd: string | null, judge: Judge): string | null {
   const reason = judge(commands, cwd)
-  const folder = reason === null || cwd === null ? null : surelyMovedTo(source, commands, cwd)
-  return folder === null ? reason : judge([{ ...(commands[0] as PlacedCommand), words: ['cd', folder] }, ...commands.slice(1)], folder)
+  const names = reason === null || cwd === null ? null : surelyMovedTo(source, commands, cwd)
+  if (names === null) return reason
+  for (const folder of names) {
+    const found = judge([{ ...(commands[0] as PlacedCommand), words: ['cd', folder] }, ...commands.slice(1)], folder)
+    if (found !== null) return found
+  }
+  return null
 }
