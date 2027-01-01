@@ -2,6 +2,7 @@ import { type Heredoc, readDelimiter, readHeredocs } from './here-documents.ts'
 import { backtickEnd, Reader, unescaped } from './line-reader.ts'
 import { BEFORE_A_COMMAND, endsBefore, endsInZsh, fromWith } from './loop-heads.ts'
 import { declares, isHead, isListOfLoop, withGroup, WordsWithGroups } from './word-groups.ts'
+import { givenInDoubleQuotes, keepQuoted } from './quoted-words.ts'
 import { ansiQuoted, dollarOfQuote, isBackslashKept, isJoinedAsZsh, readNextAt, settled } from './shell-escapes.ts'
 import { isArithmetic, isLongArithmetic, isUnclearIndex, runsCommands, isUnclearArithmetic, closesBeforeBrace, isUnclearComment, redirectOperator, skipContinued } from './shell-unclear.ts'
 import { addToList, closeList, nameOfList, type WordList } from './word-lists.ts'
@@ -70,6 +71,9 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
     seams.push(word.length)
   }
   let hasWord = false
+  // The words of the command that are one text in quotes and nothing else, and where the text that started the word being read ends.
+  const texts = new Map<number, string>()
+  let sole: { readonly end: number; readonly text: string } | null = null
   /** Whether an index of zsh with flags starts here, behind the name of a variable: it is a part of the word. */
   const isIndexWithFlags = (name: string): boolean => {
     INDEX_WITH_FLAGS.lastIndex = reader.index
@@ -160,6 +164,7 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
         isInTest = false
       }
       from = nextFrom
+      if (sole?.end === reader.index) texts.set(words.length, sole.text)
       if (isWordExpanding) expanding.add(words.length)
       if (isWordFilled) filled.add(words.length)
       if (list?.open === open) addToList(list, word, { isExpanding: isWordExpanding, isFilled: isWordFilled })
@@ -169,6 +174,7 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
     isBoth = false
     word = ''
     hasWord = false
+    sole = null
     isWordQuoted = false
     isWordExpanding = false
     grouped = null
@@ -277,6 +283,9 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
       reader.out.push({ ...(reader.out.pop() as SimpleCommand), isPiped })
       isBehindPipe = true
     }
+    // Neither a part of a command that the shells cut in more than one place nor the words of a list, which are run later, is a command as it is written.
+    if (piece === undefined && list === null) keepQuoted(words, source, texts)
+    texts.clear()
     opened = null
     isDefinition = false
     from = -1
@@ -607,12 +616,18 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
       reader.index += 2
     } else if (c === "'") {
       const close = source.indexOf("'", reader.index + 1)
+      const text = source.slice(reader.index + 1, close === -1 ? source.length : close)
+      const isStart = !hasWord
       seam()
-      word += source.slice(reader.index + 1, close === -1 ? source.length : close)
+      word += text
       hasWord = true
       reader.index = close === -1 ? source.length : close + 1
+      if (isStart && close !== -1) sole = { end: reader.index, text }
     } else if (c === '"') {
+      const isStart = !hasWord
+      const from = reader.index
       readDouble()
+      if (isStart) sole = { end: reader.index, text: givenInDoubleQuotes(source.slice(from + 1, reader.index - 1)) }
     } else if (c === '`') {
       readBacktick()
     } else if (c === '$' && next === '(') {

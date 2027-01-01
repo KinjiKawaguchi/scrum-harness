@@ -222,5 +222,7 @@ export function asNamedProgram(command: SimpleCommand): SimpleCommand {
   const isNaming = (at: number): boolean => at > 0 && NAMES_PROGRAM.test(words[at] as string) && toolOf(words[at - 1] as string) === MULTI_CALL
   const isForScript = (at: number): boolean => isNaming(at) && NAMES_FOR_SCRIPT.test(words[at] as string) && at + 1 < words.length
   const programAt = (at: number): string => (words[at] as string).replace(NAMES_PROGRAM, '')
-  return { ...command, words: words.map((word, at) => (isForScript(at) ? MULTI_CALL : isForScript(at - 1) ? programAt(at - 1) : isNaming(at) ? programAt(at) : word)) }
+  const named = words.map((word, at) => (isForScript(at) ? MULTI_CALL : isForScript(at - 1) ? programAt(at - 1) : isNaming(at) ? programAt(at) : word))
+  // The same list where no name changes: what the reader knows of its words is kept by it.
+  return named.every((word, at) => word === words[at]) ? command : { ...command, words: named }
 }

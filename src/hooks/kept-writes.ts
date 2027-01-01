@@ -20,7 +20,7 @@ import { writtenInFront } from './front-files.ts'
 import { scriptWords } from './script-words.ts'
 import { type Unpacked } from './unpacks.ts'
 import { changesByFind, partsOfFind, type Writes } from './found-changes.ts'
-import { guardedTargets, CONFIGURATION_FILES, expanded, NONE, UNTRACED, isProtectedWord, PROTECTED_NAMES, storeSpellings } from './kept-paths.ts'
+import { guardedTargets, CONFIGURATION_FILES, expanded, NONE, UNTRACED, isAwayFromGuarded, isProtectedWord, PROTECTED_NAMES, storeSpellings } from './kept-paths.ts'
 
 /** Whether a command writes to a kept place: the store, or the files of a worktree that run code at its next start. */
 
@@ -37,7 +37,7 @@ const OUTPUT_FLAGS: ReadonlyMap<string, readonly string[]> = new Map([
 const WRITE_CALLS = /(?:writeFile|writeSync|appendFile|copyFile|rename|symlink|unlink|rmSync|\.write\(|write_text|write_bytes|shutil|\bopen\([\s\S]*?['"](?:[bt+]*[wax][bt+]*|[bt]*r[bt]*\+[bt]*|[bt]*\+[bt]*r[bt]*|>>?)(?::[^'"]*)?['"]|(?<![=\-])>>?\s*['"]?\$?[~/\w]|>>?\s*['"]?[~/])/
 
 /** What a write is judged against: whether a word of a command names it, and the spellings by which an interpreter's code would. */
-type Target = { readonly isWord: (word: string) => boolean; readonly isRedirect?: (word: string) => boolean; readonly spellings: readonly string[]; readonly codePatterns?: readonly RegExp[]; readonly refusesUnlessRead?: boolean; readonly isOfUnknownFiles?: boolean }
+type Target = { readonly isWord: (word: string) => boolean; /** A word that is judged by a reading of its own */ readonly expression?: { readonly at: number; readonly isWord: (word: string) => boolean };readonly isRedirect?: (word: string) => boolean; readonly spellings: readonly string[]; readonly codePatterns?: readonly RegExp[]; readonly refusesUnlessRead?: boolean; readonly isOfUnknownFiles?: boolean }
 
 export const CODE_PATTERNS: readonly RegExp[] = [PROTECTED_NAMES]
 
@@ -45,9 +45,11 @@ export const CODE_PATTERNS: readonly RegExp[] = [PROTECTED_NAMES]
 /** Whether any of the code in an interpreter's words does more than read, or is too long to judge. */
 export const hasCodeBeyondReading = (words: readonly string[]): boolean => words.slice(1).filter(isCodeWord).some((word) => word.length > MOST_INTERPRETER_CODE || !isMerelyRead(word, words.slice(0, 1)))
 
-/** Whether a command writes the configuration or the message store. */
-export const writesStore = (command: SimpleCommand, words: readonly string[], p: Paths, cwd: string | null, refusesUnknownTargets: boolean, reassigned: ReadonlySet<string>, filled: ReadonlySet<string> = NONE): boolean =>
-  writesTo(command, words, { isWord: (word) => isProtectedWord(refusesUnknownTargets ? withoutOwnSigns(word, words[0] ?? '', filled) : word, p, cwd, refusesUnknownTargets, reassigned), ...(nameOf(words[0] ?? '') === 'sed' ? {} : { isRedirect: (word: string) => isProtectedWord(refusesUnknownTargets && toolOf(words[0] ?? '') !== 'sed' ? withoutOwnSigns(word, words[0] ?? '', filled) : word, p, cwd, refusesUnknownTargets, reassigned) }), spellings: storeSpellings(p), codePatterns: CODE_PATTERNS, refusesUnlessRead: true, isOfUnknownFiles: refusesUnknownTargets })
+/** Whether a command writes the configuration or the message store. `expression` is the place in `words` of a word that is read as no pattern (sed-expression.ts). */
+export const writesStore = (command: SimpleCommand, words: readonly string[], p: Paths, cwd: string | null, refusesUnknownTargets: boolean, reassigned: ReadonlySet<string>, filled: ReadonlySet<string> = NONE, expression: number | null = null): boolean => {
+  const isStoreWord = (word: string, isNoPattern: boolean): boolean => isProtectedWord(refusesUnknownTargets ? withoutOwnSigns(word, words[0] ?? '', filled) : word, p, cwd, refusesUnknownTargets, reassigned, isNoPattern)
+  return writesTo(command, words, { isWord: (word) => isStoreWord(word, false), ...(expression === null ? {} : { expression: { at: expression, isWord: (word: string) => isStoreWord(word, isAwayFromGuarded(cwd, p)) } }), ...(nameOf(words[0] ?? '') === 'sed' ? {} : { isRedirect: (word: string) => isProtectedWord(refusesUnknownTargets && toolOf(words[0] ?? '') !== 'sed' ? withoutOwnSigns(word, words[0] ?? '', filled) : word, p, cwd, refusesUnknownTargets, reassigned) }), spellings: storeSpellings(p), codePatterns: CODE_PATTERNS, refusesUnlessRead: true, isOfUnknownFiles: refusesUnknownTargets })
+}
 
 /** Whether a tool that takes the names of its files from an archive or a patch writes in a guarded folder: in the folder itself, or in one above it where the tool makes the folders below. */
 export function unpacksIntoStore(unpacked: readonly Unpacked[], p: Paths, cwd: string | null, reassigned: ReadonlySet<string>): boolean {
@@ -135,7 +137,7 @@ function writesTo(command: SimpleCommand, words: readonly string[], target: Targ
   }
   if (name === 'dd') return rest.some((word) => word.startsWith('of=') && protectedWord(word))
   if (OUTPUT_FLAGS.has(name)) return writesByOutputFlag(name, rest, protectedWord)
-  const isInPlace = rest.some((word) => /^-[a-zA-Z]*i/.test(word) || word === '--in-place') && rest.some((word) => protectedWord(word))
+  const isInPlace = rest.some((word) => /^-[a-zA-Z]*i/.test(word) || word === '--in-place') && rest.some((word, index) => (index + 1 === target.expression?.at ? target.expression.isWord(word) : protectedWord(word)))
   if (name === 'sed') return isInPlace
   if (name === 'perl' && isInPlace) return true
   if (name === 'curl' || name === 'wget') return rest.some((word) => protectedWord(word)) && rest.some((word) => /^(-[a-zA-Z]*[oO]|--output)/.test(word))

@@ -40,6 +40,7 @@ import { foldersFromStarts } from './option-folders.ts'
 import { EDITORS, toolOf } from './tool-names.ts'
 import { foldersUnpacked } from './unpacks.ts'
 import { hasUntoldTyping, TYPED_REASON } from './typed-lines.ts'
+import { canRedefine, expressionAt } from './sed-expression.ts'
 import { WRITES_NOTHING } from './found-changes.ts'
 import { hasFolderInFront, TAKEN_REASON, takesAway } from './folders-taken.ts'
 import { FILE_TOOLS, filesOf, isUnreadPatch, READ_TOOLS } from './tool-paths.ts'
@@ -278,6 +279,7 @@ function bashReason(source: string, commands: readonly (PlacedCommand & ShownCom
   }
   const isGuardedSession = judgesNames && (isRuntimeGuarded || scope.isStoreGuarded)
   const isRenaming = isGuardedSession && canRenameTools(source, commands)
+  const isRedefining = canRedefine(commands)
   const setInLine = isRenaming ? setIn(commands) : null
   const defined = new Set(givenNames(source, commands)), isOtherMeaning = otherMeanings(commands, defined), isSetEarlier = exportsOtherwise(commands)
   if (isGuardedSession && redefinesTrustedTool(source, commands)) return 'it gives the name of a tool the guard trusts to a function, an alias or a path, so that the name runs something else, in a line that names a program the guard keeps from agents'
@@ -389,14 +391,15 @@ function bashReason(source: string, commands: readonly (PlacedCommand & ShownCom
     if (readsCodeFromInput(words) && inputNamesFile()) return CODE_REASON
     if (toolOf(words[0] ?? '') === 'awk' && (lineNamesStore() || namesStoreFolder()) && words.slice(1).some(awkNamesByInput)) return CODE_REASON
     if (readsAwkCodeFromInput(words) && lineNamesStore() && codeOnInput(commands).mustOnlyRead.some(({ code }) => AWK_MAY_OPEN_A_FILE.test(code))) return CODE_REASON
-    if (readFrom.some((folder) => writesStore(withCode, words, p, folder, false, reassigned))) return namesFileInCode(words) ? reasonForCode(words, storeSpellings(p), CODE_PATTERNS) : "it writes the harness's configuration or its message store"
+    const expression = expressionAt(command, words, source, isRedefining)
+    if (readFrom.some((folder) => writesStore(withCode, words, p, folder, false, reassigned, undefined, expression))) return namesFileInCode(words) ? reasonForCode(words, storeSpellings(p), CODE_PATTERNS) : "it writes the harness's configuration or its message store"
     if (judgedIn.some((folder) => givesStoreToOtherProgram(withCode, words, { isStore: storeFileIn(p, folder, reassigned), isStoreFolder: storeFolderIn(p, folder, reassigned), isStoreHanded: storeHandedBy(p, folder, reassigned), isOther: isOtherMeaning, isSetEarlier, filled }))) return UNKNOWN_READER_REASON
     // A line may give a function of its own the name of an editor (`ed() { …; }`): what stands behind such a call is no file of an editor unless the guard can read it as one, so where the target is not written out only its redirections count.
     const written = EDITORS.has(toolOf(words[0] ?? '')) && defined.has(words[0] ?? '') ? ['shell-function', ...words.slice(1)] : words
     const unpacked = foldersUnpacked(words, command.words)
     // Where the line may have moved unseen, a folder that it names is looked for from each folder above a guarded one too.
     if ((isStartedByOption ? judgedIn : inTurn ?? [cwd, ...every]).some((folder) => unpacksIntoStore(unpacked, p, folder, reassigned)) || above.some((folder) => unpacksIntoStore(unpacked.filter(({ place }) => place !== '.'), p, folder, reassigned))) return `it writes in a folder of the harness by a tool that takes the names of the files from an archive, a patch, a commit or what it downloads: to write elsewhere, name that folder first with the tool's own option${wayOf(toolOf(words[0] ?? ''))}, or go there with \`cd\` and join every part of the line with \`&&\``
-    if (scope.refusesUnknownTargets === true && command.isGiven !== true && judgedIn.some((folder) => writesStore(command, written, p, folder, true, reassigned, filled))) return 'it writes to a path that a variable or a substitution decides, which can be any file: write the path out'
+    if (scope.refusesUnknownTargets === true && command.isGiven !== true && judgedIn.some((folder) => writesStore(command, written, p, folder, true, reassigned, filled, expression))) return 'it writes to a path that a variable or a substitution decides, which can be any file: write the path out'
     const seeing = { ...seenIn, expand: (word: string): string => expanded(word, p, places.find((one) => one !== null) ?? null, reassigned) }
     const unseen = scope.refusesUnknownTargets === true && command.isGiven !== true ? unseenPlaceReason(command, words, { folders: places, kept: [...(keys?.dirs ?? []), ...storeFolders(p)] }, seeing) : null
     if (unseen !== null) return unseen
