@@ -13,7 +13,7 @@ import { isBalanced, withNamesEnded } from './written-part.ts'
  * `$(`, but not inside quotes, a here-document's body is not read as commands, and a command substitution is a command of its own and leaves `$()` in the word it
  * stood in. It is not a shell: it reads enough to tell what a command starts with, which is all the guard needs, and it never runs anything.
  */
-export type SimpleCommand = { readonly words: readonly string[]; /** What follows where a group in a word of the command ends it: the words from the one at `at` on, which the group stands in */ readonly goesOn?: { readonly at: number; readonly read: WordsWithGroups }; /** Whether its last word ends with a `()` that stands for a group in parentheses */ readonly endsInGroup?: true; readonly redirects: readonly string[]; /** The places of the words the shell puts the value of a variable or the output of a command into, in quotes or not */ readonly filled?: readonly number[]; /** Whether its output goes into the next command (`|`) */ readonly isPiped?: true; /** Whether it is one that `xargs` runs with words of its input: what the line does not show of them is not held against it */ readonly isGiven?: true; /** Whether those words stand behind the command although `xargs` is told to put each in the place of a mark: where it takes a mark, it puts none there */ readonly isGivenBehind?: true; /** The files its input is read from (`< file`), and the texts of here-strings */ readonly inputs?: readonly string[]; /** Whether one of those is the text of a here-string (`<<< text`) */ readonly isInputText?: true; /** Whether its input is copied from a descriptor (`<&3`), whose file is not among them */ readonly isInputCopied?: true; /** Whether it goes on behind a `)`, with nothing that ends a command between */ readonly isBehindParenthesis?: true; /** The bodies of the here-documents it opens, in order, each up to the line that is its delimiter word as the shell reads it */ readonly heredocs?: readonly string[]; /** The places in `words` of the words the shell goes on to expand into other words when it runs the command: a substitution, a glob or a brace that is not in quotes, or all of an array in quotes (what such a word is, is not in the text) */ readonly expanding?: readonly number[]; /** Which subshells, command substitutions and backticks it runs in, outermost first (the ids are unique in the line); none when it runs at the top. What it changes in its shell, such as the working folder, does not reach the shell around it */ readonly scope?: readonly string[]; /** Whether it is only an argument of a command that runs none of its words (the folder a `cd` names, a file that `stat` is given), read as a command in case the name of that command has another meaning */ readonly isOnlyNamed?: true; /** Whether it was read out of the words of a command that is given text on its input, which it then reads */ readonly isFed?: true; /** Whether that command reads a pipe, which may come along with an input of its own */ readonly isFedByPipe?: true; /** Whether the shell reads its input from elsewhere behind it, by an `exec` in a text that it reads itself (`eval`, `trap`, an alias) */ readonly isInputSet?: true; /** Whether it is the name in front of a `()`, which makes a function of what follows */ readonly definesFunction?: true; /** Set where one command of the shell is read as more than one: `head` is a part that the next one stands behind in the same words (`repeat 2`, `for x`), and `whole` all of the words as one command, in front of the parts */ readonly piece?: 'head' | 'whole'; /** Set on a command that is all words of a list which the reader has cut into more than one, and stands behind those: the variable that takes the words (`x=(…)`) */ readonly fills?: string; /** Run in a process of its own that a tool starts, by the text the tool was given: what it sets is set for that process alone. */ readonly isApart?: string }
+export type SimpleCommand = { readonly words: readonly string[]; /** What follows where a group in a word of the command ends it: the words from the one at `at` on, which the group stands in */ readonly goesOn?: { readonly at: number; readonly read: WordsWithGroups }; /** Whether its last word ends with a `()` that stands for a group in parentheses */ readonly endsInGroup?: true; readonly redirects: readonly string[]; /** The places of the words the shell puts the value of a variable or the output of a command into, in quotes or not */ readonly filled?: readonly number[]; /** Whether its output goes into the next command (`|`) */ readonly isPiped?: true; /** Whether it is one that `xargs` runs with words of its input: what the line does not show of them is not held against it */ readonly isGiven?: true; /** Whether those words stand behind the command although `xargs` is told to put each in the place of a mark: where it takes a mark, it puts none there */ readonly isGivenBehind?: true; /** The files its input is read from (`< file`), and the texts of here-strings */ readonly inputs?: readonly string[]; /** Whether one of those is the text of a here-string (`<<< text`) */ readonly isInputText?: true; /** Whether one of those is the text of a here-string that stands on its standard input */ readonly isStdinText?: true; /** Whether its input is copied from a descriptor (`<&3`), whose file is not among them */ readonly isInputCopied?: true; /** Whether it goes on behind a `)`, with nothing that ends a command between */ readonly isBehindParenthesis?: true; /** The bodies of the here-documents it opens, in order, each up to the line that is its delimiter word as the shell reads it */ readonly heredocs?: readonly string[]; /** The places in `words` of the words the shell goes on to expand into other words when it runs the command: a substitution, a glob or a brace that is not in quotes, or all of an array in quotes (what such a word is, is not in the text) */ readonly expanding?: readonly number[]; /** Which subshells, command substitutions and backticks it runs in, outermost first (the ids are unique in the line); none when it runs at the top. What it changes in its shell, such as the working folder, does not reach the shell around it */ readonly scope?: readonly string[]; /** Whether it is only an argument of a command that runs none of its words (the folder a `cd` names, a file that `stat` is given), read as a command in case the name of that command has another meaning */ readonly isOnlyNamed?: true; /** Whether it was read out of the words of a command that is given text on its input, which it then reads */ readonly isFed?: true; /** Whether that command reads a pipe, which may come along with an input of its own */ readonly isFedByPipe?: true; /** Whether the shell reads its input from elsewhere behind it, by an `exec` in a text that it reads itself (`eval`, `trap`, an alias) */ readonly isInputSet?: true; /** Whether it is the name in front of a `()`, which makes a function of what follows */ readonly definesFunction?: true; /** Set where one command of the shell is read as more than one: `head` is a part that the next one stands behind in the same words (`repeat 2`, `for x`), and `whole` all of the words as one command, in front of the parts */ readonly piece?: 'head' | 'whole'; /** Set on a command that is all words of a list which the reader has cut into more than one, and stands behind those: the variable that takes the words (`x=(…)`) */ readonly fills?: string; /** Run in a process of its own that a tool starts, by the text the tool was given: what it sets is set for that process alone. */ readonly isApart?: string }
 
 const SUBSTITUTION = '$()'
 /** `[(r)a]` with nothing in it that the shell would end a word at, or read as a command. */
@@ -128,7 +128,7 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
   let waited: 'word' | 'redirect' | 'input' = 'word'
   // Whether the file of a redirection is opened to be written and read at once, as the input (`<> file`).
   let isBoth = false
-  let isInputText = false
+  let isInputText = false, isStdinText = false, isStdinCopied = false
   let isInputCopied = false
   const endWord = (): void => {
     if (!hasWord) return
@@ -236,7 +236,7 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
     return { goesOn: { at: words.length - 1, read: goingOn } }
   }
   /** What a command has besides its words, as it is read so far. */
-  const restOf = (isPiped: boolean, marked: { readonly expanding: readonly number[]; readonly filled: readonly number[] }): Omit<SimpleCommand, 'words'> => ({ redirects, ...(isPiped ? { isPiped } : {}), ...(inputs.length === 0 ? {} : { inputs }), ...(isInputText ? { isInputText } : {}), ...(isInputCopied ? { isInputCopied } : {}), ...(opened === null ? {} : { heredocs: opened }), ...(marked.expanding.length === 0 ? {} : { expanding: marked.expanding }), ...(marked.filled.length === 0 ? {} : { filled: marked.filled }), ...(reader.scope.length === 0 ? {} : { scope: reader.scope }) })
+  const restOf = (isPiped: boolean, marked: { readonly expanding: readonly number[]; readonly filled: readonly number[] }): Omit<SimpleCommand, 'words'> => ({ redirects, ...(isPiped ? { isPiped } : {}), ...(inputs.length === 0 ? {} : { inputs }), ...(isInputText ? { isInputText } : {}), ...(isStdinText && !isStdinCopied ? { isStdinText } : {}), ...(isInputCopied ? { isInputCopied } : {}), ...(opened === null ? {} : { heredocs: opened }), ...(marked.expanding.length === 0 ? {} : { expanding: marked.expanding }), ...(marked.filled.length === 0 ? {} : { filled: marked.filled }), ...(reader.scope.length === 0 ? {} : { scope: reader.scope }) })
   const addToWhole = (): void => {
     const start = whole?.words.length ?? 0
     for (const place of expanding) whole?.expanding.push(start + place)
@@ -247,14 +247,14 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
   const pushHead = (): void => {
     whole ??= { at: reader.out.length, isBehindPipe, words: [], expanding: [], filled: [] }
     addToWhole()
-    const kept = { redirects, inputs, isInputText, isInputCopied, opened, isDefinition }
+    const kept = { redirects, inputs, isInputText, isStdinText, isStdinCopied, isInputCopied, opened, isDefinition }
     redirects = []
     inputs = []
     opened = null
     isDefinition = false
     pushCommand(isBehindPipe, 'head')
     isPartBehind = false
-    ;({ redirects, inputs, isInputText, isInputCopied, opened, isDefinition } = kept)
+    ;({ redirects, inputs, isInputText, isStdinText, isStdinCopied, isInputCopied, opened, isDefinition } = kept)
   }
   const endCommand = (isPiped = false, isCut = false): void => {
     endWord()
@@ -297,6 +297,7 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
     redirects = []
     inputs = []
     isInputText = false
+    isStdinText = isStdinCopied = false
     isInputCopied = false
     target = 'word'
   }
@@ -717,6 +718,7 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
       reader.index = end === -1 ? source.length : end
     } else if (c === '>' || isAmpersandRedirect) {
       // A file descriptor written before the operator (`2>`) is not a word of the command.
+      const isOfZero = hasWord && /^0+$/.test(word)
       if (hasWord && /^\d+$/.test(word)) {
         word = ''
         hasWord = false
@@ -730,7 +732,7 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
       } else {
         reader.index = operator.end
         // `2>&1` duplicates a descriptor and writes no file; `>& file` writes one.
-        if (!operator.isDescriptor) target = 'redirect'
+        if (!operator.isDescriptor) target = 'redirect'; else isStdinCopied ||= isOfZero
       }
     } else if (c === '<') {
       const isOfInput = !hasWord || !/^0*[1-9]\d*$/.test(word)
@@ -764,7 +766,7 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
         reader.index = source[second] === '<' ? second + 2 : reader.index + 1
         target = 'input'
         isBoth = isOfInput && source[second] === '>'
-        if (source[second] === '<') isInputText = true
+        if (source[second] === '<') { isInputText = true; isStdinText ||= isOfInput }
       }
     } else if (c === '{' || c === '}') {
       readBrace(c)
