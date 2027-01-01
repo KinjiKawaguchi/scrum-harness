@@ -44,7 +44,7 @@ const LONG_MAGIC = /^:\(([^)]*)\)/
 const SHORT_MAGIC = /^:([/!^]*):?/
 
 /** A pathspec of git with magic in front: `:/x` and `:(top)x` start at the top of the working tree; `:x` also names a file of the index. An excluded one names nothing that is read: it is left out. */
-const gitPathspec: Reader = (word, { tops, isAnyCase }) => {
+export const gitPathspec: Reader = (word, { tops, isAnyCase }) => {
   if (!word.startsWith(':')) return null
   const long = LONG_MAGIC.exec(word)
   const found = long ?? SHORT_MAGIC.exec(word)

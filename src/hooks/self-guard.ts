@@ -23,6 +23,7 @@ import { agencySubcommand, isTextTool, mayCallBehindAName, RENAMED_REASON, RUNTI
 import { asUnknownProgram, givenNames, linkedProgramNamed, redefinesTrustedTool, renamesGuardedProgram } from './renamed-programs.ts'
 import { hasUntoldShellInput, withInputGiven } from './given-by-input.ts'
 import { inOwnPaths } from './own-paths.ts'
+import { withPathspecsWritten } from './git-pathspecs.ts'
 import { inShownReading, shownByLine, type ShownCommand } from './shown-values.ts'
 import { linkScan, makesAndRunsUnclear, REASON_MAKES_AND_RUNS, unclearLinkReason } from './link-unclear.ts'
 import { setsCodeLoading } from './loading-variables.ts'
@@ -429,7 +430,7 @@ function judged(input: Record<string, unknown>, p: Paths, scope: GuardScope): st
   const hookCwd = typeof input.cwd === 'string' && input.cwd.startsWith('/') ? resolve(input.cwd) : null
   if (command === null) return null
   let isBack = false
-  const reasonOf = (commands: readonly ShownCommand[], isShown: boolean): string | null => inOwnPaths(commands, hookCwd, (read) => inEachReading(withMovesShown(isShown ? withInputGiven(read, true) : read), (placed) => fromSureFolder(command, placed, hookCwd, (moved, cwd) => bashReason(command, moved, p, isShown ? { ...scope, isPathsOnly: true, refusesUnknownTargets: false } : scope, cwd, isBack))))
+  const reasonOf = (commands: readonly ShownCommand[], isShown: boolean): string | null => inOwnPaths(withPathspecsWritten(commands, { source: command, cwd: hookCwd, isRedefining: canRedefine(commands), p, keyDirs: scope.keys?.dirs ?? [] }), hookCwd, (read) => inEachReading(withMovesShown(isShown ? withInputGiven(read, true) : read), (placed) => fromSureFolder(command, placed, hookCwd, (moved, cwd) => bashReason(command, moved, p, isShown ? { ...scope, isPathsOnly: true, refusesUnknownTargets: false } : scope, cwd, isBack))))
   return inEitherReading(() => {
     const commands = allCommands(command)
     isBack = comesBack(command, commands, hookCwd)
