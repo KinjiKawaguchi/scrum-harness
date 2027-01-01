@@ -40,6 +40,17 @@ export function guardedTargets(p: Paths): readonly string[] {
 }
 
 /**
+ * Whether a folder is known to be neither in what the guard keeps nor above any of it, as it is written and as the file it really is: no name that is written from there
+ * stands for a guarded file unless it says the way to it.
+ */
+export function isAwayFromGuarded(folder: string | null, p: Paths): boolean {
+  if (folder === null || folder === UNTRACED) return false
+  const kept = [p.dir, ...storeFolders(p)]
+  const targets = guardedTargets(p)
+  return [folder, canonical(folder)].every((one) => !targets.some((target) => isInsideOnDisk(target, one)) && !kept.some((store) => isInsideOnDisk(one, store) || isInsideOnDisk(one, canonical(store))))
+}
+
+/**
  * What the hook decides by, which a session must not move, remove or link away: the file of patterns and the folder it is in, the state directory, and the folders above
  * it down from the home. Each is protected as itself (what is in a folder is not the folder), so that the node's own cache is still written.
  */
@@ -96,20 +107,23 @@ export function reassignedIn(commands: readonly SimpleCommand[]): ReadonlySet<st
   return found
 }
 
-/** Whether a word names the configuration or something in the message store. After a `cd` into somewhere, a relative word is that place's. A variable that the line sets may still hold what it did before (`HOME=x a; b ~/c`), so it is read with that too. */
-export function isProtectedWord(word: string, p: Paths, cwd: string | null = null, refusesUnknownTargets = false, reassigned: ReadonlySet<string> = NONE): boolean {
-  if (reassigned.size > 0 && isProtectedWord(word, p, cwd)) return true
+/**
+ * Whether a word names the configuration or something in the message store. After a `cd` into somewhere, a relative word is that place's. A variable that the line sets may still hold
+ * what it did before (`HOME=x a; b ~/c`), so it is read with that too. `isNoPattern` is for a word that no shell expands and no program takes for a pattern of names.
+ */
+export function isProtectedWord(word: string, p: Paths, cwd: string | null = null, refusesUnknownTargets = false, reassigned: ReadonlySet<string> = NONE, isNoPattern = false): boolean {
+  if (reassigned.size > 0 && isProtectedWord(word, p, cwd, false, NONE, isNoPattern)) return true
   const path = expanded(word.replace(/^of=/, ''), p, cwd, reassigned)
-  if (path.includes('$')) return namesProtected(path) || refusesUnknownTargets || pathsWritten(path).some((one) => isProtectedPath(one, p, cwd))
-  return isProtectedPath(path, p, cwd)
+  if (path.includes('$')) return namesProtected(path) || refusesUnknownTargets || pathsWritten(path).some((one) => isProtectedPath(one, p, cwd, isNoPattern))
+  return isProtectedPath(path, p, cwd, isNoPattern)
 }
 
 /** The same for a path that is written out. A `$` in it stands for itself. */
-function isProtectedPath(path: string, p: Paths, cwd: string | null): boolean {
-  if (hasPattern(path) && patternIsGuarded(path, p, cwd)) return true
+function isProtectedPath(path: string, p: Paths, cwd: string | null, isNoPattern: boolean): boolean {
+  if (!isNoPattern && hasPattern(path) && patternIsGuarded(path, p, cwd)) return true
   // What stands in front of a group is judged as a path of its own too, where the working folder is not known as well.
   const group = path.indexOf('()')
-  if (group >= 0 && isProtectedPath(path.slice(0, group), p, cwd)) return true
+  if (group >= 0 && isProtectedPath(path.slice(0, group), p, cwd, isNoPattern)) return true
   if (path.startsWith('/')) return isProtected(path, p) || namesStoreFile(path)
   if (cwd === UNTRACED) return !path.startsWith('-') && (namesStoreFile(path) || path.split('/').some((segment) => isOneOnDisk(segment, CONFIGURATION_FILES)) || mayLeadTo(path, [...storeFolders(p), ...STORE_NAMES.map((name) => join(p.dir, name)), configPath(p.dir)], 'reach'))
   if (cwd !== null && !path.startsWith('-') && readingsOf(cwd, path).some((reading) => isProtected(reading, p))) return true

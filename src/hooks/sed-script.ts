@@ -12,7 +12,7 @@ const BRACKETS = String.raw`\[(?:\^\]|\]|\^(?!\])|(?![\^\]]))(?:\[:[a-z]+:\]|\[\
 function commandsOf(isBracketOnePiece: boolean): RegExp {
   const piece = (end: string): string => (isBracketOnePiece ? String.raw`(?:\\.|${BRACKETS}|(?!${end})[^\\\n\[])*` : String.raw`(?:\\.|(?!${end})[^\\\n])*`)
   const address = String.raw`(?:\d+(?:~\d+)?|\$|\/${piece(String.raw`\/`)}\/[IM]*)`
-  const range = String.raw`(?:${address}(?:\s*,\s*(?:${address}|[+~]\d+))?\s*!?\s*)?`
+  const range = String.raw`(?:${address}(?:\s*,\s*(?:${address}|[+~]\d+))?\s*(?:!\s*)?)?`
   const commands = [
     String.raw`[{}]`,
     String.raw`[=dDgGhHlnNpPxzF]`,
@@ -22,7 +22,9 @@ function commandsOf(isBracketOnePiece: boolean): RegExp {
     String.raw`y(?<sign>[^\\\nA-Za-z0-9\s])(?:\\.|(?!\k<sign>)[^\\\n])*\k<sign>(?:\\.|(?!\k<sign>)[^\\\n])*\k<sign>`,
     // What stands behind `a`, `i` and `c` is the text they put in, to the end of the line.
     String.raw`[aic](?![A-Za-z])[^\n]*`,
-    String.raw`[:bt][ \t]*[\w.-]*`,
+    // `:`, `b` and `t` with the name of a label behind them: letters, digits and `_`, and then the command ends. A `}` may stand in front of that end: whether a sed takes it into
+    // the name or closes a block with it, the next command starts at the same place.
+    String.raw`[:bt][ \t]*\w*(?=[ \t}]*(?:[;\n]|$))`,
     String.raw`#[^\n]*`,
   ].join('|')
   return new RegExp(String.raw`[\s;]*${range}(?:${commands})[\s;]*`, 'y')
@@ -39,8 +41,8 @@ function isListed(script: string, commands: RegExp): boolean {
   return true
 }
 
-/**
- * Where the two readings part, the script passes only if it has no letter that could be a command or a flag that writes or runs. GNU sed does not end a pattern at the mark behind
- * `\c`, which neither reading follows, so a script that holds it does not pass.
- */
+/** Whether both readings take each command of a script for one of the list. GNU sed does not end a pattern at the mark behind `\c`, which neither reading follows, so a script that holds it does not pass. */
+export const isPlainScript = (script: string): boolean => !script.includes('\\c') && isListed(script, WITH_BRACKETS) && isListed(script, SIGN_BY_SIGN)
+
+/** Whether the script only reads: where the two readings part, it passes only if it has no letter that could be a command or a flag that writes or runs. */
 export const isReadingScript = (script: string): boolean => !script.includes('\\c') && isListed(script, WITH_BRACKETS) && (isListed(script, SIGN_BY_SIGN) || !/[wWe]/.test(script))
