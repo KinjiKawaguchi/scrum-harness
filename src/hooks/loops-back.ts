@@ -20,11 +20,11 @@ const LOOPS = new Set(['for', 'while', 'until'])
 /** What a word can be spelled with and still be the same command. */
 const SPELLING = /\\\n|["'\\]/g
 /** A variable whose value is what the loop gives it. The shells give the others a value of their own, those in capitals and these of zsh. */
-const PLAIN_VARIABLE = /^(?!(?:argv|cdpath|fignore|fpath|histchars|mailpath|manpath|module_path|path|pipestatus|prompt|psvar|signals|status|watch|zsh_eval_context)$)[a-z]\w*$/
+export const PLAIN_VARIABLE = /^(?!(?:argv|cdpath|dirstack|fignore|fpath|histchars|mailpath|manpath|module_path|path|pipestatus|prompt|psvar|signals|status|watch|zsh_eval_context)$)[a-z]\w*$/
 /** The variables that say how a word is cut, and what is run for each command that `set -x` shows. Those that say where a `cd` looks are judged with every line. */
 const CHANGES_A_STEP = /\b(?:IFS|PS4)\b/
 /** An `&` that puts what stands before it in a shell of its own, the step in with it: any that is not of `&&` or of a redirect. A sign behind a backslash is text, and makes neither. */
-const IN_THE_BACKGROUND = /(?<![&<>])&(?![&>])|\\[&<>]/
+export const IN_THE_BACKGROUND = /(?<![&<>])&(?![&>])|\\[&<>]/
 /** The step into a folder that a line may start with. */
 const FIRST = /^\s*cd\s+([\w./~@-]+)\s*(?:;|\n|&&)/
 /** The commands that leave each `cd` of the line as it is written, those of the shell first. Any other may take a folder away, or give a name or a variable another meaning. */

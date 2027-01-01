@@ -17,6 +17,7 @@ import { inEachReading, type PlacedCommand } from './folder-shorthands.ts'
 import { foldersAbove, movesUnseen, withMovesShown } from './hidden-moves.ts'
 import { keepLineWords } from './only-set.ts'
 import { runsInTurn } from './in-turn.ts'
+import { stepsRunOnce } from './steps-once.ts'
 import { fromSureFolder } from './sure-folder.ts'
 import { foldersOfOptions, hasGroupBeforeDots, hasPatternBeforeDots, isLaterPattern, wordsExpanded } from './folder-paths.ts'
 import { groupedCallReason, withoutGroupMarks } from './group-calls.ts'
@@ -249,6 +250,8 @@ function bashReason(source: string, commands: readonly (PlacedCommand & ShownCom
   }
   const mostFolders = judgesNames ? MOST_FOLDERS : MOST_SHOWN_FOLDERS
   if (isOutOfOrder) {
+    // A `cd` that runs once is taken from the folders reached before it: it does not also start from a folder that is not known.
+    const isEachStepOnce = startCwd !== null && !isFolderUnknown && !isUnseen && stepsRunOnce(source, commands)
     let all: readonly string[] = startCwd === null ? [] : [startCwd]
     let steps = 0
     let before = all
@@ -258,7 +261,7 @@ function bashReason(source: string, commands: readonly (PlacedCommand & ShownCom
       if (!MOVERS.has(nameOf(words[0] ?? ''))) continue
       steps += isOther(command) ? all.length : before.length
       if (steps > MOST_JUDGEMENTS) return TOO_LONG
-      all = [...new Set([...all, ...before.flatMap((folder) => ledTo(command.words, words, p, folder, reassigned, guardedFolders)), ...ledOnFrom(all.filter((folder) => !before.includes(folder)), command, words), movedTo(command.words, words, p, null, reassigned) ?? UNTRACED])]
+      all = [...new Set([...all, ...before.flatMap((folder) => ledTo(command.words, words, p, folder, reassigned, guardedFolders)), ...ledOnFrom(all.filter((folder) => !before.includes(folder)), command, words), ...(isEachStepOnce ? [] : [movedTo(command.words, words, p, null, reassigned) ?? UNTRACED])])]
       if (all.length > mostFolders) return 'it moves among more folders than the guard can follow: split the line'
     }
     possible.set('', isBack ? all : repeated(all))
