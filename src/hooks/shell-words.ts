@@ -370,9 +370,9 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
       } else if (c === '`') {
         readBacktick()
       } else {
-        // All the words of the parameters or of an array, in quotes, are still words of their own, and so can be what `${` gives when a plain name does not follow it (`${@}`, `${!X}`, the flags of zsh).
+        // All the words of the parameters or of an array (which takes a `$`), in quotes, are still words of their own, and so can be what `${` gives when a plain name does not follow it (`${@}`, `${!X}`, the flags of zsh).
         if (c === '$' && source[reader.index + 1] === '{' && !/[\w#}]/.test(source[reader.index + 2] ?? '')) isWordExpanding = true
-        if ((c === '$' && (source[reader.index + 1] === '@' || source[reader.index + 1] === '*')) || ((c === '@' || c === '*') && word.endsWith('['))) isWordExpanding = true
+        if ((c === '$' && (source[reader.index + 1] === '@' || source[reader.index + 1] === '*')) || ((c === '@' || c === '*') && word.endsWith('[') && word.includes('$'))) isWordExpanding = true
         if (c === '$' && FILLS.test(source[reader.index + 1] ?? '')) isWordFilled = true
         word += c
         reader.index += 1

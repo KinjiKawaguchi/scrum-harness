@@ -251,6 +251,30 @@ function isGivenStore(name: string, found: readonly string[], command: SimpleCom
   return gives(given, line.isStore) || gives(given.filter((word) => !isLeftAsWritten(word, command)), line.isStoreHanded)
 }
 
+/** The programs that write no file, run no other program and set nothing in the shell, whatever words they are given or not. */
+const ONLY_SHOW = words('cat head tail wc cut grep egrep fgrep ls stat du diff cmp comm join paste column fold nl tac rev od hexdump strings jq basename dirname realpath readlink which pwd cd echo true false : seq id uname whoami')
+/** The commands of `git` that only show, with the options that `gitReads` lets through. */
+const GIT_SHOWS = words('log show diff status grep ls-files ls-tree blame rev-parse cat-file check-ignore')
+
+/**
+ * Whether a line only shows what is there. No value is put into it (`$`, backticks), and in each command of it:
+ * - no word is one that the shell expands,
+ * - nothing is put out to a file or taken in from one, other than `/dev/null`,
+ * - the program stands first, so that nothing hands it words or settings (`xargs`, `env`, a variable in front), and
+ * - it is one of the programs above, whether or not it is given a word: any other one may write or run what the line does not show, and a builtin that takes a value may set what a
+ *   later program runs.
+ */
+export function isReadingLine(source: string, commands: readonly SimpleCommand[], isOther: IsOtherMeaning): boolean {
+  const onlyShows = ({ words: [program = '', ...rest], expanding = [], redirects, inputs = [], isOnlyNamed }: SimpleCommand): boolean => {
+    // A word of a command that runs none of its words is read as a command as well: the command itself is judged here.
+    if (isOnlyNamed === true) return true
+    if (expanding.length > 0 || [...redirects, ...inputs].some((file) => file !== '/dev/null') || isOther(program)) return false
+    const name = program.replace(PROGRAM_FOLDERS, '')
+    return name === 'git' ? gitReads(rest) && GIT_SHOWS.has(gitSubcommand(rest)?.name ?? '') : ONLY_SHOW.has(name)
+  }
+  return !/[$`]/.test(source) && commands.every(onlyShows)
+}
+
 /** Whether a command gives a file of the store to a program that is not known to only read it. `found` is the program and its words, without what stands in front. */
 export function givesStoreToOtherProgram(command: SimpleCommand, found: readonly string[], line: Line): boolean {
   // A program in front hands on what stands behind its own `--`.
