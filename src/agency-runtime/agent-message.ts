@@ -51,7 +51,7 @@ export function agentMessage(request: AgentMessageRequest, deps: RuntimeDeps): A
       answer = { error: refusal(404, 'no agent of this team takes messages at that target') }
       return
     }
-    createAgentMessage(dir, { ...message, participant, expiresAt: new Date(expiresAt).toISOString(), state: 'queued' })
+    createAgentMessage(dir, { ...message, participant, expiresAt: new Date(expiresAt).toISOString(), state: 'queued', storedAt: deps.now.toISOString() })
     answer = { result: {} }
   })
   if ('result' in answer) pruneAgentMessages(dir, deps.now)

@@ -19,10 +19,13 @@ export function runAgency(program: AgencyProgram, words: readonly string[], okSt
   const file = assertTrustedFile(expandHome(first), 'node program')
   const args = [...leading, ...words, ...(program.dir === undefined ? [] : ['--dir', expandHome(program.dir)])]
   const run = spawnSync(file, args, { encoding: 'utf8', timeout: timeoutMs, maxBuffer: 1024 * 1024 })
-  if (run.error !== undefined) throw new Error(`${file} did not answer: ${cut(run.error.message)}`)
+  if (run.error !== undefined) throw new Error(`${file} did not answer: ${cut(run.error.message)}`, { cause: run.error })
   if (run.status === null || !okStatuses.includes(run.status)) throw new Error(`${file} failed (exit ${run.status ?? '?'}): ${cut(run.stderr || run.stdout)}`)
   return { status: run.status, stdout: run.stdout }
 }
+
+/** Whether `runAgency` threw because the program did not answer within its time. */
+export const isTimeout = (error: unknown): boolean => error instanceof Error && (error.cause as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT'
 
 export function jsonOf(stdout: string): unknown {
   try {

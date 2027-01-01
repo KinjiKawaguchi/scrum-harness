@@ -46,7 +46,7 @@ describe('what the node\'s record says of an agent message', () => {
 
   it('waits while the node has not written that the runtime took it, and when the node cannot be asked', () => {
     assert.equal(verdictOf(message(), { record: recordOf(message(), { isHanded: false }) }), 'wait')
-    assert.equal(verdictOf(message(), 'failed'), 'unreachable')
+    assert.deepEqual((['failed', 'timeout', 'unreadable'] as const).map((answer) => verdictOf(message(), answer)), ['unreachable', 'unreachable', 'wait'])
     // A record that does not fit is refused whether or not it was handed: waiting would only put the refusal off.
     assert.equal(verdictOf(message(), { record: recordOf(message(), { isHanded: false, textSha256: 'x' }) }), 'refuse')
   })
@@ -89,7 +89,8 @@ describe('putting an agent message into a session only when the node vouches for
     assert.equal(deliver(() => ({ record: recordOf(message()) })), null)
     const stored = readAgentMessage(talk(), ID)
     assert.deepEqual([stored?.state, stored?.reason], ['refused', 'unmatched'])
-    assert.equal(existsSync(queuedMarker(talk())), false)
+    // It waits for its addressee to be told (test/agent-notice.test.ts).
+    assert.equal(existsSync(queuedMarker(talk())), true)
     assert.equal(deliver(() => ({ record: recordOf(message()) })), null)
   })
 
@@ -182,15 +183,24 @@ describe('asking the node: `agency agent-message-record`', () => {
     assert.deepEqual(asked(), { record: old })
   })
 
-  it('reads a node that cannot be asked as failed, never as no record: a failing exit, no output, other output, a record of another shape, a program that is not there', () => {
+  it('says why there is no answer, and never that there is no record: no output, other output and a record of another shape are unreadable, a failing exit and a program that is not there failed', () => {
     const odd = { record: { ...recordOf(message()), isHanded: 'yes' } }
     const extra = { record: { ...recordOf(message()), extra: 1 } }
-    for (const script of [`echo '${JSON.stringify(extra)}'`, 'echo "cannot read the file" >&2; exit 1', 'exit 0', 'echo "not json"', `echo '{"record":null,"extra":1}'`, `echo '{"other":null}'`, `echo '${JSON.stringify(odd)}'`, `echo '{"record":[]}'`]) {
+    for (const script of [`echo '${JSON.stringify(extra)}'`, 'exit 0', 'echo "not json"', `echo '{"record":null,"extra":1}'`, `echo '{"other":null}'`, `echo '${JSON.stringify(odd)}'`, `echo '{"record":[]}'`]) {
       config = configWith(program(script))
-      assert.equal(asked(), 'failed', script)
+      assert.equal(asked(), 'unreadable', script)
     }
+    config = configWith(program('echo "cannot read the file" >&2; exit 1'))
+    assert.equal(asked(), 'failed')
     config = configWith(join(dir, 'missing'))
     assert.equal(asked(), 'failed')
+  })
+
+  it('says that the node did not answer in time, after three seconds', () => {
+    config = configWith(program('exec sleep 20'))
+    const start = Date.now()
+    assert.equal(asked(), 'timeout')
+    assert.ok(Date.now() - start < 10_000)
   })
 
   it('does not run a program that others can write', () => {

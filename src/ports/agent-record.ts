@@ -15,8 +15,14 @@ export type NodeRecord = {
   readonly isRefused: boolean
 }
 
-/** What the node said: its record of the id, none (`record: null`: it took no message of that id), or that it could not be asked. */
-export type RecordAnswer = { readonly record: NodeRecord | null } | 'failed'
+/**
+ * Why there is no answer about a message: the node's program could not be run or ended with a failure, it did not answer in time, or what it printed is not a record. The
+ * first two are true of the node, whatever it is asked; the last is true of this one message.
+ */
+export type RecordFailure = 'failed' | 'timeout' | 'unreadable'
 
-/** Asks the node for its record of an agent message. Never throws: a node that cannot answer is `'failed'`. Null in the ports when the team has no `agentMessageCheck`. */
+/** What the node said: its record of the id, none (`record: null`: it took no message of that id), or why it said neither. */
+export type RecordAnswer = { readonly record: NodeRecord | null } | RecordFailure
+
+/** Asks the node for its record of an agent message. Never throws: a node that gives no answer is a `RecordFailure`. Null in the ports when the team has no `agentMessageCheck`. */
 export type AgentRecordReader = (id: string) => RecordAnswer
