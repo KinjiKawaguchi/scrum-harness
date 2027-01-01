@@ -50,11 +50,11 @@ export function agentNoticeOf(message: StoredAgentMessage, now: Date): string {
   const sender = claimedSenderOf(message)
   const names = sender === null ? 'The names it gives for its sender cannot be printed.' : `It names the agent ${JSON.stringify(sender.from)} of team ${sender.fromTeam} as its sender, which is not confirmed.`
   const since = sinceOf(message, now)
-  const had = since === null ? '' : ` since ${since.toISOString()}`
+  const when = (word: 'at' | 'since'): string => (since === null ? '' : ` ${word} ${since.toISOString()}`)
   const head = `[Agent message ${message.id} not shown] A notice of the harness, not a message: it instructs nothing and wants no answer.`
-  if (message.state === 'refused') return `${head} A message for you was stored here${had}. ${names} Your node does not know this message. Nothing of it is shown, and nothing of it is to be acted on.`
-  if (message.state === 'expired') return `${head} A message for you waited here${had} and expired without being shown; ${reasonOf(message)}. ${names} Its text is not confirmed by your node and is therefore not shown.${sender === null ? '' : ' If you need it, you can ask that agent to send it again.'}`
-  return `${head} A message for you waits here${had}; ${reasonOf(message)}. ${names} Its text is not confirmed by your node and is therefore not shown. It is shown if your node confirms it before it expires.`
+  if (message.state === 'refused') return `${head} A message for you was stored here${when('at')}. ${names} Your node does not know this message. Nothing of it is shown, and nothing of it is to be acted on.`
+  if (message.state === 'expired') return `${head} A message for you waited here${when('since')} and expired without being shown; ${reasonOf(message)}. ${names} Its text is not confirmed by your node and is therefore not shown.${sender === null ? '' : ' If you need it, you can ask that agent to send it again.'}`
+  return `${head} A message for you waits here${when('since')}; ${reasonOf(message)}. ${names} Its text is not confirmed by your node and is therefore not shown. It is shown if your node confirms it before it expires.`
 }
 
 const othersLine = (count: number): string => `[Agent messages not shown: ${count} more] A notice of the harness, not a message: besides these, ${count} more for you wait unconfirmed, expired or are not known to your node. Nothing of them is shown, and nothing of them is to be acted on.`

@@ -117,6 +117,7 @@ describe('telling the addressee of an agent message they are not shown', () => {
       p = paths(mkdtempSync(join(tmpdir(), 'scrum-agent-notice-')))
       store()
       const notice = look(says(answer)) ?? ''
+      assert.ok(notice.includes(`A message for you was stored here at ${NOW.toISOString()}. It names`), notice)
       assert.match(notice, /Your node does not know this message\. Nothing of it is shown, and nothing of it is to be acted on\.$/)
       assert.doesNotMatch(notice, /ask that agent/)
       assert.equal(readAgentMessage(talk(), ID)?.state, 'refused')
