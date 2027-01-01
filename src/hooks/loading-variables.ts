@@ -26,6 +26,9 @@ const LOADS_BY_OPTION: ReadonlyMap<string, (value: string) => boolean> = new Map
   ['GOFLAGS', (value) => hasWordStartingWith(value, ['-toolexec', '--toolexec'])],
 ])
 
+/** The names of those variables. */
+export const LOADER_NAMES: ReadonlySet<string> = new Set([...ALWAYS_LOADS, ...LOADS_BY_OPTION.keys()])
+
 /** Whether a word of a command sets (`NAME=value`, or adds to with `NAME+=value`) a variable to a value that makes a program load code. */
 export function setsCodeLoading(word: string): boolean {
   const found = /^([A-Za-z_][A-Za-z0-9_]*)\+?=(.*)$/s.exec(word)

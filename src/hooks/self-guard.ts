@@ -15,6 +15,7 @@ import { checkTime, inTime } from './judging-time.ts'
 import { comesBack } from './loops-back.ts'
 import { inEachReading, type PlacedCommand } from './folder-shorthands.ts'
 import { foldersAbove, movesUnseen, withMovesShown } from './hidden-moves.ts'
+import { keepLineWords } from './only-set.ts'
 import { runsInTurn } from './in-turn.ts'
 import { fromSureFolder } from './sure-folder.ts'
 import { foldersOfOptions, hasGroupBeforeDots, hasPatternBeforeDots, isLaterPattern, wordsExpanded } from './folder-paths.ts'
@@ -434,7 +435,7 @@ function judged(input: Record<string, unknown>, p: Paths, scope: GuardScope): st
   return inEitherReading(() => {
     const commands = allCommands(command)
     isBack = comesBack(command, commands, hookCwd)
-    const given = withInputGiven(commands)
+    const given = withInputGiven(keepLineWords(commands, command))
     if ((scope.isStoreGuarded || scope.keys != null) && hasUntoldShellInput(given) && namesGuardedFile(command, p, scope)) return SHELL_INPUT_REASON
     if ((scope.isStoreGuarded || scope.keys != null) && hasUntoldTyping(given, effective) && namesGuardedFile(command, p, scope)) return TYPED_REASON
     return inShownReading(given, reasonOf)
