@@ -76,7 +76,7 @@ describe('M-MAIN-RED names what waits behind a red main', () => {
 
 describe('the reader gate keeps who opened a pull request and the fix on its way', () => {
   const pull = (extra: Partial<OpenPull> = {}): OpenPull => ({ number: 7, title: 'feat: a thing', url: 'https://example.test/pull/7', headSha: HEAD, isDraft: false, labels: ['merge-ready'], closes: [], author: 'alice', ...extra })
-  const readerPort = (pulls: readonly OpenPull[]): ReaderGate => ({ openPulls: () => pulls, checkAt: () => ({ result: 'none', finishedAt: null }), issueNeedsReader: () => false, hasPass: () => false })
+  const readerPort = (pulls: readonly OpenPull[]): ReaderGate => ({ openPulls: () => pulls, checkAt: () => ({ result: 'none', finishedAt: null }), issueNeedsReader: () => false, hasPass: () => false, hasLine: () => false })
   const source: PassCheckSource = {
     pull: () => ({ state: 'open', isDraft: false, isSameRepo: true, headSha: HEAD, baseRef: 'main', labels: ['merge-ready'], body: 'Plain.' }),
     commits: () => [{ sha: HEAD, parents: ['c'.repeat(40)] }],

@@ -85,6 +85,8 @@ describe('githubReaderGate, through the REST interface', () => {
     assert.equal(port.issueNeedsReader('acme/app', 3, ['bob']), true)
     assert.equal(port.hasPass('acme/app', 7, ['bob', 'carol'], HEAD), true)
     assert.equal(port.hasPass('acme/app', 7, ['bob'], HEAD), false)
+    assert.equal(port.hasLine('acme/app', 7, `PASS (carol) at ${HEAD}`), true)
+    for (const other of [`PASS (carol) at ${HEAD} sig:x`, `PASS (carol) at ${HEAD.slice(0, 12)}`, 'read']) assert.equal(port.hasLine('acme/app', 7, other), false, other)
     assert.equal(calls.every((call) => call[0] === 'api' && !call.includes('graphql') && !call.includes('pr') && !call.includes('issue')), true)
   })
   it('reads every page of the open pull requests, and reads to null when an entry has no number or no head sha', () => {
@@ -108,7 +110,7 @@ describe('githubReaderGate, through the REST interface', () => {
   })
   it('reads to null when gh fails or answers with something else', () => {
     const broken = githubReaderGate(() => { throw new Error('gh failed') })
-    assert.deepEqual([broken.openPulls('a/b'), broken.checkAt('a/b', HEAD, 'c'), broken.issueNeedsReader('a/b', 1, ['x']), broken.hasPass('a/b', 1, ['x'], HEAD)], [null, null, null, null])
+    assert.deepEqual([broken.openPulls('a/b'), broken.checkAt('a/b', HEAD, 'c'), broken.issueNeedsReader('a/b', 1, ['x']), broken.hasPass('a/b', 1, ['x'], HEAD), broken.hasLine('a/b', 1, 'x')], [null, null, null, null, null])
     assert.equal(githubReaderGate(() => 'not json').openPulls('a/b'), null)
   })
 })
@@ -122,6 +124,7 @@ describe('the refresh and the record', () => {
       checkAt: () => { calls.push('check'); return check },
       issueNeedsReader: () => { calls.push('issue'); return true },
       hasPass: () => { calls.push('pass'); return false },
+      hasLine: () => { calls.push('line'); return false },
       ...over,
     }
     return { calls, port }

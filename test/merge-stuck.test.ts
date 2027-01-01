@@ -32,7 +32,7 @@ const source = (w: World): PassCheckSource => ({
   isOnBranch: () => false,
   issueBody: () => '',
 })
-const readerPort = (pulls: readonly OpenPull[] | null): ReaderGate => ({ openPulls: () => pulls, checkAt: () => ({ result: 'none', finishedAt: null }), issueNeedsReader: () => false, hasPass: () => false })
+const readerPort = (pulls: readonly OpenPull[] | null): ReaderGate => ({ openPulls: () => pulls, checkAt: () => ({ result: 'none', finishedAt: null }), issueNeedsReader: () => false, hasPass: () => false, hasLine: () => false })
 const state = () => paths(mkdtempSync(join(tmpdir(), 'sr-'))).readerGate
 const refresh = (w: World, pulls: readonly OpenPull[] | null, path: string, now: Date = NOW) => refreshReaderGate(gated, { ...fakePorts(), readerGate: readerPort(pulls), passCheck: source(w) }, path, now)
 const ready = (path: string) => readReaderRecord(path)?.ready?.['acme/app']

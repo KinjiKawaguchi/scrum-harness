@@ -32,6 +32,26 @@ The repository is one of `readerGate.repos`; the pull request is open, not a dra
 
 Two things it does not look at: the signature of a verdict, and the lead's own note. Whoever merges has to check those itself.
 
+## Checking the signature of a PASS
+
+A reader's key signs the PASS line on the reader's machine (`agency agent-key sign-verdict`), and `scrum pass post` posts it as it stands:
+
+```
+PASS (<reader>) at <40 characters of the head> sig:<base64>
+```
+
+A merge that no person starts counts only a PASS whose signature is checked. The merge machine checks the first line of the comment, the whole line and nothing after it:
+
+```
+agency agent-key verify-verdict --public-key <key> --org <org> --repo <owner>/<name> --pr <number> --head <40 characters> --line <line>
+```
+
+It exits 0 when that key signed a PASS for exactly that organization, repository, pull request and head, and 1 with the reason otherwise. Treat every other exit code as 1. Three things are left to the caller:
+
+- The public key comes from a list on the merge machine that the lead writes, by the reader's name. Never take it from the pull request or from the verdict.
+- The name in the line is not signed. Look the key up by the name the issue asks for, and refuse a line that gives another name.
+- A later `FAIL` of the reader takes the PASS back and needs no signature. `scrum pass check` already looks at the order of the two, so ask both.
+
 ## Asking again just before the merge
 
 The answer at the time of picking is stale by the time a train has run its checks. Just before the merge of each pull request:
