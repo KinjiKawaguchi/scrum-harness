@@ -302,7 +302,8 @@ describe('putting an agent message into a session', () => {
     send({ id: SECOND, at: '2026-11-29T11:59:00Z' })
     expireAgentMessages(talk(), new Date(Date.parse('2026-11-29T11:59:00Z') + 3_700_000))
     assert.equal(readAgentMessage(talk(), SECOND)?.state, 'expired')
-    assert.equal(existsSync(queuedMarker(talk())), false)
+    // Both wait for their addressee to be told (test/agent-notice.test.ts).
+    assert.equal(existsSync(queuedMarker(talk())), true)
   })
 
   it('leaves a record that cannot be framed queued, so the ones after it still arrive', () => {

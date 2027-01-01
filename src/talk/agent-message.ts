@@ -53,6 +53,12 @@ export function checkAgentMessage(raw: unknown): AgentMessageVerdict {
   return { ok: true, message: { id, org, team, to, fromTeam, from, text, ...(inReplyTo === undefined ? {} : { inReplyTo }), at } }
 }
 
+/** The sender a stored message names, when both names pass the check of names above; null otherwise, and then neither is printed. It says who a message claims to be from, no more. */
+export function claimedSenderOf(message: Pick<AgentMessageInput, 'from' | 'fromTeam'>): { readonly from: string; readonly fromTeam: string } | null {
+  const { from, fromTeam } = message as { readonly from: unknown; readonly fromTeam: unknown }
+  return isTalkWith(from) && !isReservedName(from as string) && typeof fromTeam === 'string' && ID.test(fromTeam) ? { from: from as string, fromTeam } : null
+}
+
 /**
  * A go is given where the team's rules say so (a review on the pull request), never by a message: in this org the reviewers are agents of other teams, so "go on
  * #123" in an agent message is the likely confusion. It is in the limits sentence of every frame and in the member's brief, and a test holds both to it.
