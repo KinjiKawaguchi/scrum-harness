@@ -101,6 +101,16 @@ function readExpansions(reader: Reader, body: string, readCommands: ReadCommands
   if (bodyReader.isTooDeep) reader.isTooDeep = true
 }
 
+/** Where a body stands in the text it was read from. */
+type Place = { readonly text: string; readonly from: number; readonly to: number }
+
+/** The places of the bodies, by the list that holds the bodies of one command. */
+const PLACES = new WeakMap<readonly string[], readonly Place[]>()
+
+/** The places in `text`, from and to, of those of the bodies that were read from it, each with the line that ends it. */
+export const bodyPlaces = (bodies: readonly string[], text: string): readonly (readonly [number, number])[] =>
+  (PLACES.get(bodies) ?? []).filter((place) => place.text === text).map(({ from, to }) => [from, to] as const)
+
 /** Reads the bodies of the here-documents opened on the line that ended: each to the line that is its delimiter (or to the end when none is). */
 export function readHeredocs(reader: Reader, pending: Heredoc[], nested: boolean, readCommands: ReadCommands): void {
   const { source } = reader
@@ -108,6 +118,7 @@ export function readHeredocs(reader: Reader, pending: Heredoc[], nested: boolean
     const body: string[] = []
     let isEnded = false
     let isUnclear = false
+    const from = reader.index
     while (reader.index < source.length) {
       const parts: string[] = []
       for (;;) {
@@ -134,6 +145,7 @@ export function readHeredocs(reader: Reader, pending: Heredoc[], nested: boolean
       reader.index = source.length
     }
     sink.push(body.join('\n'))
+    PLACES.set(sink, [...(PLACES.get(sink) ?? []), { text: source, from, to: reader.index }])
     // The bash of macOS (3.2) ends the substitution at a parenthesis in the body and goes on behind it, so what stands there is judged as commands too.
     const behind = nested ? behindParenthesis(body.join('\n')) : null
     if (behind !== null) {

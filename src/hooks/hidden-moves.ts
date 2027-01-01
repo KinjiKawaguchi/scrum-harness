@@ -1,6 +1,7 @@
 import { allCommands, effective, isInterpreter } from './command-reach.ts'
 import { nameOf } from './disk-names.ts'
 import { checkTime } from './judging-time.ts'
+import { isOnlySet, maySetAKind } from './only-set.ts'
 import type { SimpleCommand } from './shell-words.ts'
 import { bracesExpanded } from './spelled-names.ts'
 
@@ -88,10 +89,13 @@ const mayRunAValue = (commands: readonly SimpleCommand[]): boolean => commands.s
 /** A word that a command follows, where the reader has the words of a short form in one command. */
 const BEFORE_A_COMMAND = /^(?:\{?(?:!|-|always|builtin|command|do|else|eval|if|nocorrect|noglob|then|time|until|while|\w+(?:\[[^\]]*\])?\+?=.*)|\{+|\}|\]\])$/s
 /** Whether a line runs the value of a variable as a command: whatever text it holds may have become that value. What a command is given (`if [ -n "$x" ]`) is not run. */
-const runsAValue = (commands: readonly SimpleCommand[]): boolean => commands.some(({ words }) => {
-  const first = words.length - effective(words).length
-  return startsIn(words).some((index) => words[index]?.includes('$') === true && (index === first || BEFORE_A_COMMAND.test(words[index - 1] ?? '') || withoutOpening(words[index - 2] ?? '') === 'repeat'))
-})
+const runsAValue = (commands: readonly SimpleCommand[]): boolean => {
+  const isAnyKind = maySetAKind(commands)
+  return commands.some(({ words }) => {
+    const first = words.length - effective(words).length
+    return startsIn(words).some((index) => words[index]?.includes('$') === true && (isAnyKind || !isOnlySet(words, index)) && (index === first || BEFORE_A_COMMAND.test(words[index - 1] ?? '') || withoutOpening(words[index - 2] ?? '') === 'repeat'))
+  })
+}
 
 /** The texts that an `eval` runs in a place where the reader has it among the words of another command. */
 const textsRun = (words: readonly string[]): readonly string[] => startsIn(words).filter((index) => withoutOpening(words[index] as string) === 'eval' && !(words[index] === 'eval' && index === words.length - effective(words).length)).map((index) => words.slice(index + 1).join(' '))

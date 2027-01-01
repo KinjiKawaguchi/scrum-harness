@@ -284,7 +284,7 @@ function readCommandsAt(reader: Reader, nested: boolean): void {
       isBehindPipe = true
     }
     // Neither a part of a command that the shells cut in more than one place nor the words of a list, which are run later, is a command as it is written.
-    if (piece === undefined && list === null) keepQuoted(words, source, texts)
+    if (piece === undefined && list === null) keepQuoted(words, source, texts, quoted)
     texts.clear()
     opened = null
     isDefinition = false
