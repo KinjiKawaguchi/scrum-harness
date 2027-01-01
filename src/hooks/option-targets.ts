@@ -1,4 +1,5 @@
 import { nameOf } from './disk-names.ts'
+import { gitSubcommand } from './git-commands.ts'
 import { checkTime } from './judging-time.ts'
 import { placesIn, type Named } from './output-options.ts'
 
@@ -58,11 +59,20 @@ function behindLetter(letters: string, word: string, next: string): string | nul
   return behind.replace(/^=/, '') || next
 }
 
+/** The commands of `git` in which `-S` and `-G` take the rest of their word as a text that they look for in the changes. */
+const SEARCHES_CHANGES = new Set(['log', 'show', 'diff'])
+
+/** The words of a command that are such a text: no letter in one is an option, and it names no file that is written. */
+function searchedTexts(program: string, words: readonly string[]): ReadonlySet<string> {
+  const command = program === 'git' ? gitSubcommand(words) : null
+  return new Set(command !== null && SEARCHES_CHANGES.has(command.name) ? command.after.filter((word) => /^-[SG]./s.test(word)) : [])
+}
+
 /** The values of the options that say, by their name or by their letter, that they write. */
-function sayingSo(program: string, words: readonly string[]): readonly string[] {
+function sayingSo(program: string, words: readonly string[], searched: ReadonlySet<string>): readonly string[] {
   const letters = lettersOf(program)
   return words.flatMap((word, index) => {
-    if (!/^-./s.test(word)) return []
+    if (!/^-./s.test(word) || searched.has(word)) return []
     checkTime()
     const next = words[index + 1] ?? ''
     const at = word.indexOf('=')
@@ -93,8 +103,12 @@ function ofPackageManager(program: string, words: readonly string[]): readonly s
   return found
 }
 
-/** The places that the options of a command name to write to. One in a variable that the line does not show is left to the rules of the tools themselves. */
-export function namedByOption(words: readonly string[]): readonly Named[] {
+/**
+ * The places that the options of a command name to write to. One in a variable that the line does not show is left to the rules of the tools themselves. In a line that only reads
+ * (`isReadingLine`), a text that `git` looks for names none.
+ */
+export function namedByOption(words: readonly string[], isOfReadingLine = false): readonly Named[] {
   const program = nameOf(words[0] ?? '').replace(/^=/, '')
-  return [...sayingSo(program, words.slice(1)), ...(PACKAGE_MANAGERS.test(program) ? ofPackageManager(program, words) : [])].map((place) => ({ place, isPlain: false }))
+  const searched = isOfReadingLine ? searchedTexts(program, words.slice(1)) : new Set<string>()
+  return [...sayingSo(program, words.slice(1), searched), ...(PACKAGE_MANAGERS.test(program) ? ofPackageManager(program, words) : [])].map((place) => ({ place, isPlain: false }))
 }

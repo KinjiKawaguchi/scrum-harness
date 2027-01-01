@@ -37,7 +37,7 @@ const OUTPUT_FLAGS: ReadonlyMap<string, readonly string[]> = new Map([
 const WRITE_CALLS = /(?:writeFile|writeSync|appendFile|copyFile|rename|symlink|unlink|rmSync|\.write\(|write_text|write_bytes|shutil|\bopen\([\s\S]*?['"](?:[bt+]*[wax][bt+]*|[bt]*r[bt]*\+[bt]*|[bt]*\+[bt]*r[bt]*|>>?)(?::[^'"]*)?['"]|(?<![=\-])>>?\s*['"]?\$?[~/\w]|>>?\s*['"]?[~/])/
 
 /** What a write is judged against: whether a word of a command names it, and the spellings by which an interpreter's code would. */
-type Target = { readonly isWord: (word: string) => boolean; /** A word that is judged by a reading of its own */ readonly expression?: { readonly at: number; readonly isWord: (word: string) => boolean };readonly isRedirect?: (word: string) => boolean; readonly spellings: readonly string[]; readonly codePatterns?: readonly RegExp[]; readonly refusesUnlessRead?: boolean; readonly isOfUnknownFiles?: boolean }
+type Target = { readonly isWord: (word: string) => boolean; /** A word that is judged by a reading of its own */ readonly expression?: { readonly at: number; readonly isWord: (word: string) => boolean }; readonly isRedirect?: (word: string) => boolean; readonly spellings: readonly string[]; readonly codePatterns?: readonly RegExp[]; readonly refusesUnlessRead?: boolean; readonly isOfUnknownFiles?: boolean; readonly isOfReadingLine?: boolean }
 
 export const CODE_PATTERNS: readonly RegExp[] = [PROTECTED_NAMES]
 
@@ -46,9 +46,9 @@ export const CODE_PATTERNS: readonly RegExp[] = [PROTECTED_NAMES]
 export const hasCodeBeyondReading = (words: readonly string[]): boolean => words.slice(1).filter(isCodeWord).some((word) => word.length > MOST_INTERPRETER_CODE || !isMerelyRead(word, words.slice(0, 1)))
 
 /** Whether a command writes the configuration or the message store. `expression` is the place in `words` of a word that is read as no pattern (sed-expression.ts). */
-export const writesStore = (command: SimpleCommand, words: readonly string[], p: Paths, cwd: string | null, refusesUnknownTargets: boolean, reassigned: ReadonlySet<string>, filled: ReadonlySet<string> = NONE, expression: number | null = null): boolean => {
+export const writesStore = (command: SimpleCommand, words: readonly string[], p: Paths, cwd: string | null, refusesUnknownTargets: boolean, reassigned: ReadonlySet<string>, filled: ReadonlySet<string> = NONE, expression: number | null = null, isOfReadingLine = false): boolean => {
   const isStoreWord = (word: string, isNoPattern: boolean): boolean => isProtectedWord(refusesUnknownTargets ? withoutOwnSigns(word, words[0] ?? '', filled) : word, p, cwd, refusesUnknownTargets, reassigned, isNoPattern)
-  return writesTo(command, words, { isWord: (word) => isStoreWord(word, false), ...(expression === null ? {} : { expression: { at: expression, isWord: (word: string) => isStoreWord(word, isAwayFromGuarded(cwd, p)) } }), ...(nameOf(words[0] ?? '') === 'sed' ? {} : { isRedirect: (word: string) => isProtectedWord(refusesUnknownTargets && toolOf(words[0] ?? '') !== 'sed' ? withoutOwnSigns(word, words[0] ?? '', filled) : word, p, cwd, refusesUnknownTargets, reassigned) }), spellings: storeSpellings(p), codePatterns: CODE_PATTERNS, refusesUnlessRead: true, isOfUnknownFiles: refusesUnknownTargets })
+  return writesTo(command, words, { isWord: (word) => isStoreWord(word, false), ...(expression === null ? {} : { expression: { at: expression, isWord: (word: string) => isStoreWord(word, isAwayFromGuarded(cwd, p)) } }), ...(nameOf(words[0] ?? '') === 'sed' ? {} : { isRedirect: (word: string) => isProtectedWord(refusesUnknownTargets && toolOf(words[0] ?? '') !== 'sed' ? withoutOwnSigns(word, words[0] ?? '', filled) : word, p, cwd, refusesUnknownTargets, reassigned) }), spellings: storeSpellings(p), codePatterns: CODE_PATTERNS, refusesUnlessRead: true, isOfUnknownFiles: refusesUnknownTargets, isOfReadingLine })
 }
 
 /** Whether a tool that takes the names of its files from an archive or a patch writes in a guarded folder: in the folder itself, or in one above it where the tool makes the folders below. */
@@ -116,7 +116,7 @@ function writesTo(command: SimpleCommand, words: readonly string[], target: Targ
   const protectedWord = target.isWord
   if (command.redirects.some(target.isRedirect ?? protectedWord)) return true
   // Where a variable can be any file, only an option that says that it writes is judged.
-  if ([...namedForOutput(words, command.words), ...namedByOption(words)].some(({ place, isPlain }) => (isPlain || target.isOfUnknownFiles !== true) && protectedWord(place))) return true
+  if ([...namedForOutput(words, command.words), ...namedByOption(words, target.isOfReadingLine)].some(({ place, isPlain }) => (isPlain || target.isOfUnknownFiles !== true) && protectedWord(place))) return true
   // A file that the code of an editor or another program names is one that it may write, as one among its words is. Where a variable can be any file, code is left to the paths that it writes out.
   if (target.isOfUnknownFiles !== true && writesInCode(words, command.heredocs ?? [], protectedWord, target.spellings, target.expression?.at)) return true
   // What a program in front writes by an option of its own (`time -o file`) is written as by a redirection.
