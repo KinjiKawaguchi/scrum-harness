@@ -69,6 +69,8 @@ function foldersInCode(codes: readonly string[]): readonly string[] {
   let folder = ''
   return [...new Set(written.flatMap((one) => { checkTime(); folder = /^[~/$]/.test(one) || folder === '' ? one : `${folder}/${one}`; return [one, folder] }))]
 }
+/** A class or a sign by name inside brackets: seds do not all end such brackets at the same place, so a script that holds one is searched as any other. */
+const NAMED_IN_BRACKETS = /\[[:.=]/
 /** The longest name of a file that is looked for in the code of `sed`. */
 const MOST_OF_NAME = 4096
 /** The files that the code of `sed` writes: what stands behind its command `w`, or behind the flag of a replacement, up to the end of the line. A word that may be a file it reads has a `w` in the names of its folders, so there the command is one that stands by itself. */
@@ -82,10 +84,10 @@ function behindW(line: string): readonly string[] {
 type InCode = { /** The places that the code names */ readonly places: readonly string[]; /** The folders that it goes to, from which it may name them */ readonly folders: readonly string[] }
 
 /** The places that the code of a program may write to. `given` are the texts on its input. */
-export function placesInCode(words: readonly string[], given: readonly string[]): InCode {
+export function placesInCode(words: readonly string[], given: readonly string[], expression: number | null = null): InCode {
   const program = toolOf(words[0] ?? '')
   const only = (places: readonly string[]): InCode => ({ places, folders: [] })
-  if (program === 'sed') return only(writtenBySed([...words.slice(1), ...(readsScript(words) ? given : [])]))
+  if (program === 'sed') return only(writtenBySed([...words.filter((word, at) => at > 0 && (at !== expression || NAMED_IN_BRACKETS.test(word))), ...(readsScript(words) ? given : [])]))
   if (program === 'curl') return only(readsOptions(words) ? [...pathsInCode(given)] : [])
   if (program === 'tmux' || program === 'screen') return only(words.some((word) => SAVES.test(word)) ? words.slice(1) : [])
   if (!writesByCode(program)) return only([])
@@ -99,9 +101,10 @@ export function placesInCode(words: readonly string[], given: readonly string[])
 /**
  * Whether the code of a program may write a guarded file. From a folder that the code goes to, a place is looked at where the folder is a guarded one itself, or where the place has one of
  * the names on the way to a guarded file (`spellings`), or signs that may stand for one: every folder with every place would be too many for a long text.
+ * `expression` is the place of a script of `sed` that is known to hold no command that writes (sed-expression.ts): no file is looked for in it, unless it names a class in brackets.
  */
-export function writesInCode(words: readonly string[], given: readonly string[], isGuarded: (word: string) => boolean, spellings: readonly string[]): boolean {
-  const { places, folders } = placesInCode(words, given)
+export function writesInCode(words: readonly string[], given: readonly string[], isGuarded: (word: string) => boolean, spellings: readonly string[], expression: number | null = null): boolean {
+  const { places, folders } = placesInCode(words, given, expression)
   if (places.some(isGuarded)) return true
   const names = new Set(spellings.flatMap((spelling) => onDisk(spelling).split('/')))
   const mayLead = places.filter((place) => /[*?[$]/.test(place) || onDisk(place).split('/').some((name) => names.has(name)))

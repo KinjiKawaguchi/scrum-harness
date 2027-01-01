@@ -118,7 +118,7 @@ function writesTo(command: SimpleCommand, words: readonly string[], target: Targ
   // Where a variable can be any file, only an option that says that it writes is judged.
   if ([...namedForOutput(words, command.words), ...namedByOption(words)].some(({ place, isPlain }) => (isPlain || target.isOfUnknownFiles !== true) && protectedWord(place))) return true
   // A file that the code of an editor or another program names is one that it may write, as one among its words is. Where a variable can be any file, code is left to the paths that it writes out.
-  if (target.isOfUnknownFiles !== true && writesInCode(words, command.heredocs ?? [], protectedWord, target.spellings)) return true
+  if (target.isOfUnknownFiles !== true && writesInCode(words, command.heredocs ?? [], protectedWord, target.spellings, target.expression?.at)) return true
   // What a program in front writes by an option of its own (`time -o file`) is written as by a redirection.
   if (writtenInFront(command.words).some(protectedWord)) return true
   const name = toolOf(words[0] ?? '')
