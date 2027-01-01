@@ -4,6 +4,7 @@ import { homeWritten } from './folder-shorthands.ts'
 import { heldBefore, setsAWay, withHomeNamed, withWaysNamed } from './home-values.ts'
 import { checkTime, OutOfTime } from './judging-time.ts'
 import { withoutEnd, withoutStart, withReplaced } from './shell-patterns.ts'
+import { keptAsRead, ownHereStrings } from './own-here-string.ts'
 import { textsPrinted } from './shell-escapes.ts'
 import type { SimpleCommand } from './shell-words.ts'
 import { toolOf } from './tool-names.ts'
@@ -239,7 +240,7 @@ function withPrintedText(commands: readonly SimpleCommand[]): readonly (readonly
     }
     const options = within(unique(printed))
     const stepOf = (word: string): readonly string[] | null => (options.length === 0 || !word.includes(MARK) ? null : put(word, word.indexOf(MARK), MARK.length, options.map((one) => one.replaceAll(MARK, ''))))
-    shown.push(commandsOf(command, (word) => readingsOf(word, stepOf), false).flatMap((one) => withInputPut(one, shown[at - 1] ?? [])))
+    shown.push(commandsOf(command, (word) => readingsOf(word, stepOf), false).flatMap((one) => withInputPut(one, shown[at - 1] ?? [])).map(keptAsRead(command)))
   }
   return shown
 }
@@ -311,6 +312,7 @@ function valuesSet(read: readonly (readonly SimpleCommand[])[], functions: Reado
   const setsPlaces = (texts: readonly string[], first: number): void => texts.forEach((word, index) => [...(isShifted ? Array.from({ length: Math.min(index, MOST_EARLIER) }, (_, lower) => `${lower + first}`) : []), `${index + first}`, '@', '*'].forEach((one) => add(one, [word])))
   // Without `-r`, `read` takes a backslash out and keeps what stands behind it.
   const texts = unique(commands.flat().flatMap(({ inputs, heredocs }) => [...(inputs ?? []), ...(heredocs ?? [])]).flatMap((text) => [text, text.replace(/\\([\s\S])/g, '$1')]))
+  const ownOf = ownHereStrings(commands)
   for (const [at, readings] of commands.entries()) for (const command of readings) {
     checkTime()
     const { words } = command
@@ -343,7 +345,8 @@ function valuesSet(read: readonly (readonly SimpleCommand[])[], functions: Reado
     if ((name === 'printf' || name === 'print') && run[1] === '-v') add(run[2] ?? '', printedBy(command))
     if (READS.has(name) || words.includes('read')) {
       const named = words.slice(words.findIndex((word) => READS.has(basename(word))) + 1).filter((word) => /^[A-Za-z_]\w*$/.test(word))
-      setsNamed(named.length === 0 ? ['REPLY'] : named, [...texts, ...(commands[at - 1] ?? []).flatMap(printedBy)])
+      const own = ownOf(command, at)
+      setsNamed(named.length === 0 ? ['REPLY'] : named, [...(own ?? texts), ...(commands[at - 1] ?? []).flatMap(printedBy)])
     }
   }
   return values
@@ -368,7 +371,7 @@ function withValuesShown(commands: readonly SimpleCommand[]): readonly ShownComm
   const printed = withPrintedText(commands)
   const read = new Map<string | undefined, Values>()
   const valuesOf = (process: string | undefined): Values => read.get(process) ?? (read.set(process, valuesSet(printed, undefined, process)).get(process) as Values)
-  const shown = printed.map((readings) => readings.flatMap((command) => withWaysNamed(command, effective(command.words), valuesOf(command.isApart))).flatMap((command) => commandsOf(command, (word) => unique(shownIn(word, valuesOf(command.isApart)).flatMap(withNothing)), true)))
+  const shown = printed.map((readings, at) => readings.flatMap((command) => withWaysNamed(command, effective(command.words), valuesOf(command.isApart))).flatMap((command) => commandsOf(command, (word) => unique(shownIn(word, valuesOf(command.isApart)).flatMap(withNothing)), true)).map(keptAsRead(commands[at] as SimpleCommand)))
   if (shown.every((readings, at) => readings.length === 1 && readings[0] === commands[at])) return null
   return shown.flatMap((readings) => (readings.length === 1 ? readings : readings.map((command, reading): ShownCommand => ({ ...command, reading }))))
 }
