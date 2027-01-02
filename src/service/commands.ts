@@ -33,6 +33,8 @@ export type Command = Shape & {
    * account's home for a team's.
    */
   readonly teamsOf: 'one' | 'each' | 'none'
+  /** The command records a decision: it takes `--caller`, a name of the team, and runs with it as `SCRUM_NAME`. */
+  readonly caller?: true
   /** Runs in the environment of the fixed configuration. A module of the harness is loaded here, so that it reads no other. */
   readonly run: (call: Call) => Result | Promise<Result>
 }
@@ -96,6 +98,25 @@ const acks: Command = {
   },
 }
 
+const ack: Command = {
+  teamsOf: 'one',
+  caller: true,
+  args: [/[A-Z]{1,3}-[A-Z0-9-]{1,40}/, /.{1,200}/],
+  optional: { for: /\d{1,4}[mhd]/, until: /[0-9TZ:.+-]{10,40}/ },
+  input: { maxBytes: 20_000, timeoutMs: 5_000, keys: ['reason'] },
+  run: async ({ args, flags, input }) => {
+    const [{ paths }, { loadConfig }, { buildPorts }, { ackCommand }, { publishAfter }] = await Promise.all([import('../store.ts'), import('../config.ts'), import('../wiring.ts'), import('../cli-commands.ts'), import('../view/publish.ts')])
+    const config = loadConfig()
+    if (config === null) return { status: 1, lines: ['not recorded: the configuration of the team cannot be read'] }
+    const ports = buildPorts(config)
+    const now = new Date()
+    const line = ackCommand(paths(), args, { ...flags, ...(input as Readonly<Record<string, string>>) }, config, now, ports.issues ?? null)
+    // The judgement reads some of what is recorded, so the copy follows, as at the end of a command of the command line.
+    publishAfter(paths(), () => ports, now)
+    return { status: 0, lines: [line] }
+  },
+}
+
 /** Writes the copy the session account judges from, with this program: `--in-use no` where it is put in place and the sessions do not run it yet. */
 const publish: Command = {
   teamsOf: 'one',
@@ -114,5 +135,6 @@ const publish: Command = {
 export const COMMANDS: ReadonlyMap<string, Command> = new Map([
   ['check', check],
   ['acks', acks],
+  ['ack', ack],
   ['publish', publish],
 ])

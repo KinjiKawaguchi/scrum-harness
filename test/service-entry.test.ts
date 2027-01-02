@@ -41,7 +41,7 @@ describe('the fixed configuration of the service account', () => {
   })
 
   it('is the whole environment that the entry point gives', () => {
-    const target: Record<string, string | undefined> = { NODE_OPTIONS: '--require /tmp/x', HOME: '/home/alice', SCRUM_NAME: 'x' }
+    const target: Record<string, string | undefined> = { NODE_OPTIONS: '--require /tmp/x', HOME: '/home/alice', SCRUM_NAME: 'x', GH_TOKEN: 'x', GH_HOST: 'x', GH_CONFIG_DIR: '/tmp/x', GH_PATH: '/tmp/x', GIT_DIR: '/tmp/x', GIT_EXEC_PATH: '/tmp/x', GIT_CONFIG_GLOBAL: '/tmp/x', GIT_SSH_COMMAND: 'x' }
     replaceEnvironment(target, environmentOf(CONFIG, 'loom'))
     assert.deepEqual(target, { PATH: '/usr/bin:/bin', HOME: '/home/svc', SCRUM_STATE_DIR: '/srv/state/loom' })
     replaceEnvironment(target, environmentOf(CONFIG, null))
@@ -140,7 +140,7 @@ describe('bin/scrum-service', () => {
 
   it('refuses an unknown command as a process', () => {
     const run = spawnSync(process.execPath, ['--no-warnings', join(ROOT_OF_REPOSITORY, 'src', 'service', 'main.ts'), 'nothing'], { encoding: 'utf8' })
-    assert.equal(run.status, 1)
+    assert.equal(run.status, 2)
     assert.match(run.stderr, /refused: unknown command/)
   })
 })
@@ -148,9 +148,11 @@ describe('bin/scrum-service', () => {
 describe('what is in use', () => {
   const sourceFiles = (dir: string): readonly string[] => readdirSync(dir, { withFileTypes: true }).flatMap((entry) => (entry.isDirectory() ? sourceFiles(join(dir, entry.name)) : [join(dir, entry.name)]))
 
-  it('does not load the service account\'s entry point', () => {
+  it('does not load the service account\'s entry point, which only the adapter that calls it names', () => {
     const source = join(ROOT_OF_REPOSITORY, 'src')
     const outside = [...sourceFiles(source).filter((path) => !relative(source, path).startsWith('service/')), join(ROOT_OF_REPOSITORY, 'bin', 'scrum')]
-    assert.deepEqual(outside.filter((path) => /service\/(entry|main|fixed-config|commands|command-line)\.ts|scrum-service/.test(readFileSync(path, 'utf8'))), [])
+    const holding = (text: RegExp): readonly string[] => outside.filter((path) => text.test(readFileSync(path, 'utf8'))).map((path) => relative(source, path))
+    assert.deepEqual(holding(/service\/(entry|main|fixed-config|commands|command-line)\.ts/), [])
+    assert.deepEqual(holding(/scrum-service/), ['adapters/sudo/service-entry.ts'])
   })
 })

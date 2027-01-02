@@ -85,8 +85,27 @@ export function replaceEnvironment(target: Record<string, string | undefined>, e
   Object.assign(target, environment)
 }
 
-/** What a command takes: a command on one team takes its name besides what it states. */
-const shapeOf = (command: Command): Shape => (command.teamsOf === 'one' ? { ...command, flags: { ...command.flags, team: TEAM_ID } } : command)
+/** A name as `SCRUM_NAME` gives it. Whether it is one of the team is asked when the command runs. */
+const CALLER = /.{1,80}/
+
+/** What a command takes: a command on one team takes its name, and one that records a decision the caller's, besides what it states. */
+const shapeOf = (command: Command): Shape => ({
+  ...command,
+  flags: { ...command.flags, ...(command.teamsOf === 'one' ? { team: TEAM_ID } : {}), ...(command.caller === true ? { caller: CALLER } : {}) },
+})
+
+/**
+ * The name a decision is recorded under is to be one the team knows, so that a slip in it does not stand in the records as somebody's. It proves nothing: any
+ * agent of the session account can name any member.
+ */
+async function nameProblem(caller: string): Promise<string | null> {
+  const [{ loadConfig }, { baseName }, { isOrgLead }] = await Promise.all([import('../config.ts'), import('../usage/attribution.ts'), import('../freeze/freeze.ts')])
+  const config = loadConfig()
+  if (config === null) return 'the configuration of the team cannot be read'
+  const name = baseName(caller)
+  const isKnown = name === config.techlead || config.members.includes(name) || isOrgLead(caller, config)
+  return isKnown ? null : `${JSON.stringify(caller)} is not the lead, a member or an org lead of the team`
+}
 
 /** The team is read from the arguments here, before the environment is made from it. */
 function withTeam(config: FixedConfig, command: Command, args: readonly string[], deps: ServiceDeps): Prepared {
@@ -119,8 +138,16 @@ export async function runCommand({ config, command, teams }: Ready, given: Given
   const parsed = parseArguments(shapeOf(command), given.args)
   if ('problem' in parsed) return { status: 2, lines: [`scrum-service: ${parsed.problem}`] }
   const read = command.input === undefined ? { input: undefined } : await readInput(given.input, command.input)
-  if ('problem' in read) return { status: 2, lines: [`scrum-service: ${read.problem}`] }
+  // 2 says that nothing was run. A caller that was cut off while it wrote is not told so.
+  if ('problem' in read) return { status: read.isCut === true ? 1 : 2, lines: [`scrum-service: ${read.problem}`] }
   try {
+    if (command.caller === true) {
+      const caller = parsed.flags.caller ?? ''
+      const problem = await nameProblem(caller)
+      if (problem !== null) return { status: 2, lines: [`scrum-service: ${problem}`] }
+      // What the harness takes for the name of the session that runs it. It is never empty here, which would stand for a person at a terminal.
+      process.env.SCRUM_NAME = caller
+    }
     return await command.run({ config, programDir: given.programDir, ...parsed, input: read.input, teams })
   } catch {
     return { status: 1, lines: ['scrum-service: the command failed'] }

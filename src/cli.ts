@@ -82,7 +82,8 @@ import { tellUpperLead } from './team/lead-wait.ts'
 import { aggregateMembers } from './team/state.ts'
 import { localMachine } from './tickets/start.ts'
 import { autoMove } from './members/move.ts'
-import { buildJudgePorts, buildPorts, buildScheduler, buildTimelineSender, buildWorkerKeys, checkBoardModule, settingsTargets } from './wiring.ts'
+import { buildJudgePorts, buildPorts, buildScheduler, buildServiceEntry, buildTimelineSender, buildWorkerKeys, checkBoardModule, settingsTargets } from './wiring.ts'
+import { forwarded } from './view/forward.ts'
 import { runRuntime } from './agency-runtime/handle.ts'
 import { metricsCommand } from './metrics/command.ts'
 import { forecastCommand } from './forecast/command.ts'
@@ -522,14 +523,33 @@ async function main(argv: readonly string[]): Promise<number> {
   }
 }
 
+/**
+ * A command that the service account carries out is sent on, and nothing else is done here: that account reads the state and writes the copy. Null where this
+ * process carries the command out itself.
+ */
+function sentOn([command = 'help', ...rest]: readonly string[]): number | null {
+  if (asksForHelp(rest)) return null
+  const { positional, flags } = parseFlags(rest)
+  const p = paths()
+  const said = forwarded(command, positional, flags, { marker: p.viewMarker, stateDir: p.dir, uid: process.getuid?.() ?? -1, name: process.env.SCRUM_NAME, entryOf: buildServiceEntry })
+  if (said === null) return null
+  process.stdout.write(said.out)
+  process.stderr.write(said.err)
+  return said.status
+}
+
 const argv = process.argv.slice(2)
-try {
-  process.exitCode = await main(argv).catch((error: unknown) => {
-    if (!(error instanceof UnreadableState)) throw error
-    process.stderr.write(`scrum: ${error.message}\n`)
-    return 1
-  })
-} finally {
-  // After a command, also one that failed, the copy another account judges from is written again, for a team that has one.
-  if (!LEAVES_THE_COPY.has(argv[0] ?? 'help')) publishAfter(paths(), buildPorts, new Date())
+const sent = sentOn(argv)
+if (sent !== null) process.exitCode = sent
+else {
+  try {
+    process.exitCode = await main(argv).catch((error: unknown) => {
+      if (!(error instanceof UnreadableState)) throw error
+      process.stderr.write(`scrum: ${error.message}\n`)
+      return 1
+    })
+  } finally {
+    // After a command, also one that failed, the copy another account judges from is written again, for a team that has one.
+    if (!LEAVES_THE_COPY.has(argv[0] ?? 'help')) publishAfter(paths(), buildPorts, new Date())
+  }
 }

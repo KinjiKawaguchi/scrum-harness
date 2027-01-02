@@ -31,6 +31,39 @@ describe('the arguments of a command', () => {
   })
 })
 
+describe('the arguments of a command that has more flags than it needs', () => {
+  const shape = { args: [/[a-z]+/], optional: { for: /\d+h/, until: /\d{4}/ }, switches: ['off'] }
+
+  it('take a flag that may be left out, and one with no value', () => {
+    assert.deepEqual(parseArguments(shape, ['app']), { args: ['app'], flags: {} })
+    assert.deepEqual(parseArguments(shape, ['--off', 'app', '--until', '2027']), { args: ['app'], flags: { off: '', until: '2027' } })
+  })
+
+  it('are refused when such a flag is given twice, is unknown, has no value or another shape, or a flag with no value is given one', () => {
+    const refused = [['app', '--off', '--off'], ['app', '--for', '2h', '--for', '2h'], ['app', '--all'], ['app', '--for'], ['app', '--for', '2d'], ['app', '--off', 'yes']]
+    for (const given of refused) assert.ok('problem' in parseArguments(shape, given), JSON.stringify(given))
+  })
+})
+
+describe('the input of a command that states its keys', () => {
+  const read = (text: string) => readInput(Readable.from([text]), { maxBytes: 100, timeoutMs: 200, keys: ['reason'] })
+
+  it('is an object of texts under those keys alone', async () => {
+    assert.deepEqual(await read('{"reason":"waits"}'), { input: { reason: 'waits' } })
+    assert.deepEqual(await read('{}'), { input: {} })
+    for (const text of ['{"reason":"waits","by":"bob"}', '{"from":"bob"}', '{"reason":1}', '["waits"]', '"waits"', 'null']) assert.ok('problem' in (await read(text)), text)
+  })
+
+  it('says that it was cut off, where it did not come to its end', async () => {
+    const open = new PassThrough()
+    open.write('{')
+    const cut = await readInput(open, LIMIT)
+    assert.ok('problem' in cut && cut.isCut === true)
+    const whole = await readInput(Readable.from(['{']), LIMIT)
+    assert.ok('problem' in whole && whole.isCut === undefined)
+  })
+})
+
 describe('the input of a command', () => {
   const read = (...chunks: readonly (Buffer | string)[]) => readInput(Readable.from(chunks), LIMIT)
 
@@ -64,6 +97,16 @@ describe('running a command of the list', () => {
     assert.equal((await ran(never, [], 'not json')).status, 2)
   })
 
+  it('answers 2 for input that it refuses, and 1 for input that was cut off', async () => {
+    const never: Command = { teamsOf: 'none', input: LIMIT, run: () => assert.fail('it must not run') }
+    const prepared = prepare('fake', depsOf(), new Map([['fake', never]]))
+    assert.ok('command' in prepared)
+    const open = new PassThrough()
+    open.write('{')
+    assert.equal((await runCommand(prepared, { programDir: '/lib/one', args: [], input: open })).status, 1)
+    assert.equal((await ran(never, [], '{')).status, 2)
+  })
+
   it('reads no input for a command that takes none', async () => {
     assert.deepEqual(await ran({ teamsOf: 'none', run: ({ input }) => ({ status: 0, lines: [String(input)] }) }, [], 'not json'), { status: 0, lines: ['undefined'] })
   })
@@ -73,8 +116,8 @@ describe('running a command of the list', () => {
     assert.deepEqual(await ran(fails), { status: 1, lines: ['scrum-service: the command failed'] })
   })
 
-  it('has `check`, `acks` and `publish` in the list', () => {
-    assert.deepEqual([...COMMANDS.keys()], ['check', 'acks', 'publish'])
+  it('has `check`, `acks`, `ack` and `publish` in the list', () => {
+    assert.deepEqual([...COMMANDS.keys()], ['check', 'acks', 'ack', 'publish'])
   })
 })
 

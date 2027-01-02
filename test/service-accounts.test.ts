@@ -30,8 +30,9 @@ describe('the entry point of the service account, with two real accounts', { ski
   const asService = (args: readonly string[]): SpawnSyncReturns<string> => run('sudo', ['-n', '-u', service, ...args])
   /** What the session account gets from `sudo -u <service account>`, which the sudo rule alone allows it. */
   const asSession = (args: readonly string[], cwd = '/'): SpawnSyncReturns<string> => run('sudo', ['-n', '-u', session, 'sudo', '-n', '-u', service, ...args], cwd)
-  const isRefused = (done: SpawnSyncReturns<string>, why: RegExp): void => {
-    assert.equal(done.status, 1, done.stdout)
+  /** The entry point ends with 2 for what it refused; its shell script, which refuses before node starts, ends with 1. */
+  const isRefused = (done: SpawnSyncReturns<string>, why: RegExp, status = 2): void => {
+    assert.equal(done.status, status, done.stdout)
     assert.match(done.stderr, why)
   }
   const CHECKED = /^ok: [^\n]+\ncommit: [0-9a-f]{40}\ncompile cache: there\nenvironment: HOME PATH\nenvironment of a child: HOME PATH\nteam loom: ok\ncopies: not switched on \(there is no view\.json\)\n$/
@@ -106,7 +107,7 @@ describe('the entry point of the service account, with two real accounts', { ski
   })
 
   it('hands the command and what it starts nothing of the caller\'s environment', () => {
-    const set = ['LD_PRELOAD=/nowhere.so', 'LD_LIBRARY_PATH=/nowhere', 'BASH_ENV=/nowhere', 'ENV=/nowhere', 'BASH_FUNC_cd%%=() { echo from-function; }', 'PATH=/nowhere', 'HOME=/nowhere', 'NODE_OPTIONS=--require=/nowhere', 'NODE_PATH=/nowhere', 'SCRUM_STATE_DIR=/nowhere', 'SCRUM_NAME=someone', 'CLAUDE_CONFIG_DIR=/nowhere']
+    const set = ['LD_PRELOAD=/nowhere.so', 'LD_LIBRARY_PATH=/nowhere', 'BASH_ENV=/nowhere', 'ENV=/nowhere', 'BASH_FUNC_cd%%=() { echo from-function; }', 'PATH=/nowhere', 'HOME=/nowhere', 'NODE_OPTIONS=--require=/nowhere', 'NODE_PATH=/nowhere', 'SCRUM_STATE_DIR=/nowhere', 'SCRUM_NAME=someone', 'CLAUDE_CONFIG_DIR=/nowhere', 'GH_TOKEN=nothing', 'GH_HOST=nowhere', 'GH_CONFIG_DIR=/nowhere', 'GH_PATH=/nowhere', 'GIT_DIR=/nowhere', 'GIT_EXEC_PATH=/nowhere', 'GIT_CONFIG_GLOBAL=/nowhere', 'GIT_SSH_COMMAND=false']
     const done = run('sudo', ['-n', '-u', session, '/usr/bin/env', ...set, '/usr/bin/sudo', '-n', '-u', service, ENTRY, 'check'])
     assert.equal(done.status, 0, done.stderr)
     assert.match(done.stdout, CHECKED)
@@ -115,12 +116,24 @@ describe('the entry point of the service account, with two real accounts', { ski
   it('refuses, or runs without, a limit on the size of a file that the caller set', (t) => {
     const done = run('sudo', ['-n', '-u', session, '/bin/sh', '-c', `ulimit -f 100; exec sudo -n -u ${service} ${ENTRY} check`])
     t.diagnostic(done.status === 0 ? 'sudo lifted the limit' : 'sudo kept the limit, and the entry point refused it')
-    if (done.status !== 0) isRefused(done, /size of a file is limited/)
+    if (done.status !== 0) isRefused(done, /size of a file is limited/, 1)
   })
 
   it('is started by a sudo that closes the files the caller holds open', () => {
     const held = run('/bin/sh', ['-c', `exec 7</dev/null; exec sudo -n -u ${service} /bin/sh -c 'test -e /proc/self/fd/7 && echo open || echo closed'`])
     assert.equal(held.stdout, 'closed\n', held.stderr)
+  })
+
+  it('is ended by a signal that the session account sends to the sudo it started, as one is sent to a call that ran out of time', () => {
+    // The input is left open, so that the command would wait out the 5 seconds it gives its input if the signal did not arrive.
+    const script = `const started = Date.now()
+const call = require('node:child_process').spawn('/usr/bin/sudo', ['-n', '-u', '${service}', '${ENTRY}', 'ack', 'B-BLOCK-STALE', 'app#9', '--for', '2h', '--team', 'loom', '--caller', 'TechLead'], { stdio: ['pipe', 'ignore', 'inherit'] })
+setTimeout(() => call.kill('SIGTERM'), 1500)
+call.on('exit', () => { console.log(Date.now() - started); process.exit(0) })`
+    const done = run('sudo', ['-n', '-u', session, `${PROGRAMS}/current/node`, '-e', script])
+    assert.equal(done.status, 0, failureOf(done))
+    const took = Number(done.stdout)
+    assert.ok(took >= 1500 && took < 4500, `${done.stdout}${done.stderr}`)
   })
 
   it('refuses once another account could open the folder of the states or the state folder of the team', () => {
@@ -403,6 +416,25 @@ describe('the entry point of the service account, with two real accounts', { ski
       assert.equal(checked.status, 0, checked.stderr)
       assert.match(checked.stdout, /^copies: ok$/m)
       assert.doesNotMatch(checked.stdout, /^copies: (?!ok$)/m, 'nothing else is said of them')
+
+      // A command that records goes from the session account to the placed program, which writes what that account cannot even read.
+      const recorded = (): string => sudo('cat', `${STATE}/acks.json`)
+      const ackAs = (subject: string, ...name: string[]) =>
+        run('sudo', ['-n', '-u', session, 'env', `SCRUM_STATE_DIR=${STATE}`, `PATH=${PROGRAMS}/current:/usr/bin:/bin`, ...name, `${PROGRAMS}/current/bin/scrum`, 'ack', 'B-BLOCK-STALE', subject, '--for', '2h', '--reason', `asked for ${subject}`])
+      const sent = ackAs('app#2', 'SCRUM_NAME=TechLead')
+      assert.equal(sent.status, 0, failureOf(sent))
+      assert.match(sent.stdout, /^Acknowledged: B-BLOCK-STALE app#2 /)
+      assert.match(recorded(), /asked for app#2/)
+      for (const [subject, name, why] of [['app#3', [], /SCRUM_NAME/], ['app#4', ['SCRUM_NAME=Nobody'], /is not the lead, a member or an org lead/]] as const) {
+        const refused = ackAs(subject, ...name)
+        assert.notEqual(refused.status, 0, subject)
+        assert.match(refused.stderr, why)
+        assert.doesNotMatch(recorded(), new RegExp(`asked for ${subject}`))
+      }
+      // What only reads takes no name.
+      const listed = run('sudo', ['-n', '-u', session, 'env', `SCRUM_STATE_DIR=${STATE}`, `PATH=${PROGRAMS}/current:/usr/bin:/bin`, `${PROGRAMS}/current/bin/scrum`, 'acks'])
+      assert.equal(listed.status, 0, failureOf(listed))
+      assert.match(listed.stdout, /^B-BLOCK-STALE app#2 until [^\n]+: asked for app#2$/m)
     } finally {
       sudo('rm', '-f', shellRoots, marker, teamConfig)
     }
