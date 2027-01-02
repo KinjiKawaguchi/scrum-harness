@@ -3,8 +3,9 @@
 # that `sudo` names the caller by. The folder it is in is placed by scripts/place-service-entry.sh, with a link to node beside `bin` and `src`.
 set -eu
 unset CDPATH
-# What the caller set for the files it makes does not decide who reads the files made here.
+# What the caller set for the files it makes does not decide who reads the files made here, nor does its limit on a file's size cut what is written.
 umask 077
+[ "$(ulimit -f)" = unlimited ] || { echo 'scrum-service: refused: the size of a file is limited for this call' >&2; exit 1; }
 dir=$(cd -P -- "${0%/*}/.." && pwd)
 # The folder of the caller may be one this account cannot enter, and nothing here is read relative to it.
 cd /

@@ -1,0 +1,158 @@
+import { describe, it } from 'node:test'
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { chmodSync, copyFileSync, cpSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { PassThrough, Readable } from 'node:stream'
+import { pathToFileURL } from 'node:url'
+import { parseArguments, readInput } from '../src/service/command-line.ts'
+import { COMMANDS, type Command } from '../src/service/commands.ts'
+import { prepare, runCommand, type ServiceDeps } from '../src/service/entry.ts'
+import { CONFIG, depsOf, factsOf, file, folder, link, LINKS, NAMED } from './service-fixture.ts'
+
+const ROOT_OF_REPOSITORY = join(import.meta.dirname, '..')
+const LIMIT = { maxBytes: 20, timeoutMs: 200 }
+
+describe('the arguments of a command', () => {
+  const shape = { args: [/[a-z]+/], flags: { for: /\d+h/ } }
+
+  it('are taken when each is there once and has the shape of the command', () => {
+    assert.deepEqual(parseArguments(shape, ['app', '--for', '2h']), { args: ['app'], flags: { for: '2h' } })
+    assert.deepEqual(parseArguments(shape, ['--for', '2h', 'app']), { args: ['app'], flags: { for: '2h' } })
+    assert.deepEqual(parseArguments({}, []), { args: [], flags: {} })
+  })
+
+  it('are refused when one is missing, more, unknown, given twice, or of another shape', () => {
+    const refused = [[], ['app'], ['--for', '2h'], ['app', 'more', '--for', '2h'], ['app', '--for'], ['app', '--for', '2h', '--for', '3h'], ['app', '--until', '2h'], ['app', '--constructor', 'x'], ['app1', '--for', '2h'], ['app', '--for', '2h '], ['app\n', '--for', '2h'], ['a'.repeat(501), '--for', '2h']]
+    for (const given of refused) assert.ok('problem' in parseArguments(shape, given), JSON.stringify(given))
+    assert.ok('problem' in parseArguments({}, ['x']))
+    assert.ok('problem' in parseArguments({ args: [/.*/] }, ['a\u0007']))
+  })
+})
+
+describe('the input of a command', () => {
+  const read = (...chunks: readonly (Buffer | string)[]) => readInput(Readable.from(chunks), LIMIT)
+
+  it('is the JSON value of standard input', async () => {
+    assert.deepEqual(await read('{"a":', Buffer.from('1}')), { input: { a: 1 } })
+  })
+
+  it('is refused when it is too large, not JSON, not UTF-8, or does not end in time', async () => {
+    for (const chunks of [[`"${'x'.repeat(20)}"`], ['{'], [''], [Buffer.from([0x22, 0xff, 0x22])]] as const) assert.ok('problem' in (await read(...chunks)), String(chunks))
+    const open = new PassThrough()
+    open.write('1')
+    assert.ok('problem' in (await readInput(open, LIMIT)))
+  })
+})
+
+describe('running a command of the list', () => {
+  const ran = async (command: Command, args: readonly string[] = [], input = '') => {
+    const prepared = prepare('fake', depsOf(), new Map([['fake', command]]))
+    assert.ok('command' in prepared)
+    return runCommand(prepared, { programDir: '/lib/one', args, input: Readable.from([input]) })
+  }
+  const echo: Command = { args: [/\w+/], input: LIMIT, run: ({ args, input }) => ({ status: 0, lines: [JSON.stringify([args, input])] }) }
+
+  it('hands the command what the caller gave, once it is acceptable', async () => {
+    assert.deepEqual(await ran(echo, ['one'], '{"a":1}'), { status: 0, lines: ['[["one"],{"a":1}]'] })
+  })
+
+  it('does not run it for arguments or input that are not', async () => {
+    const never: Command = { input: LIMIT, run: () => assert.fail('it must not run') }
+    assert.equal((await ran(never, ['more'], '1')).status, 2)
+    assert.equal((await ran(never, [], 'not json')).status, 2)
+  })
+
+  it('reads no input for a command that takes none', async () => {
+    assert.deepEqual(await ran({ run: ({ input }) => ({ status: 0, lines: [String(input)] }) }, [], 'not json'), { status: 0, lines: ['undefined'] })
+  })
+
+  it('says nothing of what an exception says', async () => {
+    const fails: Command = { run: () => Promise.reject(new Error('the content of a file')) }
+    assert.deepEqual(await ran(fails), { status: 1, lines: ['scrum-service: the command failed'] })
+  })
+
+  it('has `check` and `acks` in the list', () => {
+    assert.deepEqual([...COMMANDS.keys()], ['check', 'acks'])
+  })
+})
+
+describe('the folders the service account relies on', () => {
+  const refusalOf = (change: Partial<ServiceDeps>): string => {
+    const prepared = prepare('check', depsOf(change))
+    return 'refusal' in prepared ? prepared.refusal : ''
+  }
+
+  it('refuses a state folder that another account can open, or that is not the service account\'s own folder', () => {
+    for (const state of [folder(0o750, 900), folder(0o701, 900), folder(0o700), folder(0o700, 501), file(0o600, 900), link()])
+      assert.notEqual(refusalOf({ facts: factsOf({ ...NAMED, '/srv/state': state }, { ...LINKS, '/srv/state': '/opt' }) }), '', JSON.stringify(state))
+    assert.match(refusalOf({ facts: factsOf({ ...NAMED, '/srv': folder(0o755, 501) }, LINKS) }), /\/srv/)
+    assert.equal(refusalOf({ facts: factsOf({ ...NAMED, '/srv': folder(0o700, 900) }, LINKS) }), '')
+  })
+
+  it('refuses a search path with a folder that another account than root can change, or that is not there', () => {
+    assert.match(refusalOf({ facts: factsOf({ ...NAMED, '/usr/bin': folder(0o775) }, LINKS) }), /\/usr\/bin/)
+    assert.match(refusalOf({ facts: factsOf({ ...NAMED, '/bin': folder(0o755, 900) }, LINKS) }), /\/bin/)
+    assert.match(refusalOf({ readText: () => JSON.stringify({ ...CONFIG, path: '/usr/bin:/nowhere' }) }), /nowhere does not exist/)
+  })
+})
+
+describe('bin/scrum-service', () => {
+  it('runs nothing for a caller that limits the size of a file', () => {
+    const placed = mkdtempSync(join(tmpdir(), 'scrum-service-limit-'))
+    mkdirSync(join(placed, 'bin'))
+    mkdirSync(join(placed, 'src', 'service'), { recursive: true })
+    copyFileSync(join(ROOT_OF_REPOSITORY, 'bin', 'scrum-service'), join(placed, 'bin', 'scrum-service'))
+    chmodSync(join(placed, 'bin', 'scrum-service'), 0o755)
+    symlinkSync(process.execPath, join(placed, 'node'))
+    writeFileSync(join(placed, 'src', 'service', 'main.ts'), 'process.stdout.write("ran\\n")\n')
+    const limited = spawnSync('/bin/sh', ['-c', 'ulimit -f 100; exec "$0" check', join(placed, 'bin', 'scrum-service')], { encoding: 'utf8' })
+    assert.equal(limited.status, 1, limited.stdout)
+    assert.match(limited.stderr, /size of a file is limited/)
+    assert.equal(limited.stdout, '')
+    assert.equal(spawnSync(join(placed, 'bin', 'scrum-service'), ['check'], { encoding: 'utf8' }).stdout, 'ran\n')
+  })
+})
+
+describe('what the entry point loads before it has its environment', () => {
+  it('is its own folder alone: a command loads the harness when it runs', () => {
+    const work = mkdtempSync(join(tmpdir(), 'scrum-service-loaded-'))
+    const recorder = join(work, 'record.mjs')
+    writeFileSync(recorder, "import { registerHooks } from 'node:module'\nconst seen = []\nregisterHooks({ resolve: (specifier, context, next) => { const found = next(specifier, context); seen.push(found.url); return found } })\nprocess.on('exit', () => process.stdout.write(JSON.stringify(seen)))\n")
+    const source = join(ROOT_OF_REPOSITORY, 'src', 'service')
+    const run = spawnSync(process.execPath, ['--no-warnings', '--import', recorder, join(source, 'main.ts'), 'nothing'], { encoding: 'utf8' })
+    assert.match(run.stderr, /unknown command/)
+    const files = (JSON.parse(run.stdout) as string[]).filter((url) => url.startsWith('file:'))
+    assert.ok(files.some((url) => url.endsWith('/src/service/commands.ts')), run.stdout)
+    assert.deepEqual(files.filter((url) => !url.startsWith(pathToFileURL(`${source}/`).href)), [])
+  })
+})
+
+describe('the program that is placed', () => {
+  it('holds every module that `acks` loads', () => {
+    const placed = mkdtempSync(join(tmpdir(), 'scrum-service-placed-'))
+    for (const name of ['bin', 'src', 'package.json']) cpSync(join(ROOT_OF_REPOSITORY, name), join(placed, name), { recursive: true })
+    writeFileSync(join(placed, 'acks.json'), JSON.stringify([{ rule: 'B-BLOCK-STALE', subject: 'app#1', until: '2099-01-01T00:00:00.000Z', reason: 'made for the test', at: '2026-01-01T00:00:00.000Z' }]))
+    const load = "const { COMMANDS } = await import('./src/service/commands.ts'); const done = await COMMANDS.get('acks').run({}); process.stdout.write(done.lines.join())"
+    const run = spawnSync(process.execPath, ['--no-warnings', '--input-type=module', '-e', load], { cwd: placed, env: { HOME: placed, SCRUM_STATE_DIR: placed }, encoding: 'utf8' })
+    assert.equal(run.stdout, 'B-BLOCK-STALE app#1 until 2099-01-01T00:00:00.000Z: made for the test', run.stderr)
+  })
+})
+
+describe('scripts/service-sudoers.sh', () => {
+  const printed = (...args: readonly string[]) => spawnSync('sh', [join(ROOT_OF_REPOSITORY, 'scripts', 'service-sudoers.sh'), ...args], { encoding: 'utf8' })
+  const ENTRY = '/usr/local/libexec/scrum-harness/current/bin/scrum-service'
+
+  it('prints the rule for the entry point alone, without a password and without the environment', () => {
+    assert.equal(printed('alice', 'svc').stdout, `Defaults!${ENTRY} env_reset, !setenv\nalice ALL=(svc) NOPASSWD:NOSETENV: ${ENTRY}\n`)
+  })
+
+  it('prints nothing for a name that is not an account\'s', () => {
+    for (const args of [[], ['alice'], ['alice', 'svc', 'more'], ['root', 'svc'], ['alice', 'root'], ['alice', 'alice'], ['ALL', 'svc'], ['alice', 'svc) ALL'], ['a\nb', 'svc'], ['%wheel', 'svc']]) {
+      const done = printed(...args)
+      assert.equal(done.status, 2, JSON.stringify(args))
+      assert.equal(done.stdout, '')
+    }
+  })
+})

@@ -4,28 +4,13 @@ import { spawnSync } from 'node:child_process'
 import { copyFileSync, chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
-import { prepare, replaceEnvironment, type ServiceDeps } from '../src/service/entry.ts'
-import { environmentOf, parseFixedConfig, type FixedConfig } from '../src/service/fixed-config.ts'
-import { pathProblem, treeProblem, type Entry, type FileFacts } from '../src/service/ownership.ts'
+import { Readable } from 'node:stream'
+import { prepare, replaceEnvironment, runCommand, type ServiceDeps } from '../src/service/entry.ts'
+import { environmentOf, parseFixedConfig } from '../src/service/fixed-config.ts'
+import { pathProblem, treeProblem, type FileFacts } from '../src/service/ownership.ts'
+import { CONFIG, depsOf, factsOf, file, folder, link, LINKS, NAMED } from './service-fixture.ts'
 
 const ROOT_OF_REPOSITORY = join(import.meta.dirname, '..')
-const CONFIG: FixedConfig = { serviceUser: 'svc', sessionUser: 'alice', node: '/opt/node/bin/node', path: '/usr/bin:/bin', serviceHome: '/home/svc', stateDir: '/srv/state' }
-
-const folder = (mode = 0o755, uid = 0): Entry => ({ uid, mode, kind: 'folder' })
-const file = (mode = 0o644, uid = 0): Entry => ({ uid, mode, kind: 'file' })
-const link = (uid = 0): Entry => ({ uid, mode: 0o777, kind: 'link' })
-
-/** A file system in memory: every folder above a named path is root's unless it is named itself. */
-function factsOf(named: Readonly<Record<string, Entry>>, links: Readonly<Record<string, string>> = {}): FileFacts {
-  const above = Object.keys(named).flatMap((path) => path.split('/').slice(1, -1).map((_part, at, parts) => `/${parts.slice(0, at + 1).join('/')}`))
-  const all: Readonly<Record<string, Entry>> = { '/': folder(), ...Object.fromEntries(above.map((path) => [path, folder()])), ...named }
-  return {
-    entry: (path) => all[path] ?? null,
-    linkTarget: (path) => links[path] ?? '',
-    names: (parent) => Object.keys(all).flatMap((path) => (path.startsWith(`${parent}/`) && !path.slice(parent.length + 1).includes('/') ? [path.slice(parent.length + 1)] : [])),
-  }
-}
-
 describe('the fixed configuration of the service account', () => {
   const parse = (change: Readonly<Record<string, unknown>>) => parseFixedConfig(JSON.stringify({ ...CONFIG, ...change }))
 
@@ -81,27 +66,19 @@ describe('what root alone can change', () => {
 })
 
 describe('preparing a command of the service account', () => {
-  const named = { '/etc/fixed.json': file(), '/lib/one/node': link(), '/lib/one/src/main.ts': file(), '/opt/node/bin/node': file(0o755) }
-  const deps = (change: Partial<ServiceDeps> = {}): ServiceDeps => ({
-    configPath: '/etc/fixed.json',
-    programDir: '/lib/one',
-    readText: () => JSON.stringify(CONFIG),
-    facts: factsOf(named, { '/lib/one/node': '/opt/node/bin/node' }),
-    accountUid: (name) => ({ svc: 900, alice: 501 })[name] ?? null,
-    uid: 900,
-    callerUid: '501',
-    ...change,
-  })
   const refusalOf = (change: Partial<ServiceDeps>, name = 'check'): string => {
-    const prepared = prepare(name, deps(change))
+    const prepared = prepare(name, depsOf(change))
     return 'refusal' in prepared ? prepared.refusal : ''
   }
 
-  it('runs `check` for the session account as the service account', () => {
-    const prepared = prepare('check', deps())
+  it('runs `check` for the session account as the service account', async () => {
+    const prepared = prepare('check', depsOf())
     assert.ok('command' in prepared)
-    assert.equal(prepared.command(prepared.config, []).status, 0)
-    assert.equal(prepared.command(prepared.config, ['more']).status, 2)
+    const given = (args: readonly string[]) => ({ programDir: '/lib/abc', args, input: Readable.from([]) })
+    const done = await runCommand(prepared, given([]))
+    assert.equal(done.status, 0)
+    assert.match(done.lines.join('\n'), /^ok: alice may call, svc runs,[^\n]*\ncommit: abc\nenvironment: [^\n]*PATH[^\n]*\nenvironment of a child: [^\n]*PATH/)
+    assert.equal((await runCommand(prepared, given(['more']))).status, 2)
   })
 
   it('refuses a command that is not in the list', () => {
@@ -114,9 +91,9 @@ describe('preparing a command of the service account', () => {
     assert.match(refusalOf({ uid: 501 }), /service account/)
     for (const callerUid of [undefined, '', '502', '501x']) assert.match(refusalOf({ callerUid }), /session account/)
     assert.match(refusalOf({ readText: () => null }), /no configuration/)
-    assert.match(refusalOf({ facts: factsOf({ ...named, '/etc/fixed.json': file(0o666) }, { '/lib/one/node': '/opt/node/bin/node' }) }), /fixed\.json/)
-    assert.match(refusalOf({ facts: factsOf({ ...named, '/lib/one/src/main.ts': file(0o644, 501) }, { '/lib/one/node': '/opt/node/bin/node' }) }), /main\.ts/)
-    assert.match(refusalOf({ facts: factsOf(named, { '/lib/one/node': '/tmp/node' }) }), /node of the program/)
+    assert.match(refusalOf({ facts: factsOf({ ...NAMED, '/etc/fixed.json': file(0o666) }, LINKS) }), /fixed\.json/)
+    assert.match(refusalOf({ facts: factsOf({ ...NAMED, '/lib/one/src/main.ts': file(0o644, 501) }, LINKS) }), /main\.ts/)
+    assert.match(refusalOf({ facts: factsOf(NAMED, { '/lib/one/node': '/tmp/node' }) }), /node of the program/)
   })
 })
 
@@ -156,6 +133,6 @@ describe('what is in use', () => {
   it('does not load the service account\'s entry point', () => {
     const source = join(ROOT_OF_REPOSITORY, 'src')
     const outside = [...sourceFiles(source).filter((path) => !relative(source, path).startsWith('service/')), join(ROOT_OF_REPOSITORY, 'bin', 'scrum')]
-    assert.deepEqual(outside.filter((path) => /service\/(entry|main|fixed-config|ownership)\.ts|scrum-service/.test(readFileSync(path, 'utf8'))), [])
+    assert.deepEqual(outside.filter((path) => /service\/(entry|main|fixed-config|ownership|commands|command-line)\.ts|scrum-service/.test(readFileSync(path, 'utf8'))), [])
   })
 })
