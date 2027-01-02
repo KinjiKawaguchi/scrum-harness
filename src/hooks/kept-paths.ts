@@ -111,10 +111,10 @@ export function reassignedIn(commands: readonly SimpleCommand[]): ReadonlySet<st
  * Whether a word names the configuration or something in the message store. After a `cd` into somewhere, a relative word is that place's. A variable that the line sets may still hold
  * what it did before (`HOME=x a; b ~/c`), so it is read with that too. `isNoPattern` is for a word that no shell expands and no program takes for a pattern of names.
  */
-export function isProtectedWord(word: string, p: Paths, cwd: string | null = null, refusesUnknownTargets = false, reassigned: ReadonlySet<string> = NONE, isNoPattern = false): boolean {
-  if (reassigned.size > 0 && isProtectedWord(word, p, cwd, false, NONE, isNoPattern)) return true
+export function isProtectedWord(word: string, p: Paths, cwd: string | null = null, reassigned: ReadonlySet<string> = NONE, isNoPattern = false): boolean {
+  if (reassigned.size > 0 && isProtectedWord(word, p, cwd, NONE, isNoPattern)) return true
   const path = expanded(word.replace(/^of=/, ''), p, cwd, reassigned)
-  if (path.includes('$')) return namesProtected(path) || refusesUnknownTargets || pathsWritten(path).some((one) => isProtectedPath(one, p, cwd, isNoPattern))
+  if (path.includes('$')) return namesProtected(path) || pathsWritten(path).some((one) => isProtectedPath(one, p, cwd, isNoPattern))
   return isProtectedPath(path, p, cwd, isNoPattern)
 }
 

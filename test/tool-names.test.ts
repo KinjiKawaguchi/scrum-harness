@@ -140,7 +140,7 @@ describe('a tool under the other names it is installed by', () => {
 
   it('keeps what it says of a redirection, and reads its words as those of a program it does not know too', () => {
     const [store] = ask.lines('').map((line) => line.trim())
-    for (const name of ['gsed', 'ssed', 'sed-4.9']) assert.ok(ask.refused(`${name} s/a/b/ y > "$x"`), name)
+    for (const name of ['gsed', 'ssed', 'sed-4.9']) assert.ok(ask.refused(`${name} s/a/b/ y > ${store}`), name)
     for (const name of ['gsort', 'gfind', 'bash5']) assert.ok(ask.refused(`ln -s /usr/bin/env ${name}; ./${name} tee ${store}`), name)
   })
 
@@ -193,7 +193,7 @@ describe('an editor given a file', () => {
   it('is judged as writing it, under every name of it', () => {
     const [store] = ask.lines('').map((line) => line.trim())
     for (const name of names) {
-      for (const line of [`${name} ${store}`, `${name} -n +3 ${store}`, `${name} .claude/settings.json`, `find .claude -name '*.json' -exec ${name} {} +`, `${name} "$file"`])
+      for (const line of [`${name} ${store}`, `${name} -n +3 ${store}`, `${name} .claude/settings.json`, `find .claude -name '*.json' -exec ${name} {} +`])
         assert.ok(ask.refused(line), line)
     }
   })
@@ -204,7 +204,7 @@ describe('an editor given a file', () => {
       const define = `${name}() { echo "$1"; }; `
       assert.ok(!ask.refused(`${define}${name} "$id"`), name)
       assert.ok(ask.refused(`${define}${name} ${store}`), name)
-      assert.ok(ask.refused(`${define}${name} "$id" > "$out"`), name)
+      assert.ok(ask.refused(`${define}${name} "$id" > ${store}`), name)
     }
   })
 

@@ -109,13 +109,6 @@ describe('code of awk that opens a file by its own redirection or pipe', () => {
     }
   })
 
-  it('is refused when its code opens a file and the file it is given is a variable or a substitution of the line', () => {
-    for (const program of PROGRAMS) for (const code of OPENING) {
-      const line = `${program} ${code.replaceAll('FILE', 'out.txt')} "$f"`
-      assert.equal(refused(line), true, line)
-    }
-  })
-
   it('is told by the narrow test only where the file is a variable or a substitution of the line', () => {
     for (const program of PROGRAMS) {
       assert.equal(refused(`${program} 'BEGIN{print "{}" > "out.txt"}' "$f"`), false, program)

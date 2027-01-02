@@ -132,8 +132,9 @@ describe('a read with a here-string of its own takes what is there', () => {
     for (const line of ['read n <<< "$(cat held.txt || echo plain)"; mv "$n" other', 'for entry in $(cat held.txt || echo plain); do read n <<< "$entry"; echo a > "$n"; done']) assert.notEqual(reasonOf(`${held}${line}`, false), null, line)
   })
 
-  it('refuses a write or a move that an unknown variable decides', () => {
-    for (const line of ['read n <<< "$other"; echo a > "$n"', 'read n <<< "$other"; cd "$n"; cat made-up-keys/one']) assert.notEqual(reasonOf(line), null, line)
+  it('refuses a read of a key after a move that an unknown variable decides', () => {
+    const line = 'read n <<< "$other"; cd "$n"; cat made-up-keys/one'
+    assert.notEqual(reasonOf(line), null, line)
   })
 
   it('judges what the here-string holds, field by field', () => {

@@ -227,15 +227,16 @@ describe('the self-guard on the guard\'s own inputs and on the words that hide a
   })
 
   const on = (): Config => ({ ...baseConfig, runtime: parseRuntime({ talk: { enabled: true, rootKey: ed25519Signer().publicKey, owner: 'owner', org: 'acme', team: 'app' } }) }) as Config
-  const decide = (command: string, name = 'SWE1', tool = 'Bash', input: object | null = null, config: Config = on(), cwd: string | null = null) => {
+  const answer = (command: string, name: string, tool: string, input: object | null, config: Config, cwd: string | null) => {
     const p = paths(join(home, '.claude', 'scrum'))
     const deps: HookDeps = {
       p, config, now: new Date(), identity: { sessionId: `sid-${name}`, name, pid: null },
       ports: { actions: fakePorts().actions, code: fakePorts().code, sessions: fakePorts().sessions }, spawnRefresh: () => undefined, spawnMoveRefused: () => undefined, spawnCheckpoint: () => undefined,
     }
     const result = handleHook('PreToolUse', { session_id: 's', tool_name: tool, tool_input: input ?? { command }, ...(cwd === null ? {} : { cwd }) }, deps)
-    return (result.stdout as { hookSpecificOutput?: { permissionDecision?: string } } | undefined)?.hookSpecificOutput?.permissionDecision
+    return (result.stdout as { hookSpecificOutput?: { permissionDecision?: string; permissionDecisionReason?: string } } | undefined)?.hookSpecificOutput
   }
+  const decide = (command: string, name = 'SWE1', tool = 'Bash', input: object | null = null, config: Config = on(), cwd: string | null = null) => answer(command, name, tool, input, config, cwd)?.permissionDecision
   const state = (): string => join(home, '.claude', 'scrum')
 
   it('refuses a command line longer than a hook can read in its time, before any guard reads it, and says what to do', () => {
@@ -264,10 +265,10 @@ describe('the self-guard on the guard\'s own inputs and on the words that hide a
       assert.equal(decide(command), undefined, command)
   })
 
-  it('refuses a write to a protected file whose folder a variable stands for, and, while the owner\'s messages are on, a write whose target a variable decides', () => {
+  it('refuses a write to a protected file whose folder a variable stands for, and, while the owner\'s messages are on, a program above a guarded folder that takes a place the line does not show', () => {
     for (const command of ['d=~/.claude/scrum; echo x > $d/config.json', 'echo x > "$STATE/talk/inbox/x"', 'cp a ${base}/config.json', 'tee $(pwd)/cache/shell-patterns < a', 'mv a "$d/talk/messages/m"', 'rm -f $d/cache/shell-patterns'])
       assert.equal(decide(command), 'deny', command)
-    for (const command of ['echo x > $OUT', 'cp a "$DEST"', 'tee -a $LOG < a', 'mv a $b'])
+    for (const command of ['cp a "$DEST"', 'tee -a $LOG < a', 'mv a $b'])
       assert.equal(decide(command), 'deny', `talk on: ${command}`)
     for (const command of ['echo $d/config.json', 'echo x > ./out.txt', 'cp a b'])
       assert.equal(decide(command), undefined, command)
@@ -278,7 +279,7 @@ describe('the self-guard on the guard\'s own inputs and on the words that hide a
     }
   })
 
-  it('does not refuse a write to a path that a variable decides when the owner\'s messages are off, unless it names a protected file', () => {
+  it('refuses a write that names a protected file under a folder a variable stands for, also while the owner\'s messages are off', () => {
     const off = { ...baseConfig, mergeNotice: { logins: ['train'], ids: [], label: 'merge-ready' } } as Config
     assert.equal(decide('echo x > $OUT', 'SWE1', 'Bash', null, off), undefined)
     assert.equal(decide('echo x > $d/config.json', 'SWE1', 'Bash', null, off), 'deny')
@@ -292,15 +293,11 @@ describe('the self-guard on the guard\'s own inputs and on the words that hide a
       assert.equal(decide(command), undefined, command)
   })
 
-  it('resolves the variables the hook knows (HOME, TMPDIR, PWD, SCRUM_STATE_DIR) before it judges a write, and refuses one that another variable decides, for a ticket session as well', () => {
+  it('resolves the variables the hook knows (HOME, TMPDIR, PWD, SCRUM_STATE_DIR) before it judges a write', () => {
     for (const command of ['echo x > $TMPDIR/x', 'echo x > ${TMPDIR}/y', 'echo x > $PWD/x', 'cp a $HOME/x.txt'])
       assert.equal(decide(command), undefined, command)
-    for (const command of ['echo x > $HOME/.claude/scrum/config.json', 'echo x > $SCRUM_STATE_DIR/config.json', 'echo x > $a/$b'])
+    for (const command of ['echo x > $HOME/.claude/scrum/config.json', 'echo x > $SCRUM_STATE_DIR/config.json'])
       assert.equal(decide(command), 'deny', command)
-    const reason = (command: string, refuses: boolean): string | null => selfGuardReason({ tool_name: 'Bash', tool_input: { command } }, paths(state()), { isStoreGuarded: true, isRuntimeGuarded: true, keys: null, refusesUnknownTargets: refuses })
-    assert.match(reason('echo x > $a/$b', true) ?? '', /write the path out/)
-    assert.equal(reason('echo x > $a/$b', false), null)
-    assert.equal(reason('echo x > $TMPDIR/x', true), null)
   })
 
   it('does not trust a variable whose value the line may have changed, a working folder it cannot trace, or a path that names a protected file in any folder', () => {
@@ -325,8 +322,6 @@ describe('the self-guard on the guard\'s own inputs and on the words that hide a
     ]) assert.notEqual(guard(command, false), null, command)
     for (const command of ['HOME=/tmp ls', 'HOME=/tmp echo x > /tmp/y', ': > $TMPDIR/x', `cd "$(printf %s /tmp)"; : > out.txt`, 'cd /tmp; : > $PWD/out.txt', 'echo x > /var/tmp/app-x/notes.txt', ': > /var/tmp/app-x/config.json', `: > /var/tmp/app-x/config.json.bak`])
       assert.equal(guard(command, false), null, command)
-    for (const command of ['HOME=/tmp; : > $HOME/out.txt', 'unset HOME; : > $HOME/out.txt', 'HOME+=x; : > $HOME/out.txt', 'cd "$(pwd)"; : > $PWD/out.txt', 'export TMPDIR=/x; : > $TMPDIR/out.txt', 'SCRUM_STATE_DIR=/x; : > $SCRUM_STATE_DIR/out.txt'])
-      assert.notEqual(guard(command), null, command)
     assert.notEqual(guard(': > cache/shell-patterns', false), null)
     assert.equal(guard('cd /tmp; : > $PWD/out.txt'), null)
     assert.equal(guard('HOME=/tmp; : > $HOME/out.txt', false), null)
@@ -390,13 +385,14 @@ describe('the self-guard on the guard\'s own inputs and on the words that hide a
     ] as const) assert.equal(at(command, cwd), null, command)
   })
 
-  it('refuses a write to a path that a variable decides for a ticket session, through the hook', () => {
+  it('refuses a program above a guarded folder that takes a place the line does not show for a ticket session, and does not for a session with only the merge notices', () => {
     const ticket = parseConfig({ ...baseConfig, launch: { tmuxSession: 'team', defaults: { model: 'model-a' }, members: { TechLead: { dir: '/x' } }, ticket: { worktrees: '/w', repos: { 'example-org/app': '/r' }, agent: 'AppWorker', maxSessions: 4 } } }) as Config
-    const p = paths(state())
-    saveTicketSessions(p.ticketSessions, [{ name: 'app-42', ticket: { repo: 'app', number: 42 }, branch: 'ticket/app-42', base: 'main', worktree: '/w/app-42', startedAt: new Date().toISOString() }])
-    assert.equal(decide('echo x > $a/$b', 'app-42', 'Bash', null, ticket), 'deny')
-    assert.equal(decide('echo x > $TMPDIR/x', 'app-42', 'Bash', null, ticket), undefined)
-    assert.equal(decide('echo x > $a/$b', 'SWE1', 'Bash', null, { ...baseConfig, mergeNotice: { logins: ['train'], ids: [], label: 'merge-ready' } } as Config), undefined)
+    const notices = { ...baseConfig, mergeNotice: { logins: ['train'], ids: [], label: 'merge-ready' } } as Config
+    saveTicketSessions(paths(state()).ticketSessions, [{ name: 'app-42', ticket: { repo: 'app', number: 42 }, branch: 'ticket/app-42', base: 'main', worktree: '/w/app-42', startedAt: new Date().toISOString() }])
+    for (const command of ['cp a "$DEST"', 'tee -a $LOG < a']) {
+      assert.match(answer(command, 'app-42', 'Bash', null, ticket, home)?.permissionDecisionReason ?? '', /it names a place by/, command)
+      assert.equal(decide(command, 'SWE1', 'Bash', null, notices, home), undefined, command)
+    }
   })
 
   it('refuses to remove, move or link away the file of patterns, the folder it is in, the state directory, and the folders above it', () => {

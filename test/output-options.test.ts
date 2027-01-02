@@ -47,8 +47,6 @@ const READS = [
   'node --env-file=@ a.js', 'node --env-file @ a.js', 'node a.js --cpu-prof-name=@', 'node ./a.js @', 'node --test a.test.js --note=@', 'bun a.js --note=@', 'python3 -m json.tool @', 'python3 -m pytest -c @', 'python3 -m zipfile -l @', 'python3 -m zipfile -c out.zip @', 'python3 a.py -d @', 'python3 -m cProfile -s time a.py @',
   'NODE_EXTRA_CA_CERTS=@ node a.js', 'OUT=@; node a.js', 'python3 -mjson.tool @', 'node -- a.js --cpu-prof-name=@', 'node build --x=@', 'node --no-warnings a.js --x=@', 'node --no-warnings bin/a --x=@', ...['-e', '-p', '--eval', '--print'].map((option) => `node ${option} '"x @ y"'`), ...['-B', '-R'].map((option) => `php ${option} '"x @ y"'`), 'node --env_file=@ a.js', "ruby -rfileutils -e 'puts 1' @", "perl -MJSON -0777 -ne 'print JSON->new->decode($_)->{new}' @", 'node --stack-size=100 @', 'node run --x=@', 'python3 -m profile -s time a.py @', 'python3 -m trace --count a.py @', 'python3 -m pickletools @', 'python3 -m zipapp @ -o out',
 ]
-/** Lines whose place is a variable that the line does not show: only an option that says that it writes is judged. */
-const OF_A_VARIABLE = ['python3 -m zipfile -e $ARCHIVE out', 'python3 -m tarfile --filter data -e $ARCHIVE out', 'python3 -m pytest $DIR', 'python3 -m pip show $PACKAGE', 'node --import=$HOOK a.js', 'node --max-old-space-size=$SIZE a.js', 'NODE_OPTIONS="$NODE_OPTIONS --no-warnings" npm test', 'node --test $FILES', 'python3 -W $LEVEL a.py', 'ruby -I $LIB a.rb']
 
 describe('a file that an interpreter is told to write by something other than its code', () => {
   for (const [by, lines] of Object.entries(OUTPUT)) {
@@ -123,15 +121,6 @@ describe('a file that an interpreter is told to write by something other than it
       assert.equal(judged(at(line, join(TOP, 'scrum'), 'config.json')), /^(?:php -r |python3 -m json\.tool |[A-Z0-9_]+=)/.test(line) ? null : UNKNOWN_READER_REASON, line)
       assert.equal(judged(at(line, '/work/app/out', 'o.json')), null, line)
     }
-  })
-
-  it('is judged with a variable that the line does not show only where the option says that it writes', () => {
-    for (const line of OF_A_VARIABLE) assert.equal(judged(line), null, line)
-    const options = [
-      'coverage-dir', 'coverdir', 'cpu-prof-dir', 'cpu-prof-name', 'crash-report', 'destination', 'diagnostic-dir', 'filename', 'heap-prof-dir', 'heap-prof-name', 'junit-path', 'localstorage-file', 'log', 'logfile', 'metafile', 'metafile-md', 'outdir', 'outfile', 'output', 'perf-basic-prof-path', 'perf-prof-path',
-      'redirect-code-traces-to', 'redirect-warnings', 'report-dir', 'report-directory', 'report-filename', 'reporter-outfile', 'test-reporter-destination', 'test-rerun-failures', 'tls-keylog', 'trace-event-file-pattern', 'trace-turbo-cfg-file', 'trace-turbo-path', 'yjit-log', 'zjit-stats',
-    ].map((name) => `node --${name}=$OUT a.js`)
-    for (const line of [...options, 'bun build a.js --outdir=$OUT', 'bun build a.js --outfile $OUT', 'node --cpu-prof --cpu-prof-dir=$OUT a.js', 'node --redirect_warnings=$OUT a.js', 'python3 -m zipfile -e a.zip $OUT', 'python3 -m tarfile -e/tmp/a.tar $OUT', 'python3 -m tarfile --filter data -e a.tar $OUT', 'python3 -m trace --count --coverdir=$OUT a.py', 'python3 -m acme --output=$OUT --name=$OUT', 'python3 -m acme --name=$OUT --output=$OUT']) assert.notEqual(judged(line), null, line)
   })
 
   it('is not put together from two words of one list, so that a formatter may be given many files', () => {

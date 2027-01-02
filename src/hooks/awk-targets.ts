@@ -5,9 +5,7 @@ import { toolOf } from './tool-names.ts'
  * words of a command are.
  */
 
-/** What the code of awk does to open a file of its own: a print or printf redirected or piped, a pipe into `getline`, or a call of `system`. A comparison (`$3 > 100`) or a pattern with a bar is not. */
-export const AWK_OPENS_A_FILE = /\bprintf?\b[^;}\n]*[>|]|\|\s*getline|\bsystem\s*\(/
-/** The same where the line names a guarded file itself: its code is not told apart by what stands before the `>`, since a string or a brace in front of it hides it. */
+/** What the code of awk does to open a file, where the line names a guarded file itself: a `>` or a bar anywhere in it, since a string or a brace in front hides what it does, or a call of `system`. */
 export const AWK_MAY_OPEN_A_FILE = /[>|]|\bsystem\s*\(/
 
 /** Whether awk is given its program on its input (`-f -`, `-f /dev/stdin`). */

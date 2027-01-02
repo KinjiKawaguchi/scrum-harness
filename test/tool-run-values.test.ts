@@ -177,7 +177,7 @@ const REFUSED_AS_GIVEN: readonly string[] = [
   // The line may run the tool without what the session gives.
   "env -i rsync -e '$HOME' a h:b", "env -i yt-dlp --exec '$HOME/bin/tool' -o a u",
   // A variable that is taken apart, changed or set in another way has no value that the line shows.
-  'X=a; rsync -e "tee $X[1]" a h:b', 'X=a; rsync -e "tee $X:h" a h:b', "export X=ls; rsync -e '$X X=1' a h:b",
+  "export X=ls; rsync -e '$X X=1' a h:b",
   'X=ls; unset X; rsync -e "$X ../scrum/talk/x" a h:b', 'X=ls; ((X++)); rsync -e "$X ../scrum/talk/x" a h:b',
   // A value that the command of the tool sets for itself is put in where it reads.
   `rsync -e 'Y=..; cat "$Y/kept/k"' a h:b`,

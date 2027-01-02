@@ -1,5 +1,5 @@
 import { resolve, sep } from 'node:path'
-import { AWK_MAY_OPEN_A_FILE, AWK_OPENS_A_FILE } from './awk-targets.ts'
+import { AWK_MAY_OPEN_A_FILE } from './awk-targets.ts'
 import { writesInCode } from './code-paths.ts'
 import type { Paths } from '../store.ts'
 import { foldersWritten } from './written-part.ts'
@@ -9,7 +9,6 @@ import { gitSubcommand } from './git-commands.ts'
 import { canonical, targetsOf } from './real-paths.ts'
 import { readingsOf } from './folder-paths.ts'
 import { type SimpleCommand } from './shell-words.ts'
-import { withoutOwnSigns } from './own-signs.ts'
 import { isMerelyRead } from './code-reads.ts'
 import { isCodeWord, MOST_INTERPRETER_CODE } from './interpreter-code.ts'
 import { writesByItsArguments } from './opens-otherwise.ts'
@@ -37,7 +36,7 @@ const OUTPUT_FLAGS: ReadonlyMap<string, readonly string[]> = new Map([
 const WRITE_CALLS = /(?:writeFile|writeSync|appendFile|copyFile|rename|symlink|unlink|rmSync|\.write\(|write_text|write_bytes|shutil|\bopen\([\s\S]*?['"](?:[bt+]*[wax][bt+]*|[bt]*r[bt]*\+[bt]*|[bt]*\+[bt]*r[bt]*|>>?)(?::[^'"]*)?['"]|(?<![=\-])>>?\s*['"]?\$?[~/\w]|>>?\s*['"]?[~/])/
 
 /** What a write is judged against: whether a word of a command names it, and the spellings by which an interpreter's code would. */
-type Target = { readonly isWord: (word: string) => boolean; /** A word that is judged by a reading of its own */ readonly expression?: { readonly at: number; readonly isWord: (word: string) => boolean }; readonly isRedirect?: (word: string) => boolean; readonly spellings: readonly string[]; readonly codePatterns?: readonly RegExp[]; readonly refusesUnlessRead?: boolean; readonly isOfUnknownFiles?: boolean; readonly isOfReadingLine?: boolean }
+type Target = { readonly isWord: (word: string) => boolean; /** A word that is judged by a reading of its own */ readonly expression?: { readonly at: number; readonly isWord: (word: string) => boolean }; readonly isRedirect?: (word: string) => boolean; readonly spellings: readonly string[]; readonly codePatterns?: readonly RegExp[]; readonly refusesUnlessRead?: boolean; readonly isOfReadingLine?: boolean }
 
 export const CODE_PATTERNS: readonly RegExp[] = [PROTECTED_NAMES]
 
@@ -46,9 +45,9 @@ export const CODE_PATTERNS: readonly RegExp[] = [PROTECTED_NAMES]
 export const hasCodeBeyondReading = (words: readonly string[]): boolean => words.slice(1).filter(isCodeWord).some((word) => word.length > MOST_INTERPRETER_CODE || !isMerelyRead(word, words.slice(0, 1)))
 
 /** Whether a command writes the configuration or the message store. `expression` is the place in `words` of a word that is read as no pattern (sed-expression.ts). */
-export const writesStore = (command: SimpleCommand, words: readonly string[], p: Paths, cwd: string | null, refusesUnknownTargets: boolean, reassigned: ReadonlySet<string>, filled: ReadonlySet<string> = NONE, expression: number | null = null, isOfReadingLine = false): boolean => {
-  const isStoreWord = (word: string, isNoPattern: boolean): boolean => isProtectedWord(refusesUnknownTargets ? withoutOwnSigns(word, words[0] ?? '', filled) : word, p, cwd, refusesUnknownTargets, reassigned, isNoPattern)
-  return writesTo(command, words, { isWord: (word) => isStoreWord(word, false), ...(expression === null ? {} : { expression: { at: expression, isWord: (word: string) => isStoreWord(word, isAwayFromGuarded(cwd, p)) } }), ...(nameOf(words[0] ?? '') === 'sed' ? {} : { isRedirect: (word: string) => isProtectedWord(refusesUnknownTargets && toolOf(words[0] ?? '') !== 'sed' ? withoutOwnSigns(word, words[0] ?? '', filled) : word, p, cwd, refusesUnknownTargets, reassigned) }), spellings: storeSpellings(p), codePatterns: CODE_PATTERNS, refusesUnlessRead: true, isOfUnknownFiles: refusesUnknownTargets, isOfReadingLine })
+export const writesStore = (command: SimpleCommand, words: readonly string[], p: Paths, cwd: string | null, reassigned: ReadonlySet<string>, expression: number | null = null, isOfReadingLine = false): boolean => {
+  const isStoreWord = (word: string, isNoPattern: boolean): boolean => isProtectedWord(word, p, cwd, reassigned, isNoPattern)
+  return writesTo(command, words, { isWord: (word) => isStoreWord(word, false), ...(expression === null ? {} : { expression: { at: expression, isWord: (word: string) => isStoreWord(word, isAwayFromGuarded(cwd, p)) } }), ...(nameOf(words[0] ?? '') === 'sed' ? {} : { isRedirect: (word: string) => isProtectedWord(word, p, cwd, reassigned) }), spellings: storeSpellings(p), codePatterns: CODE_PATTERNS, refusesUnlessRead: true, isOfReadingLine })
 }
 
 /** Whether a tool that takes the names of its files from an archive or a patch writes in a guarded folder: in the folder itself, or in one above it where the tool makes the folders below. */
@@ -57,7 +56,7 @@ export function unpacksIntoStore(unpacked: readonly Unpacked[], p: Paths, cwd: s
   if (reassigned.size > 0 && unpacksIntoStore(unpacked, p, cwd, NONE)) return true
   const guarded = guardedTargets(p)
   return unpacked.some(({ place, isBelowToo }) => {
-    if (isProtectedWord(place, p, cwd, false, reassigned)) return true
+    if (isProtectedWord(place, p, cwd, reassigned)) return true
     const path = expanded(place, p, cwd, reassigned)
     if (isBelowToo && foldersWritten(path, cwd, guarded).some((folder) => guarded.some((one) => isInsideOnDisk(one, folder)))) return true
     if (!isBelowToo || (!path.startsWith('/') && (cwd === null || cwd === UNTRACED))) return false
@@ -115,10 +114,9 @@ export const writesProject = (command: SimpleCommand, words: readonly string[], 
 function writesTo(command: SimpleCommand, words: readonly string[], target: Target): boolean {
   const protectedWord = target.isWord
   if (command.redirects.some(target.isRedirect ?? protectedWord)) return true
-  // Where a variable can be any file, only an option that says that it writes is judged.
-  if ([...namedForOutput(words, command.words), ...namedByOption(words, target.isOfReadingLine)].some(({ place, isPlain }) => (isPlain || target.isOfUnknownFiles !== true) && protectedWord(place))) return true
-  // A file that the code of an editor or another program names is one that it may write, as one among its words is. Where a variable can be any file, code is left to the paths that it writes out.
-  if (target.isOfUnknownFiles !== true && writesInCode(words, command.heredocs ?? [], protectedWord, target.spellings, target.expression?.at)) return true
+  if ([...namedForOutput(words, command.words), ...namedByOption(words, target.isOfReadingLine)].some(({ place }) => protectedWord(place))) return true
+  // A file that the code of an editor or another program names is one that it may write, as one among its words is.
+  if (writesInCode(words, command.heredocs ?? [], protectedWord, target.spellings, target.expression?.at)) return true
   // What a program in front writes by an option of its own (`time -o file`) is written as by a redirection.
   if (writtenInFront(command.words).some(protectedWord)) return true
   const name = toolOf(words[0] ?? '')
@@ -146,7 +144,7 @@ function writesTo(command: SimpleCommand, words: readonly string[], target: Targ
   // A word of its code is looked at for the names a file has, not for a variable of its own (`$1`), which is a field.
   // A file can also be handed to its code as a variable (`-v name=file`, `name=file` among the operands, or in front of the command).
   const isNamedByAwk = (word: string): boolean => (isCodeWord(word) ? target.spellings.some((spelling) => includesOnDisk(word, spelling)) || (target.codePatterns ?? []).some((pattern) => pattern.test(onDisk(word))) : protectedWord(word) || protectedWord(word.replace(/^(?:-v)?[A-Za-z_]\w*=/, '')))
-  if (name === 'awk') return command.words.some(isNamedByAwk) && (rest.includes('inplace') || rest.filter(isCodeWord).some((word) => (target.isOfUnknownFiles === true ? AWK_OPENS_A_FILE : AWK_MAY_OPEN_A_FILE).test(word)))
+  if (name === 'awk') return command.words.some(isNamedByAwk) && (rest.includes('inplace') || rest.filter(isCodeWord).some((word) => AWK_MAY_OPEN_A_FILE.test(word)))
   if (isInterpreter(name)) {
     const code = rest.filter(isCodeWord)
     if (code.some((word) => word.length > MOST_INTERPRETER_CODE)) return true
