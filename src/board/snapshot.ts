@@ -1,7 +1,7 @@
 import { loadConfig, type Config } from '../config.ts'
 import type { BoardSource } from '../ports/index.ts'
 import { appendEvents, trimLog } from '../activity/log.ts'
-import { readDoneTimes, recordDone, writeDoneTimes } from '../agency-runtime/done-at.ts'
+import { recordDone, updateDoneTimes } from '../agency-runtime/done-at.ts'
 import { boardEvents } from '../activity/board-events.ts'
 import { readPrAuthors, trimPrAuthors } from '../team/pr-authors.ts'
 import { trimStateLog } from '../team/state-log.ts'
@@ -91,9 +91,7 @@ function noteActivity(p: Paths, previous: Snapshot | null, fresh: Snapshot, conf
 /** Records the items that reached done since the previous read. A failure is left in errors.log; it never fails the re-fetch. */
 function noteDone(p: Paths, previous: Snapshot | null, fresh: Snapshot, config: Config): void {
   try {
-    const prior = readDoneTimes(p.doneTimes)
-    const next = recordDone(previous, fresh, config, prior)
-    if (next !== prior) writeDoneTimes(p.doneTimes, next)
+    updateDoneTimes(p.doneTimes, (prior) => recordDone(previous, fresh, config, prior))
   } catch (error) {
     logError(p, 'done-at', error)
   }

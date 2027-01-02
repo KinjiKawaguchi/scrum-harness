@@ -2,7 +2,8 @@ import type { Config } from '../config.ts'
 import { type HookGap, wayToMend } from '../hooks-standing.ts'
 import { DEFAULT_CLAUDE_CONFIG_DIR, expandHome } from '../paths.ts'
 import type { FundingPick, FundingTool, Ports } from '../ports/index.ts'
-import { readJson, writeJson } from '../store.ts'
+import { shortError } from '../error-text.ts'
+import { readJson, readRecords, writeJson } from '../store.ts'
 import type { MemberSpec } from './config.ts'
 
 /** Which account a member started on, kept so `member list` can show it. */
@@ -21,12 +22,23 @@ export type MemberSource = {
 export const readMemberSources = (path: string): readonly MemberSource[] => readJson<readonly MemberSource[]>(path, [])
 
 export function recordMemberSource(path: string, entry: MemberSource): void {
-  writeJson(path, [...readMemberSources(path).filter((one) => one.name !== entry.name), entry])
+  writeJson(path, [...readRecords<MemberSource>(path).filter((one) => one.name !== entry.name), entry])
 }
 
 export function forgetMemberSource(path: string, name: string): void {
-  const rest = readMemberSources(path).filter((one) => one.name !== name)
-  if (rest.length !== readMemberSources(path).length) writeJson(path, rest)
+  const held = readRecords<MemberSource>(path)
+  const rest = held.filter((one) => one.name !== name)
+  if (rest.length !== held.length) writeJson(path, rest)
+}
+
+/** Why a change of the record of where members run could not be made, or null. A start and a move go on without the record, and say that it was not kept. */
+export function unrecordedSource(change: () => void): string | null {
+  try {
+    change()
+    return null
+  } catch (error) {
+    return shortError(error)
+  }
 }
 
 /** The tool a member's product draws on, as the node's funding sources name it. */

@@ -1,6 +1,6 @@
 import { beforeEach, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { itemNodeSelection } from '../src/adapters/github/item-node.ts'
@@ -132,6 +132,14 @@ describe('the refresh records done times, and the read asks for the close time',
     refreshSnapshot(p, config, t2, source)
     refreshSnapshot(p, config, NOW, source)
     assert.deepEqual(readDoneTimes(p.doneTimes).entries, { 'app#1': { finishedAt: t2.toISOString(), doneAt: t2.toISOString() } })
+  })
+
+  it('goes on when the record of done times cannot be read, and leaves it as it is', () => {
+    writeFileSync(p.doneTimes, '[')
+    reads = [snapshotOf([issue(1, { status: statuses.doing })], new Date(NOW.getTime() - 300_000)), snapshotOf([issue(1, { status: statuses.done })], NOW)]
+    refreshSnapshot(p, config, new Date(NOW.getTime() - 300_000), source)
+    assert.equal(refreshSnapshot(p, config, NOW, source)?.items[0]?.status, statuses.done)
+    assert.equal(readFileSync(p.doneTimes, 'utf8'), '[')
   })
 
   it('asks GitHub for the close time of an issue and keeps it on the item', () => {

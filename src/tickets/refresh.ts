@@ -12,7 +12,7 @@ import { labelOf } from './ref.ts'
 import { revive, type ReviveBudget } from './revive.ts'
 import { writeSessionRepos } from './repo-names.ts'
 import { resolveTicket, type Resolved } from './resolve.ts'
-import { readTicketSessions, saveTicketSessions, withoutSession, withSession, type TicketSession } from './sessions.ts'
+import { readTicketSessions, withoutSession, withSession, type TicketSession, updateTicketSessions } from './sessions.ts'
 
 const message = (error: unknown): string => (error instanceof Error ? error.message : String(error)).slice(0, 200)
 
@@ -40,7 +40,7 @@ function endRunning(config: Config, ports: Ports, deps: TicketDeps, budget: Revi
   if (reading === null) return null
   const reason = reasonOf(reading, { repo: found.repo, number: session.ticket.number }, rule)
   if (reason === null) {
-    if (session.isHandedOver === true) saveTicketSessions(path, withSession(readTicketSessions(path), { ...session, isHandedOver: false }))
+    if (session.isHandedOver === true) updateTicketSessions(path, (sessions) => withSession(sessions, { ...session, isHandedOver: false }))
     return watchRunning(config, ports, deps, budget, session, found, reading, path)
   }
   const session_ = config.launch?.tmuxSession ?? ''
@@ -51,7 +51,7 @@ function endRunning(config: Config, ports: Ports, deps: TicketDeps, budget: Revi
   } catch (error) {
     return `${session.name}: ${labelOf(session.ticket)} is over (${reason}) but ${isEmpty ? 'its window could not be closed' : 'the session could not be asked to exit'}: ${message(error)}`
   }
-  if (reason === 'handed over') saveTicketSessions(path, withSession(readTicketSessions(path), { ...session, isHandedOver: true }))
+  if (reason === 'handed over') updateTicketSessions(path, (sessions) => withSession(sessions, { ...session, isHandedOver: true }))
   return `${session.name}: ${labelOf(session.ticket)} is over (${reason}); ${isEmpty ? 'its window held no session and is closed' : 'the session is asked to exit'}`
 }
 
@@ -72,7 +72,7 @@ function watchRunning(config: Config, ports: Ports, deps: TicketDeps, budget: Re
     }
     return revive(config, ports, deps, session, found, reading.read, budget)
   }
-  if (session.deadSince !== undefined) saveTicketSessions(path, withSession(readTicketSessions(path), withoutDead(session)))
+  if (session.deadSince !== undefined) updateTicketSessions(path, (sessions) => withSession(sessions, withoutDead(session)))
   noteCommit(ports, session, path)
   const current = readTicketSessions(path).find((one) => one.name === session.name) ?? session
   return watchPrompt(config, ports, current, path, deps.now(), deps.machine)
@@ -109,10 +109,10 @@ function clearWorktree(ports: Ports, deps: TicketDeps, repoPath: string, session
   const cleared = scratchFolders(scratch, session.name).flatMap((folder) => ports.worktrees.removeScratch(expandHome(folder)))
   const cache = cleared.length === 0 ? '' : `; removed ${cleared.length} build folder${cleared.length === 1 ? '' : 's'} of it`
   if (keepRecord) {
-    if (session.keptWorktreeSince !== undefined) saveTicketSessions(path, withSession(readTicketSessions(path), withoutKept(session)))
+    if (session.keptWorktreeSince !== undefined) updateTicketSessions(path, (sessions) => withSession(sessions, withoutKept(session)))
     return told === '' && cache === '' ? null : `${session.name}: its worktree is removed${told}${cache}`
   }
-  saveTicketSessions(path, withoutSession(readTicketSessions(path), session.name))
+  updateTicketSessions(path, (sessions) => withoutSession(sessions, session.name))
   const gone = state === 'clean' ? 'its worktree is removed' : hasClearedLeftover ? 'what its worktree left behind is removed' : 'its worktree is already gone'
   return `${session.name}: the session has ended; ${gone}${told}${cache}`
 }
@@ -122,7 +122,7 @@ const rootOf = (config: Config): string => config.launch?.ticket?.worktrees ?? '
 /** The worktree of an ended session holds work that is not committed and pushed: it is kept, with the record, and the finding M-TICKET-WORKTREE stands. Told once, when it is first found. */
 function keepUnfinished(deps: TicketDeps, session: TicketSession, path: string): string | null {
   if (session.keptWorktreeSince !== undefined) return null
-  saveTicketSessions(path, withSession(readTicketSessions(path), { ...session, keptWorktreeSince: deps.now().toISOString() }))
+  updateTicketSessions(path, (sessions) => withSession(sessions, { ...session, keptWorktreeSince: deps.now().toISOString() }))
   return `${session.name}: the session has ended, and ${session.worktree} holds work that is not committed and pushed: it is kept`
 }
 

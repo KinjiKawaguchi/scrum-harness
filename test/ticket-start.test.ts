@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, utimesSync, writeFileSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { claudeCodeLauncher } from '../src/adapters/claude-code/launch.ts'
@@ -72,6 +72,20 @@ describe('scrum ticket start', () => {
     assert.match(JSON.stringify(w.started[0]), /on the branch ticket\/app-42/)
     assert.match(JSON.stringify(w.started[0]), /the checks pr-result are green at the head of the branch.*add the label \\"merge-ready\\"/)
     assert.deepEqual(readTicketSessions(p.ticketSessions).map((one) => [one.name, one.branch, one.base]), [['app-42', 'ticket/app-42', 'main']])
+  })
+
+  it('starts no window when the record of sessions stops being readable while the start is made, and leaves it as it is', () => {
+    const p = state()
+    const w = world()
+    const breaking = { ...w.ports, worktrees: { ...w.ports.worktrees, add: (...args: Parameters<typeof w.ports.worktrees.add>) => {
+      w.ports.worktrees.add(...args)
+      mkdirSync(dirname(p.ticketSessions), { recursive: true })
+      writeFileSync(p.ticketSessions, '[{')
+    } } }
+    const text = startTicket(config, breaking, depsOf(p), 'app#42', false)
+    assert.match(text, /^app-42: could not start: .*cannot be read/)
+    assert.equal(w.started.length, 0)
+    assert.equal(readFileSync(p.ticketSessions, 'utf8'), '[{')
   })
 
   it('does not make the worktree while another start of the same ticket holds its lock, and says so; the lock is let go afterwards', () => {
@@ -450,6 +464,14 @@ describe('scrum ticket start and the board', () => {
     assert.match(startTicket(config, watching, { ...depsOf(b.p), starter: 'Alice' }, 'app#42', false), /^app-42: started/)
     assert.deepEqual(b.written, ['assign 42 Alice', 'status 42 In Progress'])
     assert.deepEqual(order, ['worktree after assign 42 Alice, status 42 In Progress'])
+  })
+
+  it('takes nothing on the board and makes no worktree when the record of sessions cannot be read', () => {
+    const b = boardWorld({ status: 'Next' })
+    mkdirSync(dirname(b.p.ticketSessions), { recursive: true })
+    writeFileSync(b.p.ticketSessions, '[')
+    assert.match(startFor(b, 'Alice'), /^app-42: not started: .*ticket-sessions\.json cannot be read/)
+    assert.deepEqual([b.w.added.length, b.w.started.length, b.written.length], [0, 0, 0])
   })
 
   it('takes the item for the member the team dispatches for when no member is named, as a started one is', () => {

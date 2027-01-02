@@ -7,8 +7,8 @@ import { pathProblem, treeProblem, type FileFacts } from './ownership.ts'
 
 /**
  * What the service account's entry point does when it is called. It runs only when root alone can change its configuration, its program, its node and the folders
- * of its search path, when the service account alone can open the state folder, as the service account, for the session account. Everything it knows of the
- * machine is given to it.
+ * of its search path, when the service account alone can open its home folder and the state folder, as the service account, for the session account. Everything
+ * it knows of the machine is given to it.
  */
 export type ServiceDeps = {
   readonly configPath: string
@@ -39,15 +39,17 @@ function programProblem(config: FixedConfig, deps: ServiceDeps): string | null {
   return treeProblem(deps.programDir, deps.facts)
 }
 
-/** The service account's own state: a folder of that account which no other can open, reached by names that root or that account alone can change. */
-function stateProblem(config: FixedConfig, deps: ServiceDeps): string | null {
-  const owner = deps.accountUid(config.serviceUser) ?? 0
-  const problem = pathProblem(config.stateDir, deps.facts, [0, owner])
+/** A folder of the service account's own, which no other account can open, reached by names that root or that account alone can change. It is asked after the caller. */
+function closedFolderProblem(folder: string, deps: ServiceDeps): string | null {
+  const problem = pathProblem(folder, deps.facts, [0, deps.uid])
   if (problem !== null) return problem
-  const entry = deps.facts.entry(config.stateDir)
-  const isClosed = entry?.kind === 'folder' && entry.uid === owner && (entry.mode & 0o077) === 0
-  return isClosed ? null : `${config.stateDir} is not a folder that the service account alone can open`
+  const entry = deps.facts.entry(folder)
+  const isClosed = entry?.kind === 'folder' && entry.uid === deps.uid && (entry.mode & 0o077) === 0
+  return isClosed ? null : `${folder} is not a folder that the service account alone can open`
 }
+
+/** The home folder holds what the programs read as their settings, and the state folder holds the harness's records. */
+const ownFoldersProblem = (config: FixedConfig, deps: ServiceDeps): string | null => closedFolderProblem(config.serviceHome, deps) ?? closedFolderProblem(config.stateDir, deps)
 
 /** What is started by name is looked for in these folders. */
 const searchPathProblem = (config: FixedConfig, deps: ServiceDeps): string | null =>
@@ -74,7 +76,7 @@ export function prepare(name: string, deps: ServiceDeps, commands: ReadonlyMap<s
   const trusted = trustedConfig(deps)
   if ('problem' in trusted) return { refusal: trusted.problem }
   const { config } = trusted
-  const problem = callerProblem(config, deps) ?? programProblem(config, deps) ?? searchPathProblem(config, deps) ?? stateProblem(config, deps)
+  const problem = callerProblem(config, deps) ?? programProblem(config, deps) ?? searchPathProblem(config, deps) ?? ownFoldersProblem(config, deps)
   if (problem !== null) return { refusal: problem }
   return { config, command }
 }

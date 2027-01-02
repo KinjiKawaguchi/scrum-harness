@@ -6,7 +6,7 @@ import type { Ports } from '../ports/index.ts'
 import { livenessOf } from './liveness-config.ts'
 import { labelOf } from './ref.ts'
 import { isRunning, itemOf } from './rules.ts'
-import { readTicketSessions, saveTicketSessions, withSession, type TicketSession } from './sessions.ts'
+import { withSession, type TicketSession, updateTicketSessions } from './sessions.ts'
 
 const MINUTE_MS = 60_000
 
@@ -53,6 +53,8 @@ export function lintTicketIdle(sessions: readonly TicketSession[], board: Pick<S
 export function noteCommit(ports: Ports, session: TicketSession, path: string): void {
   const time = ports.worktrees.headCommittedAt(session.worktree)
   if (time === null || time === session.commitAt) return
-  const current = readTicketSessions(path).find((one) => one.name === session.name)
-  if (current !== undefined) saveTicketSessions(path, withSession(readTicketSessions(path), { ...current, commitAt: time }))
+  updateTicketSessions(path, (sessions) => {
+    const current = sessions.find((one) => one.name === session.name)
+    return current === undefined ? sessions : withSession(sessions, { ...current, commitAt: time })
+  })
 }

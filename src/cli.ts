@@ -43,7 +43,7 @@ import { initCommand } from './init/command.ts'
 import { jobsOf, scheduleCommand } from './schedule/command.ts'
 import { scheduleSetup } from './schedule/setup.ts'
 import { SCRUM_CLI } from './cli-path.ts'
-import { appendLine, logError, paths, type Paths } from './store.ts'
+import { appendLine, logError, paths, UnreadableState, type Paths } from './store.ts'
 import { aimsOfState } from './team/aims.ts'
 import { resolveIdentity, roleOf } from './team/identity.ts'
 import { baseName } from './usage/attribution.ts'
@@ -502,4 +502,8 @@ async function main(argv: readonly string[]): Promise<number> {
   }
 }
 
-process.exitCode = await main(process.argv.slice(2))
+process.exitCode = await main(process.argv.slice(2)).catch((error: unknown) => {
+  if (!(error instanceof UnreadableState)) throw error
+  process.stderr.write(`scrum: ${error.message}\n`)
+  return 1
+})

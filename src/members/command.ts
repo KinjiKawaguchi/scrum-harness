@@ -9,7 +9,7 @@ import { planMember, specOf } from './plan.ts'
 import { readTicketSessions } from '../tickets/sessions.ts'
 import type { Flags } from '../cli-commands.ts'
 import { refreshFundingDirs } from './funding-dirs.ts'
-import { describePick, forgetMemberSource, pickFor, type FundingOutcome, readMemberSources, recordMemberSource, type MemberSource } from './funding.ts'
+import { describePick, forgetMemberSource, pickFor, type FundingOutcome, readMemberSources, recordMemberSource, type MemberSource, unrecordedSource } from './funding.ts'
 import { budgetGate } from '../budget/gate.ts'
 import { adoptCommand } from './adopt.ts'
 import { moveCommand } from './move.ts'
@@ -60,8 +60,8 @@ function startOne(config: Config, ports: Ports, name: string, session: string, f
   const outcome: FundingOutcome = isOwnUser ? { kind: 'skipped' } : pickFor(ports, spec)
   const sourcesPath = watchdogDeps?.memberSourcesPath
   if (outcome.kind === 'none' || outcome.kind === 'unguarded') {
-    if (flags['dry-run'] !== true) noteSource(sourcesPath, watchdogDeps, name, { source: '', state: 'refused', reason: outcome.reason })
-    return `${name}: not started: ${outcome.reason}`
+    const why = flags['dry-run'] === true ? null : unrecordedSource(() => noteSource(sourcesPath, watchdogDeps, name, { source: '', state: 'refused', reason: outcome.reason }))
+    return `${name}: not started: ${outcome.reason}${notRecorded(name, why)}`
   }
   const pickedEnv = outcome.kind === 'picked' ? outcome.pick.env : {}
   const resumed = flags.resume === true ? resumeSession(ports, specOf(config, name), name, pickedEnv, { signals: watchdogDeps?.signals() ?? ports.sessions.signals(), recordedSessionId: recordedSessionId(watchdogDeps?.memberSourcesPath, name) }) : undefined
@@ -78,13 +78,16 @@ function startOne(config: Config, ports: Ports, name: string, session: string, f
       if (spec.user === undefined) forgetMemberUser(watchdogDeps.memberUsersPath, name)
       else recordMemberUser(watchdogDeps.memberUsersPath, { name, user: spec.user, at: watchdogDeps.now().toISOString() })
     }
-    if (outcome.kind === 'picked') noteSource(sourcesPath, watchdogDeps, name, { source: outcome.pick.source ?? '', state: outcome.pick.state })
-    else if (sourcesPath !== undefined) forgetMemberSource(sourcesPath, name)
+    // Which login a member was started on is less than the start itself, so a record of it that cannot be written does not stop the start.
+    const unrecorded = notRecorded(name, unrecordedSource(() => {
+      if (outcome.kind === 'picked') noteSource(sourcesPath, watchdogDeps, name, { source: outcome.pick.source ?? '', state: outcome.pick.state })
+      else if (sourcesPath !== undefined) forgetMemberSource(sourcesPath, name)
+    }))
     // The startup watch reads the harness user's own records of sessions, which a session of the team's user does not leave: it would take the member for one that did not start.
     const watchdog = isOwnUser ? null : watchdogOf(planned.spec)
-    if (watchdog !== null && watchdogDeps !== undefined && flags['no-wait'] !== true) return startWatched(ports, session, plan, planned.spec, watchdog, watchdogDeps).text + account
+    if (watchdog !== null && watchdogDeps !== undefined && flags['no-wait'] !== true) return startWatched(ports, session, plan, planned.spec, watchdog, watchdogDeps).text + account + unrecorded
     ports.members.start(session, plan)
-    return `${name}: started in ${plan.dir}${plan.asUser === undefined ? '' : ` as the user ${plan.asUser}`}${account}${plan.asUser === undefined ? '' : clipboardNote(ports, name, plan.asUser)}`
+    return `${name}: started in ${plan.dir}${plan.asUser === undefined ? '' : ` as the user ${plan.asUser}`}${account}${plan.asUser === undefined ? '' : clipboardNote(ports, name, plan.asUser)}${unrecorded}`
   } catch (error) {
     return `${name}: could not start: ${shortError(error)}`
   }
@@ -96,6 +99,8 @@ export function clipboardNote(ports: Ports, name: string, user: string): string 
     ? `\n${name}: the tmux server has set-clipboard on, so what the session of the user ${user} writes to its terminal reaches the clipboard of the terminal tmux is shown on; set-clipboard external stops that (the harness does not change it)`
     : ''
 }
+
+const notRecorded = (name: string, why: string | null): string => (why === null ? '' : `\n${name}: not recorded: ${why}`)
 
 function noteSource(path: string | undefined, deps: WatchdogDeps | undefined, name: string, entry: Pick<MemberSource, 'source' | 'state' | 'reason'>): void {
   if (path !== undefined && deps !== undefined) recordMemberSource(path, { name, at: deps.now().toISOString(), ...entry })

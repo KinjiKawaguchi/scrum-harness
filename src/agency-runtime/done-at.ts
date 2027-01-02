@@ -1,7 +1,7 @@
 import { label } from '../board/rules.ts'
 import type { BoardItem, Snapshot } from '../board/types.ts'
 import type { Config } from '../config.ts'
-import { readJson, writeJson } from '../store.ts'
+import { readJson, writeJson, readRecord } from '../store.ts'
 import { isFinished, workStatusOf } from './work.ts'
 
 /**
@@ -14,12 +14,22 @@ export type DoneTimes = { readonly version: 1; readonly entries: Readonly<Record
 
 export const EMPTY_DONE_TIMES: DoneTimes = { version: 1, entries: {} }
 
-export function readDoneTimes(path: string): DoneTimes {
-  const value = readJson<DoneTimes | null>(path, null)
-  return value !== null && value.version === 1 && typeof value.entries === 'object' && value.entries !== null ? value : EMPTY_DONE_TIMES
+const isDoneTimes = (value: unknown): value is DoneTimes => {
+  const record = value as Partial<DoneTimes> | null
+  return record !== null && record.version === 1 && typeof record.entries === 'object' && record.entries !== null
 }
 
-export const writeDoneTimes = (path: string, times: DoneTimes): void => writeJson(path, times)
+export function readDoneTimes(path: string): DoneTimes {
+  const value = readJson<unknown>(path, null)
+  return isDoneTimes(value) ? value : EMPTY_DONE_TIMES
+}
+
+/** Changes the record from one read of it, which throws when the record cannot be read. Nothing is written when `change` gives what it was given. */
+export function updateDoneTimes(path: string, change: (prior: DoneTimes) => DoneTimes): void {
+  const prior = readRecord(path, isDoneTimes) ?? EMPTY_DONE_TIMES
+  const next = change(prior)
+  if (next !== prior) writeJson(path, next)
+}
 
 const isTime = (value: string | undefined): value is string => value !== undefined && !Number.isNaN(Date.parse(value))
 const earliest = (times: readonly (string | undefined)[]): string | undefined => times.filter(isTime).toSorted((a, b) => Date.parse(a) - Date.parse(b))[0]

@@ -1,4 +1,4 @@
-import { readOwnJson, writeJson } from '../store.ts'
+import { readOwnJson, writeJson, readOwnRecords } from '../store.ts'
 
 /**
  * The members that the harness started as the team's operating-system user, and as which user: the harness's own record, made when it starts the member, in a folder only
@@ -21,11 +21,13 @@ export const readMemberUsers = (path: string, owner?: number): readonly MemberUs
 
 export const isMemberUser = (path: string, name: string): boolean => readMemberUsers(path).some((one) => one.name === name)
 
-export function recordMemberUser(path: string, entry: MemberUser): void {
-  writeJson(path, [...readMemberUsers(path).filter((one) => one.name !== entry.name), entry])
+export function recordMemberUser(path: string, entry: MemberUser, owner?: number): void {
+  const held = readOwnRecords<MemberUser>(path, MAX_RECORD_BYTES, owner ?? HARNESS_UID)
+  writeJson(path, [...held.filter((one) => one.name !== entry.name), entry])
 }
 
 export function forgetMemberUser(path: string, name: string): void {
-  const rest = readMemberUsers(path).filter((one) => one.name !== name)
-  if (rest.length !== readMemberUsers(path).length) writeJson(path, rest)
+  const held = readMemberUsers(path)
+  const rest = held.filter((one) => one.name !== name)
+  if (rest.length !== held.length) writeJson(path, rest)
 }
