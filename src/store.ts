@@ -2,6 +2,7 @@ import { appendFileSync, chmodSync, closeSync, existsSync, constants, fstatSync,
 import { randomBytes } from 'node:crypto'
 import { dirname, join } from 'node:path'
 import { stateDir } from './config.ts'
+import { VIEW_MARKER } from './view/marker.ts'
 
 export type Paths = ReturnType<typeof paths>
 
@@ -75,6 +76,10 @@ export function paths(dir: string = stateDir(), drop: string | undefined = proce
     memberStuck: join(dir, 'cache', 'member-stuck.json'),
     memberBackground: join(dir, 'cache', 'member-background.json'),
     ticketSessions: join(dir, 'cache', 'ticket-sessions.json'),
+    /** The ticket sessions whose window is being opened and that are not in the record yet, for the copy another account judges from (see view/) */
+    ticketStarting: join(dir, 'cache', 'ticket-starting.json'),
+    /** The file by which root says that tool calls of this machine are judged from a copy, and where it is: always this one (see view/location.ts) */
+    viewMarker: VIEW_MARKER,
     ticketOrphans: join(dir, 'cache', 'ticket-orphans.json'),
     ticketCapacity: join(dir, 'cache', 'ticket-capacity.json'),
     ticketDispatch: join(dir, 'cache', 'ticket-dispatch.json'),

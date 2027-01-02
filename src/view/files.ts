@@ -5,16 +5,20 @@
 import { chmodSync, closeSync, constants, fstatSync, openSync, readFileSync, renameSync, rmSync, writeFileSync, type Stats } from 'node:fs'
 import { join } from 'node:path'
 import { readBounded } from '../store.ts'
+import { FIELD_LISTS } from './fields.ts'
 
 const MEBIBYTE = 1024 * 1024
 
 /**
  * The files of the copy, and the most bytes each holds. Both are there whenever the copy is, also when they say there is nothing. What answers a call together is in
- * one file, so that parts of different writings are never put together; the board is apart, since it is large and changes on its own.
+ * one file, so that parts of different writings are never put together; the board is apart, since it is large and changes on its own. The name of each says which
+ * lists of fields it was written for, so that a new program writes beside the files an older one still reads, and nothing is refused while the two change places.
  */
+const OF_LISTS = FIELD_LISTS.slice(0, 12)
+
 export const VIEW_FILES = {
-  settings: { file: 'settings.json', limit: 2 * MEBIBYTE },
-  board: { file: 'board.json', limit: 8 * MEBIBYTE },
+  settings: { file: `settings-${OF_LISTS}.json`, limit: 2 * MEBIBYTE },
+  board: { file: `board-${OF_LISTS}.json`, limit: 8 * MEBIBYTE },
 } as const
 
 export type ViewName = keyof typeof VIEW_FILES

@@ -3,7 +3,7 @@ import type { Readable } from 'node:stream'
 import { parseArguments, readInput } from './command-line.ts'
 import { COMMANDS, type Command, type Result } from './commands.ts'
 import { parseFixedConfig, type FixedConfig } from './fixed-config.ts'
-import { pathProblem, treeProblem, type FileFacts } from './ownership.ts'
+import { pathProblem, treeProblem, type FileFacts } from '../trust/ownership.ts'
 
 /**
  * What the service account's entry point does when it is called. It runs only when root alone can change its configuration, its program, its node and the folders

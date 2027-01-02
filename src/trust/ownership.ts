@@ -1,3 +1,5 @@
+/** Whether an account other than root, or than the ones named, could change what a path of this machine leads to. */
+import { lstatSync, readdirSync, readlinkSync, type Stats } from 'node:fs'
 import { dirname, join } from 'node:path'
 
 /** What the file system says of one name, without following a link. */
@@ -7,6 +9,22 @@ export type FileFacts = {
   readonly entry: (path: string) => Entry | null
   readonly linkTarget: (path: string) => string
   readonly names: (folder: string) => readonly string[]
+}
+
+const kindOf = (stats: Stats): Entry['kind'] => {
+  if (stats.isSymbolicLink()) return 'link'
+  if (stats.isDirectory()) return 'folder'
+  return stats.isFile() ? 'file' : 'other'
+}
+
+/** The facts as this machine's file system tells them. */
+export const fileFacts: FileFacts = {
+  entry: (path) => {
+    const stats = lstatSync(path, { throwIfNoEntry: false })
+    return stats === undefined ? null : { uid: stats.uid, mode: stats.mode, kind: kindOf(stats) }
+  },
+  linkTarget: (path) => readlinkSync(path),
+  names: (folder) => readdirSync(folder),
 }
 
 const GROUP_OR_OTHERS_WRITE = 0o022

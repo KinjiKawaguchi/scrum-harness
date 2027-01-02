@@ -105,7 +105,7 @@ describe('the tool-call check with records that cannot be read', () => {
  */
 const KEPT_WRITERS = [
   'agency-runtime/done-at.ts path', 'dispatch/ci-wait-drop.ts p.acks', 'findings/record-ack.ts p.acks', 'members/funding.ts path', 'members/standby.ts path',
-  'members/user-members.ts path', 'tickets/sessions.ts path',
+  'members/user-members.ts path', 'tickets/sessions.ts path', 'view/starting.ts p.ticketStarting',
 ]
 /**
  * What is made again by the harness, is set as a whole and not from what was there, or is one file for one entry. A file of these that cannot be read is taken as

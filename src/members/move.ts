@@ -195,6 +195,13 @@ function runMove(config: Config, ports: Ports, positional: readonly string[], fl
       lines.push(`${one.name}: moves: ${one.reason}`, 'moving needs the clock and the session records, which only the command line has')
       continue
     }
+    // Asked before the member is stopped: one that is stopped and cannot be started again stays away until a person starts it.
+    const blocked = facts.ports.members.startProblem?.(one.name) ?? null
+    if (blocked !== null) {
+      lines.push(`${one.name}: stays: ${blocked}`)
+      left.push({ name: one.name, source: one.over ?? one.move.from.source, reason: blocked })
+      continue
+    }
     lines.push(`${one.name}: moves: ${one.reason}`)
     const done = execute(facts, launch.tmuxSession, one.name, one.move, deps)
     lines.push(done.text)

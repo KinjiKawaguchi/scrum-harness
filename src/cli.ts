@@ -44,6 +44,8 @@ import { jobsOf, scheduleCommand } from './schedule/command.ts'
 import { scheduleSetup } from './schedule/setup.ts'
 import { SCRUM_CLI } from './cli-path.ts'
 import { appendLine, logError, paths, UnreadableState, type Paths } from './store.ts'
+import { LEAVES_THE_COPY } from './view/commands.ts'
+import { publishAfter, publishAndLog } from './view/publish.ts'
 import { aimsOfState } from './team/aims.ts'
 import { resolveIdentity, roleOf } from './team/identity.ts'
 import { baseName } from './usage/attribution.ts'
@@ -201,7 +203,7 @@ async function runWatchCommand(p: Paths): Promise<number> {
 
 /** agency-runtime/1: one JSON request on stdin, one JSON response on stdout, exit 0 for a result and 1 for an error. */
 async function runRuntimeCommand(p: Paths, config: Config | null, ports: Ports | null): Promise<number> {
-  const deps = config === null || ports === null ? null : { p, config, now: new Date(), ports, spawnRefresh, spawnUsageIndex }
+  const deps = config === null || ports === null ? null : { p, config, now: new Date(), ports, spawnRefresh, spawnUsageIndex, publishView: () => publishAndLog({ p, ports, now: new Date() }) }
   const output = runRuntime(await readStdin(), deps)
   process.stdout.write(output.stdout)
   return output.exitCode
@@ -216,8 +218,10 @@ function answerRuntime(stateDir: string, input: string): string {
   const config = loadConfig(stateDir)
   const built = config === null ? { ports: null } : portsOrError(config)
   if ('error' in built) return `${JSON.stringify({ error: { status: 503, message: built.error.slice(0, 300) } })}\n`
-  const deps = config === null || built.ports === null ? null : { p: paths(stateDir), config, now: new Date(), ports: built.ports, spawnRefresh, spawnUsageIndex }
-  return runRuntime(input, deps).stdout
+  if (config === null || built.ports === null) return runRuntime(input, null).stdout
+  const p = paths(stateDir)
+  const { ports } = built
+  return runRuntime(input, { p, config, now: new Date(), ports, spawnRefresh, spawnUsageIndex, publishView: () => publishAndLog({ p, ports, now: new Date() }) }).stdout
 }
 
 /** `scrum runtime-serve`: the long-lived process that answers `scrum runtime` for `bin/scrum` (see runtime-server.ts). Ends when it is idle, or the source changes (and then starts the server of the new source). */
@@ -403,6 +407,8 @@ async function main(argv: readonly string[]): Promise<number> {
     case 'refresh': {
       return needConfig((c, ports) => {
         const snapshot = refreshSnapshot(p, c, new Date(), ports.board)
+        // The copy follows the board as soon as it is read: what comes after it moves members and sends messages, which can take minutes.
+        if (snapshot !== null) publishAfter(p, () => ports, new Date())
         const fundingProblem = refreshFundingDirs(ports, p.fundingDirs, new Date())
         const budgetProblem = refreshBudget(ports, p.budget, new Date())
         const grantsProblem = refreshGrants(ports, p.agentGrants, new Date())
@@ -502,8 +508,14 @@ async function main(argv: readonly string[]): Promise<number> {
   }
 }
 
-process.exitCode = await main(process.argv.slice(2)).catch((error: unknown) => {
-  if (!(error instanceof UnreadableState)) throw error
-  process.stderr.write(`scrum: ${error.message}\n`)
-  return 1
-})
+const argv = process.argv.slice(2)
+try {
+  process.exitCode = await main(argv).catch((error: unknown) => {
+    if (!(error instanceof UnreadableState)) throw error
+    process.stderr.write(`scrum: ${error.message}\n`)
+    return 1
+  })
+} finally {
+  // After a command, also one that failed, the copy another account judges from is written again, for a team that has one.
+  if (!LEAVES_THE_COPY.has(argv[0] ?? 'help')) publishAfter(paths(), buildPorts, new Date())
+}

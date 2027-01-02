@@ -43,8 +43,11 @@ export const BOARD_FIELDS: Fields = {
 /** Of the ticket sessions: which session a hook runs in, its ticket, and its worktree, whose project settings it may not write. */
 export const SESSION_FIELDS: Fields = { [EVERY_ENTRY]: { name: true, ticket: { repo: true, number: true }, repo: true, worktree: true } }
 
-/** Names the three lists. A copy written for other lists may lack a field that this harness reads, so it is not read. */
-export const FIELD_LISTS = createHash('sha256').update(JSON.stringify([JUDGEMENT_FIELDS, BOARD_FIELDS, SESSION_FIELDS])).digest('hex')
+/** The number of the copy's form: raised when a field keeps its name and what it holds comes to mean something else. */
+export const VIEW_FORMAT = 1
+
+/** Names the form and the three lists. A copy written for others may lack a field that this harness reads, so it is not read. */
+export const FIELD_LISTS = createHash('sha256').update(JSON.stringify([VIEW_FORMAT, JUDGEMENT_FIELDS, BOARD_FIELDS, SESSION_FIELDS])).digest('hex')
 
 /** The entry of `fields` for a name, by the name or by the one that stands for every name. */
 export function fieldsOf(fields: Fields, name: string): Fields | undefined {

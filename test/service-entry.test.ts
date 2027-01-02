@@ -7,7 +7,7 @@ import { join, relative } from 'node:path'
 import { Readable } from 'node:stream'
 import { prepare, replaceEnvironment, runCommand, type ServiceDeps } from '../src/service/entry.ts'
 import { environmentOf, parseFixedConfig } from '../src/service/fixed-config.ts'
-import { pathProblem, treeProblem, type FileFacts } from '../src/service/ownership.ts'
+import { pathProblem, treeProblem, type FileFacts } from '../src/trust/ownership.ts'
 import { CONFIG, depsOf, factsOf, file, folder, link, LINKS, NAMED } from './service-fixture.ts'
 
 const ROOT_OF_REPOSITORY = join(import.meta.dirname, '..')
@@ -141,6 +141,6 @@ describe('what is in use', () => {
   it('does not load the service account\'s entry point', () => {
     const source = join(ROOT_OF_REPOSITORY, 'src')
     const outside = [...sourceFiles(source).filter((path) => !relative(source, path).startsWith('service/')), join(ROOT_OF_REPOSITORY, 'bin', 'scrum')]
-    assert.deepEqual(outside.filter((path) => /service\/(entry|main|fixed-config|ownership|commands|command-line)\.ts|scrum-service/.test(readFileSync(path, 'utf8'))), [])
+    assert.deepEqual(outside.filter((path) => /service\/(entry|main|fixed-config|commands|command-line)\.ts|scrum-service/.test(readFileSync(path, 'utf8'))), [])
   })
 })
