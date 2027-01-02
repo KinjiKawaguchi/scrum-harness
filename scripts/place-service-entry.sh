@@ -424,14 +424,15 @@ make_view_folder() {
   # After the owner, for giving a folder away can drop the bit for the group.
   chmod 2750 "$folder"
 }
-# Has a program write the copy of each team. It runs as the service account, told that the session account called it, which root may say.
+# Has a program write the copy of each team. It runs as the service account, told that the session account called it, which root may say. The second argument is
+# `yes` where `current` points at the program, and `no` before.
 publish_copies() {
   session_uid=$(id -u "$session_user") || return 1
   teams=$(team_names)
   [ -n "$teams" ] || { echo "no folder under $state_root holds the configuration of a team" >&2; return 1; }
   # The names hold nothing that splits or matches.
   for team in $teams; do
-    sudo -u "$service_user" -- /usr/bin/env SUDO_UID="$session_uid" "$1/bin/scrum-service" publish --team "$team" </dev/null ||
+    sudo -u "$service_user" -- /usr/bin/env SUDO_UID="$session_uid" "$1/bin/scrum-service" publish --team "$team" --in-use "$2" </dev/null ||
       { echo "the copy of team $team was not written" >&2; return 1; }
   done
 }
@@ -482,7 +483,7 @@ chmod 644 "$settings/fixed.json.new"
 drop_access_lists "$settings/fixed.json.new"
 fixed_changed=1
 mv "$settings/fixed.json.new" "$settings/fixed.json"
-if [ "$switched_on" -eq 1 ] && ! publish_copies "$target"; then
+if [ "$switched_on" -eq 1 ] && ! publish_copies "$target" no; then
   die "the program is placed in $target and not used: current and fixed.json are as they were"
 fi
 point_current
@@ -492,7 +493,7 @@ echo "placed commit $commit in $target"
 if [ "$switched_on" -eq 1 ]; then
   stop_server
   # Again, for what the program before changed while the two changed places.
-  publish_copies "$target" || { echo "current points at the new program, and a copy holds what was written just before it did" >&2; exit 1; }
+  publish_copies "$target" yes || { echo "current points at the new program, and a copy holds what was written just before it did" >&2; exit 1; }
 fi
 echo "check it as the session account: sudo -u $service_user $programs/current/bin/scrum-service check"
 exit "$cache_is_odd"

@@ -216,7 +216,7 @@ function bashReason(source: string, commands: readonly (PlacedCommand & ShownCom
   // time to judge than a hook has, is refused.
   const possible = new Map<string, readonly string[]>([['', startCwd === null ? [] : [startCwd]]])
   // A loop may go from one of its folders to the next: of the many ways there are, the ones on the way to a guarded folder, or in it, are followed.
-  const guardedFolders = [...(scope.keys?.dirs ?? []), p.dir]
+  const guardedFolders = [...(scope.keys?.dirs ?? []), p.dir, ...p.keptBesides]
   let everyGuarded: readonly string[] | null = null
   const allGuarded = (): readonly string[] => (everyGuarded ??= [...guardedTargets(p), ...[...(scope.keys?.dirs ?? []), ...(scope.project?.files ?? [])].flatMap((one) => [one, canonical(one)])])
   const isOnTheWay = (folder: string): boolean => guardedFolders.some((one) => isInsideOnDisk(one, folder) || isInsideOnDisk(folder, one))

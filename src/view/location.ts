@@ -11,12 +11,15 @@ import type { ViewMarker } from './marker.ts'
 
 export type Located = null | { readonly viewDir: string } | { readonly problem: string }
 
-export type Roots = { readonly stateRoot: string; readonly viewRoot: string }
+/** `serviceUid` and `dropRoot` are read by the side that judges: the account that writes the copies, and the folder below which the sessions of a team write. */
+export type Roots = { readonly stateRoot: string; readonly viewRoot: string; readonly serviceUid?: number; readonly dropRoot?: string }
 
 /** Null where there is no marker. */
 export type Marked = null | { readonly roots: Roots } | { readonly problem: string }
 
 const isAbsolutePath = (value: unknown): value is string => typeof value === 'string' && value.startsWith('/')
+
+const isAccountId = (value: unknown): value is number => Number.isInteger(value) && (value as number) > 0
 
 function isThere(path: string): boolean {
   try {
@@ -30,7 +33,9 @@ function isThere(path: string): boolean {
 function parsed(text: string): Roots | null {
   try {
     const value = JSON.parse(text) as Partial<Roots> | null
-    return isAbsolutePath(value?.stateRoot) && isAbsolutePath(value?.viewRoot) ? { stateRoot: value.stateRoot, viewRoot: value.viewRoot } : null
+    if (!isAbsolutePath(value?.stateRoot) || !isAbsolutePath(value?.viewRoot)) return null
+    const { stateRoot, viewRoot, serviceUid, dropRoot } = value
+    return { stateRoot, viewRoot, ...(isAccountId(serviceUid) ? { serviceUid } : {}), ...(isAbsolutePath(dropRoot) ? { dropRoot } : {}) }
   } catch {
     return null
   }
@@ -115,4 +120,17 @@ export function isGone(stateDir: string): boolean {
 export function locateView(marker: ViewMarker, stateDir: string): Located {
   const marked = readMarker(marker)
   return marked === null || 'problem' in marked ? marked : viewFor(marked.roots, stateDir)
+}
+
+/** Where the judgement of a team reads and writes: its copy, the account whose files of it are believed, and the drop folder of its sessions. */
+export type Reading = null | { readonly viewDir: string; readonly dropDir: string; readonly owner: number } | { readonly problem: string }
+
+export function locateReading(marker: ViewMarker, stateDir: string): Reading {
+  const marked = readMarker(marker)
+  if (marked === null || 'problem' in marked) return marked
+  const located = viewFor(marked.roots, stateDir)
+  if (located === null || 'problem' in located) return located
+  const { serviceUid, dropRoot } = marked.roots
+  if (serviceUid === undefined || dropRoot === undefined) return { problem: `${marker.path} does not name the account that writes the copies and the folder the sessions write in` }
+  return { viewDir: located.viewDir, dropDir: join(dropRoot, basename(located.viewDir)), owner: serviceUid }
 }

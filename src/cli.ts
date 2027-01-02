@@ -34,6 +34,7 @@ import { dispatchOnce, formatOnce } from './dispatch/once.ts'
 import { guarded } from './hooks/fail-closed.ts'
 import { handleHook } from './hooks/handlers.ts'
 import { linkPullRequests, type LinkPlan } from './links/run.ts'
+import { hookFromCopy } from './hooks/from-copy.ts'
 import { hookDeps, parseInput, readStdin, runtimeSocketPath, sourceRoot, spawnRefresh, spawnTimelineSend, spawnUsageIndex } from './runtime.ts'
 import { noteTimeline, sendTimeline } from './timeline/hook.ts'
 import { newestMtime, requestStop, serveThenSucceed, socketDirectoryProblem, socketPathProblem } from './runtime-server.ts'
@@ -81,7 +82,7 @@ import { tellUpperLead } from './team/lead-wait.ts'
 import { aggregateMembers } from './team/state.ts'
 import { localMachine } from './tickets/start.ts'
 import { autoMove } from './members/move.ts'
-import { buildPorts, buildScheduler, buildWorkerKeys, checkBoardModule, settingsTargets } from './wiring.ts'
+import { buildJudgePorts, buildPorts, buildScheduler, buildWorkerKeys, checkBoardModule, settingsTargets } from './wiring.ts'
 import { runRuntime } from './agency-runtime/handle.ts'
 import { metricsCommand } from './metrics/command.ts'
 import { forecastCommand } from './forecast/command.ts'
@@ -148,6 +149,11 @@ function keepShellPatterns(p: Paths, config: Config, ports: Ports): void {
  * refuses the call. That holds for a configuration that cannot be read as well, when its file is there; with no file there is no team and nothing is done.
  */
 async function runHook(p: Paths, event: string): Promise<number> {
+  const fromCopy = await hookFromCopy({ event, p, read: readStdin, now: () => new Date(), portsOf: buildJudgePorts, ...(process.env.CLAUDE_CONFIG_DIR ? { login: process.env.CLAUDE_CONFIG_DIR } : {}) })
+  if (fromCopy !== null) {
+    if (fromCopy.stdout !== undefined) process.stdout.write(JSON.stringify(fromCopy.stdout))
+    return 0
+  }
   const config = loadConfig()
   if (config === null && !existsSync(configPath())) return 0
   const raw = await readStdin().catch(() => '')

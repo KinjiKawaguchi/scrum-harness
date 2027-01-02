@@ -3,7 +3,7 @@
  * folder of its own. The writer and the reader hold a file to the same length, so that a copy that has grown past it is not put in place of the one that is read.
  */
 import { chmodSync, closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync, type Stats } from 'node:fs'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { readBounded } from '../store.ts'
 import { FIELD_LISTS } from './fields.ts'
 
@@ -40,14 +40,14 @@ const textOf = (path: string): string | null => {
 export type Written = 'written' | 'unchanged' | 'too long' | 'overtaken'
 
 /**
- * Puts a value in the copy, whole. One that is longer than the file may be is not written, and what was there stays. `isStillOurs` is asked right before the file
- * takes the place of the one there: a writer whose lock was taken over puts nothing down, for what it read may be older than what is there.
+ * What bin/scrum reads of a team judged from a copy: the lines of the state folder's own file (hooks/dispatch-lines.ts), and those the copy adds to them. Each
+ * program writes under the name of its own folder and its bin/scrum reads that name alone: what one of them leaves out of node another may have node asked about.
  */
-export function writeViewFile(dir: string, name: ViewName, value: unknown, isStillOurs: () => boolean = () => true): Written {
-  const { file, limit } = VIEW_FILES[name]
-  const text = `${JSON.stringify(value)}\n`
-  if (Buffer.byteLength(text) > limit) return 'too long'
-  const path = join(dir, file)
+const SHELL_NAME = 'shell-patterns'
+export const SHELL_FILE = `${SHELL_NAME}-${basename(join(import.meta.dirname, '..', '..'))}`
+
+/** The file takes the place of the one there whole, and only while the writer's lock is its own. */
+function putText(path: string, text: string, isStillOurs: () => boolean): Written {
   if (textOf(path) === text) return 'unchanged'
   const temporary = `${path}.${process.pid}.tmp`
   rmSync(temporary, { force: true })
@@ -60,6 +60,29 @@ export function writeViewFile(dir: string, name: ViewName, value: unknown, isSti
   }
   renameSync(temporary, path)
   return 'written'
+}
+
+/**
+ * Taken away before the copy changes, those of every program, so that no looser file of before is beside settings that became stricter: without one the shell asks
+ * node.
+ */
+export function removeShellCopies(dir: string): void {
+  for (const one of readdirSync(dir).filter((name) => name.startsWith(SHELL_NAME))) rmSync(join(dir, one), { force: true })
+}
+
+export function writeShellCopy(dir: string, text: string, isStillOurs: () => boolean): Written {
+  return putText(join(dir, SHELL_FILE), text, isStillOurs)
+}
+
+/**
+ * Puts a value in the copy, whole. One that is longer than the file may be is not written, and what was there stays. `isStillOurs` is asked right before the file
+ * takes the place of the one there: a writer whose lock was taken over puts nothing down, for what it read may be older than what is there.
+ */
+export function writeViewFile(dir: string, name: ViewName, value: unknown, isStillOurs: () => boolean = () => true): Written {
+  const { file, limit } = VIEW_FILES[name]
+  const text = `${JSON.stringify(value)}\n`
+  if (Buffer.byteLength(text) > limit) return 'too long'
+  return putText(join(dir, file), text, isStillOurs)
 }
 
 const modifiedAt = (path: string): number => lstatSync(path).mtimeMs

@@ -16,7 +16,7 @@ import type { TicketDeps } from '../src/tickets/launch.ts'
 import { saveTicketSessions } from '../src/tickets/sessions.ts'
 import { startTicket } from '../src/tickets/start.ts'
 import { LEAVES_THE_COPY } from '../src/view/commands.ts'
-import { VIEW_FILES } from '../src/view/files.ts'
+import { SHELL_FILE, VIEW_FILES } from '../src/view/files.ts'
 import { locateView } from '../src/view/location.ts'
 import { withCopyFirst } from '../src/view/members.ts'
 import { publishAfter, publishView, type Published } from '../src/view/publish.ts'
@@ -83,7 +83,7 @@ describe('writing the copy', () => {
     const m = machine()
     const done = publish(m)
     assert.ok(done.kind === 'published', reasonOf(done))
-    assert.deepEqual(readdirSync(m.viewDir).toSorted(), Object.values(VIEW_FILES).map(({ file }) => file).toSorted())
+    assert.deepEqual(readdirSync(m.viewDir).toSorted(), [...Object.values(VIEW_FILES).map(({ file }) => file), SHELL_FILE].toSorted())
     assert.equal(statSync(m.viewDir).mode & 0o7777, 0o2750)
     assert.deepEqual(['Lead', 'Alice', 'app-42', 'Stranger'].map(done.isNamed), [true, true, false, false])
     const seal = join(m.top, 'state', 'seal')
@@ -91,6 +91,31 @@ describe('writing the copy', () => {
     writeFileSync(join(seal, 'config.json'), JSON.stringify(m.raw))
     assert.equal(publish(teamAt(m, seal)).kind, 'published')
     assert.deepEqual(readdirSync(join(m.top, 'view')).toSorted(), ['loom', 'seal'])
+  })
+
+  it('names each folder of root\'s marker in the line of the names that have node asked', () => {
+    const m = machine()
+    const roots = { stateRoot: join(m.top, 'state'), viewRoot: join(m.top, 'view'), dropRoot: join(m.top, 'drop'), serviceUid: ME }
+    writeFileSync(m.p.viewMarker.path, JSON.stringify(roots))
+    publish(m)
+    assert.equal(readFileSync(join(m.viewDir, SHELL_FILE), 'utf8').split('\n')[10], 'state|view|drop')
+  })
+
+  it('writes no file for a program that the sessions do not run yet, and prunes none then', () => {
+    const m = machine()
+    const ports = fakePorts()
+    publish(m, ports)
+    // Of two programs before, of which a writing by the program in use keeps one board.
+    const theirs = ['board-000000000001.json', 'board-000000000002.json', 'settings-000000000001.json']
+    for (const name of [...theirs, 'shell-patterns-before']) writeFileSync(join(m.viewDir, name), '{}\n')
+    const names = (): string[] => readdirSync(m.viewDir).toSorted()
+
+    assert.equal(publishView({ p: m.p, ports, now: NOW, isBeforeUse: true }).kind, 'published')
+    assert.deepEqual(names(), [...Object.values(VIEW_FILES).map(({ file }) => file), ...theirs].toSorted())
+
+    publish(m, ports)
+    assert.deepEqual(names().filter((name) => name.startsWith('shell-patterns')), [SHELL_FILE])
+    assert.equal(names().filter((name) => name.startsWith('board-')).length, 2)
   })
 
   it('writes none for a state folder outside the folder of the states, and fails for one there that is no folder of a team', () => {
@@ -349,7 +374,7 @@ describe('the end of a command', () => {
   it('writes the copy of a team that has one', () => {
     const m = machine()
     publishAfter(m.p, () => fakePorts(), NOW)
-    assert.equal(readdirSync(m.viewDir).length, 2, errorsOf(m))
+    assert.equal(readdirSync(m.viewDir).length, 3, errorsOf(m))
   })
 
   it('looks at nothing for a team that has none, whatever its state is', () => {

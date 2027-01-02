@@ -96,14 +96,15 @@ const acks: Command = {
   },
 }
 
-/** Writes the copy the session account judges from, with this program: what puts a new program in place runs this before it points at it. */
+/** Writes the copy the session account judges from, with this program: `--in-use no` where it is put in place and the sessions do not run it yet. */
 const publish: Command = {
   teamsOf: 'one',
-  run: async () => {
+  flags: { 'in-use': /yes|no/ },
+  run: async ({ flags }) => {
     const [{ paths }, { loadConfig }, { buildPorts }, { publishView }] = await Promise.all([import('../store.ts'), import('../config.ts'), import('../wiring.ts'), import('../view/publish.ts')])
     const config = loadConfig()
     if (config === null) return { status: 1, lines: ['not written: the configuration of the team cannot be read'] }
-    const done = publishView({ p: paths(), ports: buildPorts(config), now: new Date() })
+    const done = publishView({ p: paths(), ports: buildPorts(config), now: new Date(), isBeforeUse: flags['in-use'] === 'no' })
     if (done.kind === 'published') return { status: 0, lines: ['written'] }
     const why = done.kind === 'off' ? 'this machine has no copy for this state folder' : done.kind === 'gone' ? 'the state folder of the team is gone' : done.reason
     return { status: 1, lines: [`not written: ${why}`] }

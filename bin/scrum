@@ -28,6 +28,35 @@ esac
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 STATE=${SCRUM_STATE_DIR:-$HOME/.claude/scrum}
 CLI="$DIR/src/cli.ts"
+# The team's file of patterns (see "Command patterns that start node" below).
+PATTERNS="$STATE/cache/shell-patterns"
+# Set where PATTERNS is the file written beside the copy of a team: the names of the folders that the guard keeps for such a team, as one regular expression.
+KEPT=
+# Where this account cannot open the state folder, the file beside the copy is taken, and only to not start node. Root says where the folders are in a file of two
+# lines: the folder of the states and the folder of the copies. The file beside the copy is taken only for a state folder that is spelled `<folder of the states>/<id>`,
+# and where this account can write neither it nor the folders it is in. In every other case PATTERNS stays the file that cannot be read, and node is asked.
+view_patterns() {
+  roots=/etc/scrum-harness/view-roots
+  [ -f "$roots" ] && [ -r "$roots" ] && [ ! -h "$roots" ] && [ ! -w "$roots" ] || return 0
+  states= views= more=
+  { IFS= read -r states && IFS= read -r views && ! IFS= read -r more; } <"$roots" && [ -z "$more" ] || return 0
+  case $states in /*) ;; *) return 0 ;; esac
+  case $views in /*) ;; *) return 0 ;; esac
+  team=${STATE##*/}
+  [ "$STATE" = "$states/$team" ] || return 0
+  case $team in '' | -* | *[!abcdefghijklmnopqrstuvwxyz0123456789-]*) return 0 ;; esac
+  [ "${#team}" -le 32 ] || return 0
+  # The file that the program in use wrote: its name ends with that of the program's folder, by whatever link this script was started.
+  program=$(cd "$DIR" && pwd -P) || return 0
+  beside=$views/$team/shell-patterns-${program##*/}
+  [ -f "$beside" ] && [ -r "$beside" ] && [ ! -h "$beside" ] && [ ! -w "$beside" ] || return 0
+  [ ! -h "$views/$team" ] && [ ! -w "$views/$team" ] && [ ! -w "$views" ] || return 0
+  form= names=
+  { for _ in 1 2 3 4 5 6 7 8 9; do IFS= read -r _line || return 0; done; IFS= read -r form && IFS= read -r names; } <"$beside" || return 0
+  [ "$form" = 'view-patterns 1' ] && [ -n "$names" ] || return 0
+  PATTERNS=$beside
+  KEPT=$names
+}
 # Node keeps the compiled form of the harness's modules here, so every call after the first skips compiling the whole tree (about two thirds of the
 # CPU of a call, which matters on a loaded machine and for a runtime that is asked every 30 seconds). It is keyed by the source, so an update is picked up.
 # Where root says that calls are judged from a copy (the file below) and this account cannot open the state folder, the cache is the one placed with the program,
@@ -40,13 +69,14 @@ if [ -f /etc/scrum-harness/view.json ] && [ ! -x "$STATE" ]; then
     unset NODE_COMPILE_CACHE
     export NODE_DISABLE_COMPILE_CACHE=1
   fi
+  view_patterns
 else
   export NODE_COMPILE_CACHE="${NODE_COMPILE_CACHE:-$STATE/cache/node-compile}"
 fi
 # Command patterns that start node. node writes them from the script names in the config (writeShellPatterns in src/cli-commands.ts).
 # While they are not yet written, only gh commands are checked.
-POST_PATTERN=$(sed -n 1p "$STATE/cache/shell-patterns" 2>/dev/null)
-PRE_PATTERN=$(sed -n 2p "$STATE/cache/shell-patterns" 2>/dev/null)
+POST_PATTERN=$(sed -n 1p "$PATTERNS" 2>/dev/null)
+PRE_PATTERN=$(sed -n 2p "$PATTERNS" 2>/dev/null)
 [ -n "$POST_PATTERN" ] || POST_PATTERN='gh pr merge|gh issue close|gh project|ProjectV2'
 # Commands that open a pull request. node records which member's session ran them (src/team/pr-authors.ts), so it starts for them in every role.
 AUTHOR_PATTERN='gh .*pr +create|create_pull_request'
@@ -211,17 +241,23 @@ HANDS_OVER='(^|[^A-Za-z0-9_.-]|\\[nrt])(docker-compose|podman-compose|nerdctl|ne
 MOST_LOOKED_AT=10000
 pre_asks_node() {
   [ "${#input}" -le "$MOST_LOOKED_AT" ] || return 0
-  patterns="$STATE/cache/shell-patterns"
+  patterns=$PATTERNS
   [ -f "$patterns" ] && [ -r "$patterns" ] || return 0
-  set -- "$patterns" "$STATE/cache" "$STATE"
-  if [ -n "${HOME:-}" ]; then
-    here=$STATE
-    while [ -n "$here" ]; do
-      here=${here%/*}
-      case $here in "$HOME"/*) set -- "$@" "$here" ;; *) break ;; esac
-    done
+  if [ -n "$KEPT" ]; then
+    # The file beside a copy was judged when it was chosen. A call that names a folder kept for such a team is asked; a grep that fails is no answer.
+    printf '%s' "$input" | grep -Eiq -e "$KEPT"
+    [ "$?" = 1 ] || return 0
+  else
+    set -- "$patterns" "$STATE/cache" "$STATE"
+    if [ -n "${HOME:-}" ]; then
+      here=$STATE
+      while [ -n "$here" ]; do
+        here=${here%/*}
+        case $here in "$HOME"/*) set -- "$@" "$here" ;; *) break ;; esac
+      done
+    fi
+    [ -z "$(find "$@" -maxdepth 0 \( -type l -o ! -user "$(id -u)" \) 2>/dev/null)" ] || return 0
   fi
-  [ -z "$(find "$@" -maxdepth 0 \( -type l -o ! -user "$(id -u)" \) 2>/dev/null)" ] || return 0
   { IFS= read -r _post; IFS= read -r pre; IFS= read -r _l3; IFS= read -r _l4; IFS= read -r _l5; IFS= read -r _l6; IFS= read -r selfline; IFS= read -r keysline; } <"$patterns"
   selfline=${selfline#"${selfline%%[![:space:]]*}"}
   selfline=${selfline%"${selfline##*[![:space:]]}"}
@@ -358,8 +394,8 @@ if [ -n "$SCRUM_NAME" ]; then
   # not there, a liaison, and a file without the lines (written by an older version) stay `env`: node decides, as before.
   techlead=
   members=
-  if [ -r "$STATE/cache/shell-patterns" ]; then
-    { IFS= read -r _l1; IFS= read -r _l2; IFS= read -r _l3; IFS= read -r _l4; IFS= read -r techlead; IFS= read -r members; } <"$STATE/cache/shell-patterns"
+  if [ -r "$PATTERNS" ]; then
+    { IFS= read -r _l1; IFS= read -r _l2; IFS= read -r _l3; IFS= read -r _l4; IFS= read -r techlead; IFS= read -r members; } <"$PATTERNS"
   fi
   if [ -n "$techlead" ]; then
     if [ "$SCRUM_NAME" = "$techlead" ]; then
@@ -466,7 +502,7 @@ case "$role" in
         ;;
       watch)
         # Start the watch only when line 3 of shell-patterns (written by node from the config) is 1
-        if [ "$(sed -n 3p "$STATE/cache/shell-patterns" 2>/dev/null)" = 1 ]; then
+        if [ "$(sed -n 3p "$PATTERNS" 2>/dev/null)" = 1 ]; then
           run_watch "$@"
           exit $?
         fi
@@ -486,7 +522,7 @@ case "$role" in
     esac
     ;;
   liaison)
-    if [ "$event" = watch ] && [ "$(sed -n 4p "$STATE/cache/shell-patterns" 2>/dev/null)" = 1 ]; then
+    if [ "$event" = watch ] && [ "$(sed -n 4p "$PATTERNS" 2>/dev/null)" = 1 ]; then
       run_watch "$@"
       exit $?
     fi

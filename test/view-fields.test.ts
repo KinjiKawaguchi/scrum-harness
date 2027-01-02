@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, it } from 'node:test'
+import { after, describe, it } from 'node:test'
 import { bashActionReader } from '../src/adapters/github/action-reader.ts'
+import { hookFromCopy } from '../src/hooks/from-copy.ts'
 import { saveSnapshot } from '../src/board/snapshot.ts'
 import { parseConfig, type Config } from '../src/config.ts'
 import { talkOf } from '../src/agency-runtime/config.ts'
@@ -208,5 +209,103 @@ describe('the copy of the configuration for the judgement before a tool call', (
   it('keeps that a section is there when none of its fields is', () => {
     const copy = judgementConfig({ ...full, mergeNotice: parseConfig({ ...base, mergeNotice: { logins: ['merge-bot'], label: 'merge-ready' } })?.mergeNotice })
     assert.deepEqual(copy.mergeNotice, {})
+  })
+})
+
+const ME = process.getuid?.() ?? 0
+
+/** A machine whose marker says that the calls of the team `loom` are judged from a copy, with that copy written. */
+function switched(marked: Readonly<Record<string, unknown>> = {}) {
+  const top = mkdtempSync(join(TOP, 'switched-'))
+  const [stateRoot, viewRoot, dropRoot] = ['state', 'view', 'drop'].map((name) => join(top, name)) as [string, string, string]
+  const [stateDir, viewDir, dropDir] = [join(stateRoot, 'loom'), join(viewRoot, 'loom'), join(dropRoot, 'loom')]
+  for (const folder of [stateDir, viewDir, join(dropDir, 'identity')]) mkdirSync(folder, { recursive: true })
+  writeBoardCopy(viewDir, BOARD)
+  writeSettingsCopy(viewDir, { config: full, isKeptOut: true, ticketSessions: SESSIONS, fundingDirs: { at: '', claude: [], codex: [] } }, NOW)
+  const path = join(top, 'view.json')
+  writeFileSync(path, JSON.stringify({ stateRoot, viewRoot, dropRoot, serviceUid: ME, ...marked }), { mode: 0o644 })
+  const marker = { path, owners: [ME] }
+  // The product's record names the session `sid-<name>` by that name.
+  const sessions = { ...fakePorts().sessions, find: (sessionId: string) => ({ name: sessionId.replace(/^sid-/, ''), pid: null }) }
+  const hook = (event: string, dir: string, read: () => Promise<string>) =>
+    hookFromCopy({ event, p: { ...paths(dir), viewMarker: marker }, read, now: () => NOW, portsOf: (config) => ({ actions: bashActionReader(config), sessions }) })
+  /** What the hook answers to a call of the session of a name, which is started with that name or, without `isGiven`, is known by the product's record alone. */
+  const answer = async (dir: string, name: string, call: unknown, isGiven = true): Promise<string> => {
+    if (isGiven) process.env.SCRUM_NAME = name
+    else delete process.env.SCRUM_NAME
+    const result = await hook('PreToolUse', dir, async () => JSON.stringify({ ...(call as object), session_id: `sid-${name}` }))
+    return JSON.stringify(result?.stdout ?? null)
+  }
+  const answersAt = async (dir: string, isGiven = true): Promise<readonly string[]> => {
+    const got: string[] = []
+    for (const name of NAMES) for (const call of CALLS) got.push((await answer(dir, name, call, isGiven)).replaceAll(dir, 'STATE'))
+    return got
+  }
+  return { top, stateRoot, stateDir, viewDir, dropDir, hook, answer, answersAt }
+}
+
+describe('the hook before a tool call of a team that is judged from a copy', () => {
+  const fromFull = answers(full)
+  const saved = process.env.SCRUM_NAME
+  after(() => (saved === undefined ? delete process.env.SCRUM_NAME : (process.env.SCRUM_NAME = saved)))
+
+  it('answers every call as the state folder does, with that folder closed, and refuses through a link that cannot be followed', { skip: ME === 0 && 'root opens a folder of any mode' }, async () => {
+    const m = switched()
+    const linked = join(m.top, 'linked')
+    symlinkSync(m.stateDir, linked)
+    chmodSync(m.stateRoot, 0o000)
+    try {
+      for (const dir of [m.stateDir, `${m.stateDir}/../loom`]) assert.deepEqual(await m.answersAt(dir), fromFull, dir)
+      assert.deepEqual(await m.answersAt(m.stateDir, false), fromFull, 'with no name given to the session')
+      for (const answer of await m.answersAt(linked)) assert.match(answer, /"deny".*cannot be told/)
+    } finally {
+      chmodSync(m.stateRoot, 0o700)
+    }
+    assert.deepEqual(readdirSync(m.stateDir), [])
+    assert.deepEqual(readdirSync(join(m.dropDir, 'identity')), [])
+    assert.equal(existsSync(join(m.dropDir, 'log', 'errors.log')), false)
+  })
+
+  it('judges by no record of a name that the drop folder holds', async () => {
+    const m = switched()
+    for (const claimed of [null, 'Someone', 'Lead']) {
+      for (const name of NAMES) writeFileSync(join(m.dropDir, 'identity', `sid-${name}.json`), JSON.stringify({ name: claimed, pid: null, role: 'none', checkedAt: NOW.toISOString() }))
+      for (const isGiven of [true, false]) assert.deepEqual(await m.answersAt(m.stateDir, isGiven), fromFull, `${claimed} ${isGiven}`)
+    }
+  })
+
+  it('keeps the drop folder and the copy from an agent of the team as the stores of the state folder are kept', async () => {
+    const m = switched()
+    const writes = (folder: string) => [tool('Write', { file_path: join(folder, 'a.json') }), bash(`echo x > ${join(folder, 'a.json')}`), bash(`rm -rf ${folder}`), bash(`cd ${folder} && echo x > a.json`)]
+    for (const name of ['Lead', 'Alice', 'app-42']) {
+      for (const folder of [join(m.dropDir, 'identity'), m.viewDir]) {
+        for (const call of writes(folder)) assert.match(await m.answer(m.stateDir, name, call), /"deny"/, `${name} ${JSON.stringify(call.tool_input)}`)
+      }
+    }
+    for (const call of writes(join(m.top, 'elsewhere'))) assert.equal(await m.answer(m.stateDir, 'Alice', call), 'null')
+  })
+
+  it('refuses a call, and says why, where the copy or the marker cannot be believed', async () => {
+    const call = async () => JSON.stringify(CALLS[0])
+    const reason = async (m: ReturnType<typeof switched>) => JSON.stringify((await m.hook('PreToolUse', m.stateDir, call))?.stdout)
+    const short = switched({ serviceUid: 'svc' })
+    assert.match(await reason(short), /"deny".*does not name the account that writes the copies/)
+    const others = switched({ serviceUid: ME + 1 })
+    assert.match(await reason(others), /"deny".*does not belong to root or to the account/)
+    const gone = switched()
+    rmSync(gone.viewDir, { recursive: true })
+    assert.match(await reason(gone), /"deny".*view\/loom/)
+  })
+
+  it('says nothing at any other event and reads no input, and leaves a team with no copy to the caller', async () => {
+    const m = switched()
+    const untouched = async (): Promise<string> => assert.fail('the input is not to be read')
+    for (const event of ['SessionStart', 'PostToolUse', 'Stop']) assert.deepEqual(await m.hook(event, m.stateDir, untouched), { exitCode: 0 })
+    assert.deepEqual(readdirSync(m.stateDir), [])
+    const outside = mkdtempSync(join(TOP, 'outside-'))
+    assert.equal(await m.hook('PreToolUse', outside, untouched), null)
+    const unmarked = await hookFromCopy({ event: 'PreToolUse', p: { ...paths(outside), viewMarker: { path: join(m.top, 'no-marker'), owners: [ME] } }, read: untouched, now: () => NOW, portsOf: () => assert.fail('no ports') })
+    assert.equal(unmarked, null)
+    assert.deepEqual(readdirSync(outside), [])
   })
 })

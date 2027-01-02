@@ -4,6 +4,7 @@
  * writing that comes later has read the later state; while it is held no other lock is waited for, and it is taken while none is held.
  */
 import { chmodSync, mkdirSync, statSync } from 'node:fs'
+import { basename, dirname } from 'node:path'
 import { keepsAgentsOut, type WorkPorts } from '../agency-runtime/work-ops.ts'
 import type { Snapshot } from '../board/types.ts'
 import { loadConfig, type Config } from '../config.ts'
@@ -12,9 +13,11 @@ import { namedMembers } from '../members/list.ts'
 import { logError, readRecord, readRecords, UnreadableState, type Paths } from '../store.ts'
 import { roleOf } from '../team/identity.ts'
 import type { TicketSession } from '../tickets/sessions.ts'
-import { pruneViewFiles } from './files.ts'
+import { shellPatternsText } from '../hooks/dispatch-lines.ts'
+import type { Ports } from '../ports/index.ts'
+import { pruneViewFiles, removeShellCopies, writeShellCopy } from './files.ts'
 import { noteWriting } from './health.ts'
-import { isGone, locateView } from './location.ts'
+import { isGone, locateView, readMarker } from './location.ts'
 import { withViewLock } from './lock.ts'
 import { readStarting, type Starting } from './starting.ts'
 import { writeBoardCopy, writeSettingsCopy } from './write.ts'
@@ -32,7 +35,16 @@ export type Published =
   /** `isNamed`: whether the copy that was written names a session of the team by that name */
   | { readonly kind: 'published'; readonly isNamed: (name: string) => boolean }
 
-export type Publishing = { readonly p: Paths; readonly ports: WorkPorts; readonly now: Date }
+export type Publishing = {
+  readonly p: Paths
+  readonly ports: WorkPorts & Pick<Ports, 'actions'>
+  readonly now: Date
+  /** The sessions do not run this program yet: no file for its bin/scrum is written, and no file of another program is pruned, since those are the ones in use. */
+  readonly isBeforeUse?: boolean
+}
+
+/** The tenth line of the file of patterns beside a copy: bin/scrum takes no file of another form. */
+const SHELL_FORM = 'view-patterns 1'
 
 const failed = (reason: string, note: string | null = reason): Published => ({ kind: 'failed', reason, note })
 
@@ -92,6 +104,26 @@ function ensureFolder(dir: string): void {
   if (!hasFolderMode(dir)) throw new Error(`${dir} cannot be given its group: the account that writes it is to be a member of the group of the folder above`)
 }
 
+/**
+ * The eleventh line: the names of the folder of the states, of the folder of the copies and of the folder the sessions write in, as one extended regular expression.
+ * A call that names one is asked of node, which keeps them from the team's agents.
+ */
+function keptNames(p: Paths, viewDir: string): string {
+  const marked = readMarker(p.viewMarker)
+  const dropRoot = marked !== null && 'roots' in marked ? marked.roots.dropRoot : undefined
+  const folders = [dirname(p.dir), dirname(viewDir), ...(dropRoot === undefined ? [] : [dropRoot])]
+  return folders.map((folder) => basename(folder).replace(/[.[\]{}()*+?^$|\\]/g, '\\$&')).join('|')
+}
+
+/** The copy is whole without this file, which only keeps node from being started: one that cannot be written is logged, and every call asks node. */
+function putShellPatterns({ p, ports }: Publishing, config: Config, viewDir: string, isStillOurs: () => boolean): void {
+  try {
+    writeShellCopy(viewDir, `${shellPatternsText(config, ports)}${SHELL_FORM}\n${keptNames(p, viewDir)}\n`, isStillOurs)
+  } catch (error) {
+    logged(p, error)
+  }
+}
+
 /** The copy is written whether or not the old ones could be removed. */
 function prune(p: Paths, viewDir: string): void {
   try {
@@ -101,7 +133,8 @@ function prune(p: Paths, viewDir: string): void {
   }
 }
 
-function writeCopy({ p, ports, now }: Publishing, viewDir: string, isStillOurs: () => boolean): Published {
+function writeCopy(publishing: Publishing, viewDir: string, isStillOurs: () => boolean): Published {
+  const { p, ports, now } = publishing
   const config = loadConfig(p.dir)
   if (config === null) return failed('the configuration of the team cannot be read')
   if (config.adapters !== undefined && 'module' in config.adapters) {
@@ -111,6 +144,7 @@ function writeCopy({ p, ports, now }: Publishing, viewDir: string, isStillOurs: 
   const ticketSessions = sessionsOf(readRecords<TicketSession>(p.ticketSessions), readStarting(p))
   const fundingDirs = config.launch?.funding === undefined ? NO_FUNDING : (readRecord(p.fundingDirs, isFunding) ?? NO_FUNDING)
   ensureFolder(viewDir)
+  removeShellCopies(viewDir)
   const boardCopy = writeBoardCopy(viewDir, board, isStillOurs)
   if (boardCopy === 'too long') return failed('the board is longer than its copy may be')
   if (boardCopy === 'overtaken') return takenOver()
@@ -118,7 +152,10 @@ function writeCopy({ p, ports, now }: Publishing, viewDir: string, isStillOurs: 
   const settingsCopy = writeSettingsCopy(viewDir, settings, now, isStillOurs)
   if (settingsCopy === 'too long') return failed('the settings are longer than their copy may be')
   if (settingsCopy === 'overtaken') return takenOver()
-  prune(p, viewDir)
+  if (publishing.isBeforeUse !== true) {
+    putShellPatterns(publishing, config, viewDir, isStillOurs)
+    prune(p, viewDir)
+  }
   return { kind: 'published', isNamed: isNamedIn(config, ticketSessions) }
 }
 
@@ -151,7 +188,7 @@ export function publishAndLog(publishing: Publishing): void {
  * After a command, also one that failed. Nothing is looked at for a team that has no copy, and nothing thrown here takes the place of what the command said.
  * `portsOf` builds what the harness reaches the outside by, which is asked only when there is a copy to write.
  */
-export function publishAfter(p: Paths, portsOf: (config: Config) => WorkPorts, now: Date): void {
+export function publishAfter(p: Paths, portsOf: (config: Config) => Publishing['ports'], now: Date): void {
   if (p.isDropUser) return
   try {
     if (locateView(p.viewMarker, p.dir) === null || isGone(p.dir)) return
