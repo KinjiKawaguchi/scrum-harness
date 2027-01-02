@@ -78,3 +78,25 @@ jobs:
           SCRUM_TWO_ACCOUNTS_TOOLS: /srv/scrum-tools
         run: |
           SCRUM_TWO_ACCOUNTS="$(id -un):team-app" node --no-warnings --test test/two-accounts.test.ts
+      - name: Place the entry point of the harness's service account
+        run: |
+          # The entry point runs only from folders that root alone can write. The node of the setup step is in a folder the runner's user can write, so a
+          # copy that root owns stands in for the machine's node, and the folders above the program are closed to other accounts as on a usual machine.
+          sudo mkdir -p /usr/local/libexec
+          sudo chown root:root /usr /usr/local /usr/local/libexec
+          sudo chmod go-w /usr /usr/local /usr/local/libexec
+          sudo install -D -o root -g root -m 755 "$(command -v node)" /usr/local/libexec/scrum-ci-node/node
+          sudo useradd --system --create-home scrum-svc
+          # The program of this run, as a commit of the branch the placing script takes it from.
+          source="$RUNNER_TEMP/service-source"
+          mkdir "$source"
+          cp -R bin src package.json "$source/"
+          git -C "$source" init -q -b main
+          git -C "$source" add bin src package.json
+          git -C "$source" -c user.name=ci -c user.email=ci@example.com commit -q -m program
+          git -C "$source" bundle create "$RUNNER_TEMP/service-source.bundle" main
+          sudo sh scripts/place-service-entry.sh --commit "$(git -C "$source" rev-parse HEAD)" --source "$RUNNER_TEMP/service-source.bundle" --node /usr/local/libexec/scrum-ci-node/node \
+            --service-user scrum-svc --session-user "$(id -un)" --service-home /home/scrum-svc --state-dir /srv/scrum-svc-state --path /usr/bin:/bin --apply
+      - name: Show what the session account can and cannot do with the entry point
+        run: |
+          SCRUM_SERVICE_ACCOUNTS="$(id -un):scrum-svc" node --no-warnings --test test/service-accounts.test.ts
