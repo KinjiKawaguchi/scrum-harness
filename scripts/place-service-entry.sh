@@ -11,7 +11,12 @@
 #   /usr/local/libexec/scrum-harness/<commit>/   `bin`, `src` and `package.json` of that commit, which must be on the branch of the source, and a link `node`
 #   /usr/local/libexec/scrum-harness/current     a link to the folder in use: to go back, point it at the folder of the commit before
 #   /etc/scrum-harness/fixed.json                written from the arguments (src/service/fixed-config.ts says what it holds)
-# A folder of a commit that is already there is left as it is. --root DIR puts all of it below DIR, for a try: the entry point reads only the usual places.
+#   <commit>/cache/                              node's compile cache of the program, for the session account to read
+# A folder of a commit that is already there is left as it is, but for a cache that it lacks. --root DIR puts all of it below DIR, for a try: the entry point
+# reads only the usual places.
+#
+# Without the cache the session account's calls are slower and judged the same, so a cache that cannot be made stops nothing. The run ends with 1, after all the
+# rest is placed, when what was made for the cache is not what node makes: a link, a second name of a file, a pipe, or a name of another shape.
 set -euf
 
 PATH=/usr/bin:/bin:/usr/sbin:/sbin
@@ -76,6 +81,9 @@ case "$branch" in '' | -* | *[!A-Za-z0-9_./-]*) die "--branch must be the name o
 is_account "$service_user" || die "--service-user must be the name of an account that is not root"
 is_account "$session_user" || die "--session-user must be the name of an account that is not root"
 [ "$service_user" != "$session_user" ] || die "the service account and the session account are the same"
+# `nobody` makes the compile cache, and is to be neither of the two.
+[ "$service_user" != nobody ] || die "--service-user cannot be nobody"
+[ "$session_user" != nobody ] || die "--session-user cannot be nobody"
 is_plain_path "$node" || die "--node must be an absolute path"
 is_plain_path "$service_home" || die "--service-home must be an absolute path"
 is_plain_path "$state_root" || die "--state-root must be an absolute path"
@@ -155,6 +163,7 @@ open_folder() {
 if [ "$apply" -eq 0 ]; then
   echo "would place commit $commit of $source ($branch) in $target, with a link to $node"
   echo "would write $settings/fixed.json and point $programs/current at the commit"
+  echo "would make the compile cache as nobody and place it in $target/cache for $session_user"
   printf 'fixed.json: %s\n' "$fixed"
   for program in "$node" "$git"; do
     problem=$(trust_problem "$program")
@@ -189,7 +198,25 @@ fi
 printf 'fixed.json: %s\n' "$fixed"
 
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+cache_work=''
+# The folders another account was given are closed before they are removed, also when a signal ends the run while that account's program writes in them.
+cleanup() {
+  # A second signal does not end the closing and removing halfway.
+  trap '' HUP INT TERM
+  if [ -n "$cache_work" ]; then
+    # Closed first. A folder that cannot be closed is removed all the same, as is meant: `rm` follows no link, so nothing outside it is removed.
+    for given in "$cache_work/home" "$cache_work/made"; do
+      [ ! -d "$given" ] || take_folder "$given" || true
+    done
+  fi
+  rm -rf "$work"
+  [ -z "$cache_work" ] || rm -rf "$cache_work"
+}
+trap cleanup EXIT
+# A shell need not run the trap of EXIT when a signal ends it, so each signal is made an exit.
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 # The git of this run gets these variables alone, and reads no configuration of a person, which another account may be able to write.
 run_git() {
   env -i PATH="$PATH" HOME="$work" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 DEVELOPER_DIR="$developer_dir" "$git" "$@"
@@ -219,6 +246,89 @@ if [ ! -d "$target" ]; then
   ln -s "$node" "$target.new/node"
   mv "$target.new" "$target"
 fi
+no_cache() { echo "no compile cache: $1; each call of $session_user compiles the program"; }
+# Closes a folder to every account but root, so that nothing is put into it or renamed in it from then on. Its owner can have given itself an access list, which
+# allows what the mode does not, so the list goes before the mode is set.
+take_folder() {
+  [ "$is_root" -eq 0 ] || chown 0:0 "$1"
+  drop_access_lists "$1"
+  chmod 700 "$1"
+}
+# `nobody` asks node for its version and runs the program once with a cache folder of its own; root runs none of the program. Node runs what a cache file holds,
+# so whoever makes the files chooses the code the session account judges with: the service account, which has processes of its own, does not make them. Another
+# process of `nobody` that runs at the same time could change what is made, and that is accepted; some Linux systems run a service as `nobody` all the time. Root
+# then closes the folder from the top down, looks at what is in it, and makes new files of the plain ones: what another name leads to is never read or changed.
+make_cache() {
+  # A try without root has no other account to run as.
+  as_builder=''
+  builder=$(id -un)
+  if [ "$is_root" -eq 1 ]; then
+    builder=nobody
+    as_builder="sudo -u $builder --"
+    id -u "$builder" >/dev/null 2>&1 || { no_cache "there is no account $builder"; return 0; }
+  fi
+  version=$(cd / && $as_builder env -i PATH="$PATH" "$target/node" --version </dev/null 2>/dev/null) || version=''
+  case "${version#v}" in "$version" | '' | [!0-9]* | *[!0-9.]*) no_cache "$node does not say its version"; return 0 ;; esac
+  session_uid=$(id -u "$session_user" 2>/dev/null) || { no_cache "there is no account $session_user"; return 0; }
+  [ -z "$(find "$target/cache" -mindepth 1 -maxdepth 1 -type d -name "$version-*-$session_uid" 2>/dev/null)" ] || return 0
+  # The two folders the program is given stand in one of root's, so that the account that owns them cannot put other names in their places.
+  chmod 711 "$cache_work"
+  mkdir "$cache_work/made" "$cache_work/home"
+  [ "$is_root" -eq 0 ] || chown "$builder" "$cache_work/made" "$cache_work/home"
+  ran=0
+  (cd "$cache_work/home" && $as_builder env -i PATH="$PATH" HOME="$cache_work/home" NODE_COMPILE_CACHE="$cache_work/made" \
+    "$target/node" --no-warnings "$target/src/cli.ts" help </dev/null >/dev/null 2>&1) || ran=$?
+  # Both folders are root's again before they are looked at or removed, whatever the program did.
+  take_folder "$cache_work/home"
+  take_folder "$cache_work/made"
+  [ "$ran" -eq 0 ] || { no_cache "the program did not run as $builder"; return 0; }
+  folder=$(find "$cache_work/made" -mindepth 1 -maxdepth 1)
+  [ -n "$folder" ] || { no_cache "node made none"; return 0; }
+  other_name="a name that is not the folder of node $version"
+  [ -d "$folder" ] && [ ! -L "$folder" ] && [ "$(printf '%s\n' "$folder" | wc -l)" -eq 1 ] || not_plain "$other_name"
+  # `<version>-<architecture>-<tag>-<number of the account>`, and node reads it only under the number of the account that runs it. The first three are read out,
+  # and the rest is left: the number of `nobody` is negative on some systems.
+  rest="${folder##*/}"
+  case "$rest" in "$version"-*-*-*) ;; *) not_plain "$other_name" ;; esac
+  rest="${rest#"$version"-}"
+  architecture="${rest%%-*}"
+  rest="${rest#*-}"
+  tag="${rest%%-*}"
+  case "$architecture" in '' | *[!a-z0-9_]*) not_plain "$other_name" ;; esac
+  case "$tag" in '' | *[!0-9a-f]*) not_plain "$other_name" ;; esac
+  take_folder "$folder"
+  [ -z "$(find "$folder" -mindepth 1 \( ! -type f -o ! -links 1 -o -name '*[!A-Za-z0-9._-]*' \))" ] || not_plain "what is not a plain file with one name"
+  [ -n "$(find "$folder" -mindepth 1)" ] || { no_cache "node made none"; return 0; }
+  name="$version-$architecture-$tag-$session_uid"
+  mkdir -p "$target/cache"
+  rm -rf "$target/cache/.new" "$target/cache/$name"
+  mkdir "$target/cache/.new"
+  find "$folder" -type f -exec sh -c 'to="$1"; shift; cp -- "$@" "$to"' copy "$target/cache/.new/" '{}' +
+  chmod -R u=rwX,go=rX "$target/cache"
+  [ "$(uname)" != Darwin ] || chmod -R -N "$target/cache"
+  mv "$target/cache/.new" "$target/cache/$name"
+  echo "placed the compile cache in $target/cache"
+}
+not_plain() {
+  echo "no compile cache is placed: $builder made $1" >&2
+  exit 3
+}
+# In a shell of its own, which stops at the first command that fails: nothing is taken from a folder that was not closed.
+cache_work=$(mktemp -d /tmp/scrum-harness-cache.XXXXXX)
+set +e
+(
+  set -e
+  make_cache
+)
+made_status=$?
+set -e
+cache_is_odd=0
+case "$made_status" in
+  0) ;;
+  3) cache_is_odd=1 ;;
+  *) no_cache "making it failed" ;;
+esac
+
 printf '%s\n' "$fixed" >"$settings/fixed.json.new"
 chmod 644 "$settings/fixed.json.new"
 drop_access_lists "$settings/fixed.json.new"
@@ -226,3 +336,4 @@ mv "$settings/fixed.json.new" "$settings/fixed.json"
 ln -sfn "$commit" "$programs/current"
 echo "placed commit $commit in $target"
 echo "check it as the session account: sudo -u $service_user $programs/current/bin/scrum-service check"
+exit "$cache_is_odd"

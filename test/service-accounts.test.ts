@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync, type SpawnSyncReturns } from 'node:child_process'
-import { mkdtempSync, readdirSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs'
 import { tmpdir, userInfo } from 'node:os'
 import { join } from 'node:path'
 
@@ -29,7 +29,7 @@ describe('the entry point of the service account, with two real accounts', { ski
     assert.equal(done.status, 1, done.stdout)
     assert.match(done.stderr, why)
   }
-  const CHECKED = /^ok: [^\n]+\ncommit: [0-9a-f]{40}\nenvironment: HOME PATH\nenvironment of a child: HOME PATH\nteam loom: ok\n$/
+  const CHECKED = /^ok: [^\n]+\ncommit: [0-9a-f]{40}\ncompile cache: there\nenvironment: HOME PATH\nenvironment of a child: HOME PATH\nteam loom: ok\n$/
   const ACKS = [ENTRY, 'acks', '--team', 'loom']
 
   it('answers the session account, also from a folder that account cannot enter', () => {
@@ -206,6 +206,108 @@ describe('the entry point of the service account, with two real accounts', { ski
       sudo('chmod', 'g-w', '/usr/bin/git')
     }
     assert.deepEqual(readdirSync(root), [])
+  })
+
+  const DEBUG = 'NODE_DEBUG_NATIVE=COMPILE_CACHE'
+
+  it('placed a compile cache that the session account reads, which another account made', () => {
+    const done = run('sudo', ['-n', '-H', '-u', session, '/usr/bin/env', `NODE_COMPILE_CACHE=${PROGRAMS}/current/cache`, DEBUG, `${PROGRAMS}/current/node`, '--no-warnings', `${PROGRAMS}/current/src/cli.ts`, 'help', '--help'])
+    assert.equal(done.status, 0, done.stderr)
+    assert.match(done.stderr, /code cache for ESM [^\n]* was accepted/)
+    assert.doesNotMatch(done.stderr, /saving transpilation cache|writing cache for/)
+    assert.equal(run('sudo', ['-n', '-u', session, 'test', '-w', `${PROGRAMS}/current/cache`]).status, 1)
+  })
+
+  it('takes the placed cache for a team whose state the account cannot open, whatever the environment says, and only for it', () => {
+    const other = `/tmp/scrum-try-own-cache-${process.pid}`
+    const calls = (program = `${PROGRAMS}/current`): string => {
+      const done = run('sudo', ['-n', '-H', '-u', session, '/usr/bin/env', `SCRUM_STATE_DIR=${STATE}`, `NODE_COMPILE_CACHE=${other}`, DEBUG, `PATH=${PROGRAMS}/current:/usr/bin:/bin`, '/bin/sh', `${program}/bin/scrum`, 'help', '--help'])
+      assert.equal(done.status, 0, done.stderr)
+      return done.stderr
+    }
+    assert.ok(calls().includes(other), 'without the file of root, what the environment says is taken')
+    // A copy of the program that the account can write, with no cache placed, as a checkout is.
+    const checkout = `/tmp/scrum-try-checkout-${process.pid}`
+    sudo('-u', session, '/bin/sh', '-c', 'mkdir "$1" && cp -R "$2/bin" "$2/src" "$2/package.json" "$1/"', 'copy', checkout, `${PROGRAMS}/current`)
+    sudo('install', '-o', 'root', '-m', '644', '/dev/null', `${SETTINGS}/view.json`)
+    try {
+      const said = calls()
+      assert.match(said, new RegExp(`reading cache from ${PROGRAMS}/`))
+      assert.ok(!said.includes(other), said.slice(0, 600))
+      const fromCheckout = calls(checkout)
+      assert.doesNotMatch(fromCheckout, /reading cache from|writing cache for/)
+      assert.equal(run('sudo', ['-n', 'test', '-e', `${checkout}/cache`]).status, 1)
+    } finally {
+      sudo('rm', `${SETTINGS}/view.json`)
+    }
+  })
+
+  /** What a run of the placing script does with what the service account made, by a program of root that stands in for node. */
+  const placedWith = (name: string, makes: string): { done: SpawnSyncReturns<string>; target: string } => {
+    const work = mkdtempSync(join(tmpdir(), 'scrum-cache-'))
+    const source = join(work, 'source')
+    const git = (...args: string[]): string => execFileSync('git', ['-C', source, '-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', ...args], { encoding: 'utf8' }).trim()
+    for (const path of ['bin', 'src']) mkdirSync(join(source, path), { recursive: true })
+    for (const path of ['bin/scrum', 'src/cli.ts', 'package.json']) writeFileSync(join(source, path), '')
+    execFileSync('git', ['init', '-q', '-b', 'main', source])
+    git('add', '.')
+    git('commit', '-q', '-m', 'one')
+    const commit = git('rev-parse', 'HEAD')
+    git('bundle', 'create', join(work, 'source.bundle'), 'main')
+    const [root, folder] = [`/srv/scrum-try-cache-${name}`, `/srv/scrum-try-cache-node-${name}`]
+    // It says no version to root, so that a cache is placed only when root never runs it.
+    writeFileSync(join(work, 'node'), `#!/bin/sh\nif [ "$1" = --version ]; then [ "$(id -u)" -ne 0 ] || exit 1; echo v99.0.0; exit 0; fi\nmade="$NODE_COMPILE_CACHE/v99.0.0-any-0000-$(id -u)"\n${makes}\n`)
+    sudo('mkdir', '-p', root, folder)
+    sudo('install', '-o', 'root', '-m', '755', join(work, 'node'), `${folder}/node`)
+    const done = run('sudo', ['-n', 'sh', ...placing('--root', root, '--apply', '--commit', commit, '--source', join(work, 'source.bundle'), '--node', `${folder}/node`)])
+    return { done, target: `${root}/usr/local/libexec/scrum-harness/${commit}` }
+  }
+  const cacheOf = (target: string): string => sudo('find', target, '-path', `${target}/cache*`, '-type', 'f')
+
+  it('places the cache under the number of the session account, as files of root that no other account can write', () => {
+    const { done, target } = placedWith('plain', 'mkdir "$made" && id -un >"$made/0000abcd"')
+    assert.equal(done.status, 0, done.stderr)
+    const uid = execFileSync('id', ['-u', session], { encoding: 'utf8' }).trim()
+    assert.equal(cacheOf(target), `${target}/cache/v99.0.0-any-0000-${uid}/0000abcd\n`)
+    assert.equal(sudo('cat', `${target}/cache/v99.0.0-any-0000-${uid}/0000abcd`), 'nobody\n')
+    assert.equal(sudo('stat', '-c', '%U %a', `${target}/cache/v99.0.0-any-0000-${uid}/0000abcd`), 'root 644\n')
+    assert.equal(sudo('stat', '-c', '%U %a', `${target}/cache`), 'root 755\n')
+  })
+
+  it('places the cache where the number in the name of the folder is negative', () => {
+    const { done, target } = placedWith('negative', 'made="$NODE_COMPILE_CACHE/v99.0.0-any-0000--2"; mkdir "$made" && echo made >"$made/0000abcd"')
+    assert.equal(done.status, 0, done.stderr)
+    const uid = execFileSync('id', ['-u', session], { encoding: 'utf8' }).trim()
+    assert.equal(cacheOf(target), `${target}/cache/v99.0.0-any-0000-${uid}/0000abcd\n`)
+  })
+
+  it('takes no link, second name of a file, pipe, folder, or name of another shape, and says so after it placed the program', () => {
+    const secret = '/srv/scrum-try-secret'
+    sudo('install', '-o', 'root', '-m', '600', '/etc/hostname', secret)
+    const cases = [
+      ['link', `mkdir "$made" && ln -s ${secret} "$made/0000abcd"`],
+      ['twice', 'mkdir "$made" && echo made >"$made/0000abcd" && ln "$made/0000abcd" "$made/0000abce"'],
+      ['folder', 'mkdir "$made" "$made/inner"'],
+      ['name', 'mkdir "$NODE_COMPILE_CACHE/elsewhere"'],
+      ['pipe', 'mkdir "$made" && mkfifo "$made/0000abcd"'],
+      ['file-line', 'mkdir "$made" && echo made >"$made/0000\nabcd"'],
+      ['folder-line', 'mkdir "$made\nmore"'],
+    ] as const
+    for (const [name, makes] of cases) {
+      const { done, target } = placedWith(name, makes)
+      assert.equal(done.status, 1, `${name}: ${done.stderr}`)
+      assert.match(done.stderr, /no compile cache is placed: /, name)
+      assert.match(done.stdout, /^placed commit /m, name)
+      assert.equal(cacheOf(target), '', name)
+    }
+    assert.equal(sudo('stat', '-c', '%U %a', secret), 'root 600\n')
+  })
+
+  it('places the program when the cache cannot be made, and only says so', () => {
+    const { done, target } = placedWith('fails', 'exit 1')
+    assert.equal(done.status, 0, done.stderr)
+    assert.match(done.stdout, /^no compile cache: the program did not run as /m)
+    assert.equal(cacheOf(target), '')
   })
 
   it('refuses once another account could change the configuration', () => {
