@@ -20,7 +20,8 @@
 # reads only the usual places.
 #
 # Where the copies are switched on (/etc/scrum-harness/view.json, which this script does not write), the marker is to name the folders given and a team is to be
-# there; the new program then writes the copy of each team before `current` points at it, and again once the runtime server of the program before has ended.
+# there; the new program then writes the copy of each team before `current` points at it, right after, and once more when the runtime server of the program before
+# has ended.
 #
 # Until `current` points at the commit, a run that ends in any way puts fixed.json back as it was. What it was is kept beside it as
 # fixed.json.before-<commit of `current`>, so that a run that was cut off with no chance to do so leaves the next one what to go back to.
@@ -491,9 +492,13 @@ fixed_changed=0
 find "$settings" -maxdepth 1 -name 'fixed.json.before*' -exec rm -f {} +
 echo "placed commit $commit in $target"
 if [ "$switched_on" -eq 1 ]; then
+  unwritten=0
+  # At once, for a session that the program before started while the two changed places: its first tool call is not far off.
+  publish_copies "$target" yes || unwritten=1
   stop_server
-  # Again, for what the program before changed while the two changed places.
-  publish_copies "$target" yes || { echo "current points at the new program, and a copy holds what was written just before it did" >&2; exit 1; }
+  # Again, for what the program before changed until it ended.
+  publish_copies "$target" yes || unwritten=1
+  [ "$unwritten" -eq 0 ] || { echo "current points at the new program, and a copy holds what was written before it did" >&2; exit 1; }
 fi
 echo "check it as the session account: sudo -u $service_user $programs/current/bin/scrum-service check"
 exit "$cache_is_odd"

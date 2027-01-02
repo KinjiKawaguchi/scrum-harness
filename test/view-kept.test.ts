@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { lintAll, loadContext } from '../src/findings/lint.ts'
 import type { MemberHost, Ports } from '../src/ports/index.ts'
@@ -154,6 +154,33 @@ describe('what a start that died left on the list', () => {
     const without = { ...m.p, viewMarker: { path: join(m.top, 'none.json'), owners: [] } }
     assert.deepEqual(dropAbandoned(without, () => assert.fail('no window is to be listed'), NOW), { names: [], problem: null })
     assert.deepEqual(names(m), ['old'])
+  })
+})
+
+describe('a program that another has taken the place of', () => {
+  it('starts no session, while one placed in no such way goes on', () => {
+    const m = machine()
+    const programs = join(m.top, 'programs')
+    const [first, second] = [join(programs, 'a'.repeat(40)), join(programs, 'b'.repeat(40))]
+    for (const folder of [first, second, join(programs, 'checkout')]) mkdirSync(folder, { recursive: true })
+    symlinkSync(first, join(programs, 'current'))
+    const opened: string[] = []
+    const host: MemberHost = { windows: () => [], start: (_session, plan) => void opened.push(plan.name), stop: () => undefined, screen: () => null, say: () => undefined, press: () => undefined }
+    const startedBy = (programDir: string): string => {
+      const wrapped = withCopyFirst(host, () => publish(m), programDir)
+      try {
+        wrapped.start('team', { name: 'Alice', dir: m.top, env: { SCRUM_NAME: 'Alice' }, argv: [] })
+        return 'started'
+      } catch (error) {
+        return (error as Error).message
+      }
+    }
+
+    assert.equal(startedBy(first), 'started')
+    rmSync(join(programs, 'current'))
+    symlinkSync(second, join(programs, 'current'))
+    assert.match(startedBy(first), /another has taken the place of/)
+    assert.deepEqual([startedBy(second), startedBy(join(programs, 'checkout')), opened.length], ['started', 'started', 3])
   })
 })
 

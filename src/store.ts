@@ -6,25 +6,32 @@ import { VIEW_MARKER } from './view/marker.ts'
 
 export type Paths = ReturnType<typeof paths>
 
+/** The folders that hold what sessions of another account report, below one drop folder. */
+export function dropFolders(drop: string) {
+  return {
+    /** Where the sessions of a team's operating-system user report: the harness's own user writes nothing here and reads it as data (see store.ts `readDropJson`) */
+    dropDir: drop,
+    dropShellRuns: join(drop, 'shell-runs'),
+    dropAuthRefusals: join(drop, 'auth-refusals'),
+    /** The user id of the team's operating-system user, written by the setup script: a note in a drop folder counts only when that user's account wrote it */
+    dropTeamUid: join(drop, 'team-uid'),
+    /** What a member's session of the team's user leaves for the harness's user (`sessions`: that it is there; `shown`: the frames it took; `replies`: what it said last), and what the harness's user leaves for it (`inbox`: the frames of messages, in a folder only the harness's user can write; see talk/drop-session.ts) */
+    dropSessions: join(drop, 'sessions'),
+    dropShown: join(drop, 'shown'),
+    dropReplies: join(drop, 'replies'),
+    dropInbox: join(drop, 'inbox'),
+  }
+}
+
 /** Locations inside the state directory (~/.claude/scrum). */
 export function paths(dir: string = stateDir(), drop: string | undefined = process.env.SCRUM_DROP_DIR) {
   // A session that runs as another operating-system user (see tickets/machines.ts) writes what its hooks report under `drop` and nowhere else of the state directory.
   const dropped = (...parts: readonly string[]): string => join(drop ?? dir, ...(drop === undefined ? ['cache'] : []), ...parts)
   return {
     dir,
-    /** Where the sessions of a team's operating-system user report: the harness's own user writes nothing here and reads it as data (see store.ts `readDropJson`) */
-    dropDir: join(dir, 'drop'),
+    ...dropFolders(join(dir, 'drop')),
     /** Whether this process runs as the team's operating-system user, which writes only into the drop folders and not into the harness's stores */
     isDropUser: drop !== undefined,
-    dropShellRuns: join(dir, 'drop', 'shell-runs'),
-    dropAuthRefusals: join(dir, 'drop', 'auth-refusals'),
-    /** The user id of the team's operating-system user, written by the setup script: a note in a drop folder counts only when that user's account wrote it */
-    dropTeamUid: join(dir, 'drop', 'team-uid'),
-    /** What a member's session of the team's user leaves for the harness's user (`sessions`: that it is there; `shown`: the frames it took; `replies`: what it said last), and what the harness's user leaves for it (`inbox`: the frames of messages, in a folder only the harness's user can write; see talk/drop-session.ts) */
-    dropSessions: join(dir, 'drop', 'sessions'),
-    dropShown: join(dir, 'drop', 'shown'),
-    dropReplies: join(dir, 'drop', 'replies'),
-    dropInbox: join(dir, 'drop', 'inbox'),
     snapshot: join(dir, 'cache', 'board.json'),
     /** A copy of the board copy from the last successful re-fetch. Only the re-fetch writes it (it does not change even when a hook or dispatch corrects Status and rewrites board.json) */
     fetchedSnapshot: join(dir, 'cache', 'board-fetched.json'),

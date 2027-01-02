@@ -31,12 +31,13 @@ import { passCheckCommand, passCommand } from './readergate/pass-command.ts'
 import { passReadyCommand } from './readergate/ready-command.ts'
 import { configPath, dispatchOf, loadConfig, stateDir, teamNamesOf, type Config } from './config.ts'
 import { dispatchOnce, formatOnce } from './dispatch/once.ts'
-import { guarded } from './hooks/fail-closed.ts'
+import { guarded, logFailure } from './hooks/fail-closed.ts'
+import type { TimelineSender } from './ports/timeline.ts'
 import { handleHook } from './hooks/handlers.ts'
 import { linkPullRequests, type LinkPlan } from './links/run.ts'
-import { hookFromCopy } from './hooks/from-copy.ts'
+import { droppedTeam, hookFromCopy } from './hooks/from-copy.ts'
 import { hookDeps, parseInput, readStdin, runtimeSocketPath, sourceRoot, spawnRefresh, spawnTimelineSend, spawnUsageIndex } from './runtime.ts'
-import { noteTimeline, sendTimeline } from './timeline/hook.ts'
+import { noteSessionTimeline, sendTimeline } from './timeline/hook.ts'
 import { newestMtime, requestStop, serveThenSucceed, socketDirectoryProblem, socketPathProblem } from './runtime-server.ts'
 import { runUsageIndex } from './usage/run.ts'
 import { ticketUsageOfThisMachine } from './usage/ticket-usage.ts'
@@ -48,8 +49,7 @@ import { appendLine, logError, paths, UnreadableState, type Paths } from './stor
 import { LEAVES_THE_COPY } from './view/commands.ts'
 import { publishAfter, publishAndLog } from './view/publish.ts'
 import { aimsOfState } from './team/aims.ts'
-import { resolveIdentity, roleOf } from './team/identity.ts'
-import { baseName } from './usage/attribution.ts'
+import { resolveIdentity } from './team/identity.ts'
 import type { Ports } from './ports/index.ts'
 import { watchFor } from './watch-role.ts'
 import { SOURCE_DIR } from './code-change.ts'
@@ -82,7 +82,7 @@ import { tellUpperLead } from './team/lead-wait.ts'
 import { aggregateMembers } from './team/state.ts'
 import { localMachine } from './tickets/start.ts'
 import { autoMove } from './members/move.ts'
-import { buildJudgePorts, buildPorts, buildScheduler, buildWorkerKeys, checkBoardModule, settingsTargets } from './wiring.ts'
+import { buildJudgePorts, buildPorts, buildScheduler, buildTimelineSender, buildWorkerKeys, checkBoardModule, settingsTargets } from './wiring.ts'
 import { runRuntime } from './agency-runtime/handle.ts'
 import { metricsCommand } from './metrics/command.ts'
 import { forecastCommand } from './forecast/command.ts'
@@ -130,7 +130,7 @@ const USAGE = `scrum: check the GitHub Project board and member activity
   scrum install | uninstall [--dir <config dir> | --all]   add or remove the hooks in ~/.claude/settings.json, in one Claude Code configuration directory, or in every configured one
   scrum hook <Event> | watch        called from Claude Code hooks`
 
-function identityOf(p: Paths, input: Record<string, unknown>, now: Date, config: Config, ports: Ports) {
+function identityOf(p: Paths, input: Record<string, unknown>, now: Date, config: Config, ports: Pick<Ports, 'sessions'>) {
   const sessionId = typeof input.session_id === 'string' ? input.session_id : ''
   return sessionId === '' ? null : resolveIdentity(p, sessionId, now, config, ports.sessions)
 }
@@ -174,19 +174,25 @@ async function runHook(p: Paths, event: string): Promise<number> {
  * nothing, and a failure of it is recorded and goes no further.
  */
 async function runTimelineHook(p: Paths, event: string): Promise<number> {
+  const team = droppedTeam(p)
+  if (team === 'unusable') return 0
+  // A team judged from a copy reads its settings there, and keeps the queue of a timeline in its drop folder.
+  const at = team === null ? p : team.p
   try {
-    const config = loadConfig()
+    const config = team === null ? loadConfig() : team.copy.config
     if (config?.launch?.mcp?.timeline !== true) return 0
     const input = parseInput(await readStdin())
-    const now = new Date()
-    const identity = identityOf(p, input, now, config, buildPorts(config))
-    const role = identity === null ? null : roleOf(identity.name, config)
-    if (identity === null || (role !== 'techlead' && role !== 'member')) return 0
-    const session = { sessionId: identity.sessionId, name: baseName(identity.name) }
-    if (noteTimeline(p.timeline, session, event, input, now)) spawnTimelineSend(session.sessionId)
+    const { sessions } = team === null ? buildPorts(config) : buildJudgePorts(config, team.copy.fundingDirs)
+    noteSessionTimeline({ p: at, config, sessions, now: new Date(), send: spawnTimelineSend }, event, input)
   } catch (error) {
-    logError(p, 'timeline', error)
+    logFailure(at, 'timeline', error)
   }
+  return 0
+}
+
+/** Sends what waits of a session's timeline. */
+function sendTimelineOf(p: Paths, sessionId: string, sender: TimelineSender | null | undefined): number {
+  if (sender != null) sendTimeline(p.timeline, sessionId, sender, (text) => logFailure(p, 'timeline', new Error(text)))
   return 0
 }
 
@@ -343,6 +349,9 @@ async function main(argv: readonly string[]): Promise<number> {
   // Before the configuration is read and the ports are built: a hook decides for itself what a failure of either means (see runHook).
   if (command === 'hook') return runHook(p, positional[0] ?? '')
   if (command === 'timeline') return runTimelineHook(p, positional[0] ?? '')
+  const team = command === 'timeline-send' ? droppedTeam(p) : null
+  if (team === 'unusable') return 0
+  if (team !== null) return sendTimelineOf(team.p, positional[0] ?? '', buildTimelineSender(team.copy.config))
   const config = loadConfig()
   // Before the ports are built: the check is for a module that cannot be loaded, and it says why.
   if (command === 'adapter') return runAdapterCheck(positional, flags, config)
@@ -357,8 +366,7 @@ async function main(argv: readonly string[]): Promise<number> {
     case 'watch':
       return runWatchCommand(p)
     case 'timeline-send':
-      if (ports?.timeline != null) sendTimeline(p.timeline, positional[0] ?? '', ports.timeline, (text) => logError(p, 'timeline', new Error(text)))
-      return 0
+      return sendTimelineOf(p, positional[0] ?? '', ports?.timeline)
     case 'board':
       return needConfig((cfg, prt) => boardCommand(p, cfg, prt, positional, flags))
     case 'member':

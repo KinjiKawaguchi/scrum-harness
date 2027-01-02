@@ -372,7 +372,8 @@ describe('the entry point of the service account, with two real accounts', { ski
       const done = place(...copies)
       assert.equal(done.status, 0, failureOf(done))
       assert.match(done.stdout, /^written\nplaced commit /m)
-      assert.equal(done.stdout.match(/^written$/gm)?.length, 2, done.stdout)
+      // Before `current` points at the program, right after, and after the server of the program before has ended.
+      assert.equal(done.stdout.match(/^written$/gm)?.length, 3, done.stdout)
       assert.equal(current(), commit)
       assert.doesNotMatch(sudo('ls', SETTINGS), /before/)
 
