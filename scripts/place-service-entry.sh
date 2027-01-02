@@ -2,7 +2,7 @@
 # Places the entry point of the harness's service account in folders that only root can write, and writes its fixed configuration there.
 #
 #   sudo sh place-service-entry.sh --commit <40 hex> --source <git repository> --node <program> --service-user <name> --session-user <name>
-#     --service-home <folder> --state-dir <folder> --path <folders, separated by `:`> [--branch main] [--root DIR] [--apply]
+#     --service-home <folder> --state-root <folder> --path <folders, separated by `:`> [--branch main] [--root DIR] [--apply]
 #
 # Run by a person with sudo. Without --apply it writes nothing: it prints what it would do and what its checks find. Run a copy that only root can write,
 # checked against the digest of the commit.
@@ -26,7 +26,7 @@ node=''
 service_user=''
 session_user=''
 service_home=''
-state_dir=''
+state_root=''
 search_path=''
 branch='main'
 root=''
@@ -40,7 +40,7 @@ while [ $# -gt 0 ]; do
     --service-user) service_user="${2:-}"; shift 2 ;;
     --session-user) session_user="${2:-}"; shift 2 ;;
     --service-home) service_home="${2:-}"; shift 2 ;;
-    --state-dir) state_dir="${2:-}"; shift 2 ;;
+    --state-root) state_root="${2:-}"; shift 2 ;;
     --path) search_path="${2:-}"; shift 2 ;;
     --branch) branch="${2:-}"; shift 2 ;;
     --root) root="${2:-}"; shift 2 ;;
@@ -57,6 +57,8 @@ is_account() {
 is_plain_path() {
   case "$1" in /*) ;; *) return 1 ;; esac
   case "$1/" in */../* | *[\"\\]* | *[[:cntrl:]]*) return 1 ;; esac
+  # The entry point reads a path with these taken out, and this script compares paths as they are written: with them the two would not agree on what is in what.
+  case "$1" in *//* | */./* | */.) return 1 ;; esac
 }
 is_search_path() {
   case "$1" in '' | :* | *: | *::*) return 1 ;; esac
@@ -76,12 +78,19 @@ is_account "$session_user" || die "--session-user must be the name of an account
 [ "$service_user" != "$session_user" ] || die "the service account and the session account are the same"
 is_plain_path "$node" || die "--node must be an absolute path"
 is_plain_path "$service_home" || die "--service-home must be an absolute path"
-is_plain_path "$state_dir" || die "--state-dir must be an absolute path"
+is_plain_path "$state_root" || die "--state-root must be an absolute path"
+is_inside() {
+  # Through a variable: the sh of macOS does not match `/` when the expansion stands in the pattern itself.
+  prefix="${2%/}"
+  case "$1/" in "$prefix"/*) return 0 ;; esac
+  return 1
+}
+if is_inside "$state_root" "$service_home" || is_inside "$service_home" "$state_root"; then die "--state-root and --service-home must be folders apart"; fi
 is_search_path "$search_path" || die "--path must be absolute paths separated by \`:\`"
 case "$root" in '' | /*) ;; *) die "--root must be an absolute path" ;; esac
 root="${root%/}"
 { [ -f "$node" ] && [ -x "$node" ]; } || die "there is no program at $node"
-fixed=$(printf '{"serviceUser":"%s","sessionUser":"%s","node":"%s","path":"%s","serviceHome":"%s","stateDir":"%s"}' "$service_user" "$session_user" "$node" "$search_path" "$service_home" "$state_dir")
+fixed=$(printf '{"serviceUser":"%s","sessionUser":"%s","node":"%s","path":"%s","serviceHome":"%s","stateRoot":"%s"}' "$service_user" "$session_user" "$node" "$search_path" "$service_home" "$state_root")
 
 # /usr/bin/git of macOS starts the git of whichever developer tools are selected, so the one of the Command Line Tools is named.
 developer_dir=/Library/Developer/CommandLineTools

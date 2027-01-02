@@ -9,6 +9,9 @@ import type { FixedConfig } from './fixed-config.ts'
 
 export type Result = { readonly status: number; readonly lines: readonly string[] }
 
+/** A folder of the folder of the states, and why it cannot be a team's, or null. */
+export type TeamFolder = { readonly id: string; readonly problem: string | null }
+
 export type Call = {
   readonly config: FixedConfig
   /** The folder of the placed program, named by its commit */
@@ -17,10 +20,18 @@ export type Call = {
   readonly flags: Readonly<Record<string, string>>
   /** The JSON value of standard input, for a command that states a limit for it */
   readonly input: unknown
+  /** Every folder of the folder of the states, for a command on each team; none for another */
+  readonly teams: readonly TeamFolder[]
 }
 
 export type Command = Shape & {
   readonly input?: InputLimit
+  /**
+   * `one`: the caller names the team by `--team`, and the command runs with that team's state folder. `each`: it is told of every team's folder. `none`: it reads
+   * no team's state. Each command says which: one run for no team has no state folder set, and the harness's modules would take the one in the service
+   * account's home for a team's.
+   */
+  readonly teamsOf: 'one' | 'each' | 'none'
   /** Runs in the environment of the fixed configuration. A module of the harness is loaded here, so that it reads no other. */
   readonly run: (call: Call) => Result | Promise<Result>
 }
@@ -29,18 +40,25 @@ const namesOf = (lines: readonly string[]): string => lines.map((line) => line.s
 
 /** What is in effect, for a person or a test to hold against the configuration: names of variables, never their values. */
 const check: Command = {
-  run: ({ config, programDir }) => ({
-    status: 0,
-    lines: [
-      `ok: ${config.sessionUser} may call, ${config.serviceUser} runs, root alone can change the program, and ${config.serviceUser} alone can open its home and state folders`,
-      `commit: ${basename(programDir)}`,
-      `environment: ${namesOf(Object.keys(process.env))}`,
-      `environment of a child: ${namesOf(execFileSync('/usr/bin/env', { encoding: 'utf8' }).split('\n'))}`,
-    ],
-  }),
+  teamsOf: 'each',
+  run: ({ config, programDir, teams }) => {
+    const isSound = teams.every(({ problem }) => problem === null)
+    const verdict = isSound ? 'ok' : 'not ok, for the folder of a team is not as it is to be (see below)'
+    return {
+      status: isSound ? 0 : 1,
+      lines: [
+        `${verdict}: ${config.sessionUser} may call, ${config.serviceUser} runs, root alone can change the program, and ${config.serviceUser} alone can open its home folder and the folder of the states`,
+        `commit: ${basename(programDir)}`,
+        `environment: ${namesOf(Object.keys(process.env))}`,
+        `environment of a child: ${namesOf(execFileSync('/usr/bin/env', { encoding: 'utf8' }).split('\n'))}`,
+        ...teams.map(({ id, problem }) => `team ${id}: ${problem ?? 'ok'}`),
+      ],
+    }
+  },
 }
 
 const acks: Command = {
+  teamsOf: 'one',
   run: async () => {
     const [{ paths }, { acksCommand }] = await Promise.all([import('../store.ts'), import('../cli-commands.ts')])
     return { status: 0, lines: [acksCommand(paths())] }
@@ -49,6 +67,7 @@ const acks: Command = {
 
 /** Writes the copy the session account judges from, with this program: what puts a new program in place runs this before it points at it. */
 const publish: Command = {
+  teamsOf: 'one',
   run: async () => {
     const [{ paths }, { loadConfig }, { buildPorts }, { publishView }] = await Promise.all([import('../store.ts'), import('../config.ts'), import('../wiring.ts'), import('../view/publish.ts')])
     const config = loadConfig()

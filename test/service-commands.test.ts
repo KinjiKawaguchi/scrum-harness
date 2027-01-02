@@ -52,24 +52,24 @@ describe('running a command of the list', () => {
     assert.ok('command' in prepared)
     return runCommand(prepared, { programDir: '/lib/one', args, input: Readable.from([input]) })
   }
-  const echo: Command = { args: [/\w+/], input: LIMIT, run: ({ args, input }) => ({ status: 0, lines: [JSON.stringify([args, input])] }) }
+  const echo: Command = { teamsOf: 'none', args: [/\w+/], input: LIMIT, run: ({ args, input }) => ({ status: 0, lines: [JSON.stringify([args, input])] }) }
 
   it('hands the command what the caller gave, once it is acceptable', async () => {
     assert.deepEqual(await ran(echo, ['one'], '{"a":1}'), { status: 0, lines: ['[["one"],{"a":1}]'] })
   })
 
   it('does not run it for arguments or input that are not', async () => {
-    const never: Command = { input: LIMIT, run: () => assert.fail('it must not run') }
+    const never: Command = { teamsOf: 'none', input: LIMIT, run: () => assert.fail('it must not run') }
     assert.equal((await ran(never, ['more'], '1')).status, 2)
     assert.equal((await ran(never, [], 'not json')).status, 2)
   })
 
   it('reads no input for a command that takes none', async () => {
-    assert.deepEqual(await ran({ run: ({ input }) => ({ status: 0, lines: [String(input)] }) }, [], 'not json'), { status: 0, lines: ['undefined'] })
+    assert.deepEqual(await ran({ teamsOf: 'none', run: ({ input }) => ({ status: 0, lines: [String(input)] }) }, [], 'not json'), { status: 0, lines: ['undefined'] })
   })
 
   it('says nothing of what an exception says', async () => {
-    const fails: Command = { run: () => Promise.reject(new Error('the content of a file')) }
+    const fails: Command = { teamsOf: 'none', run: () => Promise.reject(new Error('the content of a file')) }
     assert.deepEqual(await ran(fails), { status: 1, lines: ['scrum-service: the command failed'] })
   })
 
@@ -84,7 +84,7 @@ describe('the folders the service account relies on', () => {
     return 'refusal' in prepared ? prepared.refusal : ''
   }
 
-  it('refuses a state folder that another account can open, or that is not the service account\'s own folder', () => {
+  it('refuses a folder of the states that another account can open, or that is not the service account\'s own folder', () => {
     for (const state of [folder(0o750, 900), folder(0o701, 900), folder(0o700), folder(0o700, 501), file(0o600, 900), link()])
       assert.notEqual(refusalOf({ facts: factsOf({ ...NAMED, '/srv/state': state }, { ...LINKS, '/srv/state': '/opt' }) }), '', JSON.stringify(state))
     assert.match(refusalOf({ facts: factsOf({ ...NAMED, '/srv': folder(0o755, 501) }, LINKS) }), /\/srv/)
@@ -99,6 +99,52 @@ describe('the folders the service account relies on', () => {
     assert.match(refusalOf({ facts: factsOf({ ...NAMED, '/usr/bin': folder(0o775) }, LINKS) }), /\/usr\/bin/)
     assert.match(refusalOf({ facts: factsOf({ ...NAMED, '/bin': folder(0o755, 900) }, LINKS) }), /\/bin/)
     assert.match(refusalOf({ readText: () => JSON.stringify({ ...CONFIG, path: '/usr/bin:/nowhere' }) }), /nowhere does not exist/)
+  })
+})
+
+describe('the team of a command', () => {
+  const prepared = (args: readonly string[], change: Partial<ServiceDeps> = {}, name = 'acks') => prepare(name, depsOf(change), COMMANDS, args)
+  const withTeam = (entry: ReturnType<typeof folder>, links: Readonly<Record<string, string>> = {}) => ({ facts: factsOf({ ...NAMED, '/srv/state/loom': entry }, { ...LINKS, ...links }) })
+
+  it('is named by `--team`, and is the one the command runs for', () => {
+    for (const name of ['acks', 'publish']) {
+      const ready = prepared(['--team', 'loom'], {}, name)
+      assert.ok('command' in ready, JSON.stringify(ready))
+      assert.equal(ready.team, 'loom')
+    }
+  })
+
+  it('is taken from no path, and from no name that is not a team\'s', () => {
+    const refused = [[], ['loom'], ['--team'], ['--team', ''], ['--team', '.'], ['--team', '..'], ['--team', '../state'], ['--team', 'loom/..'], ['--team', '/srv/state/loom'], ['--team', 'Loom'], ['--team', '-loom'], ['--team', 'a'.repeat(33)], ['--team', 'loom', '--team', 'loom'], ['--team', 'loom', 'more'], ['--state', 'loom']]
+    for (const args of refused) assert.ok('usage' in prepared(args), JSON.stringify(args))
+  })
+
+  it('has a folder of its own under the folder of the states: a folder, not a link, that the service account alone can open', () => {
+    const problemOf = (done: ReturnType<typeof prepared>): string => ('refusal' in done ? done.refusal : '')
+    assert.match(problemOf(prepared(['--team', 'seal'])), /\/srv\/state\/seal does not exist/)
+    for (const entry of [folder(0o750, 900), folder(0o701, 900), folder(0o700), folder(0o700, 501), file(0o600, 900)]) {
+      assert.match(problemOf(prepared(['--team', 'loom'], withTeam(entry))), /\/srv\/state\/loom/, JSON.stringify(entry))
+    }
+    assert.match(problemOf(prepared(['--team', 'loom'], withTeam(link(900), { '/srv/state/loom': '/home/svc' }))), /not a folder that the service account alone can open/)
+  })
+
+  it('is asked of the caller only after the caller is known', () => {
+    const done = prepared(['--team', 'seal'], { uid: 501 })
+    assert.match('refusal' in done ? done.refusal : '', /service account/)
+  })
+
+  it('is each of them for `check`, which says what is wrong with a folder and ends with a failure', async () => {
+    const facts = factsOf({ ...NAMED, '/srv/state/seal': folder(0o750, 900), '/srv/state/Notes': folder(0o700, 900) }, LINKS)
+    const ready = prepare('check', depsOf({ facts }))
+    assert.ok('command' in ready)
+    const done = await runCommand(ready, { programDir: '/lib/abc', args: [], input: Readable.from([]) })
+    assert.equal(done.status, 1)
+    assert.match(done.lines[0] ?? '', /^not ok, /)
+    assert.deepEqual(done.lines.filter((line) => line.startsWith('team ')), [
+      'team "Notes": this is not the name of a team',
+      'team loom: ok',
+      'team seal: /srv/state/seal is not a folder that the service account alone can open',
+    ])
   })
 })
 
@@ -120,7 +166,7 @@ describe('bin/scrum-service', () => {
 })
 
 describe('what the entry point loads before it has its environment', () => {
-  it('is its own folder and the ownership check alone: a command loads the harness when it runs', () => {
+  it('is its own folder and what stands in `trust` alone: a command loads the harness when it runs', () => {
     const work = mkdtempSync(join(tmpdir(), 'scrum-service-loaded-'))
     const recorder = join(work, 'record.mjs')
     writeFileSync(recorder, "import { registerHooks } from 'node:module'\nconst seen = []\nregisterHooks({ resolve: (specifier, context, next) => { const found = next(specifier, context); seen.push(found.url); return found } })\nprocess.on('exit', () => process.stdout.write(JSON.stringify(seen)))\n")
@@ -129,9 +175,9 @@ describe('what the entry point loads before it has its environment', () => {
     assert.match(run.stderr, /unknown command/)
     const files = (JSON.parse(run.stdout) as string[]).filter((url) => url.startsWith('file:'))
     assert.ok(files.some((url) => url.endsWith('/src/service/commands.ts')), run.stdout)
-    // The ownership check reads nothing of the environment, and the writer of the copy uses it too, so it stands outside the folder.
-    const ownership = pathToFileURL(join(ROOT_OF_REPOSITORY, 'src', 'trust', 'ownership.ts')).href
-    assert.deepEqual(files.filter((url) => url !== ownership && !url.startsWith(pathToFileURL(`${source}/`).href)), [])
+    // These read nothing of the environment, and the writer of the copy uses them too, so they stand outside the folder. Each is named, so that another is seen.
+    const shared = ['ownership.ts', 'team-id.ts'].map((name) => pathToFileURL(join(ROOT_OF_REPOSITORY, 'src', 'trust', name)).href)
+    assert.deepEqual(files.filter((url) => !shared.includes(url) && !url.startsWith(pathToFileURL(`${source}/`).href)), [])
   })
 })
 

@@ -9,7 +9,7 @@ import { parseFixedConfig } from '../src/service/fixed-config.ts'
 const SCRIPT = join(import.meta.dirname, '..', 'scripts', 'place-service-entry.sh')
 /** A program that root alone can change on every machine these tests run on. */
 const NODE = '/usr/bin/true'
-const VALUES = ['--service-user', 'svc', '--session-user', 'alice', '--service-home', '/home/svc', '--state-dir', '/srv/state', '--path', '/usr/bin:/bin']
+const VALUES = ['--service-user', 'svc', '--session-user', 'alice', '--service-home', '/home/svc', '--state-root', '/srv/state', '--path', '/usr/bin:/bin']
 
 describe('scripts/place-service-entry.sh', () => {
   const work = mkdtempSync(join(tmpdir(), 'scrum-place-'))
@@ -62,7 +62,7 @@ describe('scripts/place-service-entry.sh', () => {
     assert.equal(statSync(join(programs, commit, 'src', 'a.ts')).mode & 0o777, 0o644)
     assert.equal(existsSync(join(programs, commit, 'other')), false)
     assert.deepEqual(parseFixedConfig(readFileSync(configOf(root), 'utf8')), {
-      config: { serviceUser: 'svc', sessionUser: 'alice', node: NODE, path: '/usr/bin:/bin', serviceHome: '/home/svc', stateDir: '/srv/state' },
+      config: { serviceUser: 'svc', sessionUser: 'alice', node: NODE, path: '/usr/bin:/bin', serviceHome: '/home/svc', stateRoot: '/srv/state' },
     })
     assert.equal(place(root, ['--apply']).status, 0, 'a second run leaves the folder as it is')
   })
@@ -91,8 +91,10 @@ describe('scripts/place-service-entry.sh', () => {
     const root = join(work, 'values')
     const refused = [
       ['--config', '/etc/hosts'], ['--service-user', 'root'], ['--service-user', 'a b'], ['--session-user', 'svc'], ['--session-user', 'a","node":"/x'],
-      ['--node', 'bin/node'], ['--service-home', '/home/"svc"'], ['--service-home', '/home/s\\vc'], ['--state-dir', '/srv/../state'], ['--state-dir', '/srv/state\n'],
+      ['--node', 'bin/node'], ['--service-home', '/home/"svc"'], ['--service-home', '/home/s\\vc'], ['--state-root', '/srv/../state'], ['--state-root', '/srv/state\n'],
+      ['--state-dir', '/srv/state'], ['--state-root', '/home/svc/state'], ['--state-root', '/home'], ['--state-root', '/'], ['--service-home', '/srv/state/home/'],
       ['--path', '/usr/bin:'], ['--path', '/usr/bin:bin'], ['--path', '/usr/bin:/a"b'],
+      ['--state-root', '/home//svc/state'], ['--state-root', '/home/./svc/state'], ['--state-root', '//'], ['--state-root', '/home/.'], ['--service-home', '/home/svc/.'],
     ]
     for (const args of refused) assert.equal(place(root, ['--apply', ...args]).status, 2, JSON.stringify(args))
     assert.equal(existsSync(root), false)

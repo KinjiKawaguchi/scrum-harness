@@ -3,7 +3,7 @@ import type { ServiceDeps } from '../src/service/entry.ts'
 import type { FixedConfig } from '../src/service/fixed-config.ts'
 import type { Entry, FileFacts } from '../src/trust/ownership.ts'
 
-export const CONFIG: FixedConfig = { serviceUser: 'svc', sessionUser: 'alice', node: '/opt/node/bin/node', path: '/usr/bin:/bin', serviceHome: '/home/svc', stateDir: '/srv/state' }
+export const CONFIG: FixedConfig = { serviceUser: 'svc', sessionUser: 'alice', node: '/opt/node/bin/node', path: '/usr/bin:/bin', serviceHome: '/home/svc', stateRoot: '/srv/state' }
 
 export const folder = (mode = 0o755, uid = 0): Entry => ({ uid, mode, kind: 'folder' })
 export const file = (mode = 0o644, uid = 0): Entry => ({ uid, mode, kind: 'file' })
@@ -30,6 +30,7 @@ export const NAMED: Readonly<Record<string, Entry>> = {
   '/usr/bin': folder(),
   '/bin': folder(),
   '/srv/state': folder(0o700, 900),
+  '/srv/state/loom': folder(0o700, 900),
   '/home/svc': folder(0o700, 900),
 }
 

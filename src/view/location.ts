@@ -6,13 +6,12 @@
 import { lstatSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileFacts, pathProblem } from '../trust/ownership.ts'
+import { TEAM_ID } from '../trust/team-id.ts'
 import type { ViewMarker } from './marker.ts'
 
 export type Located = null | { readonly viewDir: string } | { readonly problem: string }
 
 type Roots = { readonly stateRoot: string; readonly viewRoot: string }
-
-const TEAM_ID = /^[a-z0-9][a-z0-9-]{0,31}$/
 
 const isAbsolutePath = (value: unknown): value is string => typeof value === 'string' && value.startsWith('/')
 
