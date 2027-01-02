@@ -38,6 +38,7 @@ import { tickets } from './tickets.ts'
 import { tokenUsage } from './token-usage.ts'
 import { RUNTIME_VERSION, type Describe, type RuntimeError, type RuntimeInput, type RuntimeResponse } from './types.ts'
 import { teamViewProblem } from './validate.ts'
+import { definitionsStamp } from '../talk/store.ts'
 import { buildTeamView } from './view.ts'
 import { ticketWorkerNames } from '../tickets/worker-names.ts'
 import { memberWorkerOf, ticketWorkerOf } from './ticket-worker.ts'
@@ -54,6 +55,8 @@ export type RuntimeDeps = {
   readonly spawnRefresh: () => void
   /** Starts reading the agents' transcripts in the background, for the same reason. */
   readonly spawnUsageIndex: () => void
+  /** Writes the copy another account judges tool calls from; run at the end of every call */
+  readonly publishView?: () => void
   /** The first label of this machine's hostname, which tells its ticket sessions from those of the machines that report to it; the hostname when not given. */
   readonly machine?: string
   /** How long a `createTicket` waits for the call for the same envelope that is still making the ticket; 15 seconds when not given. */
@@ -156,6 +159,12 @@ function handle(request: RuntimeInput, deps: RuntimeDeps, trust: FiguresTrust): 
 export type RuntimeOutput = { readonly stdout: string; readonly exitCode: 0 | 1 }
 
 /**
+ * The calls that change nothing the copy is made from, so that a screen that is read does not wait for a writing of the copy. A call that is not listed writes it:
+ * one forgotten here is only slower. A definition that is kept on the way changes what the configuration says, whichever call keeps it.
+ */
+const READING_OPS: ReadonlySet<RuntimeInput['op']> = new Set(['describe', 'view', 'tokenUsage', 'activity', 'participantMetrics', 'tickets', 'members', 'talkSettings', 'conversation'])
+
+/**
  * One call of agency-runtime/1: a JSON request in, one JSON response out. The exit code is 0 for a result and 1 for an error.
  * `deps` is null when the harness is not configured.
  */
@@ -164,11 +173,15 @@ export function runRuntime(input: string, deps: RuntimeDeps | null): RuntimeOutp
   const response: RuntimeResponse<unknown> = (() => {
     if (isRuntimeError(request)) return { error: request }
     if (deps === null) return fail(503, 'scrum-harness is not configured')
+    const kept = definitionsStamp(deps.p.talk)
     try {
       const refused = nodeProofRefusal(input, request.op, deps)
       return refused === null ? handle(request, deps, request.op === 'view' ? figuresTrust(input, deps) : 'refused') : { error: refused }
     } catch (error) {
       return fail(503, `the runtime cannot act now: ${(error instanceof Error ? error.message : String(error)).slice(0, 200)}`)
+    } finally {
+      // Also after a failure: a call may have changed a part of the state before it.
+      if (!READING_OPS.has(request.op) || definitionsStamp(deps.p.talk) !== kept) deps.publishView?.()
     }
   })()
   return { stdout: `${JSON.stringify(response)}\n`, exitCode: 'result' in response ? 0 : 1 }

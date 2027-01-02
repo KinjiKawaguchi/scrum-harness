@@ -3,7 +3,7 @@ import { chmodSync, linkSync, mkdtempSync, openSync, readdirSync, readFileSync, 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
-import { pathProblem, type Entry, type FileFacts } from '../src/service/ownership.ts'
+import { pathProblem, type Entry, type FileFacts } from '../src/trust/ownership.ts'
 import { readViewFile, VIEW_FILES, writeViewFile, type FolderCheck } from '../src/view/files.ts'
 
 const ME = process.getuid?.() ?? 0

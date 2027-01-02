@@ -32,7 +32,7 @@ export type MemberReport = {
 }
 
 /** The lead, the members, and the liaison that the configuration names, each once. */
-function namedMembers(config: Config): readonly { readonly name: string; readonly role: MemberRow['role'] }[] {
+export function namedMembers(config: Config): readonly { readonly name: string; readonly role: MemberRow['role'] }[] {
   const liaison = alertsOf(config).liaison
   const named = [{ name: config.techlead, role: 'lead' as const }, ...config.members.map((name) => ({ name, role: 'member' as const })), ...(liaison === undefined ? [] : [{ name: liaison, role: 'liaison' as const }])]
   return named.filter((one, index) => named.findIndex((other) => other.name === one.name) === index)

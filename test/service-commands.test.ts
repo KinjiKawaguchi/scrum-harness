@@ -73,8 +73,8 @@ describe('running a command of the list', () => {
     assert.deepEqual(await ran(fails), { status: 1, lines: ['scrum-service: the command failed'] })
   })
 
-  it('has `check` and `acks` in the list', () => {
-    assert.deepEqual([...COMMANDS.keys()], ['check', 'acks'])
+  it('has `check`, `acks` and `publish` in the list', () => {
+    assert.deepEqual([...COMMANDS.keys()], ['check', 'acks', 'publish'])
   })
 })
 
@@ -120,7 +120,7 @@ describe('bin/scrum-service', () => {
 })
 
 describe('what the entry point loads before it has its environment', () => {
-  it('is its own folder alone: a command loads the harness when it runs', () => {
+  it('is its own folder and the ownership check alone: a command loads the harness when it runs', () => {
     const work = mkdtempSync(join(tmpdir(), 'scrum-service-loaded-'))
     const recorder = join(work, 'record.mjs')
     writeFileSync(recorder, "import { registerHooks } from 'node:module'\nconst seen = []\nregisterHooks({ resolve: (specifier, context, next) => { const found = next(specifier, context); seen.push(found.url); return found } })\nprocess.on('exit', () => process.stdout.write(JSON.stringify(seen)))\n")
@@ -129,7 +129,9 @@ describe('what the entry point loads before it has its environment', () => {
     assert.match(run.stderr, /unknown command/)
     const files = (JSON.parse(run.stdout) as string[]).filter((url) => url.startsWith('file:'))
     assert.ok(files.some((url) => url.endsWith('/src/service/commands.ts')), run.stdout)
-    assert.deepEqual(files.filter((url) => !url.startsWith(pathToFileURL(`${source}/`).href)), [])
+    // The ownership check reads nothing of the environment, and the writer of the copy uses it too, so it stands outside the folder.
+    const ownership = pathToFileURL(join(ROOT_OF_REPOSITORY, 'src', 'trust', 'ownership.ts')).href
+    assert.deepEqual(files.filter((url) => url !== ownership && !url.startsWith(pathToFileURL(`${source}/`).href)), [])
   })
 })
 

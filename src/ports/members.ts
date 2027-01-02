@@ -28,6 +28,11 @@ export type MemberHost = {
   readonly press: (session: string, name: string, key: string) => void
   /** Starts a window named `plan.name` in the session (creating the session when it is not there). Throws when the host refuses. */
   readonly start: (session: string, plan: LaunchPlan) => void
+  /**
+   * Why a window for the session of this name cannot be started now, or null. A caller that stops a member in order to start it again asks this first, so that it
+   * stops none that it could not start. A host that has no such reason leaves the method out.
+   */
+  readonly startProblem?: (name: string) => string | null
 }
 
 /** A member ready to start: where, with what environment, and the command line. */

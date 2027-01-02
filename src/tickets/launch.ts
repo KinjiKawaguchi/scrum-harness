@@ -28,6 +28,7 @@ import type { Resolved } from './resolve.ts'
 import { releaseStartLock, startLockKey, takeStartLock } from './start-lock.ts'
 import { readRecords } from '../store.ts'
 import { readTicketSessions, withSession, updateTicketSessions } from './sessions.ts'
+import { addStarting, removeStarting } from '../view/starting.ts'
 
 /** What a start needs besides the team's own: the machine it runs on (the first label of its hostname, which a ticket's `Runs on:` line is compared with). */
 export type TicketDeps = WatchdogDeps & {
@@ -203,6 +204,14 @@ function begin(started: Begun, makePlan: () => ReturnType<typeof planMember>): s
     return `${name}: ${planned.problem}`
   }
   const importsNote = started.isUserSession ? '' : approveImports(ports, config.launch?.ticket, dir, started.configDir)
+  // The copy another account judges from names the session before its window is there; the record does only after.
+  const unlisted = deps.paths === undefined ? null : addStarting(deps.paths, record)
+  if (unlisted !== null) {
+    undo()
+    return `${name}: not started: ${unlisted}`
+  }
+  // A window that is open and not yet in the record keeps its entry: without it the session would be judged as one outside the team.
+  let isUnrecorded = false
   try {
     const path = deps.paths?.ticketSessions ?? ''
     // A record that cannot be written back stops the start before a window is there for it.
@@ -213,11 +222,15 @@ function begin(started: Begun, makePlan: () => ReturnType<typeof planMember>): s
       undo()
       return `${result.text}${importsNote}`
     }
+    isUnrecorded = true
     updateTicketSessions(path, (sessions) => withSession(sessions, record))
+    isUnrecorded = false
     return `${result.text}${account}`
   } catch (error) {
     undo()
     return `${name}: could not start: ${message(error)}`
+  } finally {
+    if (deps.paths !== undefined && !isUnrecorded) removeStarting(deps.paths, name)
   }
 }
 

@@ -1,7 +1,7 @@
 /** A machine in memory on which the entry point of the service account accepts a call. */
 import type { ServiceDeps } from '../src/service/entry.ts'
 import type { FixedConfig } from '../src/service/fixed-config.ts'
-import type { Entry, FileFacts } from '../src/service/ownership.ts'
+import type { Entry, FileFacts } from '../src/trust/ownership.ts'
 
 export const CONFIG: FixedConfig = { serviceUser: 'svc', sessionUser: 'alice', node: '/opt/node/bin/node', path: '/usr/bin:/bin', serviceHome: '/home/svc', stateDir: '/srv/state' }
 
