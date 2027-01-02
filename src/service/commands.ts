@@ -39,11 +39,11 @@ export type Command = Shape & {
 
 const namesOf = (lines: readonly string[]): string => lines.map((line) => line.split('=', 1)[0] ?? '').filter((name) => name !== '').toSorted().join(' ')
 
-/** The user id of an account and the ids of its groups, or null when the machine cannot tell. */
-function accountOf(name: string): { readonly uid: number; readonly gids: readonly number[] } | null {
+/** The user id of an account and its groups, by id and by name, or null when the machine cannot tell. */
+function accountOf(name: string): { readonly uid: number; readonly gids: readonly number[]; readonly groups: readonly string[] } | null {
   try {
     const id = (flag: string): string => execFileSync('/usr/bin/id', [flag, name], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
-    return { uid: Number(id('-u')), gids: id('-G').split(/\s+/).map(Number) }
+    return { uid: Number(id('-u')), gids: id('-G').split(/\s+/).map(Number), groups: id('-Gn').split(/\s+/) }
   } catch {
     return null
   }
@@ -54,8 +54,9 @@ function compileCache({ config, programDir }: Call): string {
   const none = `none for node ${process.versions.node}, so each call of ${config.sessionUser} compiles the program (place the program again to make it)`
   try {
     const uid = accountOf(config.sessionUser)?.uid
-    const names = readdirSync(join(programDir, 'cache'))
-    return names.some((name) => name.startsWith(`v${process.versions.node}-`) && name.endsWith(`-${uid}`)) ? 'there' : none
+    const names = readdirSync(join(programDir, 'cache')).filter((name) => name.startsWith(`v${process.versions.node}-`) && name.endsWith(`-${uid}`))
+    // A folder with nothing in it holds no cache.
+    return names.some((name) => readdirSync(join(programDir, 'cache', name)).length > 0) ? 'there' : none
   } catch {
     return none
   }

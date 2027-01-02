@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
-import { chmodSync, linkSync, mkdtempSync, openSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, linkSync, mkdtempSync, openSync, readdirSync, readFileSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
 import { pathProblem, type Entry, type FileFacts } from '../src/trust/ownership.ts'
-import { readViewFile, VIEW_FILES, writeViewFile, type FolderCheck } from '../src/view/files.ts'
+import { pruneViewFiles, readViewFile, VIEW_FILES, writeViewFile, type FolderCheck } from '../src/view/files.ts'
 
 const ME = process.getuid?.() ?? 0
 
@@ -32,6 +32,26 @@ function openThen(after: (opening: number) => void): { readonly open: (path: str
   }
   return { open, openings: () => count }
 }
+
+describe('the copies of older programs', () => {
+  it('are removed but for the newest of each name, which the program before wrote', () => {
+    const dir = folder()
+    const made = (name: string, minutes: number): string => {
+      const path = join(dir, name)
+      writeFileSync(path, 'x')
+      const then = new Date(Date.now() - minutes * 60_000)
+      utimesSync(path, then, then)
+      return name
+    }
+    // Those of this program are the oldest by their times, and stay all the same.
+    const own = Object.values(VIEW_FILES).map(({ file }) => made(file, 90))
+    const before = [made('settings-aaaaaaaaaaaa.json', 5), made('board-aaaaaaaaaaaa.json', 5)]
+    for (const name of ['settings-bbbbbbbbbbbb.json', 'board-bbbbbbbbbbbb.json', 'settings-cccccccccccc.json']) made(name, 60)
+    const others = [made('settings.json', 60), made('board-abc.json', 60), made('notes-bbbbbbbbbbbb.json', 60), made('settings-bbbbbbbbbbbb.json.1.tmp', 60)]
+    pruneViewFiles(dir)
+    assert.deepEqual(readdirSync(dir).toSorted(), [...own, ...before, ...others].toSorted())
+  })
+})
 
 describe('the files of the copy', () => {
   it('is read as it was written, and readable by the group and no other', () => {

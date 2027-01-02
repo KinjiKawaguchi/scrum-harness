@@ -94,6 +94,10 @@ jobs:
           sudo groupadd scrum-shared
           sudo usermod -aG scrum-shared scrum-svc
           sudo usermod -aG scrum-shared scrum-session
+          # The group that reads the copies holds the two accounts alone.
+          sudo groupadd scrum-views
+          sudo usermod -aG scrum-views scrum-svc
+          sudo usermod -aG scrum-views scrum-session
           sudo install -d -o scrum-svc -g scrum-shared -m 700 /srv/scrum-svc-state /srv/scrum-svc-state/loom
           echo '[{"rule":"B-BLOCK-STALE","subject":"app#1","until":"2099-01-01T00:00:00.000Z","reason":"made for the test","at":"2026-01-01T00:00:00.000Z"}]' > "$RUNNER_TEMP/acks.json"
           sudo install -o scrum-svc -g scrum-shared -m 640 "$RUNNER_TEMP/acks.json" /srv/scrum-svc-state/loom/acks.json
@@ -115,7 +119,7 @@ jobs:
           git -C "$source" -c user.name=ci -c user.email=ci@example.com commit -q -m program
           git -C "$source" bundle create "$RUNNER_TEMP/service-source.bundle" main
           sudo sh scripts/place-service-entry.sh --commit "$(git -C "$source" rev-parse HEAD)" --source "$RUNNER_TEMP/service-source.bundle" --node /usr/local/libexec/scrum-ci-node/node \
-            --service-user scrum-svc --session-user scrum-session --service-home /home/scrum-svc --state-root /srv/scrum-svc-state --path /usr/bin:/bin --apply
+            --service-user scrum-svc --session-user scrum-session --service-home /home/scrum-svc --state-root /srv/scrum-svc-state --path /usr/bin:/bin --view-root /srv/scrum-svc-view --view-group scrum-views --apply
       - name: Show what the session account can and cannot do with the entry point
         run: |
           # The tests skip themselves where the accounts are not named, so here a skipped test, or none that ran, fails the step.
