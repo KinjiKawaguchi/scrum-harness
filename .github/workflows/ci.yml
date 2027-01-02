@@ -99,6 +99,12 @@ jobs:
           sh scripts/service-sudoers.sh scrum-session scrum-svc > "$RUNNER_TEMP/scrum-service.sudoers"
           sudo visudo -cf "$RUNNER_TEMP/scrum-service.sudoers"
           sudo install -o root -g root -m 440 "$RUNNER_TEMP/scrum-service.sudoers" /etc/sudoers.d/scrum-service
+          # The tests alone: the same rule for a program that prints the variables it got, so that what arrives through sudo can be read.
+          printf '#!/bin/sh\nexec /usr/bin/env\n' > "$RUNNER_TEMP/environment"
+          sudo install -D -o root -g root -m 755 "$RUNNER_TEMP/environment" /usr/local/libexec/scrum-ci-probe/environment
+          sed 's#/usr/local/libexec/scrum-harness/current/bin/scrum-service#/usr/local/libexec/scrum-ci-probe/environment#g' "$RUNNER_TEMP/scrum-service.sudoers" > "$RUNNER_TEMP/scrum-ci-probe.sudoers"
+          sudo visudo -cf "$RUNNER_TEMP/scrum-ci-probe.sudoers"
+          sudo install -o root -g root -m 440 "$RUNNER_TEMP/scrum-ci-probe.sudoers" /etc/sudoers.d/scrum-ci-probe
           # The program of this run, as a commit of the branch the placing script takes it from.
           source="$RUNNER_TEMP/service-source"
           mkdir "$source"

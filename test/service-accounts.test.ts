@@ -12,6 +12,8 @@ const ENTRY = `${PROGRAMS}/current/bin/scrum-service`
 const SETTINGS = '/etc/scrum-harness'
 const CONFIG = `${SETTINGS}/fixed.json`
 const STATE = '/srv/scrum-svc-state'
+/** A program of the CI job, under the same rule as the entry point, that prints the variables it got. */
+const PROBE = '/usr/local/libexec/scrum-ci-probe/environment'
 const PLACING = join(import.meta.dirname, '..', 'scripts', 'place-service-entry.sh')
 
 describe('the entry point of the service account, with two real accounts', { skip: ACCOUNTS === undefined && 'needs the two accounts that the CI job makes' }, () => {
@@ -52,12 +54,37 @@ describe('the entry point of the service account, with two real accounts', { ski
     assert.equal(more.status, 2, more.stdout)
   })
 
-  it('is all that the sudo rule gives the session account: no other program, and no setting of the environment', () => {
-    for (const args of [['/bin/sh', '-c', 'id'], ['/usr/bin/env', ENTRY, 'check'], ['EXTRA=1', ENTRY, 'check'], ['-E', ENTRY, 'check'], ['--preserve-env=LD_PRELOAD', ENTRY, 'check']]) {
+  it('is all that the sudo rule gives the session account: no other program, and no variable of the caller\'s own', () => {
+    for (const args of [['/bin/sh', '-c', 'id'], ['/usr/bin/env', ENTRY, 'check'], ['EXTRA=1', ENTRY, 'check']]) {
       const done = asSession(args)
       assert.notEqual(done.status, 0, JSON.stringify(args))
       assert.equal(done.stdout, '', JSON.stringify(args))
-      assert.match(done.stderr, /^sudo: /m, JSON.stringify(args))
+      assert.match(done.stderr, /^sudo/m, JSON.stringify(args))
+    }
+  })
+
+  // One sudo refuses these options under the rule and another takes them and keeps nothing, so either is right as long as no variable arrives.
+  it('gets no variable of the caller through sudo when the caller asks it to keep them', (t) => {
+    t.diagnostic(run('sudo', ['--version']).stdout.split('\n')[0] ?? '')
+    const withVariables = (...command: string[]) => run('sudo', ['-n', '-u', session, '/usr/bin/env', 'EXTRA=1', 'LD_PRELOAD=/nowhere.so', ...command])
+    // What a variable that does arrive looks like: the program prints it, and the loader says that it could not preload.
+    const arrived = withVariables('/usr/bin/env')
+    assert.match(arrived.stdout, /^EXTRA=1$/m)
+    assert.match(arrived.stderr, /cannot be preloaded/)
+    for (const option of ['-E', '--preserve-env=EXTRA,LD_PRELOAD']) {
+      for (const program of [[PROBE], [ENTRY, 'check']]) {
+        const call = `${option} ${program[0]}`
+        const done = withVariables('/usr/bin/sudo', '-n', option, '-u', service, ...program)
+        t.diagnostic(`${call}: ${done.status === 0 ? 'sudo ran the call' : 'sudo refused the call'}`)
+        assert.doesNotMatch(done.stdout, /^(EXTRA|LD_PRELOAD)=/m, call)
+        if (done.status !== 0) {
+          assert.equal(done.stdout, '', call)
+          continue
+        }
+        assert.match(done.stdout, program[0] === PROBE ? /^SUDO_UID=\d+$/m : CHECKED, call)
+        // A warning of sudo itself, and nothing of a loader.
+        assert.deepEqual(done.stderr.split('\n').filter((line) => line !== '' && !/^sudo(-rs)?: /.test(line)), [], call)
+      }
     }
   })
 
