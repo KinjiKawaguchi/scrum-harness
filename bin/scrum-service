@@ -1,0 +1,11 @@
+#!/bin/bash -p
+# The entry point of the harness's service account (src/service/entry.ts says what it does). It hands node nothing of the caller's environment, only the user id
+# that `sudo` names the caller by. The folder it is in is placed by scripts/place-service-entry.sh, with a link to node beside `bin` and `src`.
+set -eu
+unset CDPATH
+# What the caller set for the files it makes does not decide who reads the files made here.
+umask 077
+dir=$(cd -P -- "${0%/*}/.." && pwd)
+# The folder of the caller may be one this account cannot enter, and nothing here is read relative to it.
+cd /
+exec /usr/bin/env -i ${SUDO_UID:+"SUDO_UID=$SUDO_UID"} "$dir/node" --no-warnings "$dir/src/service/main.ts" "$@"
