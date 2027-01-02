@@ -23,32 +23,10 @@ import { publishAfter, publishView, type Published } from '../src/view/publish.t
 import { readCopy } from '../src/view/read.ts'
 import { addStarting, readStarting, removeStarting } from '../src/view/starting.ts'
 import { fakePorts, fakeWorktrees } from './fake-ports.ts'
-import { config as base, NOW } from './helpers.ts'
+import { NOW } from './helpers.ts'
+import { machine, ME, publish, reasonOf, type Machine } from './view-fixture.ts'
 
-const ME = process.getuid?.() ?? 0
 const LAUNCHERS = { 'claude-code': claudeCodeLauncher, codex: codexLauncher }
-
-type Machine = { readonly top: string; readonly p: Paths; readonly viewDir: string; readonly config: Config; readonly raw: Readonly<Record<string, unknown>> }
-
-/** The state folder of the team `loom` with its configuration, and (unless `hasMarker` is false) the marker that says its calls are judged from a copy. */
-function machine(extra: (top: string) => Readonly<Record<string, unknown>> = () => ({}), hasMarker = true): Machine {
-  const top = realpathSync(mkdtempSync(join(tmpdir(), 'scrum-publish-')))
-  const [stateRoot, viewRoot, work] = ['state', 'view', 'work'].map((name) => join(top, name)) as [string, string, string]
-  const [stateDir, viewDir] = [join(stateRoot, 'loom'), join(viewRoot, 'loom')]
-  for (const folder of [stateRoot, stateDir, viewRoot, work]) mkdirSync(folder)
-  const ticket = { worktrees: join(top, 'tickets'), repos: { 'example-org/app': work }, agent: 'AppWorker', branchPrefix: 'ticket/', daemonLogins: [], maxSessions: 2, handoffLabel: 'merge-ready', requiredChecks: ['pr-result'] }
-  const launch = { tmuxSession: 'team', defaults: { model: 'model-a' }, members: { Lead: { dir: work }, Alice: { dir: work } }, mcp: { command: '/bin/agency', org: 'acme', team: 'app' }, ticket }
-  const raw = { ...base, techlead: 'Lead', members: ['Alice'], launch, ...extra(work) }
-  writeFileSync(join(stateDir, 'config.json'), JSON.stringify(raw))
-  const marker = join(top, 'view.json')
-  if (hasMarker) writeFileSync(marker, JSON.stringify({ stateRoot, viewRoot }), { mode: 0o644 })
-  const p = { ...paths(stateDir), viewMarker: { path: marker, owners: [ME] } }
-  return { top, p, viewDir, config: parseConfig(raw) as Config, raw }
-}
-
-const publish = (m: Machine, ports: Ports = fakePorts()): Published => publishView({ p: m.p, ports, now: NOW })
-
-const reasonOf = (done: Published): string => (done.kind === 'failed' ? done.reason : done.kind)
 
 /** Whether the copy that is there now names the session: as a member, the lead, or a ticket session. */
 function isInCopy(m: Machine, name: string): boolean {
@@ -120,6 +98,7 @@ describe('writing the copy', () => {
     assert.deepEqual(publish(teamAt(m, join(m.top, 'work'))), { kind: 'off' })
     assert.deepEqual(publish(teamAt(m, m.top)), { kind: 'off' })
     for (const dir of [join(m.top, 'state'), join(m.p.dir, 'inner'), join(m.top, 'state', 'Loom_1')]) {
+      mkdirSync(dir, { recursive: true })
       assert.match(reasonOf(publish(teamAt(m, dir))), /is not the folder of a team directly under/, dir)
     }
     assert.deepEqual(readdirSync(join(m.top, 'view')), [])

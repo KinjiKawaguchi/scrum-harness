@@ -28,7 +28,7 @@ import type { Resolved } from './resolve.ts'
 import { releaseStartLock, startLockKey, takeStartLock } from './start-lock.ts'
 import { readRecords } from '../store.ts'
 import { readTicketSessions, withSession, updateTicketSessions } from './sessions.ts'
-import { addStarting, removeStarting } from '../view/starting.ts'
+import { addStarting, removeStartingAndLog } from '../view/starting.ts'
 
 /** What a start needs besides the team's own: the machine it runs on (the first label of its hostname, which a ticket's `Runs on:` line is compared with). */
 export type TicketDeps = WatchdogDeps & {
@@ -230,7 +230,7 @@ function begin(started: Begun, makePlan: () => ReturnType<typeof planMember>): s
     undo()
     return `${name}: could not start: ${message(error)}`
   } finally {
-    if (deps.paths !== undefined && !isUnrecorded) removeStarting(deps.paths, name)
+    if (deps.paths !== undefined && !isUnrecorded) removeStartingAndLog(deps.paths, name)
   }
 }
 

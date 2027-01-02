@@ -4,21 +4,19 @@
  * writing that comes later has read the later state; while it is held no other lock is waited for, and it is taken while none is held.
  */
 import { chmodSync, mkdirSync, statSync } from 'node:fs'
-import { join } from 'node:path'
 import { keepsAgentsOut, type WorkPorts } from '../agency-runtime/work-ops.ts'
 import type { Snapshot } from '../board/types.ts'
 import { loadConfig, type Config } from '../config.ts'
 import type { FundingDirs } from '../members/funding-dirs.ts'
 import { namedMembers } from '../members/list.ts'
-import { logError, readRecord, readRecords, withLock, type Paths } from '../store.ts'
+import { logError, readRecord, readRecords, UnreadableState, type Paths } from '../store.ts'
 import { roleOf } from '../team/identity.ts'
 import type { TicketSession } from '../tickets/sessions.ts'
-import { locateView } from './location.ts'
-import { readStarting, VIEW_LOCK, type Starting } from './starting.ts'
+import { noteWriting } from './health.ts'
+import { isGone, locateView } from './location.ts'
+import { withViewLock } from './lock.ts'
+import { readStarting, type Starting } from './starting.ts'
 import { writeBoardCopy, writeSettingsCopy } from './write.ts'
-
-/** How long a writing waits for another one. */
-const LOCK_WAIT_MS = 2000
 
 /** The folder of a team's copy is read by the group it hands its files to, and written by its owner alone. */
 const FOLDER_MODE = 0o2750
@@ -26,13 +24,26 @@ const FOLDER_MODE = 0o2750
 export type Published =
   /** There is no copy to write: no marker, or a state folder outside the one it names */
   | { readonly kind: 'off' }
-  | { readonly kind: 'failed'; readonly reason: string }
+  /** The marker is there and the state folder of the team is not. Nothing is written or noted for such a team, for that would make the folder again */
+  | { readonly kind: 'gone' }
+  /** `note`: what M-VIEW is to say of it. Null where another writer is at the copy, whose writing brings it up to date */
+  | { readonly kind: 'failed'; readonly reason: string; readonly note: string | null }
   /** `isNamed`: whether the copy that was written names a session of the team by that name */
   | { readonly kind: 'published'; readonly isNamed: (name: string) => boolean }
 
 export type Publishing = { readonly p: Paths; readonly ports: WorkPorts; readonly now: Date }
 
-const failed = (reason: string): Published => ({ kind: 'failed', reason })
+const failed = (reason: string, note: string | null = reason): Published => ({ kind: 'failed', reason, note })
+
+const takenOver = (): Published => failed('another writing of the copy took its lock over', null)
+
+/** An error's message can quote what was being read (that of `JSON.parse` does), so of an error the harness did not word, M-VIEW is told the file and the kind alone. */
+function noteOf(error: unknown): string {
+  if (error instanceof UnreadableState) return error.message
+  const { code, path } = error as NodeJS.ErrnoException
+  if (typeof code === 'string') return path === undefined ? code : `${code} at ${path}`
+  return `an unexpected ${error instanceof Error ? error.name : typeof error}, which the errors log tells of`
+}
 
 const isBoard = (value: unknown): value is Snapshot => typeof value === 'object' && value !== null && Array.isArray((value as Snapshot).items)
 const isFunding = (value: unknown): value is FundingDirs => typeof value === 'object' && value !== null && Array.isArray((value as FundingDirs).claude) && Array.isArray((value as FundingDirs).codex)
@@ -71,7 +82,7 @@ function ensureFolder(dir: string): void {
   if (!hasFolderMode(dir)) throw new Error(`${dir} cannot be given its group: the account that writes it is to be a member of the group of the folder above`)
 }
 
-function writeCopy({ p, ports, now }: Publishing, viewDir: string): Published {
+function writeCopy({ p, ports, now }: Publishing, viewDir: string, isStillOurs: () => boolean): Published {
   const config = loadConfig(p.dir)
   if (config === null) return failed('the configuration of the team cannot be read')
   if (config.adapters !== undefined && 'module' in config.adapters) {
@@ -81,23 +92,33 @@ function writeCopy({ p, ports, now }: Publishing, viewDir: string): Published {
   const ticketSessions = sessionsOf(readRecords<TicketSession>(p.ticketSessions), readStarting(p))
   const fundingDirs = config.launch?.funding === undefined ? NO_FUNDING : (readRecord(p.fundingDirs, isFunding) ?? NO_FUNDING)
   ensureFolder(viewDir)
-  if (writeBoardCopy(viewDir, board) === 'too long') return failed('the board is longer than its copy may be')
+  const boardCopy = writeBoardCopy(viewDir, board, isStillOurs)
+  if (boardCopy === 'too long') return failed('the board is longer than its copy may be')
+  if (boardCopy === 'overtaken') return takenOver()
   const settings = { config, isKeptOut: keepsAgentsOut(config, ports), ticketSessions: ticketSessions as readonly TicketSession[], fundingDirs }
-  if (writeSettingsCopy(viewDir, settings, now) === 'too long') return failed('the settings are longer than their copy may be')
+  const settingsCopy = writeSettingsCopy(viewDir, settings, now, isStillOurs)
+  if (settingsCopy === 'too long') return failed('the settings are longer than their copy may be')
+  if (settingsCopy === 'overtaken') return takenOver()
   return { kind: 'published', isNamed: isNamedIn(config, ticketSessions) }
 }
 
+function writeUnderLock(publishing: Publishing, viewDir: string): Published {
+  try {
+    const held = withViewLock(publishing.p.dir, (isStillOurs) => writeCopy(publishing, viewDir, isStillOurs))
+    return held === null ? failed('another writing of the copy holds its lock', null) : held.value
+  } catch (error) {
+    return failed(error instanceof Error ? error.message : String(error), noteOf(error))
+  }
+}
+
 export function publishView(publishing: Publishing): Published {
-  const { p } = publishing
+  const { p, now } = publishing
   const located = locateView(p.viewMarker, p.dir)
   if (located === null) return { kind: 'off' }
-  if ('problem' in located) return failed(located.problem)
-  try {
-    const held = withLock(join(p.dir, VIEW_LOCK), LOCK_WAIT_MS, () => writeCopy(publishing, located.viewDir))
-    return held === null ? failed('another writing of the copy holds its lock') : held.value
-  } catch (error) {
-    return failed(error instanceof Error ? error.message : String(error))
-  }
+  if (isGone(p.dir)) return { kind: 'gone' }
+  const done = 'problem' in located ? failed(located.problem) : writeUnderLock(publishing, located.viewDir)
+  if (!(done.kind === 'failed' && done.note === null)) noteWriting(p, now, done.kind === 'failed' ? done.note : null)
+  return done
 }
 
 /** An account that cannot write the state has nowhere to report into, and what it was doing stays what it was. */
@@ -122,11 +143,12 @@ export function publishAndLog(publishing: Publishing): void {
 export function publishAfter(p: Paths, portsOf: (config: Config) => WorkPorts, now: Date): void {
   if (p.isDropUser) return
   try {
-    if (locateView(p.viewMarker, p.dir) === null) return
+    if (locateView(p.viewMarker, p.dir) === null || isGone(p.dir)) return
     const config = loadConfig(p.dir)
     if (config === null) throw new Error('the configuration of the team cannot be read')
     publishAndLog({ p, ports: portsOf(config), now })
   } catch (error) {
+    noteWriting(p, now, noteOf(error))
     logged(p, error)
   }
 }

@@ -78,6 +78,9 @@ export function paths(dir: string = stateDir(), drop: string | undefined = proce
     ticketSessions: join(dir, 'cache', 'ticket-sessions.json'),
     /** The ticket sessions whose window is being opened and that are not in the record yet, for the copy another account judges from (see view/) */
     ticketStarting: join(dir, 'cache', 'ticket-starting.json'),
+    /** When the copy the session account judges from was last written, and the last writing that failed (view/health.ts) */
+    viewWritten: join(dir, 'cache', 'view-written.json'),
+    viewFailed: join(dir, 'cache', 'view-failed.json'),
     /** The file by which root says that tool calls of this machine are judged from a copy, and where it is: always this one (see view/location.ts) */
     viewMarker: VIEW_MARKER,
     ticketOrphans: join(dir, 'cache', 'ticket-orphans.json'),
@@ -380,6 +383,17 @@ export type LockSelf = {
   readonly isAlive?: (pid: number) => boolean
   /** Called at moments of a takeover, so that a test can make another process act just there: `found` (a guard was seen to be old), `moved` (it was moved aside), `guarded` (this process has the guard) and `reread` (it has read the lock again under the guard) */
   readonly onStep?: (step: 'found' | 'moved' | 'guarded' | 'reread', guard: string) => void
+  /** A lock that was taken this long ago is taken over although a process runs under its number. Only for a lock whose work says before each write whether it still holds it (`holdsLock`) */
+  readonly staleAfterMs?: number
+}
+
+function isOlderThan(path: string, age: number | undefined): boolean {
+  if (age === undefined) return false
+  try {
+    return Date.now() - lstatSync(path).mtimeMs > age
+  } catch {
+    return false
+  }
 }
 
 /** A takeover guard older than this was left by a process that died inside the takeover. */
@@ -448,7 +462,8 @@ function takeGuard(guard: string, pid: number, onStep: LockSelf['onStep']): bool
  */
 export function tryLock(path: string, self: LockSelf = {}): boolean {
   const pid = self.pid ?? process.pid
-  const isAlive = self.isAlive ?? isOwnPidAlive
+  const isRunning = self.isAlive ?? isOwnPidAlive
+  const isAlive = (owner: number): boolean => isRunning(owner) && !isOlderThan(path, self.staleAfterMs)
   mkdirSync(dirname(path), { recursive: true })
   try {
     writeFileSync(path, String(pid), { flag: 'wx' })
@@ -492,9 +507,9 @@ function pause(milliseconds: number): void {
  * Runs `work` while holding the lock at `path`, waiting up to `waitMs` for it (the lock of a holder that died is taken over by `tryLock`). The lock is let go
  * when `work` returns or throws. Null when the lock could not be had in time, and `work` did not run.
  */
-export function withLock<T>(path: string, waitMs: number, work: () => T): { readonly value: T } | null {
+export function withLock<T>(path: string, waitMs: number, work: () => T, self: LockSelf = {}): { readonly value: T } | null {
   const deadline = Date.now() + waitMs
-  while (!tryLock(path)) {
+  while (!tryLock(path, self)) {
     if (Date.now() >= deadline) return null
     pause(10)
   }
@@ -520,9 +535,12 @@ export function onceUnderLock<T>(recordPath: string, work: () => T): T | null {
   }
 }
 
+/** Whether the lock at `path` is this process's: one that was taken over, or let go, is not. */
+export const holdsLock = (path: string): boolean => holderOf(path) === process.pid
+
 export function releaseLock(path: string): void {
   try {
-    if (Number(readFileSync(path, 'utf8')) === process.pid) rmSync(path)
+    if (holdsLock(path)) rmSync(path)
   } catch {
     // If there is no lock, does nothing
   }

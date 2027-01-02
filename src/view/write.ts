@@ -17,18 +17,12 @@ export type Settings = {
   readonly fundingDirs: FundingDirs
 }
 
-export function writeSettingsCopy(dir: string, { config, isKeptOut, ticketSessions, fundingDirs }: Settings, now: Date): ReturnType<typeof writeViewFile> {
-  return writeViewFile(dir, 'settings', {
-    fields: FIELD_LISTS,
-    writtenAt: now.toISOString(),
-    config: judgementConfig(config),
-    isKeptOut,
-    ticketSessions: judgementSessions(ticketSessions),
-    fundingDirs,
-  })
+export function writeSettingsCopy(dir: string, { config, isKeptOut, ticketSessions, fundingDirs }: Settings, now: Date, isStillOurs?: () => boolean): ReturnType<typeof writeViewFile> {
+  const value = { fields: FIELD_LISTS, writtenAt: now.toISOString(), config: judgementConfig(config), isKeptOut, ticketSessions: judgementSessions(ticketSessions), fundingDirs }
+  return writeViewFile(dir, 'settings', value, isStillOurs)
 }
 
 /** `null`: the harness holds no board. */
-export function writeBoardCopy(dir: string, board: Snapshot | null): ReturnType<typeof writeViewFile> {
-  return writeViewFile(dir, 'board', { fields: FIELD_LISTS, board: board === null ? null : judgementBoard(board) })
+export function writeBoardCopy(dir: string, board: Snapshot | null, isStillOurs?: () => boolean): ReturnType<typeof writeViewFile> {
+  return writeViewFile(dir, 'board', { fields: FIELD_LISTS, board: board === null ? null : judgementBoard(board) }, isStillOurs)
 }
