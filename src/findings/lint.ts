@@ -7,7 +7,7 @@ import { loadSnapshot } from '../board/snapshot.ts'
 import type { Snapshot } from '../board/types.ts'
 import { configPath, dispatchOf, teamNamesOf, type Config } from '../config.ts'
 import type { HookFile, SessionDirectory, WatchHookTimeout } from '../ports/index.ts'
-import { readJson, readTeamUid, type Paths } from '../store.ts'
+import { logError, readJson, readTeamUid, type Paths } from '../store.ts'
 import { readHeartbeats, recordSessionStates } from '../team/heartbeat.ts'
 import { lintReadyWaits } from '../team/ready.ts'
 import { ticketScope, workScope } from '../tickets/scope.ts'
@@ -382,6 +382,8 @@ export function loadContext(p: Paths, config: Config, now: Date, sessions: Sessi
   const userSessions = userSessionsOf(readTicketSessions(p.ticketSessions))
   const ticketNames = new Set(userSessions.keys())
   const teamUid = readTeamUid(p.dropTeamUid)
+  // A folder that is only read (another team's, or this harness's own seen by the team's user) is not written to, and nothing is cleared out of its drop folders.
+  const report = isReadOnly || p.isDropUser ? undefined : (text: string) => logError(p, 'drop', text)
   const funding = [...readFundingDirs(p.fundingDirs).claude, '~/.claude']
   const knownLogins = new Set([...funding, ...funding.map(expandHome)])
   const stateMarks = readStateMarks(p.memberStates)
@@ -422,8 +424,8 @@ export function loadContext(p: Paths, config: Config, now: Date, sessions: Sessi
     stateMarks,
     ticketOrphans: readOrphans(p.ticketOrphans),
     knownLogins,
-    authRefusals: [...readAuthRefusals(p.authRefusals, now), ...readAuthRefusals(p.dropAuthRefusals, now, true, ticketNames, (name) => userSessions.get(name), dropOwnUid, teamUid), ...remote.authRefusals],
-    shellRuns: [...readShellRuns(p.shellRuns, now), ...readShellRuns(p.dropShellRuns, now, true, ticketNames, dropOwnUid, teamUid), ...remote.shellRuns],
+    authRefusals: [...readAuthRefusals(p.authRefusals, now), ...readAuthRefusals(p.dropAuthRefusals, now, true, ticketNames, (name) => userSessions.get(name), dropOwnUid, teamUid, report), ...remote.authRefusals],
+    shellRuns: [...readShellRuns(p.shellRuns, now), ...readShellRuns(p.dropShellRuns, now, true, ticketNames, dropOwnUid, teamUid, report), ...remote.shellRuns],
     ticketCapacity: readCapacity(p.ticketCapacity),
     budget: currentBudget(readBudgetRecord(p.budget), now),
     turnErrors: findTurnErrors(signals, sessions, names, now),

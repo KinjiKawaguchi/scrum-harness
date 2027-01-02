@@ -71,7 +71,7 @@ describe('the team\'s user on a machine set up by the script', { skip: accounts?
     assert.notEqual(asTeam('sh', '-c', `echo 0 > '${marker}'`), 0, 'and the user cannot change it')
     assert.deepEqual(readShellRuns(join(root, 'drop', 'shell-runs'), new Date(), true, new Set(['app-42']), process.getuid?.(), teamUid).map((one) => one.name), ['app-42'])
     // A note of another account than the one written is not counted, and is taken away.
-    assert.deepEqual(readShellRuns(join(root, 'drop', 'shell-runs'), new Date(), true, new Set(['app-42']), process.getuid?.(), teamUid + 1), [])
+    assert.deepEqual(readShellRuns(join(root, 'drop', 'shell-runs'), new Date(), true, new Set(['app-42']), process.getuid?.(), teamUid + 1, () => undefined), [])
     assert.equal(existsSync(note), false)
     assert.equal(asTeam('sh', '-c', `printf '%s' '${report('u1')}' > '${note}'`), 0)
     assert.equal(asTeam('rm', note), 0)
@@ -87,7 +87,7 @@ describe('the team\'s user on a machine set up by the script', { skip: accounts?
     assert.equal(asTeam('sh', '-c', `printf '%s' '${report('own')}' > '${join(drop, 'own.json')}'`), 0)
     assert.equal(asTeam('ln', join(drop, 'own.json'), join(drop, 'second-name.json')), 0, 'a second name of its own file can be made')
     for (const name of ['soft.json', 'own.json', 'second-name.json']) assert.equal(readDropJson(join(drop, name), null), null, name)
-    assert.equal(readShellRuns(drop, new Date(), true, new Set(['app-42', 'leaked'])).some((one) => one.sessionId === 'secret'), false, 'the harness user\'s file is never taken as a report')
+    assert.equal(readShellRuns(drop, new Date(), true, new Set(['app-42', 'leaked']), process.getuid?.(), undefined, () => undefined).some((one) => one.sessionId === 'secret'), false, 'the harness user\'s file is never taken as a report')
     assert.equal(readFileSync(secret, 'utf8').includes('leaked'), true, 'the file is as it was')
     assert.equal(existsSync(join(drop, 'soft.json')), false, 'a link is removed')
   })

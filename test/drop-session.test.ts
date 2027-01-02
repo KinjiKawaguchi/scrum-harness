@@ -160,6 +160,20 @@ describe('the messages of a member that runs as the team\'s user', () => {
     assert.equal(readMessage(p.talk, ID)?.state, 'queued')
   })
 
+  it('reads the note of a member it serves however many notes of other names the folder holds, and removes those by and by', () => {
+    queue(w, p.talk, [{ id: idOf(1), to: MEMBER }])
+    noteDropSession(p, MEMBER, SESSION, NOW)
+    for (let n = 0; n < 250; n += 1) writeFileSync(join(p.dropSessions, `!${n}.json`), '{}')
+    // Folders, which are never removed and take no place among what is.
+    for (let n = 0; n < 200; n += 1) mkdirSync(join(p.dropSessions, `!!${n}`))
+    serve()
+    assert.equal(inbox().length, 1)
+    const files = (): readonly string[] => readdirSync(p.dropSessions).filter((name) => !name.startsWith('!!'))
+    assert.equal(files().length, 51)
+    serve()
+    assert.deepEqual(files(), [`${MEMBER}.json`])
+  })
+
   it('serves only a member the harness started as the team\'s user: a note for another leaves its message queued, no frame, and no reply taken, and the note is removed', () => {
     queue(w, p.talk, [{ id: idOf(1), to: 'TechLead' }])
     noteDropSession(p, 'TechLead', 'sid-lead', minutes(-1), minutes(-1))

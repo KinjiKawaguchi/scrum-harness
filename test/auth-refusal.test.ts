@@ -1,9 +1,10 @@
 import { beforeEach, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, readdirSync } from 'node:fs'
+import { mkdtempSync, readdirSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { isAuthRefusal, lintAuthRefusals, noteAuthRefusal, readAuthRefusals } from '../src/team/auth-refusal.ts'
+import { MOST_NOTES } from '../src/team/drop-folder.ts'
 import { NOW } from './helpers.ts'
 
 let dir: string
@@ -83,5 +84,67 @@ describe('an authentication refusal', () => {
     const login = readAuthRefusals(dir, NOW)[0]?.login ?? ''
     assert.equal(login.length, 100)
     assert.equal(login.startsWith('~/.claude-?b'), true)
+  })
+})
+
+describe('the note of a session that works again', () => {
+  it('leaves no file behind to take a place in the folder', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'scrum-refusal-gone-'))
+    const identity = { sessionId: 'sid-1', name: 'app-42', pid: process.pid }
+    noteAuthRefusal(dir, identity, 'StopFailure', { error: 'authentication_failed' }, '~/.claude-b', NOW)
+    noteAuthRefusal(dir, identity, 'PostToolUse', {}, '~/.claude-b', NOW)
+    assert.deepEqual(readdirSync(dir), [])
+  })
+})
+
+describe('a drop folder of refusals that holds more than one reading takes', () => {
+  const note = (sessionId: string): string => JSON.stringify({ sessionId, name: 'app-42', pid: process.pid, at: NOW.toISOString(), login: '~/.claude-b' })
+  const names = new Set(['app-42'])
+  const put = (dir: string, file: string, text: string, at: number): void => {
+    writeFileSync(join(dir, file), text)
+    utimesSync(join(dir, file), at, at)
+  }
+  /** A folder with one note in use and, on both sides of it in time, more unused ones than a reading takes from either end */
+  function filled(): string {
+    const dir = mkdtempSync(join(tmpdir(), 'scrum-refusal-drop-'))
+    for (let n = 0; n < 400; n += 1) put(dir, `older-${n}.json`, '{}', 500)
+    put(dir, 'real.json', note('sid-real'), 1000)
+    for (let n = 0; n < 400; n += 1) put(dir, `newer-${n}.json`, '{}', 2000)
+    return dir
+  }
+  const read = (dir: string, owned?: (text: string) => void): readonly string[] => readAuthRefusals(dir, NOW, true, names, undefined, -2, undefined, owned).map((one) => one.sessionId)
+
+  it('reads the ones that wait at the next reading, since the unused ones it took are removed', () => {
+    const dir = filled()
+    assert.deepEqual(read(dir, () => undefined), [])
+    assert.deepEqual(read(dir, () => undefined), ['sid-real'])
+  })
+
+  it('lets a waiting one be read when what is ahead of it is older notes of one name, of which only the latest stays', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'scrum-refusal-drop-'))
+    for (let n = 0; n < 400; n += 1) put(dir, `before-${n}.json`, note(`sid-a${n}`), 500)
+    put(dir, 'other.json', note('sid-other').replace('app-42', 'app-43'), 1000)
+    for (let n = 0; n < 400; n += 1) put(dir, `after-${n}.json`, note(`sid-b${n}`), 2000)
+    const both = new Set(['app-42', 'app-43'])
+    const names = (): readonly string[] => [...new Set(readAuthRefusals(dir, NOW, true, both, undefined, -2, undefined, () => undefined).map((one) => one.name))].toSorted()
+    assert.deepEqual(names(), ['app-42'])
+    assert.deepEqual(names(), ['app-42', 'app-43'])
+  })
+
+  it('reads an old one in use within a fixed number of readings, however many new ones arrive before each', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'scrum-refusal-drop-'))
+    for (let n = 0; n < 600; n += 1) put(dir, `older-${n}.json`, '{}', 500)
+    put(dir, 'real.json', note('sid-real'), 1000)
+    const readings = [1, 2, 3, 4].map((round) => {
+      for (let n = 0; n < MOST_NOTES; n += 1) put(dir, `new-${round}-${n}.json`, '{}', 2000 + round)
+      return read(dir, () => undefined)
+    })
+    assert.deepEqual(readings.slice(2), [['sid-real'], ['sid-real']])
+  })
+
+  it('removes nothing for a reader whose folder it is not', () => {
+    const dir = filled()
+    read(dir)
+    assert.equal(readdirSync(dir).length, 801)
   })
 })

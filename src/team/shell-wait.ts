@@ -2,7 +2,8 @@ import { chmodSync, existsSync, mkdirSync, readdirSync, rmSync, statSync } from 
 import { join } from 'node:path'
 import { makeFinding, type Finding } from '../findings/types.ts'
 import { programNameOf } from '../hooks/program-name.ts'
-import { isPidAlive, readDropJson, readJson, removeDropEntry, replaceFile, withLock } from '../store.ts'
+import { isPidAlive, readDropJson, readJson, replaceFile, withLock } from '../store.ts'
+import { clearTaken, notesToRead, removeAsRead, seenAt, type Report } from './drop-folder.ts'
 import { isSoundShellNote, type NoteNames } from './drop-notes.ts'
 import type { Identity } from './identity.ts'
 
@@ -60,23 +61,34 @@ const UNKNOWN_PROCESS_HOURS = 6
 const isStillThere = (file: ShellRunFile, since: string, now: Date): boolean =>
   file.pid === null ? now.getTime() - Date.parse(since) < UNKNOWN_PROCESS_HOURS * 3_600_000 : isPidAlive(file.pid)
 
-/** What the sessions that are still there wait for. The file of a session that is gone (or whose note is not one) is removed. */
-export function readShellRuns(dir: string, now: Date, isDrop = false, sessions: NoteNames = null, ownUid: number | undefined = process.getuid?.(), teamUid?: number): readonly ShellRunFile[] {
-  let names: readonly string[]
+/** The notes of the harness's own folder, which its own hooks alone write. */
+function ownNotes(dir: string): readonly string[] {
   try {
-    names = readdirSync(dir).filter((name) => name.endsWith('.json'))
+    return readdirSync(dir).filter((name) => name.endsWith('.json'))
   } catch {
     return []
   }
-  return names.flatMap((name) => {
+}
+
+/**
+ * What the sessions that are still there wait for. The file of a session that is gone (or whose note is not one) is removed; out of a drop folder only by a reader
+ * that gives `report`, whose folder it is.
+ */
+export function readShellRuns(dir: string, now: Date, isDrop = false, sessions: NoteNames = null, ownUid: number | undefined = process.getuid?.(), teamUid?: number, report?: Report): readonly ShellRunFile[] {
+  const taken = isDrop ? notesToRead(dir, report) : { names: ownNotes(dir), isOver: false }
+  const files = taken.names.map((name) => {
     const path = join(dir, name)
+    // Looked at before the read, so that a note written after it is not taken for the one that was read.
+    const seen = isDrop ? seenAt(path) : undefined
     const file = isDrop ? readDropJson<unknown>(path, null, ownUid, undefined, teamUid) : readJson<unknown>(path, null)
     // A note in a drop folder was written by the team's user, which may write anything: it counts only in the harness's own shape, and of a session that is named.
-    if (isFile(file) && (!isDrop || (sessions !== null && isSoundShellNote(file, sessions))) && isStillThere(file, file.run.since, now)) return [file]
-    if (isDrop) removeDropEntry(path)
-    else rmSync(path, { force: true })
-    return []
+    if (isFile(file) && (!isDrop || (sessions !== null && isSoundShellNote(file, sessions))) && isStillThere(file, file.run.since, now)) return { file: name, note: file, seen }
+    if (!isDrop) rmSync(path, { force: true })
+    else if (report !== undefined) removeAsRead(path, seen)
+    return { file: name, note: null, seen: undefined }
   })
+  if (taken.isOver && report !== undefined) return clearTaken(dir, files, (one) => one.run.since)
+  return files.flatMap(({ note }) => (note === null ? [] : [note]))
 }
 
 const minutesSince = (from: string, now: Date): number => Math.max(0, Math.floor((now.getTime() - Date.parse(from)) / 60_000))
