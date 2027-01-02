@@ -5,6 +5,8 @@ import { agencyWorkerKeys } from './adapters/agency/worker-keys.ts'
 import { agencyAgentMessages } from './adapters/agency/agent-messages.ts'
 import { agencyGrants } from './adapters/agency/grants.ts'
 import { sameProgramAsTeams } from './adapters/self/teams.ts'
+import { sudoServiceEntry } from './adapters/sudo/service-entry.ts'
+import type { ServiceEntry } from './ports/service-entry.ts'
 import { sshRemote } from './adapters/ssh/remote.ts'
 import { claudeCodeProjectTrust } from './adapters/claude-code/project-trust.ts'
 import { claudeHookGaps } from './adapters/claude-code/hooks-check.ts'
@@ -59,6 +61,9 @@ function fundingDirsOf(config: Config): FundingDirs {
 const claudeDirsWith = (config: Config, funding: readonly string[]): readonly string[] => [...new Set([...claudeConfigDirs(config.claudeConfigDirs), ...funding.map(expandHome)])]
 
 const claudeDirsOf = (config: Config): readonly string[] => claudeDirsWith(config, fundingDirsOf(config).claude)
+
+/** What calls the entry point of the service account. It takes nothing of the configuration, which the account that calls cannot read. */
+export const buildServiceEntry = (serviceUid: number): ServiceEntry => sudoServiceEntry(serviceUid)
 
 /** What sends a session's timeline, for a team that has one; else null. */
 export const buildTimelineSender = (config: Config): Ports['timeline'] => (config.launch?.mcp?.timeline === true ? agencyTimeline(config.launch.mcp) : null)

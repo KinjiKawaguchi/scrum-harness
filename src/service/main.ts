@@ -43,7 +43,8 @@ async function main(argv: readonly string[]): Promise<number> {
   const prepared = prepare(name, deps, undefined, args)
   if ('refusal' in prepared) {
     process.stderr.write(`scrum-service: refused: ${prepared.refusal}\n`)
-    return 1
+    // As for arguments that are not acceptable: nothing was run.
+    return 2
   }
   if ('usage' in prepared) {
     process.stderr.write(`scrum-service: ${prepared.usage}\n`)
