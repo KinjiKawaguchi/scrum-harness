@@ -1,0 +1,92 @@
+/**
+ * The copy that the account whose agents are judged reads: what the judgement before a tool call needs, written by the account that owns the harness's state into a
+ * folder of its own. The writer and the reader hold a file to the same length, so that a copy that has grown past it is not put in place of the one that is read.
+ */
+import { chmodSync, closeSync, constants, fstatSync, openSync, readFileSync, renameSync, rmSync, writeFileSync, type Stats } from 'node:fs'
+import { join } from 'node:path'
+import { readBounded } from '../store.ts'
+
+const MEBIBYTE = 1024 * 1024
+
+/**
+ * The files of the copy, and the most bytes each holds. Both are there whenever the copy is, also when they say there is nothing. What answers a call together is in
+ * one file, so that parts of different writings are never put together; the board is apart, since it is large and changes on its own.
+ */
+export const VIEW_FILES = {
+  settings: { file: 'settings.json', limit: 2 * MEBIBYTE },
+  board: { file: 'board.json', limit: 8 * MEBIBYTE },
+} as const
+
+export type ViewName = keyof typeof VIEW_FILES
+
+/** The owner writes, and the group of the folder, which is the two accounts alone, reads. */
+const FILE_MODE = 0o640
+const GROUP_OR_OTHERS_WRITE = 0o022
+/** How often a file that is replaced while it is opened is opened again. */
+const OPENINGS = 5
+
+const textOf = (path: string): string | null => {
+  try {
+    return readFileSync(path, 'utf8')
+  } catch {
+    return null
+  }
+}
+
+/** Puts a value in the copy, whole. One that is longer than the file may be is not written, and what was there stays. */
+export function writeViewFile(dir: string, name: ViewName, value: unknown): 'written' | 'unchanged' | 'too long' {
+  const { file, limit } = VIEW_FILES[name]
+  const text = `${JSON.stringify(value)}\n`
+  if (Buffer.byteLength(text) > limit) return 'too long'
+  const path = join(dir, file)
+  if (textOf(path) === text) return 'unchanged'
+  const temporary = `${path}.${process.pid}.tmp`
+  rmSync(temporary, { force: true })
+  writeFileSync(temporary, text, { flag: 'wx', mode: FILE_MODE })
+  // A mode given to the write is cut by the umask; setting it after is not.
+  chmodSync(temporary, FILE_MODE)
+  renameSync(temporary, path)
+  return 'written'
+}
+
+export type ViewRead = { readonly value: unknown } | { readonly problem: string }
+
+/** Why an account other than root or `owners` could change what a folder leads to, by every name on the way to it, or null. */
+export type FolderCheck = (folder: string, owners: readonly number[]) => string | null
+
+const isOfTheWriter = (stat: Stats, owner: number): boolean => stat.isFile() && stat.nlink === 1 && stat.uid === owner && (stat.mode & GROUP_OR_OTHERS_WRITE) === 0
+
+const openToRead = (path: string): number => openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+
+/** What one opening gives: `null` when the file was replaced between the opening and the look at it, so that it has no name left. */
+function readOpened(path: string, owner: number, limit: number, open: (path: string) => number): ViewRead | null {
+  let descriptor: number | null = null
+  try {
+    descriptor = open(path)
+    const stat = fstatSync(descriptor)
+    if (stat.nlink === 0) return null
+    if (!isOfTheWriter(stat, owner)) return { problem: `${path} is not a file that the account of the harness alone can have written` }
+    const text = stat.size > limit ? null : readBounded(descriptor, stat.size)
+    return text === null ? { problem: `${path} is longer than it may be` } : { value: JSON.parse(text) as unknown }
+  } catch {
+    return { problem: `${path} cannot be read` }
+  } finally {
+    if (descriptor !== null) closeSync(descriptor)
+  }
+}
+
+/**
+ * A file of the copy, taken only as `owner` alone can have made it: in a folder that root or that account alone can change, opened without following a link, and
+ * checked on the descriptor. What is wrong is said with the file's name and nothing of what it holds. `open` is how it is opened (a test replaces the file then).
+ */
+export function readViewFile(dir: string, name: ViewName, owner: number, folderProblem: FolderCheck, open: (path: string) => number = openToRead): ViewRead {
+  const folder = folderProblem(dir, [0, owner])
+  if (folder !== null) return { problem: folder }
+  const { file, limit } = VIEW_FILES[name]
+  const path = join(dir, file)
+  for (let opening = 0; opening < OPENINGS; opening += 1) {
+    const read = readOpened(path, owner, limit, open)
+    if (read !== null) return read
+  }
+  return { problem: `${path} is replaced faster than it can be read` }
+}

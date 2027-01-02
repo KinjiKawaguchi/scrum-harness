@@ -3,6 +3,7 @@ import { keepsAgentsOut } from '../agency-runtime/work-ops.ts'
 import { checkGuard } from '../board/commands.ts'
 import { loadSnapshot } from '../board/snapshot.ts'
 import { commandOfCall, hasUnreadCommand, isCommandTool } from '../command-tools.ts'
+import type { Snapshot } from '../board/types.ts'
 import type { Config } from '../config.ts'
 import type { Ports, ToolCall } from '../ports/index.ts'
 import { logError, type Paths } from '../store.ts'
@@ -52,7 +53,24 @@ export type HookDeps = {
   readonly spawnMoveRefused: (name: string) => void
   /** The configuration directory of the login this session runs under (`CLAUDE_CONFIG_DIR`), when it names one */
   readonly login?: string
+  /** What the judgement before a call reads of the harness's state, from a caller that holds a copy of it; without one it is read from the state folder */
+  readonly judged?: Judged
 }
+
+/** The harness's state as the judgement before a call reads it. */
+export type Judged = {
+  readonly board: () => Snapshot | null
+  readonly ticketSessions: () => readonly TicketSession[]
+  /** Whether the team keeps its agents from the harness's own commands and files (`keepsAgentsOut`) */
+  readonly isKeptOut: () => boolean
+}
+
+const judgedOf = (deps: HookDeps): Judged =>
+  deps.judged ?? {
+    board: () => loadSnapshot(deps.p),
+    ticketSessions: () => readTicketSessions(deps.p.ticketSessions),
+    isKeptOut: () => keepsAgentsOut(deps.config, deps.ports),
+  }
 
 export type HookInput = Record<string, unknown>
 
@@ -98,13 +116,13 @@ function deny(reason: string): HookResult {
 function selfGuard(input: HookInput, deps: HookDeps): HookResult | null {
   const { identity, config } = deps
   if (identity === null) return null
-  const ticketSession = config.launch?.ticket === undefined ? undefined : readTicketSessions(deps.p.ticketSessions).find((one) => one.name === identity.name)
+  const ticketSession = config.launch?.ticket === undefined ? undefined : judgedOf(deps).ticketSessions().find((one) => one.name === identity.name)
   const isTicketSession = ticketSession !== undefined
   const isTeamAgent = roleOf(identity.name, config) !== null || isTicketSession || config.guardedNames?.includes(identity.name) === true
   // A ticket session is kept from the harness's store whether or not the owner's messages are on: the store holds the records the harness starts sessions by.
   const isStoreGuarded = ((talkOf(config) !== null || config.mergeNotice !== undefined) && isTeamAgent) || isTicketSession
   // The runtime's ops that change the team's work trust their caller as the node, so no agent of the team calls the runtime by hand while one is offered, messages or not.
-  const isRuntimeGuarded = isStoreGuarded || (isTeamAgent && keepsAgentsOut(config, deps.ports))
+  const isRuntimeGuarded = isStoreGuarded || (isTeamAgent && judgedOf(deps).isKeptOut())
   if (!isRuntimeGuarded && !isTicketSession) return null
   const keys = isTicketSession ? keyScopeOf(config) : isStoreGuarded ? noticeKeyScopeOf(config) : null
   const project = ticketSession === undefined ? undefined : { root: ticketSession.worktree, files: projectHookFilesOf(ticketSession.worktree) }
@@ -127,7 +145,7 @@ function unreadableLine(input: HookInput, deps: HookDeps): HookResult | null {
 function ticketSessionOf(deps: HookDeps): TicketSession | undefined {
   const { identity, config } = deps
   if (identity === null || config.launch?.ticket === undefined) return undefined
-  return readTicketSessions(deps.p.ticketSessions).find((one) => one.name === identity.name)
+  return judgedOf(deps).ticketSessions().find((one) => one.name === identity.name)
 }
 
 /** Whether the session is the lead, a member or a ticket session of the team: the sessions whose waits are watched. */
@@ -135,7 +153,7 @@ function isTeamSession(deps: HookDeps): boolean {
   const { identity, config } = deps
   if (identity === null) return false
   if (roleOf(identity.name, config) !== null) return true
-  return config.launch?.ticket !== undefined && readTicketSessions(deps.p.ticketSessions).some((one) => one.name === identity.name)
+  return config.launch?.ticket !== undefined && judgedOf(deps).ticketSessions().some((one) => one.name === identity.name)
 }
 
 /** Every step of the guard shares one deadline, so that a call is answered with a reason before the time of the hook is over (see judging-time.ts). */
@@ -152,7 +170,7 @@ function guardInTime(input: HookInput, deps: HookDeps): HookResult {
   const ownerLine = prOwnerReason(input, deps.config, deps.identity?.name ?? null)
   if (ownerLine !== null) return deny(ownerLine)
   const call = toolCall(input)
-  const snapshot = loadSnapshot(deps.p)
+  const snapshot = judgedOf(deps).board()
   const command = commandOfCall(input) ?? ''
   const unestimated = pointsGateReason(command, ticketSessionOf(deps), snapshot, deps.config)
   if (unestimated !== null) return deny(unestimated)
