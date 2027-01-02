@@ -338,8 +338,17 @@ describe('the entry point of the service account, with two real accounts', { ski
     const current = (): string => sudo('readlink', `${PROGRAMS}/current`).trim()
     const before = current()
     const written = join(mkdtempSync(join(tmpdir(), 'scrum-marker-')), 'view.json')
-    writeFileSync(written, JSON.stringify({ stateRoot: STATES, viewRoot: views }))
+    const drops = '/srv/scrum-svc-drop'
+    const serviceUid = Number(execFileSync('id', ['-u', service], { encoding: 'utf8' }).trim())
+    writeFileSync(written, JSON.stringify({ stateRoot: STATES, viewRoot: views, dropRoot: drops, serviceUid }))
     sudo('install', '-o', 'root', '-m', '644', written, marker)
+    // Made when the machine is set up: the group of the two accounts passes through, and writes in what the sessions write in.
+    const drop = (mode: string, ...folders: string[]): string => sudo('install', '-d', '-o', service, '-g', 'scrum-views', '-m', mode, ...folders)
+    drop('2750', drops, `${drops}/loom`)
+    drop('3770', ...['shell-runs', 'auth-refusals', 'identity', 'sessions', 'shown', 'replies', 'log', 'timeline'].map((name) => `${drops}/loom/${name}`))
+    const shellRoots = `${SETTINGS}/view-roots`
+    writeFileSync(`${written}-roots`, `${STATES}\n${views}\n`)
+    sudo('install', '-o', 'root', '-m', '644', `${written}-roots`, shellRoots)
     try {
       const fixed = sudo('cat', CONFIG)
       const unchanged = (done: SpawnSyncReturns<string>, why: RegExp): void => {
@@ -392,8 +401,9 @@ describe('the entry point of the service account, with two real accounts', { ski
       const checked = asSession([ENTRY, 'check'])
       assert.equal(checked.status, 0, checked.stderr)
       assert.match(checked.stdout, /^copies: ok$/m)
+      assert.doesNotMatch(checked.stdout, /^copies: (?!ok$)/m, 'nothing else is said of them')
     } finally {
-      sudo('rm', '-f', marker, teamConfig)
+      sudo('rm', '-f', shellRoots, marker, teamConfig)
     }
   })
 
