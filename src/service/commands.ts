@@ -68,7 +68,7 @@ const check: Command = {
   run: async (call) => {
     const { config, programDir, teams } = call
     const [{ viewReport }, { VIEW_MARKER }] = await Promise.all([import('./view-check.ts'), import('../view/marker.ts')])
-    const copies = viewReport(config, { marker: VIEW_MARKER, teams: teams.map(({ id }) => id), session: accountOf(config.sessionUser) })
+    const copies = viewReport(config, { marker: VIEW_MARKER, teams: teams.map(({ id }) => id), session: accountOf(config.sessionUser), service: accountOf(config.serviceUser)?.uid ?? null })
     const areTeamsSound = teams.every(({ problem }) => problem === null)
     const isSound = areTeamsSound && copies.isSound
     const why = areTeamsSound ? 'the copies are not' : 'the folder of a team is not'
