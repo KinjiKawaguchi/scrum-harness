@@ -1,8 +1,9 @@
-import { readdirSync } from 'node:fs'
+import { readdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { makeFinding, type Finding } from '../findings/types.ts'
 import { isPidAlive, readDropJson, readJson, withLock, writeJson } from '../store.ts'
 import { printable } from '../talk/text-rule.ts'
+import { clearTaken, notesToRead, seenAt, type Report } from './drop-folder.ts'
 import { isSoundRefusalNote, type NoteNames } from './drop-notes.ts'
 import type { Identity } from './identity.ts'
 
@@ -47,26 +48,41 @@ export function noteAuthRefusal(dir: string, identity: Identity, event: string, 
     const before = readJson<unknown>(path, null)
     if (isRefusal(before) && before.name !== identity.name) return
     if (isRefused) writeJson(path, { sessionId: identity.sessionId, name: identity.name, pid: identity.pid, at: now.toISOString(), login: printable(login, LOGIN_MAX) } satisfies AuthRefusal)
-    else if (isRefusal(before)) writeJson(path, null)
+    else if (isRefusal(before)) rmSync(path, { force: true })
   }
   if (withLock(`${path}.lock`, 1000, write) === null) write()
 }
 
-/** The refusals of sessions that are still there: the process is alive, or is not known and the refusal is not older than six hours. */
-export function readAuthRefusals(dir: string, now: Date, isDrop = false, sessions: NoteNames = null, userOf: (name: string) => string | undefined = () => undefined, ownUid: number | undefined = process.getuid?.(), teamUid?: number): readonly AuthRefusal[] {
-  let names: readonly string[]
+/** The notes of the harness's own folder, which its own hooks alone write. */
+function ownNotes(dir: string): readonly string[] {
   try {
-    names = readdirSync(dir).filter((name) => name.endsWith('.json'))
+    return readdirSync(dir).filter((name) => name.endsWith('.json'))
   } catch {
     return []
   }
-  return names.flatMap((name) => {
+}
+
+/**
+ * The refusals of sessions that are still there: the process is alive, or is not known and the refusal is not older than six hours. `owned` is given by a reader
+ * whose drop folder this is: it is told of notes that wait, and then what the reading took and does not need is removed (`clearTaken`). Without it the folder is only
+ * read.
+ */
+export function readAuthRefusals(dir: string, now: Date, isDrop = false, sessions: NoteNames = null, userOf: (name: string) => string | undefined = () => undefined, ownUid: number | undefined = process.getuid?.(), teamUid?: number, owned?: Report): readonly AuthRefusal[] {
+  const taken = isDrop ? notesToRead(dir, owned) : { names: ownNotes(dir), isOver: false }
+  const stillThere = (name: string): AuthRefusal | null => {
     const one = isDrop ? readDropJson<unknown>(join(dir, name), null, ownUid, undefined, teamUid) : readJson<unknown>(join(dir, name), null)
-    if (!isRefusal(one) || (isDrop && (sessions === null || !isSoundRefusalNote(one, sessions)))) return []
+    if (!isRefusal(one) || (isDrop && (sessions === null || !isSoundRefusalNote(one, sessions)))) return null
     const isThere = one.pid === null ? now.getTime() - Date.parse(one.at) < UNKNOWN_PROCESS_HOURS * 3_600_000 : isPidAlive(one.pid)
     // The note's own words about the user are not kept: the configuration says who the user is.
-    return isThere ? [{ sessionId: one.sessionId, name: one.name, pid: one.pid, at: one.at, login: one.login, ...(isDrop && userOf(one.name) !== undefined ? { user: userOf(one.name) as string } : {}) }] : []
+    return isThere ? { sessionId: one.sessionId, name: one.name, pid: one.pid, at: one.at, login: one.login, ...(isDrop && userOf(one.name) !== undefined ? { user: userOf(one.name) as string } : {}) } : null
+  }
+  // Each is looked at before it is read, so that a note written after that is not taken for the one that was read.
+  const read = taken.names.map((file) => {
+    const seen = taken.isOver ? seenAt(join(dir, file)) : undefined
+    return { file, seen, note: stillThere(file) }
   })
+  if (taken.isOver && owned !== undefined && sessions !== null) return clearTaken(dir, read, (one) => one.at)
+  return read.flatMap(({ note }) => (note === null ? [] : [note]))
 }
 
 /**

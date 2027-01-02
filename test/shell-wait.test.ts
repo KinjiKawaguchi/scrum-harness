@@ -1,6 +1,6 @@
 import { beforeEach, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { lintShellWaits, noteShellRun, readShellRuns, SHELL_WAIT_MINUTES, type ShellRunFile } from '../src/team/shell-wait.ts'
@@ -103,5 +103,23 @@ describe('M-SHELL-WAIT', () => {
     const first = lintShellWaits([file('a', NOW)], at(60))[0]
     const second = lintShellWaits([file('a', at(10))], at(70))[0]
     assert.notEqual(first?.key, second?.key)
+  })
+})
+
+describe('a drop folder of shell notes that holds more than one reading takes', () => {
+  it('lets a waiting one be read at the next reading, with only the latest of each name kept of what was ahead of it', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'scrum-shell-drop-'))
+    const note = (name: string, sessionId: string): string => JSON.stringify({ sessionId, name, pid: process.pid, run: { since: NOW.toISOString(), command: 'make' } })
+    const put = (file: string, text: string, at: number): void => {
+      writeFileSync(join(dir, file), text)
+      utimesSync(join(dir, file), at, at)
+    }
+    for (let n = 0; n < 400; n += 1) put(`before-${n}.json`, note('app-42', `sid-a${n}`), 500)
+    put('other.json', note('app-43', 'sid-other'), 1000)
+    for (let n = 0; n < 400; n += 1) put(`after-${n}.json`, note('app-42', `sid-b${n}`), 2000)
+    const names = new Set(['app-42', 'app-43'])
+    const read = (): readonly string[] => [...new Set(readShellRuns(dir, NOW, true, names, -2, undefined, () => undefined).map((one) => one.name))].toSorted()
+    assert.deepEqual(read(), ['app-42'])
+    assert.deepEqual(read(), ['app-42', 'app-43'])
   })
 })

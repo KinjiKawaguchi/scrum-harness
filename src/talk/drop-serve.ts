@@ -8,6 +8,7 @@ import { readMemberUsers, type MemberUser } from '../members/user-members.ts'
 import { logError, readDropJson, readTeamUid, removeDropEntry, writeJson, type Paths } from '../store.ts'
 import { deliverFor } from './agent-deliver.ts'
 import { replyNoteOf, sessionNoteOf, type SessionNote, type StagedFrame } from './drop-session.ts'
+import { filesIn } from '../team/drop-folder.ts'
 import { captureReply } from './reply.ts'
 import { talkTargets } from './target.ts'
 
@@ -26,8 +27,8 @@ import { talkTargets } from './target.ts'
 const SESSION_LIVE_MS = 12 * 60 * 60_000
 /** How long a frame left in the inbox stays worth printing. */
 const FRAME_LIFE_MS = 60 * 60_000
-/** At most this many notes are looked at in one run. */
-const MAX_SESSIONS = 200
+/** At most this many notes of no served member are removed in one run. */
+const MOST_REMOVED = 200
 
 function listOf(folder: string): readonly string[] {
   try {
@@ -103,17 +104,11 @@ function serveMember(one: One, target: string, participant: string, session: Ses
 export function serveDropSessions(p: Paths, config: Config, now: Date, records: AgentRecordReader | null, ownUid: number | undefined = process.getuid?.()): void {
   if (!existsSync(p.dropSessions)) return
   const one: One = { p, config, now, records, teamUid: readTeamUid(p.dropTeamUid), ownUid }
-  const targets = talkTargets(config)
-  // A note is used only for a member that the harness started as the team's user; a note for any other is not used, and is removed.
+  // A note is used only for a member that the harness started as the team's user. Their notes are read by name, so that however many others there are, none of theirs waits.
   const users = new Set(servedMembers(config, readMemberUsers(p.memberUsers)))
-  for (const file of listOf(p.dropSessions).slice(0, MAX_SESSIONS)) {
-    const target = file.endsWith('.json') ? file.slice(0, -'.json'.length) : null
-    const participant = target === null ? undefined : targets.get(target)
-    if (target === null || participant === undefined || !users.has(participant)) {
-      removeDropEntry(join(p.dropSessions, file))
-      continue
-    }
-    const session = sessionNoteOf(readDropJson<unknown>(join(p.dropSessions, file), null, one.ownUid, undefined, one.teamUid))
+  const served = [...talkTargets(config)].filter(([, participant]) => users.has(participant))
+  for (const [target, participant] of served) {
+    const session = sessionNoteOf(readDropJson<unknown>(join(p.dropSessions, `${target}.json`), null, one.ownUid, undefined, one.teamUid))
     if (session === null) continue
     try {
       serveMember(one, target, participant, session)
@@ -121,6 +116,9 @@ export function serveDropSessions(p: Paths, config: Config, now: Date, records: 
       logError(p, 'talk drop', error)
     }
   }
+  // A note for any other is not used, and is removed.
+  const kept = new Set(served.map(([target]) => `${target}.json`))
+  for (const file of filesIn(p.dropSessions).filter((name) => !kept.has(name)).slice(0, MOST_REMOVED)) removeDropEntry(join(p.dropSessions, file))
   try {
     sweep(p, now)
   } catch (error) {

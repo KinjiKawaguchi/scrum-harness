@@ -129,9 +129,10 @@ describe('the reading of a drop folder that holds what a session can put there',
     writeFileSync(join(dir, 'a.json'), JSON.stringify(note))
     const names = new Set(['app-42'])
     const mine = process.getuid?.() as number
-    assert.equal(readShellRuns(dir, NOW, true, names, NOBODY, mine).length, 1)
+    const owned = (): void => undefined
+    assert.equal(readShellRuns(dir, NOW, true, names, NOBODY, mine, owned).length, 1)
     writeFileSync(join(dir, 'a.json'), JSON.stringify(note))
-    assert.equal(readShellRuns(dir, NOW, true, names, NOBODY, mine + 1).length, 0, 'the file of another account is not counted, and is taken away')
+    assert.equal(readShellRuns(dir, NOW, true, names, NOBODY, mine + 1, owned).length, 0, 'the file of another account is not counted, and is taken away')
     assert.deepEqual(readdirSync(dir), [])
     const refusals = folder()
     writeFileSync(join(refusals, 'a.json'), JSON.stringify({ sessionId: 'id', name: 'app-42', pid: null, at: NOW.toISOString(), login: '/home/acme/.claude' }))
@@ -144,7 +145,7 @@ describe('the reading of a drop folder that holds what a session can put there',
     mkdirSync(join(dir, 'x.json'))
     writeFileSync(join(dir, 'x.json', 'inside'), 'kept')
     symlinkSync('/nonexistent-target', join(dir, 'l.json'))
-    assert.deepEqual(readShellRuns(dir, NOW, true), [])
+    assert.deepEqual(readShellRuns(dir, NOW, true, null, undefined, undefined, () => undefined), [])
     assert.ok(existsSync(join(dir, 'x.json', 'inside')), 'what is in a folder is left alone')
     assert.deepEqual(readdirSync(dir).sort(), ['x.json'])
   })
