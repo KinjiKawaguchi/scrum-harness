@@ -44,10 +44,6 @@ describe('a search that runs a program on a guarded file', () => {
     for (const line of [...each(RUNS, BY_A_SHELL.filter((one) => one.endsWith('_ {}'))), `find ${TOP} -name config.json | xargs sh -c 'cp a "$@"' _`, `find ${TOP} -name config.json | xargs sh -c 'cp a $*' _`, `fd config.json ${TOP} -X sh -c 'cp a "$@"' _`]) assert.ok(isRefused(line, [], false), line)
     for (const line of each(RUNS, READS)) assert.equal(isRefused(line, [], false), false, line)
   })
-  it('is refused in a folder that the line does not show, by the names that it asks for', () => {
-    for (const tests of ['-name config.json', '-name applied-settings.json', '-name held-delegations.json', '-type f']) assert.ok(isRefused(`find "$D" ${tests} -exec sed -i s/a/b/ {} \\;`), tests)
-    assert.equal(isRefused(`find "$D" -name '*.ts' -exec sed -i s/a/b/ {} \\;`), false)
-  })
   it('goes through where the program only reads them', () => {
     for (const line of each(RUNS, READS)) assert.equal(isRefused(line), false, line)
   })

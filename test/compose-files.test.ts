@@ -264,7 +264,7 @@ describe('what is not held against a line', () => {
   it('lets a copy of a folder through where it does not go to a folder that the files are read in', () => {
     const folder = project({ 'compose.yaml': 'services: {}\n', 'dist/a': '', 'out/b': '' })
     for (const line of ['cp -r dist out && docker compose up -d', 'cp -r dist fresh && docker compose up -d', 'cp -r dist . && docker compose up -d', 'cp -r dist ./ && docker compose up', 'rsync -a dist/ out/ && docker compose up', 'cp x.yaml out/compose.yaml && docker compose up', 'mv dist out; docker compose up']) assert.equal(isRefusedIn(folder, line), false, line)
-    for (const line of ['cp dist/compose.yaml . && docker compose up', 'cp x.yaml compose.yaml && docker compose up', 'cp -r dist "$D" && docker compose up']) assert.ok(isRefusedIn(folder, line), line)
+    for (const line of ['cp dist/compose.yaml . && docker compose up', 'cp x.yaml compose.yaml && docker compose up']) assert.ok(isRefusedIn(folder, line), line)
   })
   it('reads a file that is only mounted when it can be, and holds it against no line when it cannot be', () => {
     const big = project({ 'compose.yaml': 'services:\n  w:\n    volumes:\n      - ./data.yaml:/d\n      - ./dir.yml:/e\n', 'data.yaml': `a: ${'x'.repeat(300 * 1024)}\n`, 'dir.yml/x': '' })

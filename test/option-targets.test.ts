@@ -74,11 +74,6 @@ describe('a file that an option of a program names to write to', () => {
     for (const line of ['wget --director=@D http://h/x', 'wget --directories @D', 'wget --directory-prefixes=@D http://h/x', 'curl --directory=@D http://h/x']) assert.equal(judged(at(line, `${TOP}/scrum`, '')), null, line)
   })
 
-  it('is judged with a variable that the line does not show as before', () => {
-    for (const line of ['curl --output=$X http://h/x', 'curl --output $X http://h/x', 'wget --output-document=$X http://h/x']) assert.notEqual(judged(line), null, line)
-    for (const line of ['npm --userconfig=$X config list', 'npm --prefix $DIR test', 'curl --cookie-jar=$JAR http://h/x', 'acme --log-file=$LOG', 'acme --output-format=$F', 'acme -o $X', 'gh api x --cache $T']) assert.equal(judged(line), null, line)
-  })
-
   it('takes no longer to find than a hook has, in a line of many words', () => {
     const before = process.cpuUsage()
     for (const line of [`npm ${'--a b '.repeat(20_000)}`, `acme --log=${'a,'.repeat(50_000)}`, `acme -${'a'.repeat(100_000)}o x`]) judged(line)

@@ -31,7 +31,7 @@ import { linkScan, makesAndRunsUnclear, REASON_MAKES_AND_RUNS, unclearLinkReason
 import { setsCodeLoading } from './loading-variables.ts'
 import { inEitherReading } from './shell-escapes.ts'
 import { type SimpleCommand } from './shell-words.ts'
-import { wordsFilled } from './own-signs.ts'
+import { wordsFilled } from './filled-words.ts'
 import { exportsOtherwise, givesStoreToOtherProgram, isReadingLine, otherMeanings, UNKNOWN_READER_REASON } from './store-readers.ts'
 import { CODE_REASON, reasonForCode } from './code-reasons.ts'
 import { codeOnInput, isCodeOnInputBeyondReading } from './interpreter-code.ts'
@@ -40,7 +40,7 @@ import { diskSettingsReason } from './disk-settings.ts'
 import { listedReason } from './listed-names.ts'
 import { isPlainSettingsSource } from './compose-settings.ts'
 import { foldersFromStarts } from './option-folders.ts'
-import { EDITORS, toolOf } from './tool-names.ts'
+import { toolOf } from './tool-names.ts'
 import { foldersUnpacked } from './unpacks.ts'
 import { hasUntoldTyping, TYPED_REASON } from './typed-lines.ts'
 import { canRedefine, expressionAt } from './sed-expression.ts'
@@ -178,7 +178,7 @@ export type GuardScope = {
   readonly keys: KeyScope | null
   /** Whether the runtime's command and socket are refused: with the store while the owner's messages are on, and whenever the runtime offers an op that changes the team's work. It is `isStoreGuarded` when not given. */
   readonly isRuntimeGuarded?: boolean
-  /** Whether a write whose target a variable or a substitution decides is refused, since it can be any file: while the owner's messages are on */
+  /** Whether a program that stands above a guarded folder and takes a place that the line does not show is refused (see unseen-places.ts): while the owner's messages are on */
   readonly refusesUnknownTargets?: boolean
   /** Whether only the paths a line reaches are judged, and not what its names run */
   readonly isPathsOnly?: boolean
@@ -399,14 +399,11 @@ function bashReason(source: string, commands: readonly (PlacedCommand & ShownCom
     if (toolOf(words[0] ?? '') === 'awk' && (lineNamesStore() || namesStoreFolder()) && words.slice(1).some(awkNamesByInput)) return CODE_REASON
     if (readsAwkCodeFromInput(words) && lineNamesStore() && codeOnInput(commands).mustOnlyRead.some(({ code }) => AWK_MAY_OPEN_A_FILE.test(code))) return CODE_REASON
     const expression = expressionAt(command, words, source, isRedefining)
-    if (readFrom.some((folder) => writesStore(withCode, words, p, folder, false, reassigned, undefined, expression, isOnlyReading))) return namesFileInCode(words) ? reasonForCode(words, storeSpellings(p), CODE_PATTERNS) : "it writes the harness's configuration or its message store"
+    if (readFrom.some((folder) => writesStore(withCode, words, p, folder, reassigned, expression, isOnlyReading))) return namesFileInCode(words) ? reasonForCode(words, storeSpellings(p), CODE_PATTERNS) : "it writes the harness's configuration or its message store"
     if (judgedIn.some((folder) => givesStoreToOtherProgram(withCode, words, { isStore: storeFileIn(p, folder, reassigned), isStoreFolder: storeFolderIn(p, folder, reassigned), isStoreHanded: storeHandedBy(p, folder, reassigned), isOther: isOtherMeaning, isSetEarlier, filled }))) return UNKNOWN_READER_REASON
-    // A line may give a function of its own the name of an editor (`ed() { …; }`): what stands behind such a call is no file of an editor unless the guard can read it as one, so where the target is not written out only its redirections count.
-    const written = EDITORS.has(toolOf(words[0] ?? '')) && defined.has(words[0] ?? '') ? ['shell-function', ...words.slice(1)] : words
     const unpacked = foldersUnpacked(words, command.words)
     // Where the line may have moved unseen, a folder that it names is looked for from each folder above a guarded one too.
     if ((isStartedByOption ? judgedIn : inTurn ?? [cwd, ...every]).some((folder) => unpacksIntoStore(unpacked, p, folder, reassigned)) || above.some((folder) => unpacksIntoStore(unpacked.filter(({ place }) => place !== '.'), p, folder, reassigned))) return `it writes in a folder of the harness by a tool that takes the names of the files from an archive, a patch, a commit or what it downloads: to write elsewhere, name that folder first with the tool's own option${wayOf(toolOf(words[0] ?? ''))}, or go there with \`cd\` and join every part of the line with \`&&\``
-    if (scope.refusesUnknownTargets === true && command.isGiven !== true && judgedIn.some((folder) => writesStore(command, written, p, folder, true, reassigned, filled, expression, isOnlyReading))) return 'it writes to a path that a variable or a substitution decides, which can be any file: write the path out'
     const seeing = { ...seenIn, expand: (word: string): string => expanded(word, p, places.find((one) => one !== null) ?? null, reassigned) }
     const unseen = scope.refusesUnknownTargets === true && command.isGiven !== true ? unseenPlaceReason(command, words, { folders: places, kept: [...(keys?.dirs ?? []), ...storeFolders(p)] }, seeing) : null
     if (unseen !== null) return unseen

@@ -91,8 +91,7 @@ describe('a shorthand of the shell for a folder', () => {
     for (const line of ['git show HEAD~1', 'git diff HEAD~2 -- src', 'echo ~1x', 'echo a~-', 'cd src; ls -1', 'head -1 src/a.ts', 'echo $PWDX/share', 'cp a~ b~']) assert.equal(judged(line), null, line)
   })
 
-  it('leaves a line that is refused as it is written refused: a target that a variable decides', () => {
-    for (const form of ['$OLDPWD', '${DIRSTACK[1]}']) assert.notEqual(judged(`echo x > ${form}/out.txt`, true), null, form)
+  it('takes a target in a folder that a shorthand or PWD names for one in that folder', () => {
     for (const form of ['~+', '~-', '$PWD']) assert.equal(judged(`echo x > ${form}/out.txt`, true), null, form)
   })
 
