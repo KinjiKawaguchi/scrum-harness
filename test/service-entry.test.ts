@@ -91,7 +91,7 @@ describe('preparing a command of the service account', () => {
     const given = (args: readonly string[]) => ({ programDir: '/lib/abc', args, input: Readable.from([]) })
     const done = await runCommand(prepared, given([]))
     assert.equal(done.status, 0)
-    assert.match(done.lines.join('\n'), /^ok: alice may call, svc runs,[^\n]*\ncommit: abc\nenvironment: [^\n]*PATH[^\n]*\nenvironment of a child: [^\n]*PATH[^\n]*\nteam loom: ok$/)
+    assert.match(done.lines.join('\n'), /^ok: alice may call, svc runs,[^\n]*\ncommit: abc\ncompile cache: none for node [^\n]*\nenvironment: [^\n]*PATH[^\n]*\nenvironment of a child: [^\n]*PATH[^\n]*\nteam loom: ok$/)
     assert.equal((await runCommand(prepared, given(['more']))).status, 2)
   })
 

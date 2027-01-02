@@ -30,7 +30,19 @@ STATE=${SCRUM_STATE_DIR:-$HOME/.claude/scrum}
 CLI="$DIR/src/cli.ts"
 # Node keeps the compiled form of the harness's modules here, so every call after the first skips compiling the whole tree (about two thirds of the
 # CPU of a call, which matters on a loaded machine and for a runtime that is asked every 30 seconds). It is keyed by the source, so an update is picked up.
-export NODE_COMPILE_CACHE="${NODE_COMPILE_CACHE:-$STATE/cache/node-compile}"
+# Where root says that calls are judged from a copy (the file below) and this account cannot open the state folder, the cache is the one placed with the program,
+# which root alone can write: what the environment says is not taken, so that no account that runs sessions names another for the program that judges it. With no
+# cache placed there is none, so that node makes no folder in a checkout.
+if [ -f /etc/scrum-harness/view.json ] && [ ! -x "$STATE" ]; then
+  if [ -d "$DIR/cache" ]; then
+    export NODE_COMPILE_CACHE="$DIR/cache"
+  else
+    unset NODE_COMPILE_CACHE
+    export NODE_DISABLE_COMPILE_CACHE=1
+  fi
+else
+  export NODE_COMPILE_CACHE="${NODE_COMPILE_CACHE:-$STATE/cache/node-compile}"
+fi
 # Command patterns that start node. node writes them from the script names in the config (writeShellPatterns in src/cli-commands.ts).
 # While they are not yet written, only gh commands are checked.
 POST_PATTERN=$(sed -n 1p "$STATE/cache/shell-patterns" 2>/dev/null)

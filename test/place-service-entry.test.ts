@@ -67,6 +67,16 @@ describe('scripts/place-service-entry.sh', () => {
     assert.equal(place(root, ['--apply']).status, 0, 'a second run leaves the folder as it is')
   })
 
+  it('places the program without a compile cache where none can be made, and says so', () => {
+    const root = join(work, 'no-cache')
+    assert.match(place(root, []).stdout, /^would make the compile cache as nobody and place it in /m)
+    const run = place(root, ['--apply'])
+    assert.equal(run.status, 0, run.stderr)
+    assert.match(run.stdout, /^no compile cache: \/usr\/bin\/true does not say its version; each call of alice compiles the program$/m)
+    assert.equal(existsSync(join(programsOf(root), commit, 'cache')), false)
+    assert.equal(readlinkSync(join(programsOf(root), 'current')), commit)
+  })
+
   it('does not say it placed a commit that is there with another node', () => {
     const root = join(work, 'other-node')
     assert.equal(place(root, ['--apply']).status, 0)
@@ -90,7 +100,7 @@ describe('scripts/place-service-entry.sh', () => {
   it('takes no file of configuration, and refuses a value that is not acceptable', () => {
     const root = join(work, 'values')
     const refused = [
-      ['--config', '/etc/hosts'], ['--service-user', 'root'], ['--service-user', 'a b'], ['--session-user', 'svc'], ['--session-user', 'a","node":"/x'],
+      ['--config', '/etc/hosts'], ['--service-user', 'root'], ['--service-user', 'nobody'], ['--session-user', 'nobody'], ['--service-user', 'a b'], ['--session-user', 'svc'], ['--session-user', 'a","node":"/x'],
       ['--node', 'bin/node'], ['--service-home', '/home/"svc"'], ['--service-home', '/home/s\\vc'], ['--state-root', '/srv/../state'], ['--state-root', '/srv/state\n'],
       ['--state-dir', '/srv/state'], ['--state-root', '/home/svc/state'], ['--state-root', '/home'], ['--state-root', '/'], ['--service-home', '/srv/state/home/'],
       ['--path', '/usr/bin:'], ['--path', '/usr/bin:bin'], ['--path', '/usr/bin:/a"b'],
