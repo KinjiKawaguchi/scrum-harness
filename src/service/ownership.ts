@@ -24,8 +24,11 @@ function canBeChanged(entry: Entry, isOnTheWay: boolean): boolean {
   return !(isOnTheWay && entry.kind === 'folder' && (entry.mode & STICKY) !== 0)
 }
 
-/** Why an account other than root could change what a path leads to, or null. Every name on the way is looked at, through links, by its owner and mode. */
-export function pathProblem(path: string, facts: FileFacts): string | null {
+/**
+ * Why an account other than root could change what a path leads to, or null. Every name on the way is looked at, through links, by its owner and mode. A caller
+ * that looks at an account's own folder names that account's user id beside root's.
+ */
+export function pathProblem(path: string, facts: FileFacts, owners: readonly number[] = [0]): string | null {
   let current = '/'
   let pending = partsOf(path)
   let links = 0
@@ -41,7 +44,7 @@ export function pathProblem(path: string, facts: FileFacts): string | null {
     const next = join(current, name)
     const entry = facts.entry(next)
     if (entry === null) return `${next} does not exist`
-    if (entry.uid !== 0) return `${next} does not belong to root`
+    if (!owners.includes(entry.uid)) return `${next} does not belong to root`
     if (entry.kind === 'link') {
       links += 1
       if (links > MOST_LINKS) return `${path} goes through too many links`

@@ -1,10 +1,14 @@
 import { join } from 'node:path'
+import type { Readable } from 'node:stream'
+import { parseArguments, readInput } from './command-line.ts'
+import { COMMANDS, type Command, type Result } from './commands.ts'
 import { parseFixedConfig, type FixedConfig } from './fixed-config.ts'
 import { pathProblem, treeProblem, type FileFacts } from './ownership.ts'
 
 /**
- * What the service account's entry point does when it is called. It runs only when root alone can change its configuration, its program and its node, as the
- * service account, for the session account. Everything it knows of the machine is given to it.
+ * What the service account's entry point does when it is called. It runs only when root alone can change its configuration, its program, its node and the folders
+ * of its search path, when the service account alone can open the state folder, as the service account, for the session account. Everything it knows of the
+ * machine is given to it.
  */
 export type ServiceDeps = {
   readonly configPath: string
@@ -21,16 +25,6 @@ export type ServiceDeps = {
 /** A command of the list with the configuration it runs under, or why there is none. */
 export type Prepared = { readonly refusal: string } | { readonly config: FixedConfig; readonly command: Command }
 
-/** A command of the list. It is run after the process has the environment of the configuration. */
-export type Command = (config: FixedConfig, args: readonly string[]) => { readonly status: number; readonly lines: readonly string[] }
-
-const check: Command = (config, args) =>
-  args.length > 0
-    ? { status: 2, lines: ['`check` takes no argument'] }
-    : { status: 0, lines: [`ok: ${config.sessionUser} may call, ${config.serviceUser} runs, and root alone can change the program`] }
-
-const COMMANDS: ReadonlyMap<string, Command> = new Map([['check', check]])
-
 function callerProblem(config: FixedConfig, deps: ServiceDeps): string | null {
   if (deps.uid !== deps.accountUid(config.serviceUser)) return 'it is not run as the service account'
   const caller = /^\d+$/.test(deps.callerUid ?? '') ? Number(deps.callerUid) : null
@@ -44,6 +38,20 @@ function programProblem(config: FixedConfig, deps: ServiceDeps): string | null {
   if (!isNodeLink) return 'the node of the program is not the one the configuration names'
   return treeProblem(deps.programDir, deps.facts)
 }
+
+/** The service account's own state: a folder of that account which no other can open, reached by names that root or that account alone can change. */
+function stateProblem(config: FixedConfig, deps: ServiceDeps): string | null {
+  const owner = deps.accountUid(config.serviceUser) ?? 0
+  const problem = pathProblem(config.stateDir, deps.facts, [0, owner])
+  if (problem !== null) return problem
+  const entry = deps.facts.entry(config.stateDir)
+  const isClosed = entry?.kind === 'folder' && entry.uid === owner && (entry.mode & 0o077) === 0
+  return isClosed ? null : `${config.stateDir} is not a folder that the service account alone can open`
+}
+
+/** What is started by name is looked for in these folders. */
+const searchPathProblem = (config: FixedConfig, deps: ServiceDeps): string | null =>
+  config.path.split(':').map((folder) => pathProblem(folder, deps.facts)).find((problem) => problem !== null) ?? null
 
 function trustedConfig(deps: ServiceDeps): { readonly config: FixedConfig } | { readonly problem: string } {
   const text = deps.readText(deps.configPath)
@@ -60,13 +68,31 @@ export function replaceEnvironment(target: Record<string, string | undefined>, e
   Object.assign(target, environment)
 }
 
-export function prepare(name: string, deps: ServiceDeps): Prepared {
-  const command = COMMANDS.get(name)
+export function prepare(name: string, deps: ServiceDeps, commands: ReadonlyMap<string, Command> = COMMANDS): Prepared {
+  const command = commands.get(name)
   if (command === undefined) return { refusal: `unknown command: ${JSON.stringify(name)}` }
   const trusted = trustedConfig(deps)
   if ('problem' in trusted) return { refusal: trusted.problem }
   const { config } = trusted
-  const problem = callerProblem(config, deps) ?? programProblem(config, deps)
+  const problem = callerProblem(config, deps) ?? programProblem(config, deps) ?? searchPathProblem(config, deps) ?? stateProblem(config, deps)
   if (problem !== null) return { refusal: problem }
   return { config, command }
+}
+
+export type Given = { readonly programDir: string; readonly args: readonly string[]; readonly input: Readable }
+
+/**
+ * Takes from the caller what the command states, and runs it. It is called after the process has the environment of the configuration. What an exception says is
+ * not passed on: it can hold what is in a file of the state.
+ */
+export async function runCommand({ config, command }: { readonly config: FixedConfig; readonly command: Command }, given: Given): Promise<Result> {
+  const parsed = parseArguments(command, given.args)
+  if ('problem' in parsed) return { status: 2, lines: [`scrum-service: ${parsed.problem}`] }
+  const read = command.input === undefined ? { input: undefined } : await readInput(given.input, command.input)
+  if ('problem' in read) return { status: 2, lines: [`scrum-service: ${read.problem}`] }
+  try {
+    return await command.run({ config, programDir: given.programDir, ...parsed, input: read.input })
+  } catch {
+    return { status: 1, lines: ['scrum-service: the command failed'] }
+  }
 }

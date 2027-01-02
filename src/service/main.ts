@@ -2,7 +2,7 @@
 import { execFileSync } from 'node:child_process'
 import { lstatSync, readdirSync, readFileSync, readlinkSync, type Stats } from 'node:fs'
 import { join } from 'node:path'
-import { prepare, replaceEnvironment, type ServiceDeps } from './entry.ts'
+import { prepare, replaceEnvironment, runCommand, type ServiceDeps } from './entry.ts'
 import { environmentOf } from './fixed-config.ts'
 import type { Entry, FileFacts } from './ownership.ts'
 
@@ -40,10 +40,14 @@ function readText(path: string): string | null {
   }
 }
 
-function main(argv: readonly string[]): number {
+/** Says no more than this of a failure that nothing expected. */
+const FAILED = 'scrum-service: the command failed\n'
+
+async function main(argv: readonly string[]): Promise<number> {
+  const programDir = join(import.meta.dirname, '..', '..')
   const deps: ServiceDeps = {
     configPath: CONFIG_PATH,
-    programDir: join(import.meta.dirname, '..', '..'),
+    programDir,
     readText,
     facts,
     accountUid,
@@ -57,9 +61,19 @@ function main(argv: readonly string[]): number {
     return 1
   }
   replaceEnvironment(process.env, environmentOf(prepared.config))
-  const done = prepared.command(prepared.config, args)
+  const done = await runCommand(prepared, { programDir, args, input: process.stdin })
   for (const line of done.lines) (done.status === 0 ? process.stdout : process.stderr).write(`${line}\n`)
   return done.status
 }
 
-process.exitCode = main(process.argv.slice(2))
+process.on('uncaughtException', () => {
+  process.stderr.write(FAILED)
+  process.exit(1)
+})
+
+try {
+  process.exitCode = await main(process.argv.slice(2))
+} catch {
+  process.stderr.write(FAILED)
+  process.exitCode = 1
+}

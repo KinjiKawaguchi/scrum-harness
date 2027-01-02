@@ -18,7 +18,7 @@ export type FixedConfig = {
 export type ConfigResult = { readonly config: FixedConfig } | { readonly problem: string }
 
 const ACCOUNT_NAME = /^[a-z_][a-z0-9_-]{0,31}$/
-const CONTROL_CHARACTER = /[\u0000-\u001f\u007f]/
+export const CONTROL_CHARACTER = /[\u0000-\u001f\u007f]/
 
 const isAccount = (value: string): boolean => ACCOUNT_NAME.test(value) && value !== 'root'
 const isAbsolutePath = (value: string): boolean => value.startsWith('/') && !value.split('/').includes('..')
