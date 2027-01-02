@@ -18,6 +18,14 @@ describe('the fixed configuration of the service account', () => {
     assert.deepEqual(parse({}), { config: CONFIG })
   })
 
+  it('takes the folder of the copy and its group, both or neither, apart from the state folder', () => {
+    const copy = { viewDir: '/srv/view', viewGroup: 'scrum-view' }
+    assert.deepEqual(parse(copy), { config: { ...CONFIG, ...copy } })
+    const refused = [{ viewDir: '/srv/view' }, { viewGroup: 'scrum-view' }, { ...copy, viewDir: 'view' }, { ...copy, viewGroup: 'root' }, { ...copy, viewGroup: 'a group' }, { ...copy, viewDir: null }, ...['/srv/state', '/srv/state/', '/srv/state/view', '/srv', '/', '/srv/./state', '/srv//state/view', '//srv/state', '/home/svc', '/home/svc/view', '/home/./svc//view', '/home'].map((viewDir) => ({ ...copy, viewDir }))]
+    for (const change of refused) assert.ok('problem' in parse(change), JSON.stringify(change))
+    assert.ok('config' in parse({ ...copy, viewDir: '/srv/state-view' }), 'a name that only starts like the state folder is a folder apart')
+  })
+
   it('is refused as a whole for an unknown field, a missing one, or a value that is not acceptable', () => {
     const refused = [{ extra: 'x' }, { node: undefined }, { node: 'bin/node' }, { stateDir: '/srv/../tmp' }, { path: '/usr/bin:.' }, { path: '' }, { serviceHome: '/home/svc\n' }, { serviceUser: 'root' }, { sessionUser: 'svc' }, { sessionUser: 'a b' }, { stateDir: 7 }]
     for (const change of refused) assert.ok('problem' in parse(change), JSON.stringify(change))

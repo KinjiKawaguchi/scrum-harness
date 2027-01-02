@@ -12,6 +12,7 @@ import { claudeConfigDirs, projectsDirs, sessionsDirs, settingsPaths } from './a
 import { settingsTargets as claudeSettingsTargets } from './adapters/claude-code/settings-targets.ts'
 import { claudeCodeSessions } from './adapters/claude-code/sessions.ts'
 import { claudeCodeTranscripts } from './adapters/claude-code/transcripts.ts'
+import { bashActionReader } from './adapters/github/action-reader.ts'
 import { githubPorts } from './adapters/github/index.ts'
 import { claudeCodeLauncher } from './adapters/claude-code/launch.ts'
 import { withCodexHooks } from './adapters/codex/hooks-on.ts'
@@ -53,7 +54,18 @@ function fundingDirsOf(config: Config): FundingDirs {
 }
 
 /** The Claude Code configuration directories to read: the configured ones, and those of the funding sources. */
-const claudeDirsOf = (config: Config): readonly string[] => [...new Set([...claudeConfigDirs(config.claudeConfigDirs), ...fundingDirsOf(config).claude.map(expandHome)])]
+const claudeDirsWith = (config: Config, funding: readonly string[]): readonly string[] => [...new Set([...claudeConfigDirs(config.claudeConfigDirs), ...funding.map(expandHome)])]
+
+const claudeDirsOf = (config: Config): readonly string[] => claudeDirsWith(config, fundingDirsOf(config).claude)
+
+/**
+ * The ports the judgement before a tool call uses, and no other: what reads the actions of a call and the records of the sessions. The funding sources' folders are
+ * given, since a process that judges from a copy of the configuration reads no state of the harness.
+ */
+export function buildJudgePorts(config: Config, funding: FundingDirs): Pick<Ports, 'actions' | 'sessions'> {
+  const dirs = claudeDirsWith(config, config.launch?.funding === undefined ? [] : funding.claude)
+  return { actions: bashActionReader(config), sessions: claudeCodeSessions(sessionsDirs(dirs), projectsDirs(dirs), settingsPaths(dirs)) }
+}
 
 /** The settings files `scrum install` writes the hooks into (Claude Code's); `--all` includes the funding sources' directories. */
 export function settingsTargets(flags: Flags, config: Config | null): readonly string[] | string {
