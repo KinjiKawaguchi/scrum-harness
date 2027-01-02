@@ -4,11 +4,11 @@ import { chmodSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync, existsS
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { FixedConfig } from '../src/service/fixed-config.ts'
-import { viewReport, type Account } from '../src/service/view-check.ts'
+import { markerProblems, viewReport, type Account } from '../src/service/view-check.ts'
 import { CONFIG } from './service-fixture.ts'
 
 const ME = process.getuid?.() ?? 0
-const OWNER: Account = { uid: ME, gids: [process.getgid?.() ?? 0] }
+const OWNER: Account = { uid: ME, gids: [process.getgid?.() ?? 0], groups: ['views'] }
 
 function machine(marked: ((roots: { stateRoot: string; viewRoot: string }) => unknown) | null) {
   const top = realpathSync(mkdtempSync(join(tmpdir(), 'scrum-view-check-')))
@@ -53,10 +53,33 @@ describe('what `check` says of the copies', () => {
   it('is a folder above the states that the session account cannot pass through, and an account that is not known', () => {
     const { top, config, marker } = machine((roots) => roots)
     chmodSync(top, 0o700)
-    const report = viewReport(config, { marker, teams: [], session: { uid: ME + 1, gids: [] } })
+    const report = viewReport(config, { marker, teams: [], session: { uid: ME + 1, gids: [], groups: ['views'] } })
     assert.equal(report.isSound, false)
     assert.match(report.lines.join(), /the session account cannot pass through \//)
     assert.match(viewReport(config, { marker, teams: [], session: null }).lines.join(), /cannot be told/)
+  })
+
+  it('is a session account that is not in the group of the copies, or cannot pass through their folder', () => {
+    const { viewRoot, config, marker } = machine((roots) => roots)
+    const out = viewReport(config, { marker, teams: [], session: { ...OWNER, groups: ['other'] } })
+    assert.deepEqual([out.isSound, out.lines], [false, ['copies: the session account is not in the group views, which reads the copies']])
+    // Its owner may list it and may not pass through it, which every folder above allows.
+    chmodSync(viewRoot, 0o600)
+    const closed = viewReport(config, { marker, teams: [], session: OWNER })
+    chmodSync(viewRoot, 0o700)
+    assert.match(closed.lines.join(), /cannot pass through \S+\/view, on the way to the copies/)
+  })
+
+  it('takes two spellings of one folder for the same', { skip: !existsSync(tmpdir().toUpperCase()) && 'this file system tells letters of another case apart' }, () => {
+    const { config, marker } = machine(({ stateRoot, viewRoot }) => ({ stateRoot: stateRoot.toUpperCase(), viewRoot: viewRoot.toUpperCase() }))
+    assert.deepEqual(markerProblems(marker, config), [])
+  })
+
+  it('holds the folders a program is placed with against the marker, where there is one', () => {
+    const { config, marker } = machine((roots) => roots)
+    assert.deepEqual(markerProblems(marker, config), [])
+    assert.match(markerProblems(marker, { ...config, viewRoot: `${config.viewRoot}-other` }).join(), /as `viewRoot`, and the configuration/)
+    assert.deepEqual(markerProblems(machine(null).marker, config), [])
   })
 
   it('names the copies of no team, which stay', () => {

@@ -1,7 +1,7 @@
 import { before, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { parseFixedConfig } from '../src/service/fixed-config.ts'
@@ -67,6 +67,19 @@ describe('scripts/place-service-entry.sh', () => {
     assert.equal(place(root, ['--apply']).status, 0, 'a second run leaves the folder as it is')
   })
 
+  it('puts fixed.json back when the run ends before `current` points at the commit', { skip: process.getuid?.() === 0 && 'root writes into a folder of any mode' }, () => {
+    const root = join(work, 'put-back')
+    assert.equal(place(root, ['--apply']).status, 0)
+    const fixed = readFileSync(configOf(root), 'utf8')
+    // The link cannot be replaced, which is the step after fixed.json is written.
+    chmodSync(programsOf(root), 0o555)
+    const failed = place(root, ['--apply', '--path', '/usr/bin:/bin:/usr/sbin'])
+    chmodSync(programsOf(root), 0o755)
+    assert.notEqual(failed.status, 0, failed.stdout)
+    assert.equal(readFileSync(configOf(root), 'utf8'), fixed)
+    assert.deepEqual(readdirSync(join(root, 'etc', 'scrum-harness')), ['fixed.json'])
+  })
+
   it('places the program without a compile cache where none can be made, and says so', () => {
     const root = join(work, 'no-cache')
     assert.match(place(root, []).stdout, /^would make the compile cache as nobody and place it in /m)
@@ -116,6 +129,28 @@ describe('scripts/place-service-entry.sh', () => {
     const run = place(root, ['--apply'], env)
     assert.equal(run.status, 0, run.stderr)
     assert.equal(existsSync(join(programsOf(root), commit, 'src', 'a.ts')), true)
+  })
+
+  it('takes the folder of the copies and its group both or neither, apart from the other folders', () => {
+    const root = join(work, 'copies-values')
+    const group = ['--view-group', 'views']
+    const refused = [
+      ['--view-root', '/srv/view'], group, ['--view-root', 'view', ...group], ['--view-root', '/srv/view', '--view-group', 'a b'], ['--view-root', '/srv/view', '--view-group', 'root'],
+      ...['/srv/state', '/srv/state/view', '/srv', '/SRV/State/view', '/Home/svc/view'].map((viewRoot) => ['--view-root', viewRoot, ...group]),
+    ]
+    for (const args of refused) assert.equal(place(root, ['--apply', ...args]).status, 2, JSON.stringify(args))
+    assert.equal(place(root, ['--apply', '--state-root', '/HOME/svc/state']).status, 2)
+    assert.equal(existsSync(root), false)
+  })
+
+  it('places nothing while the two accounts are not in the group of the copies, and makes no group', () => {
+    const root = join(work, 'copies-group')
+    const args = ['--view-root', '/srv/view', '--view-group', 'scrum-no-such-group']
+    assert.match(place(root, args).stdout, /^as it is, nothing would be placed: svc is not in the group scrum-no-such-group/m)
+    const run = place(root, ['--apply', ...args])
+    assert.equal(run.status, 2, run.stdout)
+    assert.match(run.stderr, /nothing is placed: svc is not in the group scrum-no-such-group: make the group/)
+    assert.equal(existsSync(root), false)
   })
 
   it('refuses a commit that is not on the branch, and a name that is not a commit', () => {

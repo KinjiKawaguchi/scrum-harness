@@ -1,9 +1,10 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync, type SpawnSyncReturns } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir, userInfo } from 'node:os'
 import { join } from 'node:path'
+import { parseConfig } from '../src/config.ts'
 
 /** "<session account>:<service account>", set by the CI job that places the entry point on its machine. */
 const ACCOUNTS = process.env.SCRUM_SERVICE_ACCOUNTS
@@ -16,7 +17,8 @@ const STATES = '/srv/scrum-svc-state'
 const STATE = `${STATES}/loom`
 /** A program of the CI job, under the same rule as the entry point, that prints the variables it got. */
 const PROBE = '/usr/local/libexec/scrum-ci-probe/environment'
-const PLACING = join(import.meta.dirname, '..', 'scripts', 'place-service-entry.sh')
+const REPOSITORY = join(import.meta.dirname, '..')
+const PLACING = join(REPOSITORY, 'scripts', 'place-service-entry.sh')
 
 describe('the entry point of the service account, with two real accounts', { skip: ACCOUNTS === undefined && 'needs the two accounts that the CI job makes' }, () => {
   const [session = '', service = ''] = (ACCOUNTS ?? '').split(':')
@@ -32,7 +34,7 @@ describe('the entry point of the service account, with two real accounts', { ski
     assert.equal(done.status, 1, done.stdout)
     assert.match(done.stderr, why)
   }
-  const CHECKED = /^ok: [^\n]+\ncommit: [0-9a-f]{40}\ncompile cache: there\nenvironment: HOME PATH\nenvironment of a child: HOME PATH\nteam loom: ok\n$/
+  const CHECKED = /^ok: [^\n]+\ncommit: [0-9a-f]{40}\ncompile cache: there\nenvironment: HOME PATH\nenvironment of a child: HOME PATH\nteam loom: ok\ncopies: not switched on \(there is no view\.json\)\n$/
   const ACKS = [ENTRY, 'acks', '--team', 'loom']
 
   it('answers the session account, also from a folder that account cannot enter', () => {
@@ -311,6 +313,87 @@ describe('the entry point of the service account, with two real accounts', { ski
     assert.equal(done.status, 0, done.stderr)
     assert.match(done.stdout, /^no compile cache: the program did not run as /m)
     assert.equal(cacheOf(target), '')
+  })
+
+  /** A commit of the program of this checkout, which the placing script has not placed yet. */
+  const programCommit = (): { commit: string; bundle: string } => {
+    const work = mkdtempSync(join(tmpdir(), 'scrum-switched-'))
+    const source = join(work, 'source')
+    const git = (...args: string[]): string => execFileSync('git', ['-C', source, '-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', ...args], { encoding: 'utf8' }).trim()
+    mkdirSync(source)
+    for (const name of ['bin', 'src', 'package.json']) cpSync(join(REPOSITORY, name), join(source, name), { recursive: true })
+    execFileSync('git', ['init', '-q', '-b', 'main', source])
+    git('add', '.')
+    git('commit', '-q', '-m', 'switched on')
+    git('bundle', 'create', join(work, 'source.bundle'), 'main')
+    return { commit: git('rev-parse', 'HEAD'), bundle: join(work, 'source.bundle') }
+  }
+
+  it('with the copies switched on, writes the copy of a team before it points at a program and after a command, for the session account to read alone', () => {
+    const [views, marker, teamConfig] = ['/srv/scrum-svc-view', `${SETTINGS}/view.json`, `${STATE}/config.json`]
+    const { commit, bundle } = programCommit()
+    const switching = ['--apply', '--commit', commit, '--source', bundle, '--node', '/usr/local/libexec/scrum-ci-node/node']
+    const place = (...args: string[]) => run('sudo', ['-n', 'sh', ...placing(...switching, ...args)])
+    const copies = ['--view-root', views, '--view-group', 'scrum-views']
+    const current = (): string => sudo('readlink', `${PROGRAMS}/current`).trim()
+    const before = current()
+    const written = join(mkdtempSync(join(tmpdir(), 'scrum-marker-')), 'view.json')
+    writeFileSync(written, JSON.stringify({ stateRoot: STATES, viewRoot: views }))
+    sudo('install', '-o', 'root', '-m', '644', written, marker)
+    try {
+      const fixed = sudo('cat', CONFIG)
+      const unchanged = (done: SpawnSyncReturns<string>, why: RegExp): void => {
+        assert.equal(done.status, 2, done.stdout)
+        assert.match(done.stderr, why)
+        assert.deepEqual([current(), sudo('cat', CONFIG)], [before, fixed])
+      }
+      unchanged(place(), /the copies are switched on on this machine/)
+      unchanged(place(...copies), /no folder under \S+ holds the configuration of a team/)
+
+      // An empty configuration is a team whose copy cannot be written.
+      sudo('install', '-o', service, '-m', '600', '/dev/null', teamConfig)
+      unchanged(place('--view-root', `${views}-other`, '--view-group', 'scrum-views'), /view\.json is to name the folders given/)
+      assert.equal(run('sudo', ['-n', 'test', '-e', `${views}-other`]).status, 1)
+      // Each failing run is given another `--path` than the one in use, so that a fixed.json left as the run wrote it is told from the one before.
+      const otherPath = ['--path', '/usr/bin:/bin:/usr/sbin']
+      unchanged(place(...copies, ...otherPath), /the copy of team loom was not written/)
+
+      // A run that was cut off left its fixed.json in place and, beside it, the one before: that one is what the next failing run goes back to.
+      const cutOff = join(mkdtempSync(join(tmpdir(), 'scrum-cut-off-')), 'fixed.json')
+      writeFileSync(cutOff, fixed.replace('"path":"/usr/bin:/bin"', '"path":"/usr/bin:/bin:/sbin"'))
+      sudo('cp', '-p', CONFIG, `${CONFIG}.before-${before}`)
+      sudo('install', '-o', 'root', '-m', '644', cutOff, CONFIG)
+      unchanged(place(...copies, ...otherPath), /the copy of team loom was not written/)
+
+      // Read here too, so that a team of this example that cannot be read is told of by the file and what is wrong with it.
+      const example = join(REPOSITORY, 'config.example.json')
+      assert.notEqual(parseConfig(JSON.parse(readFileSync(example, 'utf8'))), null, `${example}: a value a team needs is missing`)
+      sudo('install', '-o', service, '-m', '600', example, teamConfig)
+      const done = place(...copies)
+      assert.equal(done.status, 0, failureOf(done))
+      assert.match(done.stdout, /^written\nplaced commit /m)
+      assert.equal(done.stdout.match(/^written$/gm)?.length, 2, done.stdout)
+      assert.equal(current(), commit)
+      assert.doesNotMatch(sudo('ls', SETTINGS), /before/)
+
+      const files = sudo('ls', `${views}/loom`).trim().split('\n').toSorted()
+      assert.deepEqual(files.map((name) => name.split('-')[0]), ['board', 'settings'])
+      for (const folder of [views, `${views}/loom`]) assert.equal(sudo('stat', '-c', '%U %G %a', folder), `${service} scrum-views 2750\n`)
+      for (const path of [views, `${views}/loom`, ...files.map((name) => `${views}/loom/${name}`)]) assert.equal(run('sudo', ['-n', '-u', session, 'test', '-w', path]).status, 1, path)
+      const settings = `${views}/loom/${files[1]}`
+      const writtenAt = (): string => (JSON.parse(run('sudo', ['-n', '-u', session, 'cat', settings]).stdout) as { writtenAt: string }).writtenAt
+
+      const first = writtenAt()
+      const command = asService(['env', `SCRUM_STATE_DIR=${STATE}`, `HOME=/home/${service}`, `PATH=${PROGRAMS}/current:/usr/bin:/bin`, `${PROGRAMS}/current/bin/scrum`, 'acks'])
+      assert.equal(command.status, 0, failureOf(command))
+      assert.notEqual(writtenAt(), first, 'the end of a command writes the copy again')
+
+      const checked = asSession([ENTRY, 'check'])
+      assert.equal(checked.status, 0, checked.stderr)
+      assert.match(checked.stdout, /^copies: ok$/m)
+    } finally {
+      sudo('rm', '-f', marker, teamConfig)
+    }
   })
 
   it('refuses once another account could change the configuration', () => {

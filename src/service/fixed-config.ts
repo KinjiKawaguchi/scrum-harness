@@ -48,8 +48,11 @@ const OPTIONAL_FIELDS: Checks<Optional> = {
   viewGroup: isAccount,
 }
 
+/** Without case, so that two names of one folder on a file system that does not tell cases apart are not taken for two folders. */
+const written = (path: string): string => resolve(path).toLowerCase()
+
 /** Whether `path` is `folder` or under it, as the two are written once `.` and doubled slashes are taken out. */
-const isInside = (path: string, folder: string): boolean => `${resolve(path)}/`.startsWith(`${resolve(folder).replace(/\/$/, '')}/`)
+const isInside = (path: string, folder: string): boolean => `${written(path)}/`.startsWith(`${written(folder).replace(/\/$/, '')}/`)
 
 const isApart = (one: string, other: string): boolean => !isInside(one, other) && !isInside(other, one)
 

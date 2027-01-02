@@ -12,6 +12,7 @@ import { namedMembers } from '../members/list.ts'
 import { logError, readRecord, readRecords, UnreadableState, type Paths } from '../store.ts'
 import { roleOf } from '../team/identity.ts'
 import type { TicketSession } from '../tickets/sessions.ts'
+import { pruneViewFiles } from './files.ts'
 import { noteWriting } from './health.ts'
 import { isGone, locateView } from './location.ts'
 import { withViewLock } from './lock.ts'
@@ -36,6 +37,15 @@ export type Publishing = { readonly p: Paths; readonly ports: WorkPorts; readonl
 const failed = (reason: string, note: string | null = reason): Published => ({ kind: 'failed', reason, note })
 
 const takenOver = (): Published => failed('another writing of the copy took its lock over', null)
+
+/** An account that cannot write the state has nowhere to report into, and what it was doing stays what it was. */
+function logged(p: Paths, error: unknown): void {
+  try {
+    logError(p, 'view', error)
+  } catch {
+    // Nothing else to tell it to.
+  }
+}
 
 /** An error's message can quote what was being read (that of `JSON.parse` does), so of an error the harness did not word, M-VIEW is told the file and the kind alone. */
 function noteOf(error: unknown): string {
@@ -82,6 +92,15 @@ function ensureFolder(dir: string): void {
   if (!hasFolderMode(dir)) throw new Error(`${dir} cannot be given its group: the account that writes it is to be a member of the group of the folder above`)
 }
 
+/** The copy is written whether or not the old ones could be removed. */
+function prune(p: Paths, viewDir: string): void {
+  try {
+    pruneViewFiles(viewDir)
+  } catch (error) {
+    logged(p, error)
+  }
+}
+
 function writeCopy({ p, ports, now }: Publishing, viewDir: string, isStillOurs: () => boolean): Published {
   const config = loadConfig(p.dir)
   if (config === null) return failed('the configuration of the team cannot be read')
@@ -99,6 +118,7 @@ function writeCopy({ p, ports, now }: Publishing, viewDir: string, isStillOurs: 
   const settingsCopy = writeSettingsCopy(viewDir, settings, now, isStillOurs)
   if (settingsCopy === 'too long') return failed('the settings are longer than their copy may be')
   if (settingsCopy === 'overtaken') return takenOver()
+  prune(p, viewDir)
   return { kind: 'published', isNamed: isNamedIn(config, ticketSessions) }
 }
 
@@ -119,15 +139,6 @@ export function publishView(publishing: Publishing): Published {
   const done = 'problem' in located ? failed(located.problem) : writeUnderLock(publishing, located.viewDir)
   if (!(done.kind === 'failed' && done.note === null)) noteWriting(p, now, done.kind === 'failed' ? done.note : null)
   return done
-}
-
-/** An account that cannot write the state has nowhere to report into, and what it was doing stays what it was. */
-function logged(p: Paths, error: unknown): void {
-  try {
-    logError(p, 'view', error)
-  } catch {
-    // Nothing else to tell it to.
-  }
 }
 
 /** For the end of a command or of a runtime call, whose answer stays what it is: a writing that failed is logged. */

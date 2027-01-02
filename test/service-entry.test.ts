@@ -30,6 +30,10 @@ describe('the fixed configuration of the service account', () => {
     for (const stateRoot of ['/home/svc', '/home/svc/state', '/home', '/', '/home/./svc//state']) assert.ok('problem' in parse({ stateRoot }), stateRoot)
   })
 
+  it('takes folders that differ in the case of their letters alone for one', () => {
+    for (const change of [{ stateRoot: '/Home/svc/state' }, { viewRoot: '/SRV/state/view', viewGroup: 'scrum-view' }]) assert.ok('problem' in parse(change), JSON.stringify(change))
+  })
+
   it('is refused as a whole for an unknown field, a missing one, or a value that is not acceptable', () => {
     const refused = [{ extra: 'x' }, { node: undefined }, { node: 'bin/node' }, { stateRoot: '/srv/../tmp' }, { path: '/usr/bin:.' }, { path: '' }, { serviceHome: '/home/svc\n' }, { serviceUser: 'root' }, { sessionUser: 'svc' }, { sessionUser: 'a b' }, { stateRoot: 7 }, { stateRoot: undefined }, { stateDir: '/srv/state' }]
     for (const change of refused) assert.ok('problem' in parse(change), JSON.stringify(change))

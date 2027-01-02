@@ -2,7 +2,7 @@
  * The copy that the account whose agents are judged reads: what the judgement before a tool call needs, written by the account that owns the harness's state into a
  * folder of its own. The writer and the reader hold a file to the same length, so that a copy that has grown past it is not put in place of the one that is read.
  */
-import { chmodSync, closeSync, constants, fstatSync, openSync, readFileSync, renameSync, rmSync, writeFileSync, type Stats } from 'node:fs'
+import { chmodSync, closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync, type Stats } from 'node:fs'
 import { join } from 'node:path'
 import { readBounded } from '../store.ts'
 import { FIELD_LISTS } from './fields.ts'
@@ -60,6 +60,20 @@ export function writeViewFile(dir: string, name: ViewName, value: unknown, isSti
   }
   renameSync(temporary, path)
   return 'written'
+}
+
+const modifiedAt = (path: string): number => lstatSync(path).mtimeMs
+
+/**
+ * Removes the copies that programs older than the one before wrote. The files of this program stay, and of the others the one of each name written last, which is
+ * that of the program before: a session that still runs it, or a machine that is taken back to it, finds its files.
+ */
+export function pruneViewFiles(dir: string): void {
+  for (const [name, { file }] of Object.entries(VIEW_FILES)) {
+    const isOfThisName = (one: string): boolean => one.startsWith(`${name}-`) && /^[a-z]+-[0-9a-f]{12}\.json$/.test(one)
+    const others = readdirSync(dir).filter((one) => isOfThisName(one) && one !== file)
+    for (const old of others.toSorted((one, other) => modifiedAt(join(dir, other)) - modifiedAt(join(dir, one))).slice(1)) rmSync(join(dir, old), { force: true })
+  }
 }
 
 export type ViewRead = { readonly value: unknown } | { readonly problem: string }
