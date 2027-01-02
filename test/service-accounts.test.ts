@@ -11,7 +11,9 @@ const PROGRAMS = '/usr/local/libexec/scrum-harness'
 const ENTRY = `${PROGRAMS}/current/bin/scrum-service`
 const SETTINGS = '/etc/scrum-harness'
 const CONFIG = `${SETTINGS}/fixed.json`
-const STATE = '/srv/scrum-svc-state'
+/** The folder of the states, and in it the state folder of the one team the CI job makes. */
+const STATES = '/srv/scrum-svc-state'
+const STATE = `${STATES}/loom`
 /** A program of the CI job, under the same rule as the entry point, that prints the variables it got. */
 const PROBE = '/usr/local/libexec/scrum-ci-probe/environment'
 const PLACING = join(import.meta.dirname, '..', 'scripts', 'place-service-entry.sh')
@@ -27,7 +29,8 @@ describe('the entry point of the service account, with two real accounts', { ski
     assert.equal(done.status, 1, done.stdout)
     assert.match(done.stderr, why)
   }
-  const CHECKED = /^ok: [^\n]+\ncommit: [0-9a-f]{40}\nenvironment: HOME PATH SCRUM_STATE_DIR\nenvironment of a child: HOME PATH SCRUM_STATE_DIR\n$/
+  const CHECKED = /^ok: [^\n]+\ncommit: [0-9a-f]{40}\nenvironment: HOME PATH\nenvironment of a child: HOME PATH\nteam loom: ok\n$/
+  const ACKS = [ENTRY, 'acks', '--team', 'loom']
 
   it('answers the session account, also from a folder that account cannot enter', () => {
     for (const cwd of ['/', mkdtempSync(join(tmpdir(), 'closed-'))]) {
@@ -40,9 +43,18 @@ describe('the entry point of the service account, with two real accounts', { ski
 
   it('reads the state for the session account, which cannot read it itself', () => {
     assert.notEqual(run('sudo', ['-n', '-u', session, 'cat', `${STATE}/acks.json`]).status, 0)
-    const done = asSession([ENTRY, 'acks'])
+    const done = asSession(ACKS)
     assert.equal(done.status, 0, done.stderr)
     assert.equal(done.stdout, 'B-BLOCK-STALE app#1 until 2099-01-01T00:00:00.000Z: made for the test\n')
+  })
+
+  it('runs for a team that is named and has a folder of its own, and takes no path for one', () => {
+    isRefused(asSession([ENTRY, 'acks', '--team', 'seal']), /seal does not exist/)
+    for (const args of [['acks'], ['acks', '--team', '../scrum-svc-state/loom'], ['acks', '--team', STATE]]) {
+      const done = asSession([ENTRY, ...args])
+      assert.equal(done.status, 2, JSON.stringify(args))
+      assert.equal(done.stdout, '', JSON.stringify(args))
+    }
   })
 
   it('refuses a call that does not come from the session account through sudo, an unknown command and an argument', () => {
@@ -106,12 +118,14 @@ describe('the entry point of the service account, with two real accounts', { ski
     assert.equal(held.stdout, 'closed\n', held.stderr)
   })
 
-  it('refuses once another account could open the state folder', () => {
-    execFileSync('sudo', ['-n', 'chmod', 'g+rx', STATE])
-    try {
-      isRefused(asSession([ENTRY, 'acks']), /alone can open/)
-    } finally {
-      execFileSync('sudo', ['-n', 'chmod', 'g-rx', STATE])
+  it('refuses once another account could open the folder of the states or the state folder of the team', () => {
+    for (const folder of [STATES, STATE]) {
+      execFileSync('sudo', ['-n', 'chmod', 'g+rx', folder])
+      try {
+        isRefused(asSession(ACKS), /alone can open/)
+      } finally {
+        execFileSync('sudo', ['-n', 'chmod', 'g-rx', folder])
+      }
     }
   })
 
@@ -126,7 +140,7 @@ describe('the entry point of the service account, with two real accounts', { ski
   /** The placing script with a source that is not there, so that nothing is placed by a run whose checks let it go on. An argument given here replaces a usual one. */
   const placing = (...args: string[]): string[] => [
     PLACING, '--commit', '0'.repeat(40), '--source', '/nowhere', '--node', `${PROGRAMS}/current/node`, '--service-user', service, '--session-user', session,
-    '--service-home', `/home/${service}`, '--state-dir', STATE, '--path', '/usr/bin:/bin', ...args,
+    '--service-home', `/home/${service}`, '--state-root', STATES, '--path', '/usr/bin:/bin', ...args,
   ]
   const sudo = (...args: string[]): string => execFileSync('sudo', ['-n', ...args], { encoding: 'utf8' })
   const isPlacingRefused = (root: string, ...args: string[]): void => {

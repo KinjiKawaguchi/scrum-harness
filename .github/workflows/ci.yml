@@ -89,14 +89,14 @@ jobs:
           sudo useradd --system --create-home scrum-svc
           sudo chmod 700 /home/scrum-svc
           # The account that calls has no sudo rule but the one for the entry point. The two accounts share a group, as the accounts of a Mac share one, and
-          # the state folder is closed by its mode.
+          # the folder of the states and the state folder of the team in it are closed by their modes.
           sudo useradd --system --create-home scrum-session
           sudo groupadd scrum-shared
           sudo usermod -aG scrum-shared scrum-svc
           sudo usermod -aG scrum-shared scrum-session
-          sudo install -d -o scrum-svc -g scrum-shared -m 700 /srv/scrum-svc-state
+          sudo install -d -o scrum-svc -g scrum-shared -m 700 /srv/scrum-svc-state /srv/scrum-svc-state/loom
           echo '[{"rule":"B-BLOCK-STALE","subject":"app#1","until":"2099-01-01T00:00:00.000Z","reason":"made for the test","at":"2026-01-01T00:00:00.000Z"}]' > "$RUNNER_TEMP/acks.json"
-          sudo install -o scrum-svc -g scrum-shared -m 640 "$RUNNER_TEMP/acks.json" /srv/scrum-svc-state/acks.json
+          sudo install -o scrum-svc -g scrum-shared -m 640 "$RUNNER_TEMP/acks.json" /srv/scrum-svc-state/loom/acks.json
           sh scripts/service-sudoers.sh scrum-session scrum-svc > "$RUNNER_TEMP/scrum-service.sudoers"
           sudo visudo -cf "$RUNNER_TEMP/scrum-service.sudoers"
           sudo install -o root -g root -m 440 "$RUNNER_TEMP/scrum-service.sudoers" /etc/sudoers.d/scrum-service
@@ -115,7 +115,7 @@ jobs:
           git -C "$source" -c user.name=ci -c user.email=ci@example.com commit -q -m program
           git -C "$source" bundle create "$RUNNER_TEMP/service-source.bundle" main
           sudo sh scripts/place-service-entry.sh --commit "$(git -C "$source" rev-parse HEAD)" --source "$RUNNER_TEMP/service-source.bundle" --node /usr/local/libexec/scrum-ci-node/node \
-            --service-user scrum-svc --session-user scrum-session --service-home /home/scrum-svc --state-dir /srv/scrum-svc-state --path /usr/bin:/bin --apply
+            --service-user scrum-svc --session-user scrum-session --service-home /home/scrum-svc --state-root /srv/scrum-svc-state --path /usr/bin:/bin --apply
       - name: Show what the session account can and cannot do with the entry point
         run: |
           # The tests skip themselves where the accounts are not named, so here a skipped test, or none that ran, fails the step.

@@ -18,24 +18,30 @@ describe('the fixed configuration of the service account', () => {
     assert.deepEqual(parse({}), { config: CONFIG })
   })
 
-  it('takes the folder of the copy and its group, both or neither, apart from the state folder', () => {
-    const copy = { viewDir: '/srv/view', viewGroup: 'scrum-view' }
+  it('takes the folder of the copies and its group, both or neither, apart from the folder of the states', () => {
+    const copy = { viewRoot: '/srv/view', viewGroup: 'scrum-view' }
     assert.deepEqual(parse(copy), { config: { ...CONFIG, ...copy } })
-    const refused = [{ viewDir: '/srv/view' }, { viewGroup: 'scrum-view' }, { ...copy, viewDir: 'view' }, { ...copy, viewGroup: 'root' }, { ...copy, viewGroup: 'a group' }, { ...copy, viewDir: null }, ...['/srv/state', '/srv/state/', '/srv/state/view', '/srv', '/', '/srv/./state', '/srv//state/view', '//srv/state', '/home/svc', '/home/svc/view', '/home/./svc//view', '/home'].map((viewDir) => ({ ...copy, viewDir }))]
+    const refused = [{ viewRoot: '/srv/view' }, { viewGroup: 'scrum-view' }, { ...copy, viewRoot: 'view' }, { ...copy, viewGroup: 'root' }, { ...copy, viewGroup: 'a group' }, { ...copy, viewRoot: null }, ...['/srv/state', '/srv/state/', '/srv/state/view', '/srv', '/', '/srv/./state', '/srv//state/view', '//srv/state', '/home/svc', '/home/svc/view', '/home/./svc//view', '/home'].map((viewRoot) => ({ ...copy, viewRoot }))]
     for (const change of refused) assert.ok('problem' in parse(change), JSON.stringify(change))
-    assert.ok('config' in parse({ ...copy, viewDir: '/srv/state-view' }), 'a name that only starts like the state folder is a folder apart')
+    assert.ok('config' in parse({ ...copy, viewRoot: '/srv/state-view' }), 'a name that only starts like the folder of the states is a folder apart')
+  })
+
+  it('keeps the folder of the states apart from the home folder of the service account', () => {
+    for (const stateRoot of ['/home/svc', '/home/svc/state', '/home', '/', '/home/./svc//state']) assert.ok('problem' in parse({ stateRoot }), stateRoot)
   })
 
   it('is refused as a whole for an unknown field, a missing one, or a value that is not acceptable', () => {
-    const refused = [{ extra: 'x' }, { node: undefined }, { node: 'bin/node' }, { stateDir: '/srv/../tmp' }, { path: '/usr/bin:.' }, { path: '' }, { serviceHome: '/home/svc\n' }, { serviceUser: 'root' }, { sessionUser: 'svc' }, { sessionUser: 'a b' }, { stateDir: 7 }]
+    const refused = [{ extra: 'x' }, { node: undefined }, { node: 'bin/node' }, { stateRoot: '/srv/../tmp' }, { path: '/usr/bin:.' }, { path: '' }, { serviceHome: '/home/svc\n' }, { serviceUser: 'root' }, { sessionUser: 'svc' }, { sessionUser: 'a b' }, { stateRoot: 7 }, { stateRoot: undefined }, { stateDir: '/srv/state' }]
     for (const change of refused) assert.ok('problem' in parse(change), JSON.stringify(change))
     for (const text of ['', 'not json', '[]', 'null']) assert.ok('problem' in parseFixedConfig(text), text)
   })
 
   it('is the whole environment that the entry point gives', () => {
     const target: Record<string, string | undefined> = { NODE_OPTIONS: '--require /tmp/x', HOME: '/home/alice', SCRUM_NAME: 'x' }
-    replaceEnvironment(target, environmentOf(CONFIG))
-    assert.deepEqual(target, { PATH: '/usr/bin:/bin', HOME: '/home/svc', SCRUM_STATE_DIR: '/srv/state' })
+    replaceEnvironment(target, environmentOf(CONFIG, 'loom'))
+    assert.deepEqual(target, { PATH: '/usr/bin:/bin', HOME: '/home/svc', SCRUM_STATE_DIR: '/srv/state/loom' })
+    replaceEnvironment(target, environmentOf(CONFIG, null))
+    assert.deepEqual(target, { PATH: '/usr/bin:/bin', HOME: '/home/svc' })
   })
 })
 
@@ -85,7 +91,7 @@ describe('preparing a command of the service account', () => {
     const given = (args: readonly string[]) => ({ programDir: '/lib/abc', args, input: Readable.from([]) })
     const done = await runCommand(prepared, given([]))
     assert.equal(done.status, 0)
-    assert.match(done.lines.join('\n'), /^ok: alice may call, svc runs,[^\n]*\ncommit: abc\nenvironment: [^\n]*PATH[^\n]*\nenvironment of a child: [^\n]*PATH/)
+    assert.match(done.lines.join('\n'), /^ok: alice may call, svc runs,[^\n]*\ncommit: abc\nenvironment: [^\n]*PATH[^\n]*\nenvironment of a child: [^\n]*PATH[^\n]*\nteam loom: ok$/)
     assert.equal((await runCommand(prepared, given(['more']))).status, 2)
   })
 

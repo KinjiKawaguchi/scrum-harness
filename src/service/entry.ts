@@ -1,14 +1,15 @@
 import { join } from 'node:path'
 import type { Readable } from 'node:stream'
-import { parseArguments, readInput } from './command-line.ts'
-import { COMMANDS, type Command, type Result } from './commands.ts'
+import { parseArguments, readInput, type Shape } from './command-line.ts'
+import { COMMANDS, type Command, type Result, type TeamFolder } from './commands.ts'
 import { parseFixedConfig, type FixedConfig } from './fixed-config.ts'
 import { pathProblem, treeProblem, type FileFacts } from '../trust/ownership.ts'
+import { TEAM_ID } from '../trust/team-id.ts'
 
 /**
  * What the service account's entry point does when it is called. It runs only when root alone can change its configuration, its program, its node and the folders
- * of its search path, when the service account alone can open its home folder and the state folder, as the service account, for the session account. Everything
- * it knows of the machine is given to it.
+ * of its search path, when the service account alone can open its home folder, the folder of the states and the state folder of the team that is named, as the
+ * service account, for the session account. Everything it knows of the machine is given to it.
  */
 export type ServiceDeps = {
   readonly configPath: string
@@ -22,8 +23,16 @@ export type ServiceDeps = {
   readonly callerUid: string | undefined
 }
 
-/** A command of the list with the configuration it runs under, or why there is none. */
-export type Prepared = { readonly refusal: string } | { readonly config: FixedConfig; readonly command: Command }
+export type Ready = {
+  readonly config: FixedConfig
+  readonly command: Command
+  /** The team the caller named, for a command on one */
+  readonly team: string | null
+  readonly teams: readonly TeamFolder[]
+}
+
+/** A command of the list with the configuration it runs under, why it is refused, or how it was called wrongly. */
+export type Prepared = { readonly refusal: string } | { readonly usage: string } | Ready
 
 function callerProblem(config: FixedConfig, deps: ServiceDeps): string | null {
   if (deps.uid !== deps.accountUid(config.serviceUser)) return 'it is not run as the service account'
@@ -48,8 +57,14 @@ function closedFolderProblem(folder: string, deps: ServiceDeps): string | null {
   return isClosed ? null : `${folder} is not a folder that the service account alone can open`
 }
 
-/** The home folder holds what the programs read as their settings, and the state folder holds the harness's records. */
-const ownFoldersProblem = (config: FixedConfig, deps: ServiceDeps): string | null => closedFolderProblem(config.serviceHome, deps) ?? closedFolderProblem(config.stateDir, deps)
+/** The home folder holds what the programs read as their settings, and the folder of the states holds the harness's records. */
+const ownFoldersProblem = (config: FixedConfig, deps: ServiceDeps): string | null => closedFolderProblem(config.serviceHome, deps) ?? closedFolderProblem(config.stateRoot, deps)
+
+/** A name under the folder of the states is a team's when it is a folder, not a link, that the service account alone can open. */
+const teamProblem = (config: FixedConfig, id: string, deps: ServiceDeps): string | null => closedFolderProblem(join(config.stateRoot, id), deps)
+
+const teamFolders = (config: FixedConfig, deps: ServiceDeps): readonly TeamFolder[] =>
+  deps.facts.names(config.stateRoot).toSorted().map((name) => (TEAM_ID.test(name) ? { id: name, problem: teamProblem(config, name, deps) } : { id: JSON.stringify(name), problem: 'this is not the name of a team' }))
 
 /** What is started by name is looked for in these folders. */
 const searchPathProblem = (config: FixedConfig, deps: ServiceDeps): string | null =>
@@ -70,7 +85,20 @@ export function replaceEnvironment(target: Record<string, string | undefined>, e
   Object.assign(target, environment)
 }
 
-export function prepare(name: string, deps: ServiceDeps, commands: ReadonlyMap<string, Command> = COMMANDS): Prepared {
+/** What a command takes: a command on one team takes its name besides what it states. */
+const shapeOf = (command: Command): Shape => (command.teamsOf === 'one' ? { ...command, flags: { ...command.flags, team: TEAM_ID } } : command)
+
+/** The team is read from the arguments here, before the environment is made from it. */
+function withTeam(config: FixedConfig, command: Command, args: readonly string[], deps: ServiceDeps): Prepared {
+  if (command.teamsOf !== 'one') return { config, command, team: null, teams: command.teamsOf === 'each' ? teamFolders(config, deps) : [] }
+  const parsed = parseArguments(shapeOf(command), args)
+  if ('problem' in parsed) return { usage: parsed.problem }
+  const team = parsed.flags.team ?? ''
+  const problem = teamProblem(config, team, deps)
+  return problem === null ? { config, command, team, teams: [] } : { refusal: problem }
+}
+
+export function prepare(name: string, deps: ServiceDeps, commands: ReadonlyMap<string, Command> = COMMANDS, args: readonly string[] = []): Prepared {
   const command = commands.get(name)
   if (command === undefined) return { refusal: `unknown command: ${JSON.stringify(name)}` }
   const trusted = trustedConfig(deps)
@@ -78,7 +106,7 @@ export function prepare(name: string, deps: ServiceDeps, commands: ReadonlyMap<s
   const { config } = trusted
   const problem = callerProblem(config, deps) ?? programProblem(config, deps) ?? searchPathProblem(config, deps) ?? ownFoldersProblem(config, deps)
   if (problem !== null) return { refusal: problem }
-  return { config, command }
+  return withTeam(config, command, args, deps)
 }
 
 export type Given = { readonly programDir: string; readonly args: readonly string[]; readonly input: Readable }
@@ -87,13 +115,13 @@ export type Given = { readonly programDir: string; readonly args: readonly strin
  * Takes from the caller what the command states, and runs it. It is called after the process has the environment of the configuration. What an exception says is
  * not passed on: it can hold what is in a file of the state.
  */
-export async function runCommand({ config, command }: { readonly config: FixedConfig; readonly command: Command }, given: Given): Promise<Result> {
-  const parsed = parseArguments(command, given.args)
+export async function runCommand({ config, command, teams }: Ready, given: Given): Promise<Result> {
+  const parsed = parseArguments(shapeOf(command), given.args)
   if ('problem' in parsed) return { status: 2, lines: [`scrum-service: ${parsed.problem}`] }
   const read = command.input === undefined ? { input: undefined } : await readInput(given.input, command.input)
   if ('problem' in read) return { status: 2, lines: [`scrum-service: ${read.problem}`] }
   try {
-    return await command.run({ config, programDir: given.programDir, ...parsed, input: read.input })
+    return await command.run({ config, programDir: given.programDir, ...parsed, input: read.input, teams })
   } catch {
     return { status: 1, lines: ['scrum-service: the command failed'] }
   }

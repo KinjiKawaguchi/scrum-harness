@@ -40,12 +40,16 @@ async function main(argv: readonly string[]): Promise<number> {
     callerUid: process.env.SUDO_UID,
   }
   const [name = '', ...args] = argv
-  const prepared = prepare(name, deps)
+  const prepared = prepare(name, deps, undefined, args)
   if ('refusal' in prepared) {
     process.stderr.write(`scrum-service: refused: ${prepared.refusal}\n`)
     return 1
   }
-  replaceEnvironment(process.env, environmentOf(prepared.config))
+  if ('usage' in prepared) {
+    process.stderr.write(`scrum-service: ${prepared.usage}\n`)
+    return 2
+  }
+  replaceEnvironment(process.env, environmentOf(prepared.config, prepared.team))
   const done = await runCommand(prepared, { programDir, args, input: process.stdin })
   for (const line of done.lines) (done.status === 0 ? process.stdout : process.stderr).write(`${line}\n`)
   return done.status
