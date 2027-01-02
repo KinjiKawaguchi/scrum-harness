@@ -21,7 +21,10 @@ const PLACING = join(import.meta.dirname, '..', 'scripts', 'place-service-entry.
 describe('the entry point of the service account, with two real accounts', { skip: ACCOUNTS === undefined && 'needs the two accounts that the CI job makes' }, () => {
   const [session = '', service = ''] = (ACCOUNTS ?? '').split(':')
   const runner = userInfo().username
-  const run = (command: string, args: readonly string[], cwd = '/'): SpawnSyncReturns<string> => spawnSync(command, args, { cwd, encoding: 'utf8' })
+  // Node's account of its compile cache runs to megabytes, and `spawnSync` ends a run that says more than it was told to take.
+  const run = (command: string, args: readonly string[], cwd = '/'): SpawnSyncReturns<string> => spawnSync(command, args, { cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
+  /** Why a run that was to succeed did not: what ended it before it answered, if anything did, and the end of what it said. */
+  const failureOf = (done: SpawnSyncReturns<string>): string => `${done.error?.message ?? done.signal ?? ''}\n${done.stderr?.slice(-4000) ?? ''}`
   const asService = (args: readonly string[]): SpawnSyncReturns<string> => run('sudo', ['-n', '-u', service, ...args])
   /** What the session account gets from `sudo -u <service account>`, which the sudo rule alone allows it. */
   const asSession = (args: readonly string[], cwd = '/'): SpawnSyncReturns<string> => run('sudo', ['-n', '-u', session, 'sudo', '-n', '-u', service, ...args], cwd)
@@ -212,7 +215,7 @@ describe('the entry point of the service account, with two real accounts', { ski
 
   it('placed a compile cache that the session account reads, which another account made', () => {
     const done = run('sudo', ['-n', '-H', '-u', session, '/usr/bin/env', `NODE_COMPILE_CACHE=${PROGRAMS}/current/cache`, DEBUG, `${PROGRAMS}/current/node`, '--no-warnings', `${PROGRAMS}/current/src/cli.ts`, 'help', '--help'])
-    assert.equal(done.status, 0, done.stderr)
+    assert.equal(done.status, 0, failureOf(done))
     assert.match(done.stderr, /code cache for ESM [^\n]* was accepted/)
     assert.doesNotMatch(done.stderr, /saving transpilation cache|writing cache for/)
     assert.equal(run('sudo', ['-n', '-u', session, 'test', '-w', `${PROGRAMS}/current/cache`]).status, 1)
@@ -222,7 +225,7 @@ describe('the entry point of the service account, with two real accounts', { ski
     const other = `/tmp/scrum-try-own-cache-${process.pid}`
     const calls = (program = `${PROGRAMS}/current`): string => {
       const done = run('sudo', ['-n', '-H', '-u', session, '/usr/bin/env', `SCRUM_STATE_DIR=${STATE}`, `NODE_COMPILE_CACHE=${other}`, DEBUG, `PATH=${PROGRAMS}/current:/usr/bin:/bin`, '/bin/sh', `${program}/bin/scrum`, 'help', '--help'])
-      assert.equal(done.status, 0, done.stderr)
+      assert.equal(done.status, 0, failureOf(done))
       return done.stderr
     }
     assert.ok(calls().includes(other), 'without the file of root, what the environment says is taken')
