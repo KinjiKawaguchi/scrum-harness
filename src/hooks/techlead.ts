@@ -63,7 +63,7 @@ function mergeNotes(deps: HookDeps, commands: readonly BoardCommand[]): readonly
   if (snapshot === null) return []
   return commands.flatMap((command) => {
     if (command.kind !== 'merge-pr') return []
-    const refs = deps.ports.code.referencedIssues(command.label, command.repo)
+    const refs = deps.ports.code?.referencedIssues(command.label, command.repo) ?? null
     if (refs === null) return []
     const note = mergeContext(snapshot, command.label, refs, deps.config)
     return note === null ? [] : [note]

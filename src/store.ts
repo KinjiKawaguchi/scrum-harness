@@ -129,6 +129,8 @@ export function paths(dir: string = stateDir(), drop: string | undefined = proce
     /** What each write an agent made through the node was answered, by its `writeId` (see agency-runtime/write-id.ts). Only the harness's user reads it */
     writes: join(dir, 'writes'),
     identity: drop === undefined ? join(dir, 'identity') : join(drop, 'identity'),
+    /** Folders outside the state directory that the guard keeps from the team's agents as it keeps the stores: none but for a team judged from a copy (hooks/from-copy.ts) */
+    keptBesides: [] as readonly string[],
     acks: join(dir, 'acks.json'),
     notified: join(dir, 'notify', 'notified.json'),
     blocked: join(dir, 'notify', 'blocked.json'),

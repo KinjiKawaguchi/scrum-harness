@@ -107,8 +107,8 @@ describe('the team of a command', () => {
   const withTeam = (entry: ReturnType<typeof folder>, links: Readonly<Record<string, string>> = {}) => ({ facts: factsOf({ ...NAMED, '/srv/state/loom': entry }, { ...LINKS, ...links }) })
 
   it('is named by `--team`, and is the one the command runs for', () => {
-    for (const name of ['acks', 'publish']) {
-      const ready = prepared(['--team', 'loom'], {}, name)
+    for (const [name, ...flags] of [['acks'], ['publish', '--in-use', 'no'], ['publish', '--in-use', 'yes']] as const) {
+      const ready = prepared([...flags, '--team', 'loom'], {}, name)
       assert.ok('command' in ready, JSON.stringify(ready))
       assert.equal(ready.team, 'loom')
     }
@@ -117,6 +117,10 @@ describe('the team of a command', () => {
   it('is taken from no path, and from no name that is not a team\'s', () => {
     const refused = [[], ['loom'], ['--team'], ['--team', ''], ['--team', '.'], ['--team', '..'], ['--team', '../state'], ['--team', 'loom/..'], ['--team', '/srv/state/loom'], ['--team', 'Loom'], ['--team', '-loom'], ['--team', 'a'.repeat(33)], ['--team', 'loom', '--team', 'loom'], ['--team', 'loom', 'more'], ['--state', 'loom']]
     for (const args of refused) assert.ok('usage' in prepared(args), JSON.stringify(args))
+  })
+
+  it('has `publish` say whether the sessions run the program yet', () => {
+    for (const args of [['--team', 'loom'], ['--team', 'loom', '--in-use'], ['--team', 'loom', '--in-use', 'maybe']]) assert.ok('usage' in prepared(args, {}, 'publish'), JSON.stringify(args))
   })
 
   it('has a folder of its own under the folder of the states: a folder, not a link, that the service account alone can open', () => {

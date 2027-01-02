@@ -377,7 +377,8 @@ describe('the entry point of the service account, with two real accounts', { ski
       assert.doesNotMatch(sudo('ls', SETTINGS), /before/)
 
       const files = sudo('ls', `${views}/loom`).trim().split('\n').toSorted()
-      assert.deepEqual(files.map((name) => name.split('-')[0]), ['board', 'settings'])
+      assert.deepEqual(files.map((name) => name.split('-')[0]), ['board', 'settings', 'shell'])
+      assert.equal(files[2], `shell-patterns-${commit}`)
       for (const folder of [views, `${views}/loom`]) assert.equal(sudo('stat', '-c', '%U %G %a', folder), `${service} scrum-views 2750\n`)
       for (const path of [views, `${views}/loom`, ...files.map((name) => `${views}/loom/${name}`)]) assert.equal(run('sudo', ['-n', '-u', session, 'test', '-w', path]).status, 1, path)
       const settings = `${views}/loom/${files[1]}`
