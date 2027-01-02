@@ -57,6 +57,7 @@ import { readCostRecord, type CostRecord } from '../board/shared.ts'
 import { readContinued, type Continued } from '../members/continued.ts'
 import { readOver, type OverRecord } from '../members/over-threshold.ts'
 import { lintContinued, lintOverThreshold, lintRefusedStarts, lintStartFailures } from '../members/rules.ts'
+import { lintView, viewHealth, type ViewHealth } from '../view/health.ts'
 import { activeFreeze, readFreeze, type Freeze } from '../freeze/freeze.ts'
 import { leftOutOfCount, lintStandbyBusy, readStandby, viewStandby, type Standby } from '../members/standby.ts'
 import { readStartFailures, type StartFailure } from '../members/start-failures.ts'
@@ -136,6 +137,8 @@ export type LintContext = {
   readonly orgRequests?: readonly OwnerRequest[]
   /** Members that were started and showed no sign of life (M-START-FAILED) */
   readonly startFailures?: readonly StartFailure[]
+  /** Whether the copy the sessions are judged from is kept up, for a team that has one (M-VIEW) */
+  readonly view?: ViewHealth | null
   /** What the last refresh cost in GraphQL points */
   readonly graphqlCost?: CostRecord | null
   /** What the harness itself spent of the hour's GraphQL points, from its own calls */
@@ -282,6 +285,7 @@ export function lintAll(ctx: LintContext): LintResult {
     ...evaluateAlerts({ ...ctx, dispatches: ctx.dispatches ?? [], alerts: ctx.alerts ?? EMPTY_ALERT_STATE }).findings,
     ...lintRequests(ctx.requests ?? [], ctx.config),
     ...lintStartFailures(ctx.startFailures ?? [], ctx.members),
+    ...lintView(ctx.view ?? null, ctx.now),
     ...lintRefusedStarts(ctx.memberSources ?? [], ctx.members),
     ...lintTicketWorktrees(ctx.ticketSessions ?? []),
     ...lintTaken(ctx.takenNotices ?? [], ctx.ticketSessions ?? [], ctx.now),
@@ -404,6 +408,7 @@ export function loadContext(p: Paths, config: Config, now: Date, sessions: Sessi
     requests: readRequests(p),
     orgRequests: readOrgRequests(p),
     startFailures: readStartFailures(p.startFailures),
+    view: viewHealth(p),
     continued: readContinued(p.memberContinued),
     graphqlCost: readCostRecord(p.graphqlCost),
     graphqlUse: graphqlUseOf(now),

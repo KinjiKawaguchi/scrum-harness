@@ -130,8 +130,8 @@ const OTHER_WRITERS = [
   'talk/drop-serve.ts join(folder, name)', "talk/drop-session.ts join(p.dropReplies, `${sessionId}.json`)",
   "talk/drop-session.ts join(p.dropSessions, `${targetOf(member)}.json`)", 'team/auth-refusal.ts path', 'team/heartbeat.ts path',
   'team/identity.ts cachePath', 'team/identity.ts path', 'team/lead-wait.ts path', 'tickets/capacity.ts path', 'tickets/dispatch-refused.ts path',
-  'tickets/grants.ts path', 'tickets/orphans.ts path', 'timeline/queue.ts path', 'watch.ts p.metricsState', 'watch.ts p.notified',
-  'watch.ts p.pending',
+  'tickets/grants.ts path', 'tickets/orphans.ts path', 'timeline/queue.ts path', 'view/health.ts p.viewFailed', 'view/health.ts p.viewWritten',
+  'watch.ts p.metricsState', 'watch.ts p.notified', 'watch.ts p.pending',
 ]
 
 describe('the writers of state files', () => {

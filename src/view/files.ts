@@ -37,8 +37,13 @@ const textOf = (path: string): string | null => {
   }
 }
 
-/** Puts a value in the copy, whole. One that is longer than the file may be is not written, and what was there stays. */
-export function writeViewFile(dir: string, name: ViewName, value: unknown): 'written' | 'unchanged' | 'too long' {
+export type Written = 'written' | 'unchanged' | 'too long' | 'overtaken'
+
+/**
+ * Puts a value in the copy, whole. One that is longer than the file may be is not written, and what was there stays. `isStillOurs` is asked right before the file
+ * takes the place of the one there: a writer whose lock was taken over puts nothing down, for what it read may be older than what is there.
+ */
+export function writeViewFile(dir: string, name: ViewName, value: unknown, isStillOurs: () => boolean = () => true): Written {
   const { file, limit } = VIEW_FILES[name]
   const text = `${JSON.stringify(value)}\n`
   if (Buffer.byteLength(text) > limit) return 'too long'
@@ -49,6 +54,10 @@ export function writeViewFile(dir: string, name: ViewName, value: unknown): 'wri
   writeFileSync(temporary, text, { flag: 'wx', mode: FILE_MODE })
   // A mode given to the write is cut by the umask; setting it after is not.
   chmodSync(temporary, FILE_MODE)
+  if (!isStillOurs()) {
+    rmSync(temporary, { force: true })
+    return 'overtaken'
+  }
   renameSync(temporary, path)
   return 'written'
 }

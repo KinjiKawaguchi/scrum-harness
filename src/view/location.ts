@@ -11,7 +11,10 @@ import type { ViewMarker } from './marker.ts'
 
 export type Located = null | { readonly viewDir: string } | { readonly problem: string }
 
-type Roots = { readonly stateRoot: string; readonly viewRoot: string }
+export type Roots = { readonly stateRoot: string; readonly viewRoot: string }
+
+/** Null where there is no marker. */
+export type Marked = null | { readonly roots: Roots } | { readonly problem: string }
 
 const isAbsolutePath = (value: unknown): value is string => typeof value === 'string' && value.startsWith('/')
 
@@ -88,14 +91,28 @@ function viewFor({ stateRoot, viewRoot }: Roots, stateDir: string): Located {
   return more.length === 0 && TEAM_ID.test(id) ? { viewDir: join(viewRoot, id) } : { problem: `${stateDir} is not the folder of a team directly under ${stateRoot}` }
 }
 
-export function locateView({ path, owners }: ViewMarker, stateDir: string): Located {
+export function readMarker({ path, owners }: ViewMarker): Marked {
   if (!isThere(path)) return null
   try {
     const untrusted = pathProblem(path, fileFacts, [0, ...owners])
     if (untrusted !== null) return { problem: untrusted }
     const roots = parsed(readFileSync(path, 'utf8'))
-    return roots === null ? { problem: `${path} does not name the folder of the states and the folder of the copies` } : viewFor(roots, stateDir)
+    return roots === null ? { problem: `${path} does not name the folder of the states and the folder of the copies` } : { roots }
   } catch {
     return { problem: `${path} cannot be read` }
   }
+}
+
+/** A team that is gone has no state folder. One that cannot be looked at is not the same as gone. */
+export function isGone(stateDir: string): boolean {
+  try {
+    return statSync(stateDir, { throwIfNoEntry: false }) === undefined
+  } catch {
+    return false
+  }
+}
+
+export function locateView(marker: ViewMarker, stateDir: string): Located {
+  const marked = readMarker(marker)
+  return marked === null || 'problem' in marked ? marked : viewFor(marked.roots, stateDir)
 }

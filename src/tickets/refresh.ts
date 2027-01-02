@@ -13,6 +13,7 @@ import { revive, type ReviveBudget } from './revive.ts'
 import { writeSessionRepos } from './repo-names.ts'
 import { resolveTicket, type Resolved } from './resolve.ts'
 import { readTicketSessions, withoutSession, withSession, type TicketSession, updateTicketSessions } from './sessions.ts'
+import { dropAbandoned } from '../view/starting.ts'
 
 const message = (error: unknown): string => (error instanceof Error ? error.message : String(error)).slice(0, 200)
 
@@ -185,6 +186,23 @@ function endOne(config: Config, ports: Ports, deps: TicketDeps, budget: ReviveBu
   return reasonOf(reading, { repo: found.repo, number: session.ticket.number }, rule) === null ? revive(config, ports, deps, session, found, reading.read, budget) : clearWorktree(ports, deps, found.repoPath, session, path, false, ticket.worktrees, ticket.scratch)
 }
 
+/** The entries that starts which died left on the list of the starting sessions, so that their names are not taken for ticket sessions for ever. */
+function dropLeftStarts(config: Config, ports: Ports, deps: TicketDeps): readonly string[] {
+  const { paths } = deps
+  const launch = config.launch
+  if (paths === undefined || launch === undefined) return []
+  const knownOf = (): ((name: string) => boolean) | null => {
+    const windows = ports.members.windows(launch.tmuxSession)
+    // Windows that cannot be listed are not windows that are gone.
+    if (windows === null) return null
+    const recorded = new Set(readTicketSessions(paths.ticketSessions).map((one) => one.name))
+    return (name) => recorded.has(name) || windows.includes(name)
+  }
+  const { names, problem } = dropAbandoned(paths, knownOf, deps.now())
+  if (problem !== null) return [`the list of the starting sessions was not cleaned: ${problem}`]
+  return names.map((name) => `${name}: its start left no window and no record, so it is no longer counted as a ticket session`)
+}
+
 /** The ticket sessions that are over, ended at a refresh, and the ones the daemon gave back, started again. The lines to tell; none when every session goes on. */
 export function endTicketSessions(config: Config, ports: Ports, deps: TicketDeps): readonly string[] {
   const ticket = config.launch?.ticket
@@ -192,9 +210,11 @@ export function endTicketSessions(config: Config, ports: Ports, deps: TicketDeps
   if (ticket === undefined || path === undefined) return []
   const rule = ticket.handoffLabel === undefined ? null : { handoffLabel: ticket.handoffLabel, requiredChecks: ticket.requiredChecks }
   const budget: ReviveBudget = { revived: 0 }
+  const dropped = dropLeftStarts(config, ports, deps)
   writeSessionRepos(config, path)
-  return readTicketSessions(path).flatMap((session) => {
+  const ended = readTicketSessions(path).flatMap((session) => {
     const line = endOne(config, ports, deps, budget, session, path, rule)
     return line === null ? [] : [line]
   })
+  return [...dropped, ...ended]
 }

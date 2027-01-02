@@ -13,6 +13,7 @@ export function withCopyFirst(host: MemberHost, publish: () => Published): Membe
   const problemOf = (name: string | undefined): string | null => {
     const done = publish()
     if (done.kind === 'failed') return unwritten(done.reason)
+    if (done.kind === 'gone') return 'no session is started for a team whose state folder is gone'
     if (done.kind !== 'published' || (name !== undefined && done.isNamed(name))) return null
     return `no session is started that the copy it is judged from does not name: ${name ?? 'it is given no name'}`
   }

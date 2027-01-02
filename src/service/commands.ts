@@ -39,11 +39,21 @@ export type Command = Shape & {
 
 const namesOf = (lines: readonly string[]): string => lines.map((line) => line.split('=', 1)[0] ?? '').filter((name) => name !== '').toSorted().join(' ')
 
+/** The user id of an account and the ids of its groups, or null when the machine cannot tell. */
+function accountOf(name: string): { readonly uid: number; readonly gids: readonly number[] } | null {
+  try {
+    const id = (flag: string): string => execFileSync('/usr/bin/id', [flag, name], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
+    return { uid: Number(id('-u')), gids: id('-G').split(/\s+/).map(Number) }
+  } catch {
+    return null
+  }
+}
+
 /** Whether the program has the compile cache that the session account's calls read: node reads the folder named by its version and that account's number. */
 function compileCache({ config, programDir }: Call): string {
   const none = `none for node ${process.versions.node}, so each call of ${config.sessionUser} compiles the program (place the program again to make it)`
   try {
-    const uid = execFileSync('/usr/bin/id', ['-u', config.sessionUser], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
+    const uid = accountOf(config.sessionUser)?.uid
     const names = readdirSync(join(programDir, 'cache'))
     return names.some((name) => name.startsWith(`v${process.versions.node}-`) && name.endsWith(`-${uid}`)) ? 'there' : none
   } catch {
@@ -54,10 +64,14 @@ function compileCache({ config, programDir }: Call): string {
 /** What is in effect, for a person or a test to hold against the configuration: names of variables, never their values. */
 const check: Command = {
   teamsOf: 'each',
-  run: (call) => {
+  run: async (call) => {
     const { config, programDir, teams } = call
-    const isSound = teams.every(({ problem }) => problem === null)
-    const verdict = isSound ? 'ok' : 'not ok, for the folder of a team is not as it is to be (see below)'
+    const [{ viewReport }, { VIEW_MARKER }] = await Promise.all([import('./view-check.ts'), import('../view/marker.ts')])
+    const copies = viewReport(config, { marker: VIEW_MARKER, teams: teams.map(({ id }) => id), session: accountOf(config.sessionUser) })
+    const areTeamsSound = teams.every(({ problem }) => problem === null)
+    const isSound = areTeamsSound && copies.isSound
+    const why = areTeamsSound ? 'the copies are not' : 'the folder of a team is not'
+    const verdict = isSound ? 'ok' : `not ok, for ${why} as it is to be (see below)`
     return {
       status: isSound ? 0 : 1,
       lines: [
@@ -67,6 +81,7 @@ const check: Command = {
         `environment: ${namesOf(Object.keys(process.env))}`,
         `environment of a child: ${namesOf(execFileSync('/usr/bin/env', { encoding: 'utf8' }).split('\n'))}`,
         ...teams.map(({ id, problem }) => `team ${id}: ${problem ?? 'ok'}`),
+        ...copies.lines,
       ],
     }
   },
@@ -89,7 +104,8 @@ const publish: Command = {
     if (config === null) return { status: 1, lines: ['not written: the configuration of the team cannot be read'] }
     const done = publishView({ p: paths(), ports: buildPorts(config), now: new Date() })
     if (done.kind === 'published') return { status: 0, lines: ['written'] }
-    return { status: 1, lines: [done.kind === 'off' ? 'not written: this machine has no copy for this state folder' : `not written: ${done.reason}`] }
+    const why = done.kind === 'off' ? 'this machine has no copy for this state folder' : done.kind === 'gone' ? 'the state folder of the team is gone' : done.reason
+    return { status: 1, lines: [`not written: ${why}`] }
   },
 }
 
