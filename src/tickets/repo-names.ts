@@ -2,7 +2,7 @@ import type { Config } from '../config.ts'
 import { makeFinding, type Finding } from '../findings/types.ts'
 import { labelOf } from './ref.ts'
 import { fullRepoOf } from './resolve.ts'
-import { readTicketSessions, saveTicketSessions, type TicketSession } from './sessions.ts'
+import { readTicketSessions, type TicketSession, updateTicketSessions } from './sessions.ts'
 
 /**
  * A record made before records held the repository's full name names its ticket as it was typed (`app#1`), which says which repository only while one repository of
@@ -10,13 +10,12 @@ import { readTicketSessions, saveTicketSessions, type TicketSession } from './se
  * A record whose name tells more than one repository is left as it is, and the finding M-TICKET-REPO-UNKNOWN stands for it.
  */
 export function writeSessionRepos(config: Config, path: string): void {
-  const sessions = readTicketSessions(path)
-  const written = sessions.map((session): TicketSession => {
+  const named = (session: TicketSession): TicketSession => {
     if (session.repo !== undefined) return session
     const repo = fullRepoOf(config.repos, session.ticket)
     return typeof repo === 'string' ? { ...session, repo } : session
-  })
-  if (written.some((one, index) => one !== sessions[index])) saveTicketSessions(path, written)
+  }
+  if (readTicketSessions(path).some((session) => named(session) !== session)) updateTicketSessions(path, (sessions) => sessions.map(named))
 }
 
 /** M-TICKET-REPO-UNKNOWN: a session's record has no full repository name, and its ticket's name now tells more than one repository (or none) of the team. */

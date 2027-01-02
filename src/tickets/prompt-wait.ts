@@ -4,13 +4,13 @@ import type { Ports } from '../ports/index.ts'
 import { tellLead } from './lead-notice.ts'
 import { livenessOf } from './liveness-config.ts'
 import { labelOf } from './ref.ts'
-import { readTicketSessions, saveTicketSessions, withSession, type SessionWait, type TicketSession } from './sessions.ts'
+import { withSession, type SessionWait, type TicketSession, updateTicketSessions } from './sessions.ts'
 
 const minutesSince = (from: string, now: Date): number => Math.max(0, Math.floor((now.getTime() - Date.parse(from)) / 60_000))
 
 const keep = (path: string, session: TicketSession, wait: SessionWait | undefined): void => {
   const { waiting: _before, ...rest } = session
-  saveTicketSessions(path, withSession(readTicketSessions(path), wait === undefined ? rest : { ...rest, waiting: wait }))
+  updateTicketSessions(path, (sessions) => withSession(sessions, wait === undefined ? rest : { ...rest, waiting: wait }))
 }
 
 /**

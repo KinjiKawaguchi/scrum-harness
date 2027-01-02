@@ -191,6 +191,27 @@ describe('a member starts on the account the node picked', () => {
     assert.equal(readMemberSources(p.memberSources)[0]?.state, 'refused')
   })
 
+  const breakSources = (): void => {
+    mkdirSync(join(p.memberSources, '..'), { recursive: true })
+    writeFileSync(p.memberSources, '[')
+  }
+
+  it('starts a member although where members run cannot be recorded, says so, and leaves the record as it is', () => {
+    breakSources()
+    const { text, started } = run({ SWE1: {} }, picked(), ['start', 'SWE1'])
+    assert.equal(started.length, 1)
+    assert.match(text, /SWE1: started in [\s\S]*\nSWE1: not recorded: .*member-source\.json cannot be read/)
+    assert.equal(readFileSync(p.memberSources, 'utf8'), '[')
+  })
+
+  it('goes through every member of --all when a refusal cannot be recorded', () => {
+    breakSources()
+    const { text, started } = run({ SWE1: {}, SWE2: {} }, () => ({ state: 'none', env: {}, reason: 'limits' }), ['start'], { flags: { all: true } })
+    assert.equal(started.length, 0)
+    assert.match(text, /SWE1: not started: limits\nSWE1: not recorded: [\s\S]*\nSWE2: not started: limits\nSWE2: not recorded: /)
+    assert.equal(readFileSync(p.memberSources, 'utf8'), '[')
+  })
+
   it('does not start a Claude Code member under a login that does not have all of the harness\'s hooks, and names the command that adds them', () => {
     const { text, started } = run({ SWE1: {} }, picked(), ['start', 'SWE1'], { hasHooks: false })
     assert.equal(started.length, 0)

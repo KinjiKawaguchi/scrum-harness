@@ -160,6 +160,35 @@ export function paths(dir: string = stateDir(), drop: string | undefined = proce
   }
 }
 
+/** A record that is there and cannot be read: what would be written in its place would replace what it holds. The message names the file and nothing of what is in it. */
+export class UnreadableState extends Error {
+  constructor(path: string) {
+    super(`${path} cannot be read, so it is left as it is: repair it, or move it away to start the record empty, and run the command again`)
+  }
+}
+
+/**
+ * The record at `path`, from one read: undefined only when the file is not there. One that is there and cannot be read, or that `isRecord` does not know, throws,
+ * since what would be written in its place would replace what it holds.
+ */
+export function readRecord<T>(path: string, isRecord: (value: unknown) => value is T): T | undefined {
+  let value: unknown
+  try {
+    value = JSON.parse(readFileSync(path, 'utf8'))
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
+    throw new UnreadableState(path)
+  }
+  if (!isRecord(value)) throw new UnreadableState(path)
+  return value
+}
+
+const isList = (value: unknown): value is readonly unknown[] => Array.isArray(value)
+
+/** The list of a record that is read to be written back: empty only when the file is not there. */
+export const readRecords = <T>(path: string): readonly T[] => (readRecord(path, isList) ?? []) as readonly T[]
+
+/** For what is only shown or judged by, and for what is made again when it is lost. A record that is written back is read with `readRecords`. */
 export function readJson<T>(path: string, fallback: T): T {
   try {
     return JSON.parse(readFileSync(path, 'utf8')) as T
@@ -229,6 +258,14 @@ export function readOwnJson<T>(path: string, fallback: T, max: number, owner: nu
   } finally {
     if (descriptor !== null) closeSync(descriptor)
   }
+}
+
+/** `readOwnJson` for a list that is written back: empty only when there is no name at `path`. A link, or a file that `readOwnJson` does not take, is left as it is. */
+export function readOwnRecords<T>(path: string, max: number, owner: number | undefined = process.getuid?.()): readonly T[] {
+  const held = readOwnJson<unknown>(path, null, max, owner)
+  if (Array.isArray(held)) return held as readonly T[]
+  if (held === null && lstatSync(path, { throwIfNoEntry: false }) === undefined) return []
+  throw new UnreadableState(path)
 }
 
 /**

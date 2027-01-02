@@ -1,4 +1,4 @@
-import { readJson, writeJson } from '../store.ts'
+import { readJson, writeJson, readRecords } from '../store.ts'
 import type { TicketRef } from './ref.ts'
 
 /** A session made for one ticket, as `scrum ticket start` kept it. */
@@ -48,6 +48,9 @@ export const withSession = (sessions: readonly TicketSession[], session: TicketS
 
 export const withoutSession = (sessions: readonly TicketSession[], name: string): readonly TicketSession[] => sessions.filter((one) => one.name !== name)
 
-export function saveTicketSessions(path: string, sessions: readonly TicketSession[]): void {
-  writeJson(path, sessions)
+/** Changes the record from one read of it, which throws when the record cannot be read: a shorter one never takes its place. */
+export function updateTicketSessions(path: string, change: (sessions: readonly TicketSession[]) => readonly TicketSession[]): void {
+  writeJson(path, change(readRecords<TicketSession>(path)))
 }
+
+export const saveTicketSessions = (path: string, sessions: readonly TicketSession[]): void => updateTicketSessions(path, () => sessions)

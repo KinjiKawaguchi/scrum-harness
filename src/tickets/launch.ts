@@ -26,7 +26,8 @@ import { orgLaunchRefusal } from './org-launch.ts'
 import { trustedComments, untrustedReason } from './trust.ts'
 import type { Resolved } from './resolve.ts'
 import { releaseStartLock, startLockKey, takeStartLock } from './start-lock.ts'
-import { readTicketSessions, saveTicketSessions, withSession } from './sessions.ts'
+import { readRecords } from '../store.ts'
+import { readTicketSessions, withSession, updateTicketSessions } from './sessions.ts'
 
 /** What a start needs besides the team's own: the machine it runs on (the first label of its hostname, which a ticket's `Runs on:` line is compared with). */
 export type TicketDeps = WatchdogDeps & {
@@ -203,14 +204,16 @@ function begin(started: Begun, makePlan: () => ReturnType<typeof planMember>): s
   }
   const importsNote = started.isUserSession ? '' : approveImports(ports, config.launch?.ticket, dir, started.configDir)
   try {
+    const path = deps.paths?.ticketSessions ?? ''
+    // A record that cannot be written back stops the start before a window is there for it.
+    readRecords(path)
     const watchdog = watchdogOf(planned.spec)
     const result = watchdog === null ? (ports.members.start(session, planned.plan), { isStarted: true, text: `${name}: started in ${dir}` }) : startWatched(ports, session, planned.plan, planned.spec, watchdog, deps)
     if (!result.isStarted) {
       undo()
       return `${result.text}${importsNote}`
     }
-    const path = deps.paths?.ticketSessions ?? ''
-    saveTicketSessions(path, withSession(readTicketSessions(path), record))
+    updateTicketSessions(path, (sessions) => withSession(sessions, record))
     return `${result.text}${account}`
   } catch (error) {
     undo()

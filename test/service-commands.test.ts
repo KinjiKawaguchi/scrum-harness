@@ -91,6 +91,10 @@ describe('the folders the service account relies on', () => {
     assert.equal(refusalOf({ facts: factsOf({ ...NAMED, '/srv': folder(0o700, 900) }, LINKS) }), '')
   })
 
+  it('refuses a home folder of the service account that another account can open, or that is not that account\'s own folder', () => {
+    for (const home of [folder(0o750, 900), folder(0o700), folder(0o700, 501), file(0o600, 900)]) assert.match(refusalOf({ facts: factsOf({ ...NAMED, '/home/svc': home }, LINKS) }), /\/home\/svc/, JSON.stringify(home))
+  })
+
   it('refuses a search path with a folder that another account than root can change, or that is not there', () => {
     assert.match(refusalOf({ facts: factsOf({ ...NAMED, '/usr/bin': folder(0o775) }, LINKS) }), /\/usr\/bin/)
     assert.match(refusalOf({ facts: factsOf({ ...NAMED, '/bin': folder(0o755, 900) }, LINKS) }), /\/bin/)

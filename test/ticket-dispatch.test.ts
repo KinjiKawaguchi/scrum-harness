@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { claudeCodeLauncher } from '../src/adapters/claude-code/launch.ts'
@@ -201,6 +201,14 @@ describe('the ticket dispatch', () => {
     assert.deepEqual(names(w.p), ['app-6'])
     assert.equal(w.started.length, 1)
     assert.deepEqual(w.written, ['assign 6 Alice', 'status 6 In Progress'])
+  })
+
+  it('takes no ticket and starts nothing while the record of sessions cannot be read, and says which file', () => {
+    const w = world([ready(5), ready(6)])
+    mkdirSync(join(w.p.ticketSessions, '..'), { recursive: true })
+    writeFileSync(w.p.ticketSessions, '[')
+    assert.match(w.run().join('\n'), /^ticket dispatch: nothing started: .*ticket-sessions\.json cannot be read/)
+    assert.deepEqual([w.started.length, w.written, readFileSync(w.p.ticketSessions, 'utf8')], [0, [], '['])
   })
 
   it('starts nothing on another machine than the one the team names, and nothing without the section', () => {

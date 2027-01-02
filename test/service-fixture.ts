@@ -30,6 +30,7 @@ export const NAMED: Readonly<Record<string, Entry>> = {
   '/usr/bin': folder(),
   '/bin': folder(),
   '/srv/state': folder(0o700, 900),
+  '/home/svc': folder(0o700, 900),
 }
 
 export const depsOf = (change: Partial<ServiceDeps> = {}): ServiceDeps => ({

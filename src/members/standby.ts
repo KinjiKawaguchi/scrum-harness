@@ -5,7 +5,7 @@ import { usageOffsetMinutes } from '../agency-runtime/config.ts'
 import { makeFinding, type Finding } from '../findings/types.ts'
 import { SCRUM_CLI } from '../cli-path.ts'
 import type { OwnerRequest } from '../requests/types.ts'
-import { readJson, writeJson } from '../store.ts'
+import { readJson, readRecords, writeJson } from '../store.ts'
 import type { MemberState } from '../team/types.ts'
 import { baseName } from '../usage/attribution.ts'
 import { isWaitOver, waitedIssues, waitRefOf } from './standby-wait.ts'
@@ -142,7 +142,7 @@ export function standbyCommand(path: string, config: Config, request: StandbyReq
   const { name } = request
   if (!isLeadCaller(request.caller, config)) return `only the lead (${config.techlead}) puts a member on standby; this session is ${request.caller}`
   if (!config.members.includes(name)) return `${name} is not a member of this team (${config.members.join(', ')})`
-  const records = readStandby(path)
+  const records = readRecords<Standby>(path)
   if (request.off) {
     if (!records.some((one) => one.name === name)) return `${name} is not on standby`
     writeJson(path, records.filter((one) => one.name !== name))

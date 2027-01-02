@@ -3,6 +3,8 @@ import type { Config } from '../config.ts'
 import type { Ports } from '../ports/index.ts'
 import { claimItem, claimProblem, giveBackItem } from './claim.ts'
 import { freshBranchOf } from './fresh-branch.ts'
+import { shortError } from '../error-text.ts'
+import { readRecords } from '../store.ts'
 import { launchSession, type TicketDeps } from './launch.ts'
 import { isHere, placementOf, type Placement } from './machines.ts'
 import { labelOf } from './ref.ts'
@@ -60,6 +62,12 @@ export function startTicket(config: Config, ports: Ports, deps: TicketDeps, text
   if (taken !== null) return `${name}: not started: ${taken}`
   const branch = freshBranchOf(ports, repo, found.branch)
   if (typeof branch !== 'string') return `${name}: not started: ${branch.problem}`
+  // A record of sessions that cannot be read stops the start here, before anything is taken or made for it.
+  try {
+    readRecords(deps.paths.ticketSessions)
+  } catch (error) {
+    return `${name}: not started: ${shortError(error)}`
+  }
   // The item is taken before the session starts, so that a board that cannot hold the assignee stops the start and no one else takes the item up from the board.
   const claim = isDryRun ? { problem: null, before: null } : claimItem(config, ports, claiming, repo, ref)
   if (claim.problem !== null) return `${name}: not started: ${claim.problem}`

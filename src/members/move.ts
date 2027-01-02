@@ -7,7 +7,7 @@ import type { SessionSignal } from '../team/types.ts'
 import { baseName } from '../usage/attribution.ts'
 import { readJson, writeJson, type Paths } from '../store.ts'
 import { writeOver, type LeftOver } from './over-threshold.ts'
-import { missingHooksReason, readMemberSources, recordMemberSource, type MemberSource } from './funding.ts'
+import { missingHooksReason, readMemberSources, recordMemberSource, type MemberSource, unrecordedSource } from './funding.ts'
 import { finishExit, startWatched, type WatchdogDeps } from './lifecycle.ts'
 import { memberReport, type MemberRow } from './list.ts'
 import { planMember, specOf, type Planned } from './plan.ts'
@@ -116,8 +116,9 @@ function execute(facts: Facts, session: string, name: string, move: Move, deps: 
   const to = move.to.source ?? 'the picked source'
   const failure = attempt(move.to.env)
   if (failure === null) {
-    if (deps.memberSourcesPath !== undefined) recordMemberSource(deps.memberSourcesPath, { name, source: to, state: move.to.state, at: deps.now().toISOString() })
-    return { text: `${name}: moved from ${move.from.source} to ${to}, conversation continued`, isMoved: true }
+    const path = deps.memberSourcesPath
+    const why = path === undefined ? null : unrecordedSource(() => recordMemberSource(path, { name, source: to, state: move.to.state, at: deps.now().toISOString() }))
+    return { text: `${name}: moved from ${move.from.source} to ${to}, conversation continued${why === null ? '' : `; not recorded: ${why}`}`, isMoved: true }
   }
   const rollback = attempt(move.from.env)
   return { text: rollback === null ? `${name}: did not come up on ${to} (${failure}); started again on ${move.from.source}` : `${name}: did not come up on ${to} (${failure}), and not on ${move.from.source} either (${rollback}); look at the tmux session`, isMoved: false }

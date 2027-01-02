@@ -2,7 +2,7 @@ import { countDoing } from '../board/commands.ts'
 import type { BoardItem, Snapshot } from '../board/types.ts'
 import type { Config } from '../config.ts'
 import { expandHome } from '../paths.ts'
-import type { Paths } from '../store.ts'
+import { readRecords, type Paths } from '../store.ts'
 import type { Ports } from '../ports/index.ts'
 import type { TicketDispatch } from './dispatch-config.ts'
 import { readyTickets, type ReadyTicket } from './dispatch-ready.ts'
@@ -18,6 +18,7 @@ import type { TicketDeps } from './launch.ts'
 import { labelOf } from './ref.ts'
 import { resolveTicket } from './resolve.ts'
 import { readTicketSessions, type TicketSession } from './sessions.ts'
+import { shortError } from '../error-text.ts'
 import { startTicket } from './start.ts'
 
 /** The most tickets a refresh tries before it stops: each costs a read of the tracker. */
@@ -128,6 +129,11 @@ function look(config: Config, ports: Ports, deps: TicketDeps, snapshot: Snapshot
   if (wip !== null) return { ...base, lines: [], why: wip, isHeld: true }
   const limit = overLimit(dispatch, ports, ticket.worktrees, exists)
   if (limit !== null) return { ...base, lines: [`ticket dispatch: nothing started: ${limit}`], why: limit }
+  try {
+    readRecords(paths.ticketSessions)
+  } catch (error) {
+    return { ...base, lines: [`ticket dispatch: nothing started: ${shortError(error)}`], why: shortError(error) }
+  }
   const tried = tryStarts(config, ports, deps, candidates, { room, tries: MOST_TRIES + room - 1, refused, sessionsPath: paths.ticketSessions })
   if (tried.record !== refused) saveRefused(paths.ticketDispatch, tried.record)
   const hasStarted = tried.started > 0

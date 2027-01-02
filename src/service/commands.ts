@@ -32,7 +32,7 @@ const check: Command = {
   run: ({ config, programDir }) => ({
     status: 0,
     lines: [
-      `ok: ${config.sessionUser} may call, ${config.serviceUser} runs, root alone can change the program, and ${config.serviceUser} alone can open the state folder`,
+      `ok: ${config.sessionUser} may call, ${config.serviceUser} runs, root alone can change the program, and ${config.serviceUser} alone can open its home and state folders`,
       `commit: ${basename(programDir)}`,
       `environment: ${namesOf(Object.keys(process.env))}`,
       `environment of a child: ${namesOf(execFileSync('/usr/bin/env', { encoding: 'utf8' }).split('\n'))}`,

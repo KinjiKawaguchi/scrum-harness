@@ -1,6 +1,6 @@
 import { beforeEach, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync } from 'node:fs'
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { claudeCodeLauncher } from '../src/adapters/claude-code/launch.ts'
@@ -91,6 +91,13 @@ describe('moving a member to the account the node picks', () => {
     assert.match(argv.at(-1) ?? '', /^You were moved to another login .* carry on with what you were doing\.$/)
     assert.match(text, /SWE1: moves: one is past its threshold; two is not\nSWE1: moved from one to two, conversation continued/)
     assert.equal(readMemberSources(p.memberSources).find((one) => one.name === 'SWE1')?.source, 'two')
+  })
+
+  it('moves the member and says so when where it runs cannot be recorded, and leaves the record as it is', () => {
+    const { text, started } = run({ startThrows: () => (writeFileSync(p.memberSources, '['), false) }, ['move', 'SWE1'])
+    assert.equal(started.length, 1)
+    assert.match(text, /conversation continued; not recorded: .*cannot be read/)
+    assert.equal(readFileSync(p.memberSources, 'utf8'), '[')
   })
 
   it('does not move a ticket session, by the command or by name, and moves the member beside it: a session of one ticket is started again by its own refresh', () => {

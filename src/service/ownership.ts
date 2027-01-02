@@ -44,7 +44,7 @@ export function pathProblem(path: string, facts: FileFacts, owners: readonly num
     const next = join(current, name)
     const entry = facts.entry(next)
     if (entry === null) return `${next} does not exist`
-    if (!owners.includes(entry.uid)) return `${next} does not belong to root`
+    if (!owners.includes(entry.uid)) return `${next} does not belong to root${owners.length > 1 ? ' or to the account the folder is for' : ''}`
     if (entry.kind === 'link') {
       links += 1
       if (links > MOST_LINKS) return `${path} goes through too many links`

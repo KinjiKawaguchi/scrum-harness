@@ -87,6 +87,7 @@ jobs:
           sudo chmod go-w /usr /usr/local /usr/local/libexec
           sudo install -D -o root -g root -m 755 "$(command -v node)" /usr/local/libexec/scrum-ci-node/node
           sudo useradd --system --create-home scrum-svc
+          sudo chmod 700 /home/scrum-svc
           # The account that calls has no sudo rule but the one for the entry point. The two accounts share a group, as the accounts of a Mac share one, and
           # the state folder is closed by its mode.
           sudo useradd --system --create-home scrum-session
