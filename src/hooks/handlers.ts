@@ -18,6 +18,7 @@ import { openedPullRequest, recordPrAuthor } from '../team/pr-authors.ts'
 import { roleOf, type Identity, type Role } from '../team/identity.ts'
 import type { ActivityState } from '../team/types.ts'
 import { askingSentence, chatAskReason } from './ask-owner.ts'
+import { logFailure } from './fail-closed.ts'
 import { keyScopeOf, noticeKeyScopeOf, projectHookFilesOf } from '../tickets/key-scope.ts'
 import { readTicketSessions, type TicketSession } from '../tickets/sessions.ts'
 import { pointsGateReason } from './points-gate.ts'
@@ -422,7 +423,7 @@ function noteSessionSigns(event: string, input: HookInput, deps: HookDeps): void
     try {
       note()
     } catch (error) {
-      logError(deps.p, 'hook note', error)
+      logFailure(deps.p, 'hook note', error)
     }
   }
 }
@@ -436,6 +437,19 @@ function noteDropSessionOf(identity: Identity, deps: HookDeps): void {
   } catch (error) {
     logError(deps.p, 'talk session note', error)
   }
+}
+
+/**
+ * The events of a session that reaches the harness through the drop folder alone, of a team judged from a copy: it says that it is there, is given the frames of
+ * messages left for it, and at `Stop` leaves what it said last. Only what is named here is done, so that nothing of the state folder is opened.
+ */
+export function handleDroppedEvent(event: string, input: HookInput, deps: HookDeps): HookResult {
+  const { identity } = deps
+  if (identity === null || roleOf(identity.name, deps.config) === null) return NOTHING
+  noteDropSessionOf(identity, deps)
+  const result = withMessages(NOTHING, event, identity, deps)
+  if (event === 'Stop') withReply(result, input, identity, deps)
+  return result
 }
 
 /**

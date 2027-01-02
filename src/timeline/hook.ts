@@ -4,7 +4,12 @@
  */
 import { mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import type { Config } from '../config.ts'
+import type { Ports } from '../ports/index.ts'
 import type { TimelineSender } from '../ports/timeline.ts'
+import type { Paths } from '../store.ts'
+import { resolveIdentity, roleOf } from '../team/identity.ts'
+import { baseName } from '../usage/attribution.ts'
 import { changesOf, type HookEventInput } from './changes.ts'
 import { emptyQueue, queued, queuePath, readQueue, updateQueue, type Queue } from './queue.ts'
 import { drain } from './send.ts'
@@ -43,6 +48,26 @@ export function noteTimeline(dir: string, session: TimelineSession, event: strin
     return next
   })
   return ((written ?? readQueue(path))?.pending.length ?? 0) > 0
+}
+
+export type TimelineHook = {
+  /** The folders the hook writes by: the state folder's, or a team's drop folder (`hooks/from-copy.ts`) */
+  readonly p: Paths
+  readonly config: Config
+  readonly sessions: Pick<Ports, 'sessions'>['sessions']
+  readonly now: Date
+  /** Starts the process that sends what waits */
+  readonly send: (sessionId: string) => void
+}
+
+/** The hook of one event of a session: it queues what the event changes, for a lead or a member of the team, and has it sent. */
+export function noteSessionTimeline({ p, config, sessions, now, send }: TimelineHook, event: string, input: Readonly<Record<string, unknown>>): void {
+  const sessionId = typeof input.session_id === 'string' ? input.session_id : ''
+  const identity = sessionId === '' ? null : resolveIdentity(p, sessionId, now, config, sessions)
+  const role = identity === null ? null : roleOf(identity.name, config)
+  if (identity === null || (role !== 'techlead' && role !== 'member')) return
+  const session = { sessionId: identity.sessionId, name: baseName(identity.name) }
+  if (noteTimeline(p.timeline, session, event, input, now)) send(session.sessionId)
 }
 
 /** Says once that the node's program cannot take a timeline, however many sessions find it out. */

@@ -51,14 +51,15 @@ export function isAwayFromGuarded(folder: string | null, p: Paths): boolean {
 }
 
 /**
- * What the hook decides by, which a session must not move, remove or link away: the file of patterns and the folder it is in, the state directory, and the folders above
- * it down from the home. Each is protected as itself (what is in a folder is not the folder), so that the node's own cache is still written.
+ * What the hook decides by, which a session must not move, remove or link away: the file of patterns and the folder it is in, the state directory, the folders above
+ * it down from the home, and the folders above those kept beside it (a link to one would give what is below it a way that names none of them). Each is protected as
+ * itself (what is in a folder is not the folder), so that the node's own cache is still written.
  */
 function guardInputs(p: Paths): readonly string[] {
   const home = homedir()
   const above: string[] = []
   for (let folder = dirname(p.dir); onDisk(folder).startsWith(`${onDisk(home)}${sep}`); folder = dirname(folder)) above.push(folder)
-  return [p.shellPatterns, dirname(p.shellPatterns), p.dir, ...above]
+  return [p.shellPatterns, dirname(p.shellPatterns), p.dir, ...above, ...p.keptBesides.map((folder) => dirname(folder))]
 }
 
 /** The names that only the guard's own files have, whatever folder a variable stands for in front of them: the configuration, the settings the org's definition gave it (`talk/applied-settings.json`), what was found of who holds a delegation (`talk/held-delegations.json`), and the file of patterns. */
@@ -214,5 +215,5 @@ const isOneOnDisk = (name: string, names: readonly string[]): boolean => names.s
  * delegation): code an interpreter is given that names one of them is refused unless all it does is read.
  */
 export const PROTECTED_NAMES = /(?<![\w.-])config\.json|applied-settings\.json|held-delegations\.json/
-/** The spellings by which code names the harness's store: the names under the state directory, its configuration, its `talk` folder, and the variable that holds the folder. */
-export const storeSpellings = (p: Paths): readonly string[] => [...STORE_NAMES, configPath(p.dir), join(p.dir, 'talk'), '$SCRUM_STATE_DIR']
+/** The spellings by which code names the harness's store: the names under the state directory, its configuration, its `talk` folder, the variable that holds the folder, and the folders kept beside it. */
+export const storeSpellings = (p: Paths): readonly string[] => [...STORE_NAMES, configPath(p.dir), join(p.dir, 'talk'), '$SCRUM_STATE_DIR', ...p.keptBesides]

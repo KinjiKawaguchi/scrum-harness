@@ -4,7 +4,7 @@
  * writing that comes later has read the later state; while it is held no other lock is waited for, and it is taken while none is held.
  */
 import { chmodSync, mkdirSync, statSync } from 'node:fs'
-import { basename, dirname } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { keepsAgentsOut, type WorkPorts } from '../agency-runtime/work-ops.ts'
 import type { Snapshot } from '../board/types.ts'
 import { loadConfig, type Config } from '../config.ts'
@@ -105,20 +105,22 @@ function ensureFolder(dir: string): void {
 }
 
 /**
- * The eleventh line: the names of the folder of the states, of the folder of the copies and of the folder the sessions write in, as one extended regular expression.
- * A call that names one is asked of node, which keeps them from the team's agents.
+ * The lines the copy adds to the patterns, from the eleventh: the names of the folder of the states, of the folder of the copies and of the folder the sessions write
+ * in, as one extended regular expression (a call that names one is asked of node, which keeps them from the team's agents), then the drop folder of the team, where its
+ * sessions write.
  */
-function keptNames(p: Paths, viewDir: string): string {
+function copyLines(p: Paths, viewDir: string): readonly [names: string, dropDir: string] {
   const marked = readMarker(p.viewMarker)
   const dropRoot = marked !== null && 'roots' in marked ? marked.roots.dropRoot : undefined
   const folders = [dirname(p.dir), dirname(viewDir), ...(dropRoot === undefined ? [] : [dropRoot])]
-  return folders.map((folder) => basename(folder).replace(/[.[\]{}()*+?^$|\\]/g, '\\$&')).join('|')
+  const names = folders.map((folder) => basename(folder).replace(/[.[\]{}()*+?^$|\\]/g, '\\$&')).join('|')
+  return [names, dropRoot === undefined ? '' : join(dropRoot, basename(viewDir))]
 }
 
 /** The copy is whole without this file, which only keeps node from being started: one that cannot be written is logged, and every call asks node. */
 function putShellPatterns({ p, ports }: Publishing, config: Config, viewDir: string, isStillOurs: () => boolean): void {
   try {
-    writeShellCopy(viewDir, `${shellPatternsText(config, ports)}${SHELL_FORM}\n${keptNames(p, viewDir)}\n`, isStillOurs)
+    writeShellCopy(viewDir, `${shellPatternsText(config, ports)}${[SHELL_FORM, ...copyLines(p, viewDir)].join('\n')}\n`, isStillOurs)
   } catch (error) {
     logged(p, error)
   }

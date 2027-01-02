@@ -32,6 +32,8 @@ CLI="$DIR/src/cli.ts"
 PATTERNS="$STATE/cache/shell-patterns"
 # Set where PATTERNS is the file written beside the copy of a team: the names of the folders that the guard keeps for such a team, as one regular expression.
 KEPT=
+# The folder that sessions of another account write in: the one the session was started with, or the one the file beside the copy names.
+DROP=${SCRUM_DROP_DIR:-}
 # Where this account cannot open the state folder, the file beside the copy is taken, and only to not start node. Root says where the folders are in a file of two
 # lines: the folder of the states and the folder of the copies. The file beside the copy is taken only for a state folder that is spelled `<folder of the states>/<id>`,
 # and where this account can write neither it nor the folders it is in. In every other case PATTERNS stays the file that cannot be read, and node is asked.
@@ -51,11 +53,12 @@ view_patterns() {
   beside=$views/$team/shell-patterns-${program##*/}
   [ -f "$beside" ] && [ -r "$beside" ] && [ ! -h "$beside" ] && [ ! -w "$beside" ] || return 0
   [ ! -h "$views/$team" ] && [ ! -w "$views/$team" ] && [ ! -w "$views" ] || return 0
-  form= names=
-  { for _ in 1 2 3 4 5 6 7 8 9; do IFS= read -r _line || return 0; done; IFS= read -r form && IFS= read -r names; } <"$beside" || return 0
+  form= names= drop=
+  { for _ in 1 2 3 4 5 6 7 8 9; do IFS= read -r _line || return 0; done; IFS= read -r form && IFS= read -r names && IFS= read -r drop; } <"$beside" || return 0
   [ "$form" = 'view-patterns 1' ] && [ -n "$names" ] || return 0
   PATTERNS=$beside
   KEPT=$names
+  case $drop in /*) DROP=$drop ;; esac
 }
 # Node keeps the compiled form of the harness's modules here, so every call after the first skips compiling the whole tree (about two thirds of the
 # CPU of a call, which matters on a loaded machine and for a runtime that is asked every 30 seconds). It is keyed by the source, so an update is picked up.
@@ -205,7 +208,20 @@ run_detached() { (printf '%s' "$input" | node --no-warnings "$CLI" "$@" >/dev/nu
 
 # Whether a message of the owner waits: talk/queued exists and is younger than the longest a message lives (1 hour, with a margin). A marker that is older than that
 # was left behind, and must not keep every hook of every member in the foreground; the next delivery pass removes it.
-talk_queued() { [ -e "$STATE/talk/queued" ] && [ -n "$(find "$STATE/talk/queued" -mmin -70 2>/dev/null)" ]; }
+talk_queued() { frame_waits || { [ -e "$STATE/talk/queued" ] && [ -n "$(find "$STATE/talk/queued" -mmin -70 2>/dev/null)" ]; }; }
+# Whether a frame of a message waits in the drop folder that no session has been shown (talk/drop-session.ts): the hook that takes it runs in the foreground too, so
+# that what it prints is read. As with the marker above, one older than 70 minutes does not count: its message has run out, and it must not keep every hook in the
+# foreground until it is cleared away. Builtins tell that there is none, so that a process is started only for one that was not shown.
+frame_waits() {
+  [ -n "$DROP" ] || return 1
+  for waiting in "$DROP"/inbox/*/*.json; do
+    [ -f "$waiting" ] || continue
+    its=${waiting%/*}
+    [ -e "$DROP/shown/${its##*/}--${waiting##*/}" ] && continue
+    [ -z "$(find "$waiting" -mmin -70 2>/dev/null)" ] || return 0
+  done
+  return 1
+}
 
 # The write guard applies regardless of role. It is checked only when a script that changes Status is called, or when a tool call touches what the guard keeps
 # an agent from while the owner's messages are on: the runtime command and socket, a command of the agency CLI that signs, the harness's configuration, and its
@@ -409,6 +425,8 @@ if [ -n "$SCRUM_NAME" ]; then
 else
   sid=$(printf '%s' "$input" | sed -n 's/.*"session_id" *: *"\([^"]*\)".*/\1/p' | head -n 1)
   cache="$STATE/identity/$sid.json"
+  # A team judged from a copy keeps this record where its sessions can write. The hook before a tool call has ended above and goes by none of it.
+  [ -z "$KEPT" ] || cache="$DROP/identity/$sid.json"
   [ -f "$cache" ] && role=$(sed -n 's/.*"role": "\([a-z]*\)".*/\1/p' "$cache")
   # Names can change later, so the "outside the team" verdict is re-fetched after 1 hour
   if [ "$role" = none ] && [ -z "$(find "$cache" -mmin -60 2>/dev/null)" ]; then role=""; fi
@@ -429,14 +447,18 @@ fi
 # To avoid starting a process on the turns that do not write (most calls), use only shell builtins: take the mtime of the mark activity-due as
 # the "next time to write" and compare it with -nt against the mark activity-now for the current time (: > sets its mtime to now). If the write fails, the dispatch does not change.
 record_activity() {
-  due="$STATE/cache/activity-due"
-  marker="$STATE/cache/activity-now"
-  [ -d "$STATE/log" ] || return 0
+  marks=$STATE/cache
+  logs=$STATE/log
+  # A team judged from a copy: both are the drop folder's log, which the harness takes the lines from.
+  [ -z "$KEPT" ] || { marks=$DROP/log; logs=$DROP/log; }
+  due="$marks/activity-due"
+  marker="$marks/activity-now"
+  [ -d "$logs" ] || return 0
   : >"$marker" 2>/dev/null || return 0
   [ "$due" -nt "$marker" ] && return 0
   next=$(date -v+10M +%Y%m%d%H%M.%S 2>/dev/null || date -d '+10 minutes' +%Y%m%d%H%M.%S 2>/dev/null) || return 0
   touch -t "$next" "$due" 2>/dev/null || return 0
-  printf '{"at":"%s","type":"activity","role":"%s"}\n' "$(date -u +%Y-%m-%dT%H:%M:%S.000Z)" "$role" >>"$STATE/log/events.jsonl" 2>/dev/null
+  printf '{"at":"%s","type":"activity","role":"%s"}\n' "$(date -u +%Y-%m-%dT%H:%M:%S.000Z)" "$role" >>"$logs/events.jsonl" 2>/dev/null
   return 0
 }
 # A tool result after a permission prompt means the session works again, so the heartbeat that says it waits has to be corrected; only then does a tool call of a
@@ -461,12 +483,12 @@ esac
 # is asked about when its tool keeps the task list or starts or ends a background run, and any call while the session waits or its turn has ended (`.rest`); the
 # other events only once the session has said something (`.json`).
 note_timeline() {
-  [ -r "$STATE/cache/shell-patterns" ] || return 0
-  { IFS= read -r _l1; IFS= read -r _l2; IFS= read -r _l3; IFS= read -r _l4; IFS= read -r _l5; IFS= read -r _l6; IFS= read -r _l7; IFS= read -r _l8; IFS= read -r timeline; } <"$STATE/cache/shell-patterns"
+  [ -r "$PATTERNS" ] || return 0
+  { IFS= read -r _l1; IFS= read -r _l2; IFS= read -r _l3; IFS= read -r _l4; IFS= read -r _l5; IFS= read -r _l6; IFS= read -r _l7; IFS= read -r _l8; IFS= read -r timeline; } <"$PATTERNS"
   [ "$timeline" = 1 ] || return 0
   session=${input#*\"session_id\":}
   session=${session#*\"}
-  kept=${SCRUM_DROP_DIR:-$STATE/cache}/timeline/${session%%\"*}
+  kept=${DROP:-$STATE/cache}/timeline/${session%%\"*}
   if [ "$event" = PostToolUse ]; then
     case $input in
       *'"tool_name":'*'"TaskCreate"'* | *'"tool_name":'*'"TaskUpdate"'* | *'"tool_name":'*'"Agent"'* | *'"tool_name":'*'"SubagentHandback"'* | *'"backgroundTaskId"'*) ;;

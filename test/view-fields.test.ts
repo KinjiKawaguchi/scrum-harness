@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { after, describe, it } from 'node:test'
 import { bashActionReader } from '../src/adapters/github/action-reader.ts'
 import { hookFromCopy } from '../src/hooks/from-copy.ts'
@@ -283,6 +283,15 @@ describe('the hook before a tool call of a team that is judged from a copy', () 
       }
     }
     for (const call of writes(join(m.top, 'elsewhere'))) assert.equal(await m.answer(m.stateDir, 'Alice', call), 'null')
+  })
+
+  it('refuses a link to a folder above them, a move and a removal of it, and code that writes into one of them', async () => {
+    const m = switched()
+    const [dropRoot, viewRoot] = [dirname(m.dropDir), dirname(m.viewDir)]
+    const answerTo = (command: string): Promise<string> => m.answer(m.stateDir, 'Alice', bash(command))
+    const above = [dropRoot, viewRoot].flatMap((folder) => [`ln -s ${folder} n`, `ln -s ${folder} n && echo x > n/loom/a.json`, `mv ${folder} ${folder}.old`, `rm -rf ${folder}`])
+    for (const command of [...above, ...[m.dropDir, m.viewDir].map((folder) => `python3 -c "open('${join(folder, 'a.json')}','w')"`)]) assert.match(await answerTo(command), /"deny"/, command)
+    for (const command of [`ls ${dropRoot} ${viewRoot}`, `python3 -c "print(open('${join(m.viewDir, 'a.json')}').read())"`, `ln -s ${join(m.top, 'elsewhere')} n`]) assert.equal(await answerTo(command), 'null', command)
   })
 
   it('refuses a call, and says why, where the copy or the marker cannot be believed', async () => {

@@ -30,7 +30,8 @@ export const JUDGEMENT_FIELDS: Fields = {
   mergeNotice: { keyDirs: true },
   launch: {
     ticket: { handoffLabel: true, agent: true, machines: { [EVERY_ENTRY]: { keys: { dir: true } } } },
-    mcp: { command: true, org: true, team: true },
+    // `timeline` is read by no judgement: the hooks of a session's timeline go by it (timeline/).
+    mcp: { command: true, org: true, team: true, timeline: true },
     funding: {},
   },
 }
